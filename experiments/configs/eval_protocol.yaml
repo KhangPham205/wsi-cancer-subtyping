@@ -1,0 +1,160 @@
+# Pre-registered evaluation protocol (07 D-11, D-12; ADR-38). Frozen: v2 recorded the pilot-G learning rate, v3 the refit rule (fixed epochs, final weights) and its chance-level guard; any further change needs protocol_version 4 and a DECISIONS entry.
+schema: eval-protocol/1.0
+protocol_version: 3
+status: frozen
+task_id: tcga_nsclc_luad_lusc
+cohort_id: coh_753356f030c51ef1
+label_csv_sha256: 753356f030c51ef166d9717aa19bf9a68f78f22337479260d4aa4c898cd7a264
+primary_metric: cv_roc_auc
+co_reported:
+- balanced_accuracy
+- accuracy
+- macro_f1
+- brier
+cv:
+  grouping: site
+  n_folds: 5
+  n_repeats: 3
+  test_strategy: predefined
+  fold_columns:
+  - fold
+  - null
+  - null
+  seed: 1337
+  fold_class_balance_tolerance: 2
+  fold_size_tolerance: 0.25
+  inner_split:
+    grouping: patient
+    stratified: true
+    fraction: 0.15
+    seed_rule: seed+100*r+k
+  unit_seed_rule: seed+100*r+k
+  refit:
+    inner_val_fraction: 0.15
+    seed: 1337
+    rule: fixed_epochs
+    epochs_from: cv_median_best_epoch
+    median: lower
+    weights: final_epoch
+    lr_scheduler: none
+    early_stopping: none
+    inner_val_role: monitoring_and_guard
+    guard:
+      train_nll_margin_below_ln_k: 0.025
+      train_balanced_accuracy_min: 0.6
+      inner_val_auroc_required: true
+      inner_val_chance_auroc_max: 0.5
+      inner_val_chance_nll_tolerance: 0.005
+  sensitivity:
+    grouping: patient
+    test_strategy: predefined
+    fold_columns: null
+    variants:
+    - V0
+    - V4
+repeat_index_base: 0
+training_defaults: train_paper_defaults.yaml
+training_defaults_sha256: 5197b5c6aef00c963a7cdbcf737a0f740287dbaf8af14e995df34511089e04f4
+lr_selection:
+  grid:
+  - 0.0001
+  - 0.0005
+  variant: V0
+  repeat: 0
+  metric: mean_fold_roc_auc
+  tie_tolerance_auc: 0.005
+  tie_break: lower_lr
+shared_hparams:
+  learning_rate: 0.0001
+  selected_by: pilot_g
+  pilot_run_id: 20261015-1902_pilot_g_v0_1d848a6d
+  pilot_summary_sha256: 3f2a37790d7f7eeda42f7d8493d5824d17b86ee376f1d308823089ecf0ec850f
+hypotheses:
+  H1:
+    a: V4
+    b: V3
+    claim: channel attention helps
+  H2:
+    a: V3
+    b: best_single_branch
+    comparator_rule: V1 or V2 with higher CV mean ROC-AUC
+    claim: fusion helps
+  H3:
+    a: V4
+    b: V0
+    claim: new encoders beat the baseline
+  descriptive:
+  - - V1
+    - V2
+  - - V5
+    - V4
+alpha: 0.05
+multiplicity:
+  method: holm
+  family:
+  - H1
+  - H2
+  - H3
+tests:
+  primary: corrected_repeated_cv_t
+  paper_style: welch_holm_cohen_d_comparability_only
+stats:
+  tie_tolerance: 0.0
+  permutation:
+    exact_max_n: 16
+    mc_permutations: 10000
+    seed: 1337
+ci:
+  fold_level: corrected_repeated_cv_t
+  pooled_oof: patient_cluster_stratified_bootstrap
+  test:
+  - patient_cluster_stratified_bootstrap
+  - wilson
+bootstrap:
+  B: 10000
+  seed: 1337
+  method: percentile
+ece_bins:
+  equal_mass: 5
+  equal_width: 10
+calibration:
+  method: temperature
+  fitted_on: pooled_oof_logits
+  repeats: 3
+  log_t_bounds:
+  - -3.0
+  - 3.0
+  apply_to: refit
+  never_fit_on_test: true
+  headline_metric: brier
+deployed_variant: V4
+baseline_variant: V0
+test:
+  policy: locked_until_phase16
+  unlock_phase: 16
+  lock_key: test_set_sha256
+shortcut_review_trigger:
+  cv_roc_auc_mean_gt: 0.95
+wording:
+  no_difference: no detectable difference at this sample size
+  better_requires: holm_adjusted_corrected_test
+amendments:
+- from_version: 1
+  from_sha256: c28c1686ec1e615826222e8f96da8361b4d821f5027f3c87ceb34574617d1a64
+  changed_keys:
+  - shared_hparams
+  reason: record pilot-G outcome under the pre-registered lr_selection rule
+  pilot_run_id: 20261015-1902_pilot_g_v0_1d848a6d
+  cv_split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5
+  test_set_sha256: 809bb4c70f2f7f690cf13421a30cb73645e7b4c211efe004bd40a0b145f7c3aa
+  recorded_at: '2026-10-15T19:35:12Z'
+- from_version: 2
+  from_sha256: ce45108841caa17bcee920792795062762b521f534b5aef9c0dd076a4b8636e2
+  changed_keys:
+  - cv.refit
+  reason: pre-register the refit rule (fixed E epochs = lower median of the CV-unit
+    best epochs, constant shared lr, no early stopping, final weights) and the chance-level
+    guard after the v2 refit early-stopped on the initial loss plateau
+  cv_run_id: 20261015-2325_cv_v0_1d848a6d
+  decision: ADR-38
+  recorded_at: '2026-10-17T02:24:43Z'

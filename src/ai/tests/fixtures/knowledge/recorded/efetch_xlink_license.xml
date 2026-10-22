@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pmc-articleset SYSTEM "https://dtd.nlm.nih.gov/ncbi/pmc/articleset/nlm-articleset-2.0.dtd">
+<!-- SYNTHETIC TEST TEXT — not medical guidance; structure mirrors an efetch response -->
+<pmc-articleset xmlns:ali="http://www.niso.org/schemas/ali/1.0/" xmlns:xlink="http://www.w3.org/1999/xlink">
+<article>
+<front>
+<article-meta>
+<article-id pub-id-type="pmcid">PMC1234567</article-id>
+<title-group><article-title>Synthetic test article</article-title></title-group>
+<permissions>
+<license license-type="open-access" xlink:href="https://creativecommons.org/licenses/by/4.0/">
+<license-p>SYNTHETIC TEST TEXT — not medical guidance.</license-p>
+</license>
+</permissions>
+</article-meta>
+</front>
+<body>
+<p>SYNTHETIC TEST TEXT — not medical guidance. Synthetic article body.</p>
+</body>
+</article>
+</pmc-articleset>

@@ -15,6 +15,11 @@ Concurrency model
   when capacity is reached, the cache is allowed to grow temporarily.
 * File-content changes are detected by ``FileVersion`` (size + mtime + inode);
   a changed slide is reopened and its old handle closed.
+* Explainability reads (overview thumbnails, patch images) use their own handle and lock per slide
+  (:meth:`SlideManager.lease_reader`, gap closure 10-33): a slide's tile lock is never held by them, so a cold
+  explainability read cannot delay tile serving. Reader handles come from a small bounded pool guarded by a
+  separate lock and are opened without the shared ``OpenSlideCache``. A reader handle whose file changed while it
+  was leased is retired (detached from the pool) and closed by its last release, never mid-read.
 """
 
 from __future__ import annotations
@@ -60,6 +65,19 @@ class OpenedSlide:
     in_use: int = 0
 
 
+@dataclass
+class ReaderSlide:
+    """A dedicated OpenSlide handle for explainability reads (no DeepZoomGenerator, own lock)."""
+
+    slide_id: str
+    osr: OpenSlide
+    version: FileVersion
+    lock: threading.Lock
+    in_use: int = 0
+    #: set when a version change detached this entry from the pool while it was still leased
+    retired: bool = False
+
+
 class SlideManager:
     def __init__(
         self,
@@ -67,12 +85,17 @@ class SlideManager:
         tile_service: TileService,
         max_open_slides: int = 4,
         openslide_cache_bytes: int = 0,
+        max_reader_slides: int = 2,
     ) -> None:
         self.registry = registry
         self.tile_service = tile_service
         self.max_open_slides = max(1, max_open_slides)
         self._cache: OrderedDict[str, OpenedSlide] = OrderedDict()
         self._manager_lock = threading.Lock()
+        self.max_reader_slides = max(1, max_reader_slides)
+        self._readers: OrderedDict[str, ReaderSlide] = OrderedDict()
+        # a second pool lock: opening a reader handle never delays a tile's _acquire under _manager_lock
+        self._reader_lock = threading.Lock()
         self._oscache = self._make_oscache(openslide_cache_bytes)
 
     # --------------------------------------------------------------- public API
@@ -84,6 +107,15 @@ class SlideManager:
             yield entry
         finally:
             self._release(entry)
+
+    @contextmanager
+    def lease_reader(self, slide_id: str):
+        """Yield a dedicated explainability handle (own lock, not the tile handle's ``entry.lock``)."""
+        reader = self._acquire_reader(slide_id)
+        try:
+            yield reader
+        finally:
+            self._release_reader(reader)
 
     def get_metadata(self, slide_id: str) -> SlideMetadata:
         with self.lease(slide_id) as entry:
@@ -107,6 +139,10 @@ class SlideManager:
             for entry in list(self._cache.values()):
                 self._close(entry)
             self._cache.clear()
+        with self._reader_lock:
+            for reader in list(self._readers.values()):
+                self._close(reader)
+            self._readers.clear()
         logger.info("Slide manager closed all handles.")
 
     # --------------------------------------------------------------- internals
@@ -123,9 +159,9 @@ class SlideManager:
             logger.warning("OpenSlideCache construction failed; using default cache.", exc_info=True)
             return None
 
-    def _open(self, path) -> OpenSlide:
+    def _open(self, path, *, shared_cache: bool = True) -> OpenSlide:
         try:
-            if self._oscache is not None:
+            if shared_cache and self._oscache is not None:
                 try:
                     return OpenSlide(str(path), cache=self._oscache)
                 except TypeError:
@@ -171,6 +207,58 @@ class SlideManager:
         with self._manager_lock:
             entry.in_use -= 1
 
+    def _acquire_reader(self, slide_id: str) -> ReaderSlide:
+        record = self.registry.resolve(slide_id)  # SlideNotFoundError
+        version = self.registry.file_version(record.abs_path)
+        with self._reader_lock:
+            entry = self._readers.get(slide_id)
+            if entry is not None and str(entry.version) != str(version):
+                self._readers.pop(slide_id, None)
+                if entry.in_use == 0:
+                    self._close(entry)
+                else:
+                    # another thread may be inside entry.lock reading from it: the last release closes it
+                    entry.retired = True
+                entry = None
+            if entry is None:
+                osr = self._open(record.abs_path, shared_cache=False)  # may raise; nothing pooled yet
+                entry = ReaderSlide(
+                    slide_id=slide_id,
+                    osr=osr,
+                    version=version,
+                    lock=threading.Lock(),
+                    in_use=1,
+                )
+                self._readers[slide_id] = entry
+                self._evict_readers()
+            else:
+                self._readers.move_to_end(slide_id)
+                entry.in_use += 1
+            return entry
+
+    def _release_reader(self, entry: ReaderSlide) -> None:
+        with self._reader_lock:
+            entry.in_use -= 1
+            if entry.retired and entry.in_use == 0:
+                self._close(entry)
+
+    def _evict_readers(self) -> None:
+        """Caller holds ``_reader_lock``. Trim idle LRU reader entries to capacity."""
+        while len(self._readers) > self.max_reader_slides:
+            evicted = False
+            for sid, ent in list(self._readers.items()):  # oldest first
+                if ent.in_use == 0 and ent.lock.acquire(blocking=False):
+                    try:
+                        self._close(ent)
+                    finally:
+                        ent.lock.release()
+                    self._readers.pop(sid, None)
+                    evicted = True
+                    break
+            if not evicted:
+                logger.debug("Cannot evict readers: all %d entries in use.", len(self._readers))
+                break
+
     def _evict(self) -> None:
         """Caller holds ``_manager_lock``. Trim idle LRU entries to capacity."""
         while len(self._cache) > self.max_open_slides:
@@ -188,7 +276,7 @@ class SlideManager:
                 logger.debug("Cannot evict: all %d entries in use.", len(self._cache))
                 break
 
-    def _close(self, entry: OpenedSlide) -> None:
+    def _close(self, entry: OpenedSlide | ReaderSlide) -> None:
         try:
             entry.osr.close()
         except Exception:

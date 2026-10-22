@@ -1,3 +1,5 @@
+import { formatInteger, formatNumber, useLang, useT } from "../../i18n";
+import type { Lang } from "../../i18n";
 import { SlideMetadata } from "../../services/api";
 import { formatBytes } from "../slide-browser/SlideBrowser";
 
@@ -8,34 +10,36 @@ interface MetadataPanelProps {
 }
 
 export function MetadataPanel({ metadata, loading, error }: MetadataPanelProps) {
+  const t = useT();
+  const [lang] = useLang();
   return (
     <aside className="metadata-panel" data-testid="metadata-panel">
-      <h2>Metadata</h2>
-      {loading && <p className="muted">Loading metadata…</p>}
+      <h2>{t("metadata.title")}</h2>
+      {loading && <p className="muted">{t("metadata.loading")}</p>}
       {error && <p className="error" data-testid="metadata-error">{error}</p>}
-      {!loading && !error && !metadata && <p className="muted">Select a slide to inspect.</p>}
+      {!loading && !error && !metadata && <p className="muted">{t("metadata.select")}</p>}
       {metadata && (
         <>
           <dl className="metadata-grid">
-            <Row label="Slide" value={metadata.display_name} />
-            <Row label="Width" value={`${metadata.width.toLocaleString()} px`} />
-            <Row label="Height" value={`${metadata.height.toLocaleString()} px`} />
-            <Row label="Native levels" value={String(metadata.level_count)} />
-            <Row label="MPP X" value={fmtNum(metadata.mpp_x, 4)} />
-            <Row label="MPP Y" value={fmtNum(metadata.mpp_y, 4)} />
-            <Row label="Objective power" value={fmtNum(metadata.objective_power, 1)} />
-            <Row label="Vendor" value={metadata.vendor ?? "—"} />
-            <Row label="File size" value={formatBytes(metadata.file_size_bytes)} />
+            <Row label={t("metadata.slide")} value={metadata.display_name} />
+            <Row label={t("metadata.width")} value={t("metadata.px", { value: formatInteger(metadata.width, lang) })} />
+            <Row label={t("metadata.height")} value={t("metadata.px", { value: formatInteger(metadata.height, lang) })} />
+            <Row label={t("metadata.native_levels")} value={formatInteger(metadata.level_count, lang)} />
+            <Row label={t("metadata.mpp_x")} value={fmtNum(metadata.mpp_x, lang, 4)} />
+            <Row label={t("metadata.mpp_y")} value={fmtNum(metadata.mpp_y, lang, 4)} />
+            <Row label={t("metadata.objective_power")} value={fmtNum(metadata.objective_power, lang, 1)} />
+            <Row label={t("metadata.vendor")} value={metadata.vendor ?? "—"} />
+            <Row label={t("metadata.file_size")} value={formatBytes(metadata.file_size_bytes, lang)} />
           </dl>
           <details className="metadata-levels">
-            <summary>Pyramid levels ({metadata.level_count})</summary>
+            <summary>{t("metadata.pyramid", { count: formatInteger(metadata.level_count, lang) })}</summary>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>L</th>
-                    <th>Dimensions</th>
-                    <th>Downsample</th>
+                    <th>{t("metadata.col_level")}</th>
+                    <th>{t("metadata.col_dimensions")}</th>
+                    <th>{t("metadata.col_downsample")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -45,7 +49,7 @@ export function MetadataPanel({ metadata, loading, error }: MetadataPanelProps) 
                       <td>
                         {dim[0]} × {dim[1]}
                       </td>
-                      <td>{metadata.level_downsamples[i].toFixed(2)}×</td>
+                      <td>{formatNumber(metadata.level_downsamples[i], lang, { fractionDigits: 2 })}×</td>
                     </tr>
                   ))}
                 </tbody>
@@ -67,6 +71,6 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-function fmtNum(n: number | null, digits = 4): string {
-  return n === null ? "—" : n.toFixed(digits);
+function fmtNum(n: number | null, lang: Lang, digits = 4): string {
+  return n === null ? "—" : formatNumber(n, lang, { fractionDigits: digits });
 }

@@ -2,6 +2,17 @@
 
 > Single source of truth for the project roadmap. Last verified: 2026-09-23.
 > See `docs/TODO.md` for actionable tasks.
+>
+> **2026-09-28: Milestone v1.0 "ClinicGraphRAG-WSI" (Phases 4–18) is planned in
+> [`.planning/ROADMAP.md`](../.planning/ROADMAP.md)** (GSD format; requirements in
+> `.planning/REQUIREMENTS.md`, decisions in `.planning/research/SUMMARY.md`, per-phase detail in
+> `.planning/phases/`). That plan supersedes the "Phase 4–6 [FUTURE]" sections below. Their scope
+> maps as follows:
+> - old Phase 4 → new Phases 10 and 16;
+> - old Phase 5 → new Phases 17 and 18;
+> - old Phase 6 → milestone v2.0.
+>
+> Phases 1–3 below remain the historical record.
 
 ## Phase 1 — WSI Viewer ✅ IMPLEMENTED
 

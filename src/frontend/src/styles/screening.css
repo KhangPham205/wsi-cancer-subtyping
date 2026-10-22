@@ -1,0 +1,932 @@
+/* ---- Phase 10 screening / explainability UI: additive tokens first, then component rules ---- */
+:root {
+  --caution: #e3b341;
+  --caution-bg: rgba(227, 179, 65, 0.12);
+  --error-bg: rgba(229, 101, 107, 0.12);
+}
+
+/* Keyboard focus ring (UI-SPEC colour rule 5), scoped to Phase 10 interactive classes. */
+.lang-toggle__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- language toggle (header, right-aligned) ---- */
+.lang-toggle {
+  display: inline-flex;
+  margin-left: auto;
+}
+.lang-toggle__btn {
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.lang-toggle__btn[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-elev2);
+  border-color: var(--muted);
+}
+
+/* ---- VI review notice (full-width strip under the header; min-height, never clipped) ---- */
+.lang-review-notice {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 16px;
+  font-size: 12px;
+  color: var(--text);
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* ---- UNVERIFIED marker ---- */
+.unverified-mark {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--caution);
+}
+
+/* ---- Screening tab surface, banners and the output card (UI-SPEC: typography 11/12/13/16, weights 400/600, spacing 4/8/16) ---- */
+.screening-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--bg-elev);
+  line-height: 1.4;
+}
+.screening-panel h2,
+.screening-panel h3,
+.screening-panel summary {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.screening-banner {
+  position: sticky;
+  top: 32px;
+  z-index: 4;
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--caution);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.screening-synthetic-banner {
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
+  border: 1px solid var(--error);
+  border-left: 3px solid var(--error);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.screening-assistant-slot {
+  margin-top: 24px;
+}
+
+.screening-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--bg-elev2);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.screening-card p,
+.screening-card ul {
+  margin: 0;
+}
+.screening-label {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.screening-headline {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.screening-caption {
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.screening-honesty,
+.screening-classes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.screening-mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* Honesty / calibration badges: 11px/600 pill, text plus border, never colour alone. */
+.screening-badge {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text);
+  border-radius: 10px;
+  border-color: var(--muted);
+  white-space: normal;
+}
+.screening-badge--synthetic {
+  border-color: var(--error);
+}
+.screening-badge--unknown,
+.screening-badge--uncalibrated {
+  border-color: var(--caution);
+}
+
+.screening-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+.screening-chip {
+  min-height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* Scope text is safety content: full contrast, never muted. */
+.screening-scope {
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--text);
+  border-left: 2px solid var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.screening-confidence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.screening-confidence__head {
+  font-size: 12px;
+}
+.screening-confidence .analysis-probs,
+.screening-confidence .analysis-details {
+  margin: 0;
+}
+.screening-calibration-note {
+  color: var(--text);
+}
+
+/* Value column widened from 48px so 100.0% and VI 100,0% fit. */
+.analysis-probs li {
+  grid-template-columns: 90px 1fr 56px;
+}
+
+/* ---- state rows (D-36): informational boxes reuse .analysis-unavailable; failures are .error role="alert" ---- */
+.screening-state {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.screening-state p {
+  margin: 0;
+}
+.screening-state p + p {
+  margin-top: 4px;
+}
+.screening-state--stale {
+  border-left: 3px solid var(--caution);
+}
+.screening-next-step {
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.screening-card--context {
+  margin-top: 8px;
+}
+
+/* ---- loading line: 16px --muted spinner (the accent stays reserved); static under reduced motion ---- */
+.screening-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.screening-spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: screening-spin 0.8s linear infinite;
+}
+@keyframes screening-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screening-spinner {
+    animation: none;
+  }
+}
+
+/* ---- model card (D-38): a collapsed details with a metadata grid; spacing scale 4/8/16 only ---- */
+.modelcard {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.modelcard__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+.modelcard__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.modelcard__meaning {
+  margin: 4px 0 8px;
+}
+.modelcard__grid {
+  gap: 4px 16px;
+  padding-top: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  border-top: 1px solid var(--border);
+}
+.modelcard__term {
+  color: var(--muted);
+}
+.modelcard__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The held-out test row is the only 12px/600 row. */
+.modelcard__emphasis {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.modelcard__held-out-badge {
+  margin-left: 4px;
+  border-color: var(--muted);
+}
+.modelcard__nc-badge {
+  vertical-align: middle;
+}
+.modelcard__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.modelcard__limitations {
+  font-size: 12px;
+}
+.modelcard__mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.modelcard__caveat {
+  margin: 4px 0 0;
+  color: var(--text);
+}
+.modelcard__statement {
+  margin-top: 16px;
+  padding-top: 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+.modelcard__statement p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+.modelcard__statement-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.modelcard__label-source p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.modelcard__invalid {
+  margin: 0;
+  border-color: var(--error);
+}
+.modelcard__invalid p {
+  margin: 0;
+}
+.modelcard__invalid p + p {
+  margin-top: 4px;
+}
+.modelcard__metrics-wrap {
+  margin-top: 8px;
+}
+.modelcard__metrics {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.modelcard__metrics th,
+.modelcard__metrics td {
+  padding: 4px 8px;
+  text-align: right;
+  border: 1px solid var(--border);
+}
+.modelcard__metrics th {
+  font-weight: 600;
+  color: var(--muted);
+}
+.modelcard__metrics th:first-child,
+.modelcard__metrics td:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* ---- About data (D-57): plain text wrapped anywhere, no links ---- */
+.about-data {
+  margin: 0;
+  font-size: 12px;
+}
+.about-data__summary {
+  font-size: 13px;
+  font-weight: 600;
+}
+.about-data__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+}
+.about-data__heading {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.about-data__heading:first-child {
+  margin-top: 0;
+}
+.about-data__text {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.about-data__error {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Heatmap controls (D-39): label column 112px, rows min-height 28px, VI labels wrap ---- */
+.heatmap-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.heatmap-controls__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.heatmap-controls__error {
+  margin: 0;
+  color: var(--error);
+}
+.heatmap-controls .screening-caption {
+  margin: 0;
+}
+.heatmap-row {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+.heatmap-row__label {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.heatmap-row__control {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.heatmap-row__control .analysis-select {
+  margin-bottom: 0;
+  height: 28px;
+}
+.heatmap-row__control select:disabled {
+  opacity: 0.5;
+}
+.heatmap-opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heatmap-opacity input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.heatmap-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Switch: 36 x 20 track, 16px thumb. Off: --bg-elev2 track with a --muted outline and --muted thumb; on: --accent track, #000 thumb. */
+.heatmap-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  background: var(--bg-elev2);
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.heatmap-switch__thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  background: var(--muted);
+  border-radius: 50%;
+  transition: transform 120ms linear;
+}
+.heatmap-switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.heatmap-switch[aria-checked="true"] .heatmap-switch__thumb {
+  background: #000;
+  transform: translateX(16px);
+}
+.heatmap-switch:focus-visible,
+.heatmap-checkbox:focus-visible,
+.heatmap-opacity input[type="range"]:focus-visible,
+.heatmap-row__control .analysis-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .heatmap-switch__thumb {
+    transition: none;
+  }
+}
+
+/* Legend: 16px gradient with a 1px --muted border; the contribution (diverging) bar gets a centre tick. */
+.heatmap-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.heatmap-legend__bar {
+  position: relative;
+  height: 16px;
+  background-color: var(--bg-elev2);
+  border: 1px solid var(--muted);
+  border-radius: 2px;
+}
+.heatmap-legend__bar--diverging::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--text);
+}
+.heatmap-legend__labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.heatmap-legend__norm {
+  text-align: center;
+}
+.heatmap-stats {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.heatmap-near-uniform {
+  padding: 4px 8px;
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  overflow-wrap: anywhere;
+}
+.heatmap-note {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Top-patch gallery (D-40): auto-fill grid (2 columns at 380px, more when widened), tiles 4px padding ---- */
+.gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gallery__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.gallery .screening-caption {
+  margin: 0;
+}
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gallery-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.gallery-tile--current {
+  border-color: var(--accent);
+}
+.gallery-tile__image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: var(--bg);
+}
+.gallery-tile__image--missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+.gallery-tile__rank {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+}
+.gallery-tile__rank-no {
+  font-size: 12px;
+  font-weight: 600;
+}
+.gallery-tile__coords {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.gallery-tile__show {
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gallery-tile__show:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.gallery__least > summary {
+  color: var(--muted);
+}
+.gallery .gallery__overlap {
+  margin: 8px 0;
+}
+.gallery__least .gallery-grid {
+  margin-top: 8px;
+}
+/* The compact tab strip (global.css) already scrolls sideways with more than two classes; long class names do not wrap. */
+.gallery__contribution .tabs__tab--compact {
+  white-space: nowrap;
+}
+.gallery__contribution .tabs__panel {
+  padding-top: 8px;
+}
+
+/* ---- Overview thumbnails (D-40): two columns, black image boxes with a reserved aspect ratio ---- */
+.overview__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.overview__slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.overview__label,
+.overview__caption {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.overview__caption {
+  color: var(--text);
+}
+.overview__box {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.overview__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.overview__unavailable {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Phase 16 held-out block (16-18; UI-SPEC: 11/12px, weights 400/600, spacing 4/8/16, no --ok, no colour on values) ---- */
+.modelcard__grid--after-block {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.heldout-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.heldout-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.heldout-block h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+/* Count badges override the fixed Phase 10 badge height so a long VI text wraps instead of clipping. */
+.heldout-badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  border-color: var(--muted);
+}
+.heldout-badge--caution {
+  border-color: var(--caution);
+}
+.heldout-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* The label is the honesty statement: full contrast, never muted. */
+.heldout-label {
+  margin-bottom: 8px;
+  padding-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  caption-side: top;
+  color: var(--text);
+  border-left: 2px solid var(--muted);
+  overflow-wrap: anywhere;
+}
+.heldout-table th,
+.heldout-table td {
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.heldout-table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--muted);
+}
+.heldout-table thead th:first-child,
+.heldout-table tbody th {
+  text-align: left;
+}
+.heldout-table tbody th {
+  font-weight: 400;
+  color: var(--text);
+}
+.heldout-num {
+  width: 1%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.heldout-method {
+  font-size: 11px;
+  text-align: left;
+  color: var(--muted);
+}
+.heldout-note {
+  margin: 8px 0 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.heldout-note--caution {
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
+  border-left: 3px solid var(--caution);
+}
+.heldout-caption {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.heldout-muted {
+  color: var(--muted);
+}
+.heldout-note__title {
+  font-weight: 600;
+}
+/* The synthetic box and the unverifiable alert are the only two "not real / not verifiable" states (the --error roles). */
+.heldout-synthetic,
+.heldout-invalid {
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
+  border: 1px solid var(--error);
+  border-left: 3px solid var(--error);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.heldout-invalid p {
+  margin: 0;
+}
+.heldout-invalid p + p {
+  margin-top: 4px;
+  font-weight: 400;
+}
+.heldout-details {
+  margin-top: 8px;
+  font-size: 11px;
+}
+.heldout-details summary {
+  padding: 8px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.heldout-details summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.heldout-attention {
+  margin-top: 16px;
+}
+.heldout-attention p {
+  margin: 0;
+}
+.heldout-attention__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.heldout-attention__list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.heldout-attention__list li + li {
+  margin-top: 4px;
+}
+.heldout-caveat {
+  margin: 8px 0 0;
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--text);
+  border-left: 2px solid var(--muted);
+  overflow-wrap: anywhere;
+}
+/* Provenance: Caption, --mono, long run ids and prefixes wrap (no ellipsis, no clamp). */
+.heldout-prov {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.heldout-prov div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.heldout-prov dt {
+  color: var(--muted);
+}
+.heldout-prov dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* Panel held-out line (AnalysisPanel, built by 16-19): the evaluated span is block-level and un-muted, the caption follows. */
+.analysis-held-out {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.analysis-held-out-caption--caution {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text);
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  overflow-wrap: anywhere;
+}

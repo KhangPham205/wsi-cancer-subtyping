@@ -30,17 +30,39 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from wsi_ai.tasks.task_config import validate_label_mapping
 
-CHECKPOINT_FORMAT_VERSION = "1.0"
+CHECKPOINT_FORMAT_VERSION = "1.1"
+SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")
 CHECKPOINT_JSON = "checkpoint.json"
 WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
-SUPPORTED_ARCHITECTURES = ("abmil",)
+DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
+SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE)
+
+# AGDPF-WSI dual-path model (Phase 9, D-05): plain constants so the API process can validate
+# a dual-path contract without importing torch (the model lives in ``wsi_ai.models.dual_path``).
+DUAL_PATH_BRANCH_ROLES = ("cnn", "transformer")
+DUAL_PATH_FUSIONS = ("concat", "concat_channel_attention", "concat_residual_mlp", "late_channel_attention")
+
+# Contract 1.1 (D-17, D-18): an ordered ``encoders`` list replaces the single ``encoder``
+# (which stays as a mirror of ``encoders[0]`` for the Phase 3 readers), plus an optional
+# ``calibration`` block.
+FEATURE_COMPOSITION = "concat_in_encoder_order"
+ENCODER_IDENTITY_KEYS = ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")
+ENCODER_ENTRY_KEYS = ("role", *ENCODER_IDENTITY_KEYS, "embedding_dim", "license")
+ENCODER_ROLE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+DEFAULT_ENCODER_ROLE = "primary"
+CALIBRATION_METHODS = ("temperature",)
+MAX_CALIBRATION_TEMPERATURE = 1000.0
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# Keys that exist only in format 1.1 and are never written to (or accepted in) a 1.0 file.
+_V11_ONLY_KEYS = ("encoders", "feature_composition", "calibration")
 
 PROVENANCE_TRAINED = "trained_on_labeled_data"
 PROVENANCE_SYNTHETIC = "synthetic_test_fixture"
@@ -81,6 +103,22 @@ class CheckpointContract:
     format_version: str = CHECKPOINT_FORMAT_VERSION
     notes: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # -- format 1.1 --------------------------------------------------------------
+    encoders: list[dict[str, Any]] | None = None
+    feature_composition: str | None = None
+    calibration: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        """Normalise the 1.1 fields. Tolerant by design: malformed input is reported by validate()."""
+        if self.encoders is None and isinstance(self.encoder, dict):
+            self.encoders = [{
+                "role": DEFAULT_ENCODER_ROLE,
+                **{key: self.encoder.get(key) for key in ENCODER_IDENTITY_KEYS},
+                "embedding_dim": self.embedding_dim,
+                "license": _encoder_license(self.encoder.get("encoder_id")),
+            }]
+        if self.format_version == "1.1" and self.feature_composition is None:
+            self.feature_composition = FEATURE_COMPOSITION
 
     # -- convenience -----------------------------------------------------------
     @property
@@ -100,7 +138,11 @@ class CheckpointContract:
         return self.provenance == PROVENANCE_SYNTHETIC
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.format_version == "1.0":
+            for key in _V11_ONLY_KEYS:
+                data.pop(key, None)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CheckpointContract:
@@ -113,13 +155,31 @@ class CheckpointContract:
         ]
         if missing:
             raise CheckpointError(f"checkpoint.json is missing keys: {missing}.")
+        if data.get("format_version") == "1.0":
+            extra_keys = [k for k in ("encoders", "calibration") if k in data]
+            if extra_keys:
+                raise CheckpointError(f"A format 1.0 checkpoint.json must not contain {extra_keys}.")
         return cls(**{k: v for k, v in data.items() if k in known})
 
     def validate(self) -> list[str]:
+        """Return every contract problem; malformed JSON shapes become errors, never exceptions."""
+        shape_errors = [
+            f"{name} must be a mapping."
+            for name in ("task", "model_config", "encoder", "patch_extraction", "training")
+            if not isinstance(getattr(self, name), dict)
+        ]
+        if shape_errors:
+            return shape_errors
+        try:
+            return self._validate_core()
+        except (TypeError, ValueError, AttributeError) as exc:
+            return [f"checkpoint contract has malformed values ({type(exc).__name__}: {exc})."]
+
+    def _validate_core(self) -> list[str]:
         errors: list[str] = []
-        if self.format_version != CHECKPOINT_FORMAT_VERSION:
+        if self.format_version not in SUPPORTED_FORMAT_VERSIONS:
             errors.append(f"Unsupported checkpoint format_version '{self.format_version}'.")
-        if not MODEL_ID_PATTERN.match(self.model_id or ""):
+        if not MODEL_ID_PATTERN.fullmatch(self.model_id or ""):
             errors.append(f"Invalid model_id '{self.model_id}'.")
         if self.architecture not in SUPPORTED_ARCHITECTURES:
             errors.append(f"Unsupported architecture '{self.architecture}'.")
@@ -144,12 +204,157 @@ class CheckpointContract:
         for key in PATCH_SIGNATURE_FIELDS:
             if key not in self.patch_extraction:
                 errors.append(f"patch_extraction.{key} is missing.")
+        if self.format_version == "1.1":
+            errors.extend(self._validate_v11())
+        if self.architecture == DUAL_PATH_ARCHITECTURE:
+            errors.extend(self._validate_dual_path())
+        return errors
+
+    def _validate_v11(self) -> list[str]:
+        """Rules that only exist in format 1.1 (D-18). Never raises on malformed input."""
+        errors: list[str] = []
+        encoders = self.encoders
+        if not isinstance(encoders, list) or not encoders:
+            errors.append("encoders must be a non-empty list.")
+        else:
+            roles: set[str] = set()
+            dims: list[int] = []
+            for i, entry in enumerate(encoders):
+                where = f"encoders[{i}]"
+                if not isinstance(entry, dict):
+                    errors.append(f"{where} must be a mapping.")
+                    continue
+                missing = [k for k in ENCODER_ENTRY_KEYS if k not in entry]
+                if missing:
+                    errors.append(f"{where} is missing keys: {missing}.")
+                for key in ENCODER_IDENTITY_KEYS:
+                    if key in entry and not (isinstance(entry[key], str) and entry[key]):
+                        errors.append(f"{where}.{key} must be a non-empty string.")
+                role = entry.get("role")
+                if not isinstance(role, str) or not ENCODER_ROLE_PATTERN.fullmatch(role):
+                    errors.append(f"{where}.role must match {ENCODER_ROLE_PATTERN.pattern}.")
+                elif role in roles:
+                    errors.append(f"{where}.role '{role}' is repeated.")
+                else:
+                    roles.add(role)
+                dim = entry.get("embedding_dim")
+                if isinstance(dim, int) and not isinstance(dim, bool) and dim >= 1:
+                    dims.append(dim)
+                else:
+                    errors.append(f"{where}.embedding_dim must be an integer >= 1.")
+                if entry.get("license") is not None and not isinstance(entry["license"], str):
+                    errors.append(f"{where}.license must be a string or null.")
+            if len(dims) == len(encoders) and sum(dims) != self.embedding_dim:
+                errors.append(
+                    f"The encoders' embedding_dim values sum to {sum(dims)}, not embedding_dim {self.embedding_dim}."
+                )
+            first = encoders[0]
+            if isinstance(first, dict) and isinstance(self.encoder, dict):
+                for key in ENCODER_IDENTITY_KEYS:
+                    if self.encoder.get(key) != first.get(key):
+                        errors.append(f"encoder.{key} does not match encoders[0].{key}.")
+        if self.feature_composition != FEATURE_COMPOSITION:
+            errors.append(f"feature_composition must be '{FEATURE_COMPOSITION}'.")
+        if self.calibration is not None:
+            errors.extend(_validate_calibration(self.calibration))
+        cv = self.training.get("cv") if isinstance(self.training, dict) else None
+        if cv is not None:
+            if not isinstance(cv, dict):
+                errors.append("training.cv must be a mapping.")
+            elif not (isinstance(cv.get("cv_split_sha256"), str) and _SHA256_HEX.fullmatch(cv["cv_split_sha256"])):
+                errors.append("training.cv.cv_split_sha256 must be a 64-character lower-case hex digest.")
+        return errors
+
+    def _validate_dual_path(self) -> list[str]:
+        """Rules that only exist for ``dual_path_abmil`` (D-13). Reads dicts only, never raises, never imports torch.
+
+        The legacy ``encoder`` == ``encoders[0]`` mirror rule stays in :meth:`_validate_v11` (its single source).
+        """
+        errors: list[str] = []
+        cfg = self.model_config
+        if self.format_version != "1.1":
+            errors.append(
+                f"architecture '{DUAL_PATH_ARCHITECTURE}' requires checkpoint format_version '1.1', "
+                f"got '{self.format_version}'."
+            )
+        roles = cfg.get("branch_roles")
+        dims = cfg.get("branch_dims")
+        roles_ok = (
+            isinstance(roles, (list, tuple))
+            and len(roles) in (1, 2)
+            and all(isinstance(r, str) for r in roles)
+        )
+        if not roles_ok:
+            errors.append("model_config.branch_roles must be a list of 1 or 2 role names.")
+        else:
+            if len(set(roles)) != len(roles):
+                errors.append(f"model_config.branch_roles must be unique, got {list(roles)}.")
+            unknown = [r for r in roles if r not in DUAL_PATH_BRANCH_ROLES]
+            if unknown:
+                errors.append(f"model_config.branch_roles {unknown} not in {list(DUAL_PATH_BRANCH_ROLES)}.")
+        dims_ok = (
+            isinstance(dims, (list, tuple))
+            and len(dims) >= 1
+            and all(isinstance(d, int) and not isinstance(d, bool) and d >= 1 for d in dims)
+        )
+        if not dims_ok:
+            errors.append("model_config.branch_dims must be a list of integers >= 1.")
+        elif roles_ok and len(dims) != len(roles):
+            errors.append(
+                f"model_config.branch_dims has {len(dims)} entries but branch_roles has {len(roles)}."
+            )
+        if dims_ok:
+            total = sum(dims)
+            if total != self.embedding_dim:
+                errors.append(f"model_config.branch_dims sum to {total}, not embedding_dim {self.embedding_dim}.")
+            if total != cfg.get("in_dim"):
+                errors.append(f"model_config.branch_dims sum to {total}, not model_config.in_dim {cfg.get('in_dim')}.")
+        encoders = self.encoders
+        if isinstance(encoders, list) and roles_ok:
+            if len(encoders) != len(roles):
+                errors.append(f"encoders has {len(encoders)} entries but model_config.branch_roles has {len(roles)}.")
+            for k, (entry, role) in enumerate(zip(encoders, roles)):
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("role") != role:
+                    errors.append(
+                        f"encoders[{k}].role {entry.get('role')!r} does not match model_config.branch_roles[{k}] "
+                        f"{role!r}."
+                    )
+                if dims_ok and k < len(dims) and entry.get("embedding_dim") != dims[k]:
+                    errors.append(
+                        f"encoders[{k}].embedding_dim {entry.get('embedding_dim')!r} does not match "
+                        f"model_config.branch_dims[{k}] {dims[k]}."
+                    )
+        fusion = cfg.get("fusion")
+        scope = cfg.get("fusion_scope")
+        if fusion not in DUAL_PATH_FUSIONS:
+            errors.append(f"model_config.fusion {fusion!r} not in {list(DUAL_PATH_FUSIONS)}.")
+        else:
+            if roles_ok and len(roles) == 1 and fusion != "concat":
+                errors.append(f"model_config.fusion must be 'concat' with a single branch, got '{fusion}'.")
+            expected_scope = "bag" if fusion == "late_channel_attention" else "instance"
+            if scope != expected_scope:
+                errors.append(
+                    f"model_config.fusion_scope must be '{expected_scope}' for fusion '{fusion}', got {scope!r}."
+                )
+            if fusion in ("concat_channel_attention", "concat_residual_mlp"):
+                align, reduction = cfg.get("align_dim"), cfg.get("ca_reduction")
+                positive = all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (align, reduction))
+                if not positive:
+                    errors.append("model_config.align_dim and model_config.ca_reduction must be integers >= 1.")
+                elif roles_ok and (align * len(roles)) % reduction != 0:
+                    errors.append(
+                        f"model_config.ca_reduction {reduction} must divide align_dim * branches "
+                        f"{align * len(roles)}."
+                    )
         return errors
 
     def summary(self) -> dict[str, Any]:
         return {
             "model_id": self.model_id,
             "model_version": self.model_version,
+            "format_version": self.format_version,
             "architecture": self.architecture,
             "task_id": self.task.get("task_id"),
             "task_name": self.task.get("task_name"),
@@ -158,6 +363,9 @@ class CheckpointContract:
             "embedding_dim": self.embedding_dim,
             "encoder_id": self.encoder.get("encoder_id"),
             "encoder_version": self.encoder.get("encoder_version"),
+            "encoder_ids": [e.get("encoder_id") for e in self.encoders or []],
+            "calibrated": self.calibration is not None,
+            "fusion": self.model_config.get("fusion") if self.architecture == DUAL_PATH_ARCHITECTURE else None,
             "patch_extraction": {k: self.patch_extraction.get(k) for k in PATCH_SIGNATURE_FIELDS},
             "provenance": self.provenance,
             "selection_metric": self.training.get("selection_metric"),
@@ -191,26 +399,69 @@ def check_patch_compatibility(contract: CheckpointContract, extraction_config: d
     return problems
 
 
-def check_feature_compatibility(contract: CheckpointContract, feature_manifest: dict[str, Any]) -> list[str]:
-    """All conditions under which the model may consume a feature cache."""
+def check_features_compatibility(contract: CheckpointContract, manifests: Sequence[Mapping[str, Any]]) -> list[str]:
+    """All conditions under which the model may consume these feature caches (one per contract encoder).
+
+    Manifests are matched to ``contract.encoders`` by position. Problems carry a ``part k (<role>): `` prefix
+    only when there are two or more parts, so the one-part strings equal the Phase 3 ones. A part-count
+    mismatch is returned alone (never raised). Cross-part rules (same slide, slide version, extraction,
+    manifest and patch count) are checked last.
+    """
+    encoders = list(contract.encoders or [])
+    if len(manifests) != len(encoders):
+        return [f"feature parts: model expects {len(encoders)} part(s), got {len(manifests)}"]
+    multi = len(manifests) >= 2
     problems: list[str] = []
-    identity = feature_manifest.get("identity", {})
-    for key in ("encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint"):
-        if identity.get(key) != contract.encoder.get(key):
+    for k, (manifest, encoder) in enumerate(zip(manifests, encoders)):
+        prefix = f"part {k} ({encoder.get('role')}): " if multi else ""
+        identity = manifest.get("identity", {})
+        for key in ENCODER_IDENTITY_KEYS:
+            if identity.get(key) != encoder.get(key):
+                problems.append(
+                    f"{prefix}{key}: model expects {encoder.get(key)!r}, features have {identity.get(key)!r}"
+                )
+        for key in ("feature_algorithm", "feature_algorithm_version"):
+            want = contract.feature_algorithm.get("name" if key == "feature_algorithm" else "version")
+            if identity.get(key) != want:
+                problems.append(f"{prefix}{key}: model expects {want!r}, features have {identity.get(key)!r}")
+        if int(manifest.get("embedding_dim", -1)) != int(encoder.get("embedding_dim", -1)):
             problems.append(
-                f"{key}: model expects {contract.encoder.get(key)!r}, features have {identity.get(key)!r}"
+                f"{prefix}embedding_dim: model expects {encoder.get('embedding_dim')}, features have "
+                f"{manifest.get('embedding_dim')}"
             )
-    for key in ("feature_algorithm", "feature_algorithm_version"):
-        want = contract.feature_algorithm.get("name" if key == "feature_algorithm" else "version")
-        if identity.get(key) != want:
-            problems.append(f"{key}: model expects {want!r}, features have {identity.get(key)!r}")
-    if int(feature_manifest.get("embedding_dim", -1)) != int(contract.embedding_dim):
-        problems.append(
-            f"embedding_dim: model expects {contract.embedding_dim}, features have "
-            f"{feature_manifest.get('embedding_dim')}"
+        source = manifest.get("source_patch_manifest", {})
+        problems.extend(
+            f"{prefix}{p}" for p in check_patch_compatibility(contract, source.get("extraction_config", {}))
         )
-    source = feature_manifest.get("source_patch_manifest", {})
-    problems.extend(check_patch_compatibility(contract, source.get("extraction_config", {})))
+    problems.extend(cross_part_problems(manifests))
+    return problems
+
+
+def check_feature_compatibility(contract: CheckpointContract, feature_manifest: dict[str, Any]) -> list[str]:
+    """One-part wrapper of :func:`check_features_compatibility` (strings unchanged since Phase 3)."""
+    return check_features_compatibility(contract, [feature_manifest])
+
+
+# Keys that must be identical across the parts of one bag: the parts are the SAME slide, the SAME
+# slide file version and the SAME patch extraction (so row i of every part is the same patch).
+CROSS_PART_IDENTITY_KEYS = ("slide_id", "slide_version", "extraction_id", "manifest_fingerprint")
+
+
+def cross_part_problems(manifests: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Conditions under which feature caches may NOT be concatenated into one bag (R-07).
+
+    One message per differing key, naming it. Fewer than two parts have nothing to disagree about.
+    """
+    problems: list[str] = []
+    if len(manifests) < 2:
+        return problems
+    for key in CROSS_PART_IDENTITY_KEYS:
+        values = [(m.get("identity") or {}).get(key) for m in manifests]
+        if any(v != values[0] for v in values[1:]):
+            problems.append(f"{key}: parts disagree {values!r}")
+    counts = [m.get("patch_count") for m in manifests]
+    if any(c != counts[0] for c in counts[1:]):
+        problems.append(f"patch_count: parts disagree {counts!r}")
     return problems
 
 
@@ -225,8 +476,11 @@ def read_contract(directory: Path) -> CheckpointContract:
         data = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise CheckpointError(f"{CHECKPOINT_JSON} is unreadable.") from exc
-    contract = CheckpointContract.from_dict(data)
-    errors = contract.validate()
+    try:
+        contract = CheckpointContract.from_dict(data)
+        errors = contract.validate()
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CheckpointError(f"{CHECKPOINT_JSON} has malformed values ({type(exc).__name__}).") from exc
     if errors:
         raise CheckpointError("Invalid checkpoint contract: " + "; ".join(errors))
     return contract
@@ -264,7 +518,7 @@ def load_checkpoint(directory: Path, *, device: str = "cpu", allow_synthetic: bo
     """Validate and load a checkpoint. Returns ``(contract, model)`` in eval mode."""
     import torch
 
-    from wsi_ai.models.abmil import ABMIL, ABMILConfig
+    from wsi_ai.models.factory import build_model
 
     directory = Path(directory)
     contract = read_contract(directory)
@@ -282,7 +536,7 @@ def load_checkpoint(directory: Path, *, device: str = "cpu", allow_synthetic: bo
     state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
     if not isinstance(state, dict) or not all(isinstance(v, torch.Tensor) for v in state.values()):
         raise CheckpointError("Checkpoint weights are not a plain tensor state_dict.")
-    model = ABMIL(ABMILConfig.from_dict(contract.model_config))
+    model = build_model(contract.architecture, contract.model_config)
     try:
         model.load_state_dict(state, strict=True)
     except RuntimeError as exc:
@@ -309,6 +563,44 @@ def software_versions() -> dict[str, str | None]:
         "numpy": np.__version__,
         "wsi_ai": wsi_ai.__version__,
     }
+
+
+def _is_valid_temperature(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and 0 < value <= MAX_CALIBRATION_TEMPERATURE
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _validate_calibration(calibration: Any) -> list[str]:
+    if not isinstance(calibration, dict):
+        return ["calibration must be a mapping or null."]
+    errors: list[str] = []
+    method = calibration.get("method")
+    if method not in CALIBRATION_METHODS:
+        errors.append(f"calibration.method must be one of {list(CALIBRATION_METHODS)}.")
+    elif method == "temperature":
+        temperature = calibration.get("temperature")
+        if not _is_valid_temperature(temperature):
+            errors.append(
+                f"calibration.temperature must be a finite number with 0 < T <= {MAX_CALIBRATION_TEMPERATURE:g}."
+            )
+    fitted_on = calibration.get("fitted_on")
+    if not (isinstance(fitted_on, str) and fitted_on):
+        errors.append("calibration.fitted_on must be a non-empty string.")
+    elif "test" in fitted_on.lower():
+        errors.append("calibration.fitted_on must not name a test set (T is never fitted on test data).")
+    return errors
+
+
+def _encoder_license(encoder_id: Any) -> str | None:
+    """Licence of a registered encoder, or None for unknown ids (the registry is torch-free)."""
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+
+    spec = ENCODER_SPECS.get(encoder_id) if isinstance(encoder_id, str) else None
+    return spec.license if spec is not None else None
 
 
 def _sha256(path: Path) -> str:

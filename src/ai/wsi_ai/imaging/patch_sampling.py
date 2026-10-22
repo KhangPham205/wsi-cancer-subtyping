@@ -18,10 +18,11 @@ import numpy as np
 
 from wsi_ai.imaging.coordinate_transform import ROI, clip_roi_to_bounds, validate_roi
 from wsi_ai.imaging.patch_extraction import (
+    PatchCountLimitError,
     PatchExtractionConfig,
     PatchRecord,
-    compute_level0_footprint,
     compute_stride,
+    resolve_level0_footprint,
 )
 from wsi_ai.imaging.tissue_detection import TissueMaskResult
 
@@ -40,7 +41,7 @@ class PatchGridConfig:
     """Region of interest. None = full slide."""
 
     max_grid_patches: int = 200_000
-    """Hard limit on candidate patches before tissue filtering."""
+    """Hard limit on candidate patches before tissue filtering (exceeding it raises)."""
 
 
 @dataclass
@@ -58,6 +59,14 @@ class PatchGridResult:
     native_level: int
     native_level_downsample: float
     roi: ROI | None = None
+    mpp_tolerance: float | None = None
+    """The tolerance in force (target_mpp mode only; None in native_level mode)."""
+    mpp_tolerance_applied: bool = False
+    """True if the tolerance changed the geometry (clamped footprint)."""
+    slide_mpp_x: float | None = None
+    slide_mpp_y: float | None = None
+    effective_mpp_x: float | None = None
+    effective_mpp_y: float | None = None
 
     @property
     def patch_count(self) -> int:
@@ -100,9 +109,10 @@ def generate_patch_grid(
         region = ROI(x=0, y=0, width=slide_width, height=slide_height)
 
     # Compute footprint and native level.
-    fp_w, fp_h, native_level, native_ds = compute_level0_footprint(
+    resolution = resolve_level0_footprint(
         config, slide_mpp_x, slide_mpp_y, level_downsamples
     )
+    fp_w, fp_h, native_level, native_ds = resolution.as_tuple()
     if fp_w <= 0 or fp_h <= 0:
         raise ValueError(f"Patch footprint must be positive, got ({fp_w}, {fp_h}).")
 
@@ -156,6 +166,9 @@ def generate_patch_grid(
         else:
             rejected += 1
 
+    if accepted > config.max_patch_count:
+        raise PatchCountLimitError("max_patch_count", config.max_patch_count, accepted)
+
     return PatchGridResult(
         patches=patches,
         total_candidates=total_candidates,
@@ -168,6 +181,14 @@ def generate_patch_grid(
         native_level=native_level,
         native_level_downsample=native_ds,
         roi=grid_config.roi,
+        mpp_tolerance=(
+            config.mpp_tolerance if config.resolution_mode.value == "target_mpp" else None
+        ),
+        mpp_tolerance_applied=resolution.mpp_tolerance_applied,
+        slide_mpp_x=resolution.slide_mpp_x,
+        slide_mpp_y=resolution.slide_mpp_y,
+        effective_mpp_x=resolution.effective_mpp_x,
+        effective_mpp_y=resolution.effective_mpp_y,
     )
 
 
@@ -217,13 +238,44 @@ def _grid_positions(
                 if x + fp_w > slide_w or y + fp_h > slide_h:
                     break
 
-            positions.append((x, y))
             if len(positions) >= max_patches:
-                return positions
+                # Never truncate silently: a partial grid would look complete.
+                raise PatchCountLimitError(
+                    "max_grid_patches",
+                    max_patches,
+                    _analytic_candidate_count(
+                        region, fp_w, fp_h, sx, sy, slide_w, slide_h, boundary_policy
+                    ),
+                )
+            positions.append((x, y))
             x += sx
         y += sy
 
     return positions
+
+
+def _analytic_candidate_count(
+    region: ROI,
+    fp_w: int,
+    fp_h: int,
+    sx: int,
+    sy: int,
+    slide_w: int,
+    slide_h: int,
+    boundary_policy,
+) -> int:
+    """Candidate count of the grid (columns x rows) without enumerating it."""
+
+    def axis(start: int, end: int, fp: int, stride: int, limit: int) -> int:
+        if boundary_policy.value == "pad":
+            span = end - start
+            return 0 if span <= 0 else -(-span // stride)
+        avail = min(end, limit) - fp - start
+        return 0 if avail < 0 else avail // stride + 1
+
+    cols = axis(region.x, region.x + region.width, fp_w, sx, slide_w)
+    rows = axis(region.y, region.y + region.height, fp_h, sy, slide_h)
+    return cols * rows
 
 
 # --------------------------------------------------------------------------- #

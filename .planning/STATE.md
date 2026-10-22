@@ -1,0 +1,877 @@
+---
+gsd_state_version: 1.0
+milestone: v1.0
+milestone_name: ClinicGraphRAG-WSI
+current_phase: 17
+current_phase_name: RAG, safety & systems evaluation
+status: executing
+stopped_at: "Phase 17 Wave 1 complete (8/8, post-wave gate green); Wave 2 next: 17-08 and 17-38 runnable, 17-36 waits on 14-02, 14-03, 15-03"
+last_updated: "2026-10-22T14:43:49.062Z"
+last_activity: 2026-10-22
+last_activity_desc: Phase 17 execution started
+state_head: 6ffe8780362a813c76dab0ba222a03e5446881d8
+progress:
+  total_phases: 15
+  completed_phases: 7
+  total_plans: 340
+  completed_plans: 261
+  percent: 47
+---
+
+# Project State
+
+## Project Reference
+
+See: .planning/PROJECT.md (updated 2026-10-22)
+
+**Core value:** Everything the user sees is honest: real-data-trained predictions under a
+leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
+**Current focus:** Phase 17 — RAG, safety & systems evaluation
+
+## Current Position
+
+Phase: 17 (RAG, safety & systems evaluation) — IN PROGRESS: Wave 1 complete 2026-10-22 (8/8, post-wave gate green against 17-BASELINE.json: src/ai 4904 passed with the same 3 baseline failures, backend 384 passed, Wave 1 experiments tests 33 passed); Wave 2 next — 17-08 and 17-38 are runnable, 17-36 waits on 14-02, 14-03 and 15-03 (run Wave 2 plan by plan, not with `--wave 2`); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
+Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 1/34 (Wave 1 done 2026-10-22: 18-03, run alongside Phase 17; Wave 2 next: 18-04..18-07, 18-10..18-12, all dependencies met)
+Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 Wave 1 is done (1/34: 18-03, the committed-JSON helper and 18-BASELINE.json at ee1452b, run alongside the idle Phase 17 session with path-limited commits); Wave 2 (18-04..18-07, 18-10..18-12) has every dependency met, while later waves still reach plans that wait on Phases 14, 15 and 17.
+Last activity: 2026-10-22 — Phase 18 Wave 1 executed (18-03, alongside Phase 17); Phase 17 Wave 1 complete
+
+Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
+
+- **Phase 8:** 08-VERIFICATION.md passed (4/4 criteria, ENC-01..05). UAT 2/2. 08-SECURITY.md has 71/71 threats closed. 08-REVIEW Critical and Warning findings are fixed (08-REVIEW-FIX.md).
+- **Phase 9:** 09-VERIFICATION.md passed (4/4 criteria, FUS-01..05).
+  - Real ablation run `20261018-1435_ablation_6369376e`, with H1–H3 showing no detectable difference. V4 CV ROC-AUC is 0.824, a model-selection estimate.
+  - V1–V5 are registered, with V4 deployed and a frozen Phase 16 set.
+  - 09-REVIEW.md: 0 critical / 4 warning / 7 info. The 09-SECURITY.md gate is still pending.
+
+All 15 CONTEXT.md files exist and have completion markers.
+Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
+
+Progress: [███████████████░░░░░] 261/340 plans (77%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3); Phase 18 in progress (1/34, 18-03 done 2026-10-22; Wave 1 complete); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
+
+**Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
+the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
+separator; only D-40/D-48/D-60 parse), so it reports `passed: false` with zero actionable uncovered items. Manual
+audit: all 65 decisions D-01..D-65 are cited in 13-01..13-09 plan objectives/actions (grep-verified 65/65).
+Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10/10 (GEN-01..04, SAFE-01..06).
+
+**Planning override (Phase 14, 2026-10-22, same parser limitation as Phase 13 — re-surface at verify-phase):**
+the decision-coverage gate cannot parse 14-CONTEXT.md's `- **D-NN Title.**` bullets and reports `passed: false`
+with zero uncovered items. Manual audit: all 43 decisions D-01..D-43 are cited in 14-01..14-03 (grep-verified 43/43).
+Requirements gate: 6/6 (SVC-01..06). Plan-checker skipped (user choice: plan → execute only).
+
+**Planning override (Phase 15, 2026-10-22, same parser limitation — re-surface at verify-phase):** manual audit cites
+all 71 decisions D-01..D-71 in 15-01..15-03 (D-05 via its sub-items D-05a/b/e/f); requirements gate 8/8
+(UI-01..05, RPT-01..03). Plan-checker skipped (user choice). Phase 15 executes after Phase 14 (15-01 Task 0 re-audits
+the Phase 14 seams against the 14-0x SUMMARYs).
+
+## Performance Metrics
+
+**Velocity:**
+
+- Total plans completed: 199 (Phase 04: 4, Phase 05: 17, Phase 06: 22, Phase 07: 32, Phase 08: 18)
+- Average duration: -
+- Total execution time: 0 hours
+
+**By Phase:**
+
+| Phase | Plans | Total | Avg/Plan |
+|-------|-------|-------|----------|
+| 04 | 4 | - | - |
+| 05 | 17 | - | - |
+| 06 | 22 | - | - |
+| 07 | 32 | - | - |
+| 08 | 18 | - | - |
+| 09 | 28 | - | - |
+| 10 | 39 | - | - |
+| 16 | 39 | - | - |
+
+*Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 04 P01 | 15 min | 4 tasks | 22 files |
+| Phase 04 P02 | 17 min | 5 tasks | 18 files |
+| Phase 04 P03 | 1h 46m active (6d 9h wall-clock incl. pause) | 11 tasks | 18 files |
+| Phase 04 P04 | 1h 29m | 10 tasks | 20 files |
+| Phase 05 P04 | 25min | 3 tasks | 13 files |
+| Phase 05 P05 | 25 min | 3 tasks | 4 files |
+| Phase 05 P06 | 17 min | 3 tasks | 5 files |
+| Phase 05 P12 | 22 min | 3 tasks | 6 files |
+| Phase 05 P13 | 6 min | 3 tasks | 4 files |
+| Phase 05 P01 | 12 min | 3 tasks | 3 files |
+| Phase 05 P02, P07, P09, P14 (wave 2) | see SUMMARYs | | |
+| Phase 05 P08, P10, P15 (wave 3) | see SUMMARYs | | |
+| Phase 05 P11 | see SUMMARY | 3 tasks | 5 files |
+| Phase 05 P03 | see SUMMARY | 3 tasks | 3 files |
+| Phase 05 P16 | 3 min | 3 tasks | 1 files |
+| Phase 05 P17 | 25 min | 3 tasks | 7 files |
+| Phase 06 P01 | 29 min | 3 tasks | 12 files |
+| Phase 06 P04 | 16 min | 3 tasks | 5 files |
+| Phase 06 P05 | 14 min | 3 tasks | 5 files |
+| Phase 06 P06 | 11 min | 3 tasks | 5 files |
+| Phase 06 P07 | 9 min | 3 tasks | 4 files |
+| Phase 06 P02 | 14 min | 3 tasks | 2 files |
+| Phase 06 P08 | 19 min | 3 tasks | 2 files |
+| Phase 06 P09 | 14 min | 3 tasks | 3 files |
+| Phase 06 P03 | 9 min | 3 tasks | 2 files |
+| Phase 06 P10 | 20 min | 3 tasks | 2 files |
+| Phase 06 P11 | 26 min | 3 tasks | 3 files |
+| Phase 06 P12 | 12 min | 3 tasks | 2 files |
+| Phase 06 P13 | 14 min | 3 tasks | 2 files |
+| Phase 06 P14 | 22 min | 3 tasks | 4 files |
+| Phase 06 P15 | 17 min | 3 tasks | 6 files |
+| Phase 06 P17 | 25 min | 3 tasks | 5 files |
+| Phase 06 P16 | 5h 22m wall (~35 min work) | 3 tasks | 1 files |
+| Phase 06 P19 | 30 min | 3 tasks | 5 files |
+| Phase 06 P18 | 44 min | 3 tasks | 2 files |
+| Phase 06 P20 | 14 min | 3 tasks | 10 files |
+| Phase 06 P21 | 8h 55m wall (about 25 min executor work) | 3 tasks | 1 files |
+| Phase 06 P22 | 42 min | 3 tasks | 5 files |
+| Phase 11 P01 | 4 min | 1 tasks | 1 files |
+| Phase 11 P02 | 4h 33m (incl. interruption) | 3 tasks | 9 files |
+| Phase 11 P03 | 13 min | 3 tasks | 14 files |
+| Phase 11 P06 | 10 min | 2 tasks | 3 files |
+| Phase 11 P04 | 14 min | 3 tasks | 9 files |
+| Phase 11-knowledge-base-corpus-kg P08 | 17 min | 2 tasks | 1 files |
+| Phase 11 P11-05 | 13 min | 3 tasks | 10 files |
+| Phase 11 P11-07 | 22 min | 3 tasks | 2 files |
+| Phase 11 P11-10 | 15 min | 3 tasks | 10 files |
+| Phase 11 P11-12 | 11 min | 3 tasks | 7 files |
+| Phase 11 P09 | 12 min | 3 tasks | 32 files |
+| Phase 11-knowledge-base-corpus-kg P11 | 23 min | 3 tasks | 6 files |
+| Phase 11 P11-13 | 13 min | 3 tasks | 7 files |
+| Phase 11 P11-18 | 16min | 3 tasks | 5 files |
+| Phase 11 P19 | 12min | 3 tasks | 8 files |
+| Phase 11 P11-14 | 15min | 2 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P21 | 9min | 3 tasks | 5 files |
+| Phase 11-knowledge-base-corpus-kg P27 | 8min | 2 tasks | 3 files |
+| Phase 11-knowledge-base-corpus-kg P28 | T1-2 2026-10-19; T3 session 2026-10-20 | 3 tasks | 9 files |
+| Phase 11-knowledge-base-corpus-kg P15 | 10min | 2 tasks | 16 files |
+| Phase 11-knowledge-base-corpus-kg P11-16 | 12min | 3 tasks | 3 files |
+| Phase 11 P11-17 | 31 min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P20 | 15min | 3 tasks | 6 files |
+| Phase 11 P11-22 | 17min | 3 tasks | 4 files |
+| Phase 11 P11-23 | 30min | 3 tasks | 5 files |
+| Phase 11 P11-24 | 28min | 3 tasks | 3 files |
+| Phase 11 P11-25 | 23min | 3 tasks | 2 files |
+| Phase 11-knowledge-base-corpus-kg P11-26 | 1h 16m | 3 tasks | 10 files |
+| Phase 12 P01 | 28 min | 3 tasks | 17 files |
+| Phase 12 P09 | 5 min | 2 tasks | 8 files |
+| Phase 12 P04 | 2 min | 3 tasks | 2 files |
+| Phase 12-graphrag-retrieval P02 | 2 min | 2 tasks | 2 files |
+| Phase 12 P05 | 24min | 3 tasks | 19 files |
+| Phase 12-graphrag-retrieval P03 | 22min | 3 tasks | 11 files |
+| Phase 12-graphrag-retrieval P06 | 7min | 3 tasks | 9 files |
+| Phase 12-graphrag-retrieval P07 | 27min | 3 tasks | 11 files |
+| Phase 12-graphrag-retrieval P08 | 23min | 2 tasks | 11 files |
+| Phase 07 P03 | 10 min | 3 tasks | 8 files |
+| Phase 07 P04 | 15 min | 3 tasks | 2 files |
+| Phase 07 P05 | 20 min | 2 tasks | 7 files |
+| Phase 07 P06 | 15 min | 3 tasks | 2 files |
+| Phase 07 P07 | 11 min | 3 tasks | 2 files |
+| Phase 07 P16 | 28 min | 3 tasks | 5 files |
+| Phase 07 P19 | 30 min | 3 tasks | 8 files |
+| Phase 07 P08 | 19 min | 3 tasks | 5 files |
+| Phase 07 P09 | 23 min | 3 tasks | 4 files |
+| Phase 07 P10 | 15 min | 3 tasks | 4 files |
+| Phase 07 P11 | 5 min | 2 tasks | 4 files |
+| Phase 07 P12 | 2 min | 2 tasks | 3 files |
+| Phase 07 P13 | 28 min | 3 tasks | 5 files |
+| Phase 07 P14 | 17 min | 3 tasks | 2 files |
+| Phase 07 P01 | 2h 16m | 3 tasks | 0 files |
+| Phase 07 P15 | 25 min | 3 tasks | 5 files |
+| Phase 07 P02 | 24 min | 3 tasks | 3 files |
+| Phase 07 P17 | 45min | 3 tasks | 5 files |
+| Phase 07 P18 | 28 min | 3 tasks | 6 files |
+| Phase 07 P20 | 25 min | 2 tasks | 6 files |
+| Phase 07 P21 | 95min | 3 tasks | 2 files |
+| Phase 07 P24 | 15 min | 2 tasks | 2 files |
+| Phase 07 P25 | 17 min | 2 tasks | 4 files |
+| Phase 07 P26 | 63 min | 2 tasks | 3 files |
+| Phase 07 P30 | 38 min | 2 tasks | 6 files |
+| Phase 07 P27 | 29 min | 2 tasks | 6 files |
+| Phase 07 P28 | wall 7h42m | 3 tasks | 4 files |
+| Phase 07 P29 | 75 min | 3 tasks | 5 files |
+| Phase 07 P31 | 35 min | 3 tasks | 2 files |
+| Phase 07 P32 | 26 min | 4 tasks | 2 files |
+| Phase 07 P23 | 22 min | 3 tasks | 9 files |
+| Phase 08 P04 | 20 min | 3 tasks | 3 files |
+| Phase 08 P06 | 40 min | 2 tasks | 5 files |
+| Phase 08 P11 | 16 min | 3 tasks | 4 files |
+| Phase 08 P12 | 45 min | 3 tasks | 4 files |
+| Phase 08 P09 | 21 min | 2 tasks | 6 files |
+| Phase 08 P05 | 15 min | 3 tasks | 6 files |
+| Phase 08 P07 | 9 min | 3 tasks | 2 files |
+| Phase 08 P10 | 10 min | 2 tasks | 3 files |
+| Phase 08 P01 | 12 min | 3 tasks | 3 files |
+| Phase 08 P08 | 35min | 3 tasks | 3 files |
+| Phase 08 P13 | 30 min | 3 tasks | 2 files |
+| Phase 08 P14 | 18 min | 3 tasks | 2 files |
+| Phase 08 P02 | 25 min | 3 tasks | 3 files |
+| Phase 08 P15 | 25 min | 3 tasks | 2 files |
+| Phase 08 P16 | 38 min | 3 tasks | 2 files |
+| Phase 08 P03 | 3h 15m | 3 tasks | 1 files |
+| Phase 08 P17 | 14 min | 2 tasks | 4 files |
+| Phase 08 P18 | 30 min | 3 tasks | 7 files |
+| Phase 09 P01 | 26min | 3 tasks | 6 files |
+| Phase 09 P10 | 25 min | 2 tasks | 2 files |
+| Phase 09 P12 | 17 min | 3 tasks | 10 files |
+| Phase 09 P13 | 17 min | 2 tasks | 4 files |
+| Phase 09 P14 | 25 min | 2 tasks | 3 files |
+| Phase 09 P04 | 17 min | 2 tasks | 2 files |
+| Phase 09 P05 | 9 min | 2 tasks | 1 files |
+| Phase 09 P06 | 24 min | 3 tasks | 7 files |
+| Phase 09 P15 | 29 min | 2 tasks | 6 files |
+| Phase 09 P07 | 14 min | 2 tasks | 2 files |
+| Phase 09 P11 | 25 min | 3 tasks | 3 files |
+| Phase 09 P16 | 26 min | 3 tasks | 4 files |
+| Phase 09 P08 | 26 min | 3 tasks | 6 files |
+| Phase 09 P17 | 28min | 3 tasks | 3 files |
+| Phase 09 P18 | 31 min | 3 tasks | 4 files |
+| Phase 09 P09 | 8 min | 2 tasks | 3 files |
+| Phase 09 P19 | 39 min | 3 tasks | 2 files |
+| Phase 09 P02 | 59 min | 3 tasks | 7 files |
+| Phase 09 P20 | 37 min | 3 tasks | 3 files |
+| Phase 09 P21 | 30 min | 2 tasks | 3 files |
+| Phase 09 P22 | 52 min | 3 tasks | 3 files |
+| Phase 09 P27 | 30 min | 2 tasks | 3 files |
+| Phase 09 P23 | 70min | 3 tasks | 1 files |
+| Phase 09 P24 | 10h50m | 3 tasks | 0 files |
+| Phase 09 P25 | 5h00m | 3 tasks | 0 files |
+| Phase 09 P03 | 25m | 3 tasks | 0 files |
+| Phase 09 P26 | 15 min | 2 tasks | 0 files |
+| Phase 09 P28 | 43 min | 2 tasks | 3 files |
+| Phase 10 P04 | 27 min | 3 tasks | 4 files |
+| Phase 10 P05 | 25 min | 2 tasks | 5 files |
+| Phase 10 P06 | 25 min | 2 tasks | 3 files |
+| Phase 10 P07 | 6 min | 3 tasks | 7 files |
+| Phase 10 P08 | 3 min | 2 tasks | 4 files |
+| Phase 10 P09 | 25 min | 3 tasks | 6 files |
+| Phase 10 P10-10 | 12 min | 2 tasks | 5 files |
+| Phase 10 P11 | 20 min | 2 tasks | 2 files |
+| Phase 10 P12 | 9 min | 2 tasks | 9 files |
+| Phase 10 P13 | 4 min | 2 tasks | 2 files |
+| Phase 10 P14 | 14 min | 2 tasks | 5 files |
+| Phase 10 P15 | 6 min | 3 tasks | 6 files |
+| Phase 10 P16 | 9 min | 2 tasks | 3 files |
+| Phase 10 P17 | 8 min | 3 tasks | 6 files |
+| Phase 10 P18 | 7 min | 3 tasks | 10 files |
+| Phase 10 P19 | 3 min | 3 tasks | 9 files |
+| Phase 10 P20 | 10 min | 2 tasks | 5 files |
+| Phase 10 P21 | 10 min | 3 tasks | 8 files |
+| Phase 10 P22 | 10 min | 2 tasks | 4 files |
+| Phase 10 P23 | 7 min | 2 tasks | 4 files |
+| Phase 10 P24 | 5 min | 2 tasks | 9 files |
+| Phase 10 P01 | 32 min | 3 tasks | 4 files |
+| Phase 10 P25 | 7 min | 3 tasks | 8 files |
+| Phase 10 P26 | 30 min | 2 tasks | 4 files |
+| Phase 10 P02 | 4min | 3 tasks | 10 files |
+| Phase 10 P27 | 6 min | 2 tasks | 9 files |
+| Phase 10 P28 | 14 min | 2 tasks | 4 files |
+| Phase 10 P29 | 14 min | 2 tasks | 7 files |
+| Phase 10 P31 | 35min | 3 tasks | 1 files |
+| Phase 10 P32 | 25 min | 2 tasks | 5 files |
+| Phase 10 P30 | 20 min | 3 tasks | 5 files |
+| Phase 10 P03 | ~50 min | 3 tasks | 28 files |
+| Phase 10 P33 | 25 min | 3 tasks | 6 files |
+| Phase 10 P34 | 9 min | 3 tasks | 8 files |
+| Phase 10 P35 | 4 min | 2 tasks | 3 files |
+| Phase 10 P36 | 6 min | 2 tasks | 2 files |
+| Phase 10 P37 | 8h wall-clock (checkpoint waits) | 3 tasks | 2 files |
+| Phase 10 P38 | 5min | 2 tasks | 7 files |
+| Phase 10 P39 | 35 min | 3 tasks | 8 files |
+| Phase 13 P13-01 | 3min | 3 tasks | 9 files |
+| Phase 13-grounded-generation-safety-engine P02 | 26min | 3 tasks | 27 files |
+| Phase 13-grounded-generation-safety-engine P03 | 16min | 3 tasks | 19 files |
+| Phase 13-grounded-generation-safety-engine P04 | 11 min | 3 tasks | 13 files |
+| Phase 13-grounded-generation-safety-engine P05 | 13min | 2 tasks | 8 files |
+| Phase 13-grounded-generation-safety-engine P06 | 19min | 2 tasks | 11 files |
+| Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
+| Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
+| Phase 16 P03 | 30 min | 2 tasks | 3 files |
+| Phase 16 P04 | 12 min | 2 tasks | 4 files |
+| Phase 16 P05 | 18 min | 2 tasks | 2 files |
+| Phase 16 P06 | 12 min | 2 tasks | 2 files |
+| Phase 16 P07 | 29 min | 2 tasks | 6 files |
+| Phase 16 P08 | 22 min | 2 tasks | 3 files |
+| Phase 16 P09 | 28 min | 2 tasks | 2 files |
+| Phase 16 P10 | 12 min | 2 tasks | 2 files |
+| Phase 16 P11 | 29 min | 3 tasks | 3 files |
+| Phase 16 P12 | 17 min | 3 tasks | 2 files |
+| Phase 16 P13 | 37 min | 3 tasks | 2 files |
+| Phase 16 P14 | 12 min | 3 tasks | 8 files |
+| Phase 16 P15 | 27 min | 2 tasks | 3 files |
+| Phase 16 P16 | 10 min | 3 tasks | 7 files |
+| Phase 16 P17 | 48 min | 3 tasks | 2 files |
+| Phase 16 P18 | 14 min | 3 tasks | 4 files |
+| Phase 16 P19 | 12 min | 2 tasks | 2 files |
+| Phase 16 P20 | 54 min | 2 tasks | 2 files |
+| Phase 16 P21 | 57 min | 3 tasks | 2 files |
+| Phase 16 P22 | 90 min | 3 tasks | 2 files |
+| Phase 16 P23 | 55 min | 2 tasks | 2 files |
+| Phase 16 P24 | 62 min | 3 tasks | 3 files |
+| Phase 16 P25 | 11 min | 2 tasks | 5 files |
+| Phase 16 P26 | 35min | 3 tasks | 1 files |
+| Phase 16 P27 | 25min | 3 tasks | 1 files |
+| Phase 16 P01 | 17 min | 3 tasks | 1 files |
+| Phase 16 P28 | 30min | 3 tasks | 1 files |
+| Phase 16 P02 | 17 min | 3 tasks | 2 files |
+| Phase 16 P29 | 66 min | 3 tasks | 33 files |
+| Phase 16 P30 | 25 min | 2 tasks | 6 files |
+| Phase 16 P35 | 100 min | 3 tasks | 4 files |
+| Phase 16 P37 | 25 min | 2 tasks | 4 files |
+| Phase 16 P31 | 15 min | 2 tasks | 5 files |
+| Phase 16 P36 | 100min | 2 tasks | 2 files |
+| Phase 16 P32 | 7min | 3 tasks | 10 files |
+| Phase 16 P33 | 25min | 3 tasks | 1 files |
+| Phase 16 P34 | 15min | 3 tasks | 14 files |
+| Phase 16 P38 | 25min | 2 tasks | 4 files |
+| Phase 16 P39 | 106 min | 3 tasks | 4 files |
+| Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
+| Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
+| Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
+| Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
+| Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
+| Phase 17 P05 | 1h 50m (Tasks 2-3) | 3 tasks | 6 files |
+| Phase 17 P06 | 10 min | 2 tasks | 4 files |
+| Phase 17 P07 | 10 min | 3 tasks | 6 files |
+| Phase 17 P15 | 7 min | 3 tasks | 7 files |
+| Phase 17 P24 | 7 min | 2 tasks | 3 files |
+| Phase 17 P26 | 7 min | 2 tasks | 9 files |
+| Phase 17 P27 | 8 min | 3 tasks | 4 files |
+| Phase 17 P35 | 20 min | 3 tasks | 4 files |
+
+## Accumulated Context
+
+### Decisions
+
+Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area register is
+`.planning/research/SUMMARY.md` (R-01..R-52).
+
+- [Planning]: D1 AGDPF adapted to WSI (ConvNeXtV2 + Swin → channel-attention fusion → ABMIL)
+- [Planning]: D2 Qwen2.5-7B-Instruct via local Ollama; D3 TCGA-NSCLC LUAD vs LUSC; D4 EN/VI output
+- [Planning]: R-01 all RAG/LLM/PDF work in worker jobs; R-02 flock GPU lease + Ollama unload
+- [Planning]: R-10 site-preserved 5×3 CV + site-disjoint test unlocked once
+- [Phase 04]: ADR-26 Accepted: ordered data/ ignore block, anchored /lib/ and /lib64/, benchmark JSON policy enforced by spikelib.sanitize + global guard — Deny-by-default boundary proven by read-only git check-ignore --no-index test (R-04)
+- [Phase 04]: R-43 as write-time switch: sanitize() default allows internal IDs, write_result() and benchmark guard forbid slide_/ext_/feat_/inf_/job_ — Committed JSON carries role labels only; drop-in for Phase 6 privacy scan
+- [Phase 04]: ADR-27: mpp_tolerance bounds downsample shortfall (0.5263 accepted at 0.05); tolerance enters cache key/extraction_config only when it changed geometry; caps raise PatchCountLimitError
+- [Phase 04]: ADR-29 draft: SPK-01 verdict fallback on the swap criterion only (513995 swap-out pages vs 2560; warm ctx8192 decode 10.515 tok/s vs 2.0 passed); proposed q4_K_S is unmeasured; D2 changes only if the user accepts ADR-29 at phase verification — R-15 rule applied to measured numbers; pswpout is system-wide so the cause is not attributed (interpretation UNVERIFIED); user chose continue at Task 6 (no fallback pull)
+- [Phase 04]: ADR-30 draft: bge-m3:567m on CPU (num_gpu 0 honoured, Qwen not evicted, truncate false errors with HTTP 400) and qdrant-client 1.19.1 :memory: (exact top-1 1.0, no torch import) both verdict go — Measured in SPK-02 embedder and qdrant windows 2026-10-11; synthetic fixtures, runtime numbers only
+- [Phase 04]: constraints-spikes.txt pins torch/torchvision to distribution-metadata versions (2.14.0/0.29.0); the +cu130 spelling is only the runtime __version__ — pip matches constraints against metadata; the post-install check still asserts torch.__version__ 2.14.0+cu130
+- [Phase 04]: ADR-28, ADR-30 and ADR-31 accepted as written (user, 2026-10-11) — Ollama external digest-pinned runtime; bge-m3 CPU + qdrant :memory:; timm/GDC/WeasyPrint toolchain
+- [Phase 04]: ADR-29 accepted amended (user, 2026-10-11): D2 kept (qwen2.5:7b-instruct-q4_K_M, num_ctx 8192, num_thread 12, keep_alive 10m); the measured R-15 verdict stays fallback in the JSON; swap failure is an OPEN RISK to re-measure in a quieter window before Phase 13 sets LLMSpec pins; q4_K_S stays an unmeasured alternative — user decision overrides the verdict on the recorded caveats (decode 10.515 vs 2.0 tok/s, MemAvailable min 8905289728 B, system-wide unattributable swap counter)
+- [Phase 04]: SPK-03 go with fp16 for both encoders (cosine min 0.99998033 / 0.99992288); bf16 fails the 0.999 rule so Phase 8's fallback is fp32 — measured offline on RTX 3050; CC-BY-NC-4.0 weights accepted for strictly non-commercial course use (fetch run by the orchestrator at the user's request)
+- [Phase 04]: SPK-04 direct GDC API (not gdc-client): 206 resume, MD5 and Content-MD5 match, J2K usable, but only 0.512 / 1.402 MB/s measured, so Phase 6 plans the cohort download as a multi-day resumable background job
+- [Phase 05]: 05-04: experiments suite isolation lives in Phase-5-owned experiments/conftest.py + experiments/pytest.ini; Phase 4's experiments/tests/conftest.py is never touched
+- [Phase 05]: 05-04: runtime-state hygiene cases in test_repo_hygiene_runtime_state.py plus a top-of-file .gitignore /data/eval_locks/ block (Phase 4 files untouched)
+- [Phase 05]: 05-04: feature_store._FileLock subclasses runtime.filelock.FileLock and keeps both legacy FeatureCacheBusyError messages via FileLock.uses_flock()
+- [Phase 05]: 05-05: make_split pin sha256 7642a149...0534 recorded under numpy 2.5.2 before any tasks edit — Pin-first rule D-14; guards Generator-stream drift across the CV refactor
+- [Phase 05]: 05-05: patient_key is the only patient identifier emitted by wsi_ai.tasks (pat_ + 16 hex of sha256 task_id|patient_id, UTF-8, no normalisation) — D-07 / R-27 privacy; raw ids removed from warnings and errors
+- [Phase 05]: 05-05: public_task_dict strips path-like values (dataset_manifest and *_manifest/_path/_dir/_file/_csv in extra) to basenames — D-09; checkpoints and reports must not carry filesystem paths
+- [Phase 05]: 05-06: legacy checkpoint encoder is kept as a mirror of encoders[0] (validate() enforces equality); new consumers read contract.encoders
+- [Phase 05]: 05-06: contract 1.0 files must not contain encoders/calibration; to_dict drops the 1.1-only keys for 1.0; build_model is a lazy module:Class allow-list
+- [Phase 05]: 05-12: calibration_summary adds n/reason keys; apply_temperature returns an empty array on n=0; classification_metrics reports brier/nll as None with reason on non-finite probs (superseded 2026-10-11 by WR-04 fix: non-finite probabilities now raise ValueError)
+- [Phase 05]: 05-13: cluster resampling is replicate-major on one default_rng(seed) stream (strata sorted by str(key)); malformed input raises ValueError, only statistically undefined cases return None + reason
+- [Phase 05]: 05-13: corrected_cv_mean_ci reports mean with ci None + reason for J < 2 or zero variance instead of a zero-width interval; wilson_interval snaps exact boundaries 0.0 / 1.0
+- [Phase 05]: 05-01: SF-1 site greedy scores total squared deviation over all folds; tolerances inclusive (violation only when > tol + 1e-12); CVFold.train is disjoint from inner_val
+- [Phase 05]: 05-01: raw-patient-id scan sits in cv_split_canonical_bytes (covers write and consumer freeze/verify); fold-column reader checks patient-spans-folds before site-spans-folds
+
+- [Phase 05]: 2026-10-11 CR-01 fix: class weights are applied per bag (`trainer.bag_loss`, w_y·CE); val loss is the weighted mean. The Phase 3 pinned history equalled class_weighting=none, i.e. Phase 3 never applied weights; it now pins "none" and a second pin covers the weighted default
+- [Phase 05]: 2026-10-11 CR-02/WR-02 fix: `run_training` refuses eval_sets["train"|"val"] that differ from train_ids/val_ids, train∩val, and eval sets that partially overlap train/val (exact copies such as Phase 7 inner_val allowed)
+- [Phase 05]: 05-16: RUN-01 reached I+S+R (REAL-VERIFIED) with qwen2.5:7b-instruct-q4_K_M; both scenarios completed_cuda on cuda:0 and the model was unloaded — Live check passed; evidence committed at experiments/benchmarks/gpu_lease_live.json
+- [Phase 05]: 05-17: Phase 5 ADRs take numbers ADR-32..34 (highest existing was ADR-31; ADR-25 stays reserved for Phase 14) — SF-8: numbers are taken at landing
+- [Phase 05]: 05-17: RUN-01 recorded at I,S,R (REAL-VERIFIED) from the committed gpu_lease_live.json; all other Phase 5 requirements at I,S (EVL-03 at I), nothing rounded up — Honesty prohibition; level derived from committed evidence
+- [Phase 06]: 06-01: privacy.py pattern names are a stability contract (Phase 13 hashes it); changes must be additive — Consumed by Phases 7, 10, 13, 14, 15, 16
+- [Phase 06]: 06-01: barcode beats UUID in public_display_name; GET routes are enumerated from app.openapi() (16 paths), never app.routes — RESEARCH C3: routers under /api are not flattened in app.routes
+- [Phase 06]: 06-01: DATA-06 stays Partial at Phase 6 exit; Phase 10 About-data and Phase 15 PDF complete it — Amended DATA-06 wording (R-28/R-39)
+- [Phase 06]: 06-04: synthetic GDC traps keyed by gdc_file_id with expected['by_trap'] outcomes; unknown annotation category is a run-level E_UNKNOWN_ANNOTATION_CATEGORY, not a D-10 file code — later plans cite trap names instead of recomputing outcomes; a stable single source of truth in the generator
+- [Phase 06]: 06-04: fake GDC /data answers non-bytes=N-/a-b Range headers as a plain 200; dx_tie keeps the smaller file_name with the larger file id — mirrors GDC ignoring unsupported ranges; prevents a smallest-id implementation passing by accident
+- [Phase 06]: 06-05: committed JSON cites git-ignored artifacts only via artifact_ref {artifact, sha256}; registry shapes follow their documented schemas (pat_ registry-legality tested by injection); scanner gap spikelib vs wsi_ai.privacy recorded as a tested table for the 06-20 ADR — R-43 / XR-09: one module, two named profiles; a writer never weakens its check
+- [Phase 06]: 06-06: GdcClient accepts only https base URLs (http on loopback only), never HEAD, follow_redirects=False; stream_range returns the raw response and leaves 416/resume handling to the downloader — T-06-09/T-06-11 mitigations; downloader (06-02) owns resume semantics
+- [Phase 06]: 06-06: institution representative = exact alias-target string if present else smallest raw name; OICR/Ottawa campus not merged by the acronym rule (39/28 counts preserved); merge decision deferred to the user at 06-16 — RESEARCH C9 and Verified DR46 expectations
+- [Phase 06]: 06-07: FILE_NAME_PATTERN kept exactly as locked in D-13a; '201-character name' read as a 201-character stem (rejected), 200-character stem accepted — Orchestrator ruling; pattern is locked in 06-CONTEXT D-13a
+- [Phase 06]: 06-07: annotation rule strings use the longest matching set name so exclusions_v1 detail is PYTHONHASHSEED-independent; annotation table pre-seeded for 06-16 sign-off — Byte-identical outputs (D-33); eligibility sign-off remains with the user (D-11)
+- [Phase 06]: 06-02: download_one retry budget is per call (max_retries transient failures, then E_NETWORK), not reset by progress; a rerun resumes from the part — Bounded in-call loop; large slides on a flaky link finish across runs
+- [Phase 06]: 06-02: drift (Content-Range total or Content-MD5 differs) fails E_METADATA_DRIFT with no X_QC reason code and deletes the stale part; only 404/410 and md5 failure carry X_QC_UNAVAILABLE / X_QC_MD5 — Drift is an integrity error, not a per-file QC reason; 06-17/06-18 decide how it is surfaced
+- [Phase 06]: 06-02: run_downloads limit counts only unverified tasks; verified tasks pass through as cheap verified_skip outcomes; every identity and path is guarded up front — CLI sees verified files; one unsafe task aborts before any fetch
+- [Phase 06]: 06-08: mimic morphologies (8490/3, 8310/3) are X_METASTASIS_MIMIC only for LUAD, X_MORPH in a LUSC case; exclusions detail is ';'-joined failing codes with X_ANNOT followed by the annotation rules that fired — Mimic is a LUAD pattern per D-09; the detail format is the contract 06-09/06-10 serialise; X_EXTRA_SLIDE only applies to files with no other failing rule (06-04 fixture semantics)
+- [Phase 06]: 06-08: build_frame raises E_METADATA_INCONSISTENT on repeated file/case ids or a case-less annotation and E_UNKNOWN_ANNOTATION_CATEGORY before any row; md5 (32 hex) and integer size are required, else X_META_INCOMPLETE — One exclusion row per file needs unique ids; unknown annotation categories are never decided silently (D-11); the downloader needs md5 and size
+- [Phase 06]: 06-09: tiff_header walk uses four budgeted reads (prefix, IFD count, entries, description); budget is checked before each read is issued — Caps of 4 reads / 64 KiB hold with room to spare; merging count and entries was not needed
+- [Phase 06]: 06-09: header_record takes mpp_40x/mpp_20x as required keyword arguments; ScanScope ID kept only if it matches a scanner-id pattern — Callers cannot classify with ranges other than their SelectionConfig; free-text description fields must not leak into committed records (C6)
+- [Phase 06]: 06-03: QC sidecar vouches for a row only when gdc_file_id, md5 and integer size all match; rehash=True replaces the sidecar check; tissue_fraction/est_tissue_patches/grid_candidates stay None when the Phase 4 tolerance or cap error aborts the estimate — Sidecar is the md5_verified source (D-41); the estimate is atomic so no partial numbers exist to record
+- [Phase 06]: 06-03: QC tests build their own textured/white Aperio TIFF (write_aperio_tiff); aperio_fixtures.make_aperio_tiff noise reads as background (tissue_fraction 0.066, 0 patches) — Synthetic noise averages to gray in the thumbnail; 06-09's fixture file is outside this plan so it was not edited
+- [Phase 06]: 06-10: SelectionResult carries an extra trailing field eligible so D-26 can prove every frame file is eligible xor excluded with exactly one exclusion row — The plan's field list cannot distinguish a silently dropped file from an eligible one
+- [Phase 06]: 06-10: D-22 initial spread greedy-fills 20x units first; reserve rows inherit the site's split/fold with origin draw; explicit 40x_only records balance_feasible null — Keeps 20x representation, lets D-47 replacements stay in the same partition, and does not evaluate balance when it was not requested
+- [Phase 06]: 06-11: render_outputs returns RenderedOutputs (dict subclass remembering its RenderContext); write_outputs/verify_outputs take optional ctx= so the synthetic/canonical-layout guard cannot be skipped; RenderContext.freeze is FrozenMetadata — The synthetic marker lives in gdc_status.json, not in freeze_v1.json; the guard must run inside write_outputs for every CLI (06-13, 06-14, 06-17, 06-19)
+- [Phase 06]: 06-11: summary_v1.json parameters has exactly config/requested_policy/applied_policy/input_sha256; freeze_v1.json must be byte-canonical (input_sha256 uses its canonical sha); read_headers_v1 returns {gdc_file_id: record} and raises E_HEADERS_MISSING; headers_v1_bytes drops probed_at; PyYAML imported lazily so cohort_io stays in the stdlib-only import test — Contract read by 06-13 verify, 06-15 qc failures, 06-18 checkpoint and 06-19 QcConfig; D-31 dataset key set kept exact (release date only in label_source and freeze_v1.json)
+- [Phase 06]: 06-11: verify_outputs never opens a checksum entry outside the cohort root, repo or YAML/sums directories (reports 'entry outside the cohort layout'); forced re-freeze deletes the old freeze_v1.json first — T-06-30 hardening: a doctored SHA256SUMS.v1 cannot make verify hash arbitrary files and a half-rewritten snapshot never loads
+- [Phase 06]: 06-12: contact-sheet pages/tiles are 1-based; manual_review.csv is created with an exclusive open and never written by tools; unreviewed() iterates selected slides so a missing or stale index never lowers the count; dev partition = split != test; class-exclusive warnings from the all partition — Blinded review (D-44), human-owned file (D-46), honest finalize count (D-48), consistent with selection.py partitions (D-45)
+- [Phase 06]: 06-13: build_selection freeze runs the synthetic/canonical-layout guard before the release check; relative path flags are rejected after parsing (PathConfigError, JSON on stderr) rather than by an argparse type; draw --dry-run prints balance, 40x_only and auto as top-level keys — A synthetic payload aimed at the canonical data dir reports E_SYNTHETIC_GUARD even without --accept-release; keeps the one-JSON-object stderr contract for every non-zero exit; dry-run is the read-only input of the D-19 Q-B checkpoint
+- [Phase 06]: 06-13: verify reads only parameters.config of summary_v1.json and maps an unreadable summary to E_NOT_REPRODUCIBLE (exit 3); qc_failures_bytes stays None until 06-15 adds --qc-failures; cohort_io needed no change (frame_csv_bytes existed from 06-11) — Contract of 06-11 parameters schema; 06-15 owns the qc-failures intake
+- [Phase 06]: 06-14: finalize exits 0 with error records in a complete log; run exits 1 while error records remain; only missing rows refuse (exit 2 E_HEADERS_MISSING) — X_QC_HEADER rows are a legitimate canonical outcome; a nonzero finalize would break finalize-then-draw pipelines
+- [Phase 06]: 06-14: header probe closes a 200 answer unread and rejects a 206 for another offset, both E_RANGE_UNSUPPORTED; retries are per Range read, separate from the 4-request budget — bounded load on the public GDC and RESEARCH Pitfall 7 (about 30% resets on tiny Range requests)
+- [Phase 06]: 06-15: SelectionResult.replacements + invariants pair used reserve rows with reserve_replacement selection rows; totals waived for unreplaced failures — A used reserve patient is also selected, so overlap checks needed the pairing rule; two classes can run out of candidates together without any X_BALANCE_DROP row
+- [Phase 06]: 06-15: qc_failures.csv is built only from append-only histories (merge_failures has no selection argument); draw --qc-failures accepts only qc/qc_failures.csv; verify treats it as an input iff the summary records its digest — Failure rows must be monotonic so a replaced patient is never reinstated and verify stays reproducible
+- [Phase 06]: 06-17: download_status finds the latest run via a CLI-written run_start event (additive in EVENTS); fetch --dry-run uses a null log and writes nothing; prune is move-only with quarantine.json and validates all moves before performing any — The 06-02 log has no run marker; the must_haves require a dry run that writes nothing; a prune refusal must move nothing. Real data/raw holds two Phase 4 spike slides that a real prune --apply would quarantine; run the dry run first at 06-21
+- [Phase 06]: 06-16: GDC DR46 (tag 8.5.0) frozen with no drift; 792-row frame (425 LUAD / 367 LUSC), 39 institutions / 28 dual-class; user signed off 10-exclude/7-keep annotation rules and merges with OICR/Ottawa kept separate — User replied 'Approve, accept current (Recommended)' then 'approve'; counts equal RESEARCH expectations; no code change
+- [Phase 06]: 06-19: qc_failures.csv is rewritten on every qc_slides run from merge_failures over the whole qc_records.jsonl history; finalize treats a reported failure as not QC-passed and counts unreviewed over every selected slide against the on-disk index — A replaced patient's failure must survive its leaving the selection (T-06-62) and complete must never be rounded up (T-06-53); slides not on disk are pending, never X_QC_MD5 replacement triggers
+- [Phase 06]: 06-19: slides_qc.csv applies the manual review (manual fail shows as X_QC_MANUAL) while qc_records.jsonl stays raw and append-only; run/finalize exit 1 print status on stdout only — merge_failures reads the raw automatic history before apply_manual_review; stderr JSON is reserved for refused input and integrity errors
+- [Phase 06]: 06-18: user chose Q-A 150 patients (75+75, cap 3, test 15+15), Q-B --mag-policy auto (resolved to balance), Q-G no, pilot download approved; real v1 cohort coh_992be6e06681e0e7 drawn and verified — User reply 'default' at the blocking-human checkpoint (D-19, D-30); only YAML and SHA256SUMS.v1 committed (D-57)
+- [Phase 06]: 06-20: ADR-35 records the Phase 6 decisions (ADR-25 stays reserved for Phase 14); the acknowledgement is pinned to the tcga_nsclc constants by test_datasets_docs.py and every Phase 6 doc is scanned identifier-free — DATA-06 docs part at I,S; the requirement stays Partial until Phase 10 About-data and Phase 15 PDF; runbook ETA 24-66 h single-stream for 122.24 GB with the 2-4 stream scaling (A1) still unmeasured until the 06-21 pilot
+- [Phase 06]: 06-22: a review reply is accepted only from the files (unreviewed over the selected ids == 0); the one manual fail was replaced from the reserve (cohort coh_992be6e06681e0e7 to coh_753356f030c51ef1), QC finalized complete, verify and loader pass; DATA-01..05 Complete at evidenced levels, DATA-06 Partial; manual_review.csv detail text is labelled "AI visual QC" — Honest traceability, nothing rounded up
+- [Phase 06]: UAT 2026-10-15: the user confirmed and adopted the manual QC review decisions (149 pass / 1 fail replaced / 150 pass); DATA-05 provenance recorded as "AI-assisted, user-confirmed" in REQUIREMENTS.md — later phases must not read it as a purely manual review
+- [Phase 06]: 06-21: full cohort download accepted as complete only from the regenerated download_status.json (150/150 verified, 0 failed); QC passed 150/150 so the replacement loop converged at zero iterations and the YAML and SHA256SUMS.v1 stayed unchanged
+- [Phase 11]: Q1=q1-fulltext: full_text_sha256 enters content_fingerprint (D-35 amendment, ADR 5 in 11-32)
+- [Phase 11]: Q2=q2-evs: ncit_version = EVS-returned version at 11-30 curation; kg.py checks format only
+- [Phase 11]: Q4=q4-unexpected: FetchError('unexpected_content'), exit 4, for bot/challenge pages
+- [Phase 11]: KGS=kgs-no-padding: <80 quote-backed edges reported as shortfall, never padded; KG-02 stays Partial
+- [Phase 11]: 11-02: canonical_json_bytes has no trailing newline (unlike Phase 6); files/JSONL use canonical_json_line
+- [Phase 11]: 11-02: alias_keys raises on a language other than en/vi so the stripped VI key cannot be dropped silently
+- [Phase 11]: 11-02: golden chunk ids pinned (chk_e608bb916ffa795d); invisible/bidi characters in source are written as \u escapes
+- [Phase 11]: Knowledge CLIs: GpuBusyError -> code gpu_busy, exit 4 (11-01 Q3); FetchError unexpected_content (Q4); AGENTS.md documents per-family exit tables
+- [Phase 11]: KnowledgeSettings passes DEFAULT_OLLAMA_HOST explicitly so from_env(mapping) never reads os.environ for the host
+- [Phase 11]: _fsio.ensure_within refuses relative targets and any '..' below the root (stricter than cohort_io)
+- [Phase 11]: 11-06: scan_dosage tries all dose patterns before the drug-list rule; DRUG_LEXICON has 45 names (nab-paclitaxel one hit); D-24 whitelist kept case-sensitive
+- [Phase 11]: 11-04: SourceEntry.repo_file added as D-10 completion (first-party file path, non-null iff first-party)
+- [Phase 11]: 11-04: D-12 completions — efetch needs pmcid; review.record must be reviews/<id>.md; pin.method equals acquisition; lock schema failures are lock_invalid; missing lock means no pins; V12 runs only when V1 is clean
+- [Phase 11]: 11-04: citation templates require a strftime spec on {retrieved_at}; Registry.get returns None, snapshot_entry raises RegistryError(pin_missing) for unpinned sources
+- [Phase 11]: 11-05: errors.run_cli merges payload_extra so validate failures print structured issues with exit 2
+- [Phase 11]: 11-05: G4 flags only existing firstparty files; KG hook reports not_available without the kg module
+- [Phase 11]: 11-07: full bge-m3 digest lives once as BGE_M3_567M_DIGEST; EMBEDDER_SPECS references the constant so the acceptance grep counts exactly 1
+- [Phase 11]: 11-07: OllamaEmbedder.verify returns the pinned spec digest in EmbedderStatus; embed_documents requires prompt_eval_count as non-negative int only when batch_size == 1
+- [Phase 11]: 11-07: non-allowlisted internal paths raise ConfigError invalid_value before any transport call; error messages are static strings without the host URL
+- [Phase 11]: 11-07: spec_fingerprint golden literals pinned (bge-m3 d04b25a9, fake 69a6d525); golden-literal rule — edit only in the commit that deliberately changes spec fields
+- [Phase 11]: 11-10: TOOL_VERSION fetch-1.0.0; staged names page.html/PMC<digits>.xml/terms.json; credential scrub in stage() choke point
+- [Phase 11]: 11-12: SectionDecision.rule_index scoped to its own list (sections vs excluded_sections); kind disambiguates, RuleUsage tracks both sets
+- [Phase 11]: 11-12: match depth = path length / prefix component count / components to first-occurrence end; all comparisons on clean_text, case-sensitive
+- [Phase 11]: 11-12: NormalizationError sites use message == reason with machine-only detail (unknown_heading detail is the joined path)
+- [Phase 11]: 11-12: term_overrides keys are clean_text names so bundle lookup compares cleaned forms on both sides
+- [Phase 11]: 11-09: BYT registry URL stays the luatvietnam page with replace-on-acquisition note (no verified .gov.vn host exists); dictionary entry carries the 31 API-verified terms, not approx 50
+- [Phase 11]: 11-09: all 22 live entries drafted proposed/pending_acquisition with zero approval fields until the student instructs (D-15)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: whole pin read-modify-write runs under raw_root/.lock-pin with the registry reloaded inside (fixes lost update)
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: pin validates fully before touching the lock, so V12 refusals write nothing
+- [Phase 11-knowledge-base-corpus-kg]: 11-11: only pin --file is CWD-relative; --original-file resolves at the repo root
+- [Phase 11]: 11-13: group main selectors try alternatives in order so <main> wins over <body>
+- [Phase 11]: 11-13: table rows join with '; ' because clean_text collapses newlines
+- [Phase 11]: 11-13: JATS licence check fail-closed (missing/differing/extra-CC licence raises licence_mismatch)
+- [Phase 11]: 11-13: FetchError not_jats converts to NormalizationError parse_error at the normaliser boundary
+- [Phase 11]: 11-18: term/table standalone chunks never merge and never take overlap (rule 2 unconditional over rules 6-7)
+- [Phase 11]: 11-18: chunk topic is first block topic, labels sorted union; spans trim boundary whitespace; token estimates via Fraction(str(factor))
+- [Phase 11]: 11-19: KgIssue subclasses RegistryIssue (ref aliases source_id) so validate_kg_tree output renders through the sources validate hook with no sources.py edit
+- [Phase 11]: 11-19: task-label gate allows only tcga_nsclc_luad_lusc (labels == registry labels) on production registries, plus synthetic_task on fixture registries; ncit_version format-checked only (q2-evs)
+- [Phase 11]: 11-14: shared match_heading_rule in normalizers/model.py (cleaned exact equality, re.search patterns, first rule wins) for both style-less formats
+- [Phase 11]: 11-14: repeated-line removal needs count>=2 on >=2 pages; hyphen-ending lines join spaceless when de-hyphenation does not apply; PDF generator encodes cp1252
+- [Phase 11-knowledge-base-corpus-kg]: 11-21: content_fingerprint hashes raw strings as UTF-8 with no NFC normalisation; utf8 test pins determinism only
+- [Phase 11-knowledge-base-corpus-kg]: 11-21: IndexManifest nested structures are dict[str, Any] under a forbid-extra top level; schema_version tags defaulted
+- [Phase 11]: 11-27: fixed fetch _check_final_host to allow efetch/api service hosts (Rule 1 bug); 14 real sources pinned, verify exit 0; KB-02 stays open for 11-28
+- [Phase 11]: 11-28: supervisor record signed 2026-10-20 under delegation ("Dr. Bui Cao Doanh delegated the 11-28 approval decisions to the student (HungPham-VNU) by email on 2026-10-19"); Q-C approve, Q-D defer (BYT stays pending_acquisition, EN-only v1), SA-1..SA-7 approve; verify 21/21 + validate exit 0
+- [Phase 11]: 11-28: delegated second approval is not independent of the student's own 11-29 review (honesty note in-file); KB-02 marked complete per the shared-ID gate (KB-01 blocked by 11-29/11-32)
+- [Phase 11]: 11-29: student reply recorded verbatim "aprrove all as HungPham-VNU" (typo in the original): all 21 pinned sources approved, approver HungPham-VNU; 21 sources active with second_approval from the signed supervisor rows (SA-1..SA-7 under the 2026-10-19 email delegation)
+- [Phase 11]: 11-29: NORMALIZER_VERSION bumped norm-1.0.0 -> norm-1.1.0 with pins and goldens in the Task 1 commit (D-43 bump rule: anchor-heading promotion, HTML-comment skip, dry-run-empty report); KB-03 marked complete per the shared-ID gate (KB-01 blocked by 11-32)
+- [Phase 11]: Pin-time loads tolerate missing pins (allow_missing_pins): the first pin of an active entry was unwritable
+- [Phase 11]: A repo-method pin on a fixture source is valid V12 provenance; sources verify gains --allow-fixtures
+- [Phase 11]: prepare_synthetic_knowledge pins in source_id order with fixed moments for byte-identical rebuilds; refuses production roots before any write
+- [Phase 11-knowledge-base-corpus-kg]: 11-16: screening precedence — a section-excluded block that also hits layer-2 screening is recorded with the block reason, keeping dose/injection drops visible
+- [Phase 11]: 11-17: sources check exits 0 with ok True whenever every source produced a state; unreachable is a reported finding, retraction/correction win over byte changes
+- [Phase 11]: 11-17: sources diff normalises both sides in memory via normalize_raw_bytes; a licence-swapped JATS side uses an in-memory adjusted entry copy, extras still fail closed
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: compile_kg validates with allow_proposed=True, then skips proposed edges with kg_unreviewed_edges:<n>; retired edges compile evidence-free
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: kg_version is kg_ + sha256 over NFC canonical validated-model bytes; YAML formatting never changes it
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: synthetic registry template gains display_allowed:true (V7-consistent) so fixture evidence is quotable
+- [Phase 11-knowledge-base-corpus-kg]: 11-20: find-quote human context goes to stderr, machine JSON to stdout; kg CLI shares one flag definition between standalone and umbrella parsers
+- [Phase 11]: 11-22: coverage checks only sources holding >= 1 chunk; zero-chunk sources belong to the registry audit (warning for vanished fixture sources)
+- [Phase 11]: 11-22: re-embed threshold dispatches on embedder.spec.provider (fake >= 1-1e-6, Ollama >= 0.999); vector-reuse skip via AuditInputs.reembed_skipped_reason
+- [Phase 11]: 11-22: corpus report embeds audits as given, Decimal HALF_EVEN shares, synthetic render refused under docs/corpus/
+- [Phase 11]: 11-23: default kg_path follows the build registry knowledge_dir so overrides resolve their own KG
+- [Phase 11]: 11-23: verifying manifest pins 4 staged files; corpus_report.json joins the completed manifest after audits
+- [Phase 11]: 11-23: publish is os.rename under the held lock after an existence check; os.replace never publishes
+- [Phase 11]: 11-24: revoked_sources holds snapshot rows whose live entry is missing or has status revoked (both unusable at hydration)
+- [Phase 11]: 11-24: Ollama matrix rows pair the manifest fake spec with a MockTransport so the spec half passes and the live verify half is isolated
+- [Phase 11]: 11-24: schema_unsupported matrix row mutates payload_schema_version; index_format_version Literal would fail manifest parsing at check 2
+- [Phase 11]: 11-25: Ollama builds arbitrate the GPU via gpu_session(device=cpu, purpose=kb_index_build, wait 60s) with unload-first embedding and CPU audit options
+- [Phase 11]: 11-25: vector reuse scans every idx_ dir newest-first, verifies vectors-sha plus chunk-list-sha, copies vectors with vectors_reused_from and 0 embed calls, copies the source re-embed with skipped_reason unless reembed=True
+- [Phase 11]: 11-25: SIGKILL at any publish stage or mid-embed leaves only tmp/lock with rebuild to the same idx_; read-only offline rebuild reproduces the reference idx_ (SC-3/XR-13 synthetic)
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: malformed active.json fails prune closed so the active index is never pruned blind (T-11-78)
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: lock reaping probes existing files only with non-blocking flock; non-POSIX reads locks as held
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: index search forwards argv to wsi_ai.retrieval.cli, exits 2 retrieval_unavailable when absent
+- [Phase 11-knowledge-base-corpus-kg]: 11-26: NORMALIZER_VERSION pins every normalizers/*.py; PAYLOAD_SCHEMA pins the schema projection (D-43)
+- [Phase 12]: Placeholder index.py/retriever.py raise honest unavailable errors until 12-05/12-07 implement them
+- [Phase 12]: Seam rule enforced for runtime imports; errors.py trio (D-08) and config.py pattern import are declared test-pinned exceptions
+- [Phase 12]: 12-09 gold tooling ships models, loader, generated D-42 labels and the find-quote/resolve/validate/split/freeze/stats CLI at I,S on mini fixtures; RET-05 stays open (shared with 12-10 authoring); no gold content authored
+- [Phase 12]: 12-04: Task 2 verify used importlib.metadata instead of the plan's qdrant_client.__version__ (the module exposes no __version__); versions 1.19.1/3.7 and API surface confirmed directly.
+- [Phase 12]: 12-04: NumpyVectorStore accumulates cosine in float64 and shares _order_and_cut with Qdrant so parity holds within 1e-5 by construction.
+- [Phase 12-graphrag-retrieval]: 12-02: token-span enumeration keyed through the imported alias_key instead of literal key regexes (marker variants cannot match literally without duplicating R-31 logic)
+- [Phase 12-graphrag-retrieval]: 12-02: XR-14 open leg proven through the knowledge_io seam until 12-05 re-runs it through the wrapper
+- [Phase 12]: Wrap Phase 11 build_index (not build_synthetic_index) for the 4-source corpus; fixture assembly mirrors prepare_synthetic_knowledge shape with pin_file and fixed moments. — Wrap Phase 11 build_index (not build_synthetic_index) for the 4-source corpus; fixture assembly mirrors prepare_synthetic_knowledge shape with pin_file and fixed moments.
+- [Phase 12]: Templates check reads knowledge_dir/queries/templates.yaml with a minimal structural reader; tests ship fixture templates, 12-03 authors the real file. — Templates check reads knowledge_dir/queries/templates.yaml with a minimal structural reader; tests ship fixture templates, 12-03 authors the real file.
+- [Phase 12]: embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped. — embedder_mismatch raised by the QueryEmbedder output guard; Ollama bad payloads surface as Phase 11 bad_response unmapped.
+- [Phase 12]: RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import. — RagIndex.synthetic taken from OpenedRagIndex (Phase 11 derives it via is_fixture_source); seam forbids direct registry import.
+- [Phase 12]: Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network). — Fetch boundary carve-out: seam may import pin_file only (same 11-15 rationale, local repo pins, no network).
+- [Phase 12-graphrag-retrieval]: 12-03: templates.py takes allowed topics/relations as caller arguments so it never imports wsi_ai.knowledge; seam gains lazy payload_topics()
+- [Phase 12-graphrag-retrieval]: 12-03: formulate reads edge priority and node models from the KnowledgeGraph wrapper; forbidden re-check scoped to confidence facets, Subtype label strings and band strings
+- [Phase 12-graphrag-retrieval]: 12-06: check 10 strips invalid KG signals and keeps vector-routed candidates (D-26 'the chunk leaves the KG list'); only routeless candidates drop with kg_evidence_invalid; fused scores stay frozen post-fusion.
+- [Phase 12-graphrag-retrieval]: 12-06: check 2 defers via patch-and-revalidate so snippet_hash_mismatch and dosage_content stay reachable in check order (hash validators are whole-model errors with empty locations).
+- [Phase 12-graphrag-retrieval]: 12-06: absent store payload maps to missing_metadata, absent chunks row to payload_drift, KG id absent from by_chunk_id to floor kg_evidence_invalid; budget refusal precedence per_source_cap, budget_items, budget_tokens; strict pass-1 facet-first with one drop record per chunk.
+- [Phase 12-graphrag-retrieval]: 12-06: expand attributes nodes by min (depth, seed_rank, seed_id) via per-seed BFS, traversal hop is depth(source)+1, relation_priority defaults to the Phase 11 RELATIONS table through the seam.
+- [Phase 12-graphrag-retrieval]: 12-07: retriever normalises the compiled index KG to the traversal wrapper itself (index.py untouched)
+- [Phase 12-graphrag-retrieval]: 12-07: EvidencePack validates structure at parse time; content hash verifies through evidence_io, the single hash owner
+- [Phase 12-graphrag-retrieval]: 12-07: no cross-phase edit for the Phase 11 stub flags gap; retrieval tolerates the separator form, exact SC-1 flag commands need a Phase 11-owned stub fix in 12-11
+- [Phase 12-graphrag-retrieval]: 12-07: experiments spike-constraint failures are pre-existing dist-metadata drift, out of scope; nothing installed (T-12-SC)
+- [Phase 12-graphrag-retrieval]: 12-08: golden packs build through the real retriever over make_index plus ScriptedQueryEmbedder with repo templates and NumpyVectorStore; timings zeroed for byte identity
+- [Phase 12-graphrag-retrieval]: 12-08: regen_golden reaches Phase 11 only through the knowledge_io seam (seam gains compute_doc_id); snapshot rows are duck-typed namespaces
+- [Phase 12-graphrag-retrieval]: 12-08: version_pins.json maps retriever_version/default_config_sha256 and qf_version/templates_sha256 with the 13 D-62 bump-plus-ADR discipline
+- [Phase 12-graphrag-retrieval]: 12-08: RET-03/RET-04 boxes stay Pending per the shared-ID gate (12-11/12-12 and 12-12 unfinished); test_gdc_test_doubles one-off full-suite flake observed, unrelated
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 ADRs take numbers ADR-54..56 (this branch max was ADR-53, teammate branch `planning/v1-clinicgraphrag` max ADR-48; ADR-25 stays reserved for Phase 14) — ADR-54 deterministic retrieval, ADR-55 `:memory:` hydration amending ADR-53, ADR-56 gold v1; no τ ADR (D-44 exception silent)
+- [Phase 12-graphrag-retrieval]: 12-12: gold ADR cites the manifest `authorship_label` only; the verbatim label was removed from the ADR draft to keep the prohibition (no hand-typed label in docs; verified by grep)
+- [Phase 12-graphrag-retrieval]: 12-12: experiments suite re-measured 628 passed / 39 skipped / 4 failed — 3 pre-existing spike-constraints drift plus 1 pre-existing `test_spike_results_have_valid_envelope` unknown-schema for 12-11's committed `retrieval_real_smoke.json` (pre-dates 12-12; fix belongs to the hygiene owner, not this docs plan)
+- [Phase 12-graphrag-retrieval]: post-12-12 fix (2026-10-22): `retrieval-real-smoke/1.0` registered in `experiments/tests/test_benchmark_json_hygiene.py` MEASUREMENT_SCHEMAS (the failure was introduced by 12-11, not pre-existing); experiments now 629 passed / 39 skipped / 3 pre-existing failures
+- [Phase 12-graphrag-retrieval]: 12-12: Phase 12 complete 12/12 (verification deferred to another model per user choice); RET-01/02/04 at I,S, RET-03 at I,S,R-mechanics (no quality claim), RET-05 at I,S,R
+- [Phase 07]: 07-03: build_model_card adds keyword-only contract_sha256/created_at; build_synthetic_card for --allow-synthetic (reversible) — D-30 signature kept; register_model.py supplies the contract hash
+- [Phase 07]: 07-03: load_model_card validates the card against read_contract, so an invalid checkpoint.json also yields None — A card must never be shown for a different or unreadable checkpoint (R-29)
+- [Phase 07]: 07-04: write_cohort_extractions pins exclude runtime-only patch_config keys (batch_size, precision, num_workers) so a rerun with a different worker count is not a conflict — D-09 idempotent rerun; D-10 allows 2 or 4 workers
+- [Phase 07]: 07-04: build_pilot_benchmark needs report rows with slide_id, pilot_role, status and runtime keys, and a patch_config with the nine PHASE7_PILOT keys (contract for 07-09) — Strict contract avoids guessing the report shape
+- [Phase 07]: 07-05: wsi_ai.privacy walker is fail-closed (Mapping/set/frozenset/bytes inspected, TypeError on unknown types) and PATH_LIKE is broadened additively; ~user/ requires a letter after ~ and ./ ../ need a following segment — 06-REVIEW WR-02/03: a scanner must never report clean for uninspected data; legit prose (~3/4, 1/2, LUAD/LUSC, /api routes) stays clean; pattern names unchanged for Phase 13
+- [Phase 07]: 07-05: download.py stdout carries slide_ids and counts only (fetch --dry-run planned_slide_ids, prune planned/moved counts); registry stat-error log names the exception class only — 06-REVIEW WR-04/WR-08 (T-06-64, T-06-66): GDC UUIDs and TCGA file names never reach stdout or logs; 07-20 must update the runbook keys
+- [Phase 07]: 07-06: cv_analysis metric blocks add correction_factor/ci_reason/excluded_reasons beside D-20 keys; per_repeat_t is {rep_<r>: T}; scan_run_dir excludes PATH_LIKE (C-07) and rejects a missing run dir
+- [Phase 07]: 07-07: bias probes keep scanner/scan_year missing as its own level 'missing' (other only for present levels with <2 slides); site permutation null shuffles labels at patient level; site_probe prints the D-24 sentence only when identifiability is shown — RESEARCH Pitfall 9 and honesty prohibition; flags are reported, never a pass/fail gate
+- [Phase 07]: 07-16: run_training(calibration=) is the C-04 entry point; divergence is TrainingDivergedError and exits 1 (EXIT_ITEMS_FAILED); train_mil denies cohort test access by default (D-03(d)) and records every granted held-out access — One checkpoint write, validated by the contract; D-05 reserves 1 for a failed batch item; closes 05-REVIEW WR-02/WR-03/WR-05 before real-data training
+- [Phase 07]: 07-19: protocol freeze happens in place; Phase 5 template content kept as test fixture src/ai/tests/fixtures/eval_protocol_template.yaml (reversible, ADR-36 in 07-20) — write_run_manifest always reads eval_protocol_path(); a second protocol file would record the wrong sha in every manifest
+- [Phase 07]: 07-19: run_manifest._scrub_arg path tokens end at , : = or end of argument (not whitespace); contains_absolute_path backstop deferred to the Phase 5 owner (runtime/paths.py untouched) — repo lives under a directory with spaces; D-02/XR-03 forbid Phase 7 edits to paths.py
+- [Phase 07]: 07-08: build_frozen_split cross-checks protocol, registry and label-table shas in the library (FrozenSplitIntegrityError), so verify and the Phase 9 sensitivity hook also refuse another cohort's registry — RESEARCH Pitfall 5; T-07-26
+- [Phase 07]: 07-08: a real cohort must equal exactly the flag-selected R-41 config (SITE_CV_5X3, or PATIENT_SENSITIVITY_CV_5X3 with sensitivity=True); only synthetic fixtures may use the reduced shape — D-13, XR-02
+- [Phase 07]: 07-08: freeze run manifest provenance is manifest['provenance'] (write_run_manifest merges extra at the top level); the CLI removes only files it just wrote when post-write re-assertion fails — refuse-overwrite must not strand an invalid frozen file
+- [Phase 07]: 07-09: prepare-report/1.0 file keeps slides[] (legacy) and cohort_batch reads it via a thin rows view; gpu_session block kept beside lease and ollama_unload — test_experiment_scripts and test_gpu_lease_cli read slides and gpu_session; no duplicated rows in the file
+- [Phase 07]: 07-09: --extractions-out must lie inside splits_dir(); a worker trial needs an empty explicit processed dir, refuses config drift and leaves the benchmark unchanged when a trial slide fails — registry carries internal ids (R-43); a trial must measure, not hit caches
+- [Phase 07]: 07-10: run_cv_unit requires ctx.cfg['cv_provenance']; select_learning_rate tie uses a 1e-12 float guard; record_pilot_g writes the shared-hparams file before the protocol and recomputes the lr rule when per-lr fold AUCs are present — A unit checkpoint must never lack training.cv provenance; 0.905-0.900 is 0.0050000000000000044 in floats; a failure must leave v1 in place; chosen_lr must follow the pre-registered rule
+- [Phase 07]: 07-11: ModelInfo card summary filled from load_model_card behind an mtime-keyed cache; calibrated-ness stays with model_confidence only (no calibrated field) — R-30, D-33: named fields only, stale or missing card gives null fields
+- [Phase 07]: 07-12: modelConfidence decides calibrated-ness in the UI (R-30); wording rule P-2 reconciled by exempting disclaimer and scope statement plus a static PHASE7_UI_STRINGS check — Literal D-34 regex is unsatisfiable against the backend disclaimer and scope statement
+- [Phase 07]: 07-13: run_cv holds the held-out lock read-only by test_set_sha256 (legacy split-sha lock exit 3, count != 0 exit 4); synthetic provenance selectors match encoder id + patch signature only; --check-protocol is structural, mode-specific v1/v2 requirement lives in --preflight and the run — XR-01 lock key independence; synthetic caches carry placeholder identities; keep the check usable before and after pilot G
+- [Phase 07]: 07-14: adopted num_workers 4 for the full extraction (worker trial gain 0.785412, RSS under 3 GiB); projection 1.39 h at 4 workers (upper bound, 2 J2K slides, page-cached), 2.48 h at 2 workers
+- [Phase 07]: 07-01: full 150-slide prepare ran clean (150 ok, 0 failed, 7656.9 s, 4 workers); approve-run-only reply honoured, no replacement loop needed, cohort yaml and checksums unchanged — Registry cohort_extractions_v1.json written with final dataset sha; ready for split freeze
+- [Phase 07]: 07-15: analyze_cv loads the run's config byte copy against the recorded original path, re-verifies split and registry shas twice (exit 3), and records bootstrap size in run_manifest.analysis (summary.json key set stays pinned) — A reduced bootstrap must never read as pre-registered; D-20 summary shape is test-pinned
+- [Phase 07]: 07-02: eval_protocol v1 frozen and committed with user approval (approve-executor-commits); cv_split_v1 frozen and verified; split sha f3f3b5dd45e0 pinned in tcga_nsclc_v0_cv.yaml; held-out lock key test_set_sha256 809bb4c70f2f — One-way pre-registration (D-11, D-12, D-13); pilot G itself is left to 07-17/07-21
+- [Phase 07]: 07-17: pilot fold AUC comes from unit_metrics over OOF rows (unit reports hold macro_auroc only); pilot_g.json arms carry fold ids; --record-pilot-g exits 3 for sha/amendment/rule mismatches and 2 for state problems; the analysis runs in process only for complete CV runs — keeps pilot and CV fold AUCs on one definition; complete runs leave every D-17 file
+- [Phase 07]: 07-18: a synthetic cohort cannot produce a trained-provenance checkpoint, so register_model tests use a trained-provenance COPY of the refit checkpoint; runs recorded SYNTHETIC-TESTED need --allow-synthetic — Honesty (R-29): a TRAINED-ON-REAL card must never describe a synthetic-cohort run
+- [Phase 07]: 07-18: shortcut rule is strict (CV mean ROC-AUC > 0.95 needs --shortcut-review-note, exit 8) and reads cv/summary.json; register_model exits are 0/2/3/7/8 only — D-22/D-31
+- [Phase 07]: 07-20: Phase 7 ADRs are ADR-36 (site-preserved 5x3 CV runner, in-place protocol freeze, pilot G amendment v2, divergence exit 1) and ADR-37 (pooled-OOF temperature, optional result fields, model-card/1.0, D-34 wording reconciliation); ADR-25 stays reserved — Next two free numbers after ADR-35; test_datasets_docs no longer requires the Phase 6 ADR to be the highest
+- [Phase 07]: 07-20: docs do not copy the cohort id; the Phase 6 runbook names dataset.cohort_id in the committed task YAML — A post-QC replacement changed the id once (06-REVIEW WR-07)
+- [Phase 07]: 07-21: shared lr 1e-4 (pilot G tie rule), protocol v2 committed (0c0033c); real V0 CV run 20261015-2325_cv_v0_1d848a6d: ROC-AUC 0.739 [0.624, 0.855] corrected CI (model-selection estimate), T 1.205, test access 0; shortcut trigger not fired — pre-registered rule applied unchanged; user approved at 07-21
+- [Phase 07]: 07-22 HALTED (not complete): V0 refit run 20261016-1203_refit_v0_1d848a6d early-stopped at epoch 7 (best_epoch 2) on the initial loss plateau, inner-val ROC-AUC 0.531, essentially untrained checkpoint; nothing registered, run dir kept as evidence, test access count 0; user: Stop, plan the fix — Refit-rule change (fixed epoch count, minimum epochs or larger patience) alters the pre-registered procedure and needs protocol_version 3 plus a DECISIONS entry via /gsd-plan-phase 7 --gaps; an unchanged rerun is deterministic and reproduces the same checkpoint; 07-23 stays blocked
+- [Phase 07]: 07-24: XR-03 exception - TrainingConfig.restore_best opt-in (default True) lets protocol-v3 refit keep final-epoch weights; best_epoch means epoch whose weights the model carries
+- [Phase 07]: 07-25: refit guard inner_val_not_at_chance passes only when its refusal (AUC <= 0.5 AND |NLL - ln K| <= 0.005) is definitely false; undefined metrics fail closed — Pre-registered GAP-2 thresholds fixed before any v3 refit; AUC <= 0.5 alone is not a refusal at 14-18 inner-val slides
+- [Phase 07]: 07-25: check_shared_hparams for protocol v3 expects the v2 sha (from_sha256 of the from_version 2 record) so tcga_nsclc_shared_hparams.yaml stays unchanged — v3 changes only cv.refit; the derived shared-hparams file names the protocol version that recorded the lr
+- [Phase 07]: 07-26: refit-rule limitation sits before the temperature-transfer item; final_epoch contract without integer epochs makes card build raise; missing manifest test_access_count is an error — Absence is not evidence of zero held-out accesses; card text must carry E or refuse
+- [Phase 07]: 07-30: D-37 display strings derived backend-side from stored numbers; panel shows n/a for a missing string; describeRuntime toFixed(1) left unchanged by user decision — No TS percentage formatter in Phase 7 (D-37); runtime seconds label is not a percentage
+- [Phase 07]: 07-27: describe_architecture describes only values the contract records (no default dropout, no None); user-approved fix of the 07-26 regression — The card must not claim a value the contract does not record
+- [Phase 07]: 07-27: CR-01 for CV runs - lock outcome decided before the manifest; refused_test_lock / refused_test_ids statuses; loader refuses a recorded held-out access (exit 4) — A run whose lock count changed or directory leaked can never load as complete
+- [Phase 07]: 07-28: run_refit takes the pre-registered v3 rule as required keyword-only args; refit CLI derives E from the variant's own CV run and writes manifest status completed only as the last write (guard passed, lock unchanged, scan clean); refused runs exit 4 or 9 and keep their evidence — GAP-1/2/3, CR-01, T-07-98/99
+- [Phase 07]: 07-28: refit config must equal the CV run's config on RECIPE_KEYS (exit 3); an at-bound pooled temperature is refused before the lease; model version = flag, else config, else 1.0.0 — WR-05, WR-02
+- [Phase 07]: 07-29: register_model refuses (exit 7) unguarded, pre-v3, held-out-accessed and at-bound refits; --dry-run prints the exact card and writes nothing; docs carry exit 9 — Registration is one-way (R-29); the recorded guard verdict is recomputed, never trusted; exit codes stay 0/2/3/7/8 for register_model (D-31)
+- [Phase 07]: 07-31: protocol v3 pre-registered (fixed E epochs = lower median of CV best epochs, E = 39 for V0; constant lr; final weights; chance-level guard) and committed with ADR-38 as one user-approved commit c5627c6; any further change needs protocol v4 — GAP-1/GAP-2 required process; back-test: 14/15 CV units pass, failed CV unit and halted refit refused; thresholds chosen after reading those metrics (stated in ADR-38)
+- [Phase 07]: 07-32: V0 registered permanently (tcga_nsclc_v0_abmil_resnet50trunc_v1 v1.0.0, weights sha256 prefix dd5681a1820a) from the guard-passed protocol-v3 refit after user approval; real backend test 1 passed; app check CONFIRMED by the user with an executor-captured Playwright screenshot; held-out test still not evaluated (access count 0); refit training and inner-validation figures are not a performance estimate — Closes GAP-5 and gives ROADMAP success criterion 3 its evidence; the only performance estimate remains the CV model-selection estimate 0.739 (95 pct CI 0.624-0.855); 07-23 closes BAS-04 on the CONFIRMED Outcome block
+- [Phase 08]: 08-04: licence acceptance is a sha-bound LICENSE_ACCEPTED.json created only by the weights CLI (download --accept-license / accept); availability only reads it — Licence consent is the user's act (Q-C); a record for another file digest or licence id counts as no record
+- [Phase 08]: 08-04: weights CLI exit codes limited to 0-3 with a stderr JSON {error, reason, message}; new Phase 8 writers exit 3 for privacy findings while Phase 7 EXIT_LEAK=4 paths stay (F-02) — Session ruling 2026-10-17; D-50 shared table
+- [Phase 08]: 08-06: feature_job_key returns the id itself for one id (single-encoder dedup keys unchanged), sorted unique '+'-join for several — D-30; keeps existing single-encoder jobs byte-identical
+- [Phase 08]: 08-06: JobStore.latest_containing uses exact '+'-token instr() with bound parameters and refuses '+'/'%' tokens; callers validate FEATURE_ID_PATTERN — D-32, T-08-06; no prefix collisions or SQL injection
+- [Phase 08]: 08-11: cohort registry slide status reports misaligned over missing when both occur; cache lookup is by exact expected feature_id — Misalignment is the stronger honesty claim and feature_id is a hash of the full identity
+- [Phase 08]: 08-11: select_benchmark_slide validates Phase 6 vocabulary on every joined qc row; J2K benchmark slide picked with allow_relax=False — Session decision 2: the J2K benchmark slide is required and must never fall back to JPEG
+- [Phase 08]: 08-12: cohort_parameters takes dual rates at the chosen worker count; split_across_nights uses the rounded projected_hours_dual (8.0 h does not split)
+- [Phase 08]: 08-12: write_benchmark_artifacts refuses (privacy_leak / synthetic_in_committed_dir / invalid_payload) before any write; sidecars written first, committed file last
+- [Phase 08]: 08-09: encoder_ids is the primary extract identity; legacy encoder_id aliases encoder_ids[0]; composite job keyed by feature_job_key(missing ids); API refuses multi-encoder predict (422) until Phase 9 — D-29..D-33
+- [Phase 08]: 08-05: timm/safetensors pinned in [ml] only; timm imported lazily inside load_encoder's timm branch; one fp32 preprocess_uint8_batch path serves CPU previews, GPU extraction and tests — Keeps the API process torch/timm-free (D-10, D-11) and removes CPU/GPU preprocessing drift (D-08)
+- [Phase 08]: 08-07: extract_features_multi groups encoders by preprocessing fingerprint per batch (preprocess once, encode members, free), finalizes all writers before publishing in input order; MULTI_ENCODER_MIN_FREE_BYTES aliases gpu_lease.DEFAULT_MIN_FREE_BYTES (F-01) — Bounds peak GPU memory to one preprocessed batch and makes the multi publish all-or-nothing
+- [Phase 08]: 08-10: a required encoder the server does not list is treated as unavailable (never dropped) so panel gating cannot pass on a partial encoder set — Gating over the full required set (D-35)
+- [Phase 08]: 08-01: Q-C confirmed by user ('non-commercial use only', 2026-10-17); ConvNeXtV2 CC-BY-NC acceptance recorded sha-bound, git-ignored — Licence acceptance only after the user's own message (T-08-38)
+- [Phase 08]: 08-01 D-18: fp16 autocast kept for both dual-path encoders (min cosine 0.999968 ConvNeXtV2 / 0.999956 Swin on 256 real CMU-1 rows); no ADR — Real-patch parity >= 0.999; auto_precision stays None
+- [Phase 08]: 08-08: all-hit worker jobs short-circuit; timm CPU fallback refused only for missing timm encoders with device auto — D-27 steps 3-4, R-26; cached, non-timm and explicit-cpu cases stay allowed
+- [Phase 08]: 08-13: --verify-only needs no patch flags (resolution group no longer argparse-required); Phase 7 report writer keeps exit 4, new Phase 8 writers exit 3 — The documented 5b command carries no patch flags; session decision 1 scopes exit 3 to new Phase 8 writers
+- [Phase 08]: 08-14: benchmark --multi takes gpu_idle_snapshot inside gpu_session (after lease/unload/headroom) and before resolve_device (D-47 step 3) — Genuinely idle reading, still context-free; plan task text listed it before the session but D-47 and the plan truth say after
+- [Phase 08]: 08-14: --compare-cache with no valid resnet cache exits 6 missing_features; --device auto resolving to CPU exits 2 cpu_fallback_refused — Fail loudly instead of null parity or a silent CPU benchmark (D-50, D-46)
+- [Phase 08]: 08-02: composite feature request creates one job for the missing encoders only; cache hits are reported on the submit response, so the job result cache_hits lists only the computed encoders — Observed on the real CMU-1 app run; matches 08-CONTEXT D-30
+- [Phase 08]: 08-15: TCGA-mode benchmark configs are cold passes (page cache dropped) and the J2K block carries every config group at workers 2 and 4 — The D-43 worker rule reads read_wait_share and the overnight run reads cold (Pitfall 5); the PHASE8_BENCH_TCGA40X shape pins configs[0] to a resnet single and its configs to cold: true
+- [Phase 08]: 08-16: D-43 rule chose 4 workers for the overnight cohort run; dual path projected 3.23 h (1,534,322 patches), one night — Measured on real CMU-1 and TCGA 40x JPEG+J2K: J2K read_wait_share at 2 workers 0.515, memory ok at 4 workers (swap delta <= 0), thermal drift 1.54 pct (power cap only)
+- [Phase 08]: 08-03: cohort dual-path extraction ran under one lease with 4 workers, 150 ok / 0 failed in 11078.9 s (3.08 h, one attempt, no reruns); 5b exit 0, cohort_features_v1 n_ok 150 of 150, failures.json empty; ENC-05 evidence complete — REAL-VERIFIED run; run-level swap delta +8.4 MiB (swap area already near full, cause unattributed) reported as an observation, other D-43 memory limits held with margin
+- [Phase 08]: ADR-39 recorded for the Phase 8 dual-path encoder decision (number re-checked at write time; ADR-25 untouched, ADR-40 unused) — Plan 08-17 D-45; the file ended at ADR-38 and no conditional precision or Nano ADR was triggered
+- [Phase 08]: 08-18: ENC-01, ENC-02, ENC-04 recorded Complete at I,S,R, ENC-03 at I,S and ENC-05 at R, each verified against committed files and plan SUMMARYs before ticking — Honesty prohibition: levels derived from committed evidence only; the 08-02 app run is supporting evidence for ENC-03 but does not raise it above I,S
+- [Phase 08]: 08-18: benchmark tests no longer call monkeypatch.undo() (scoped MonkeyPatch instead); the real git-ignored id sidecars overwritten by a full suite run were restored byte-identically (sha256 equals the committed inputs[] refs) — undo() dropped the experiments isolation env so test sidecars landed in experiments/runs/phase8_benchmarks; evidence refs must stay verifiable after any suite run
+- [Phase 09]: 09-01: ABMIL instance-encoder hook defaults to the original Sequential so V0 keys and checkpoints are unchanged; V6 late_channel_attention accepted by the config enum but refused by DualPathABMIL with a stable CheckpointError (D-10)
+- [Phase 09]: 09-10: wording.py words better/worse only for confirmatory + p_adj<alpha + CI excluding 0 (delta must lie in its CI, else undefined); descriptive family always code descriptive; detectable_delta_statement is a-priori-labelled unless an observed CI half-width is passed — D-33, DR-14, Pitfall 8 small-n honesty
+- [Phase 09]: 09-12: analysis.probes is recorded only for a skip ('skipped'); --skip-probes removes stale probe files; multi-encoder probe ids come from cohort_features_v1.json (missing registry exit 2, sha/sidecar/schema exit 3, dev slide not ok on its pin exit 6) — Keeps the Phase 7 manifest analysis block byte-identical for full analyses and keeps the run directory consistent with the manifest (T-09-41..43)
+- [Phase 09]: 09-13: sensitivity split is derived from the sidecar-verified primary split; config equality (replace grouping/test_strategy/fold_columns) and test.slide_ids_sha256 equality are asserted before writing, and re-asserted on --verify — T-09-44/T-09-45: the held-out set and pins must never change between primary and sensitivity splits; a sensitivity split cannot be a primary
+- [Phase 09]: 09-14: cv_common.final_scan takes an optional keyword-only scan callable and run_cv keeps a _final_scan wrapper; open_gpu_session takes keyword-only holder_id and purpose — test_run_cv.py patches run_cv.scan_run_dir and must pass unchanged, so the patch seam stays in run_cv; the lease identity run_cv:<pid> / cv_training is passed by run_cv's _open_session wrapper (DR-12, T-09-49)
+- [Phase 09]: 09-04: legacy encoder==encoders[0] mirror rule stays single-sourced in _validate_v11; no cross-part rule added (cross_part_problems already covers D-15)
+- [Phase 09]: 09-06: INFERENCE_PIPELINE_VERSION stays 1.0.0 (single bump is 09-02); attention.h5 1.1 artifacts written before it carry pipeline_version 1.0.0 and are refused by Phase 14 (R-47) — Conservative direction; one bump only
+- [Phase 09]: 09-06: load_attention_arrays in inference/results.py is the single attention.h5 reader; Phase 10 load_attention must wrap it — D-17 one reader, never two
+- [Phase 09]: 09-15: cv.role sensitivity is a cv-mode-only role guarded by the split's own extra.purpose, the primary split sha and the current protocol sha; analyze_cv relaxes the site-baseline assertion only from the loaded split's extra.purpose, never from config — A config cannot relax the primary site-leak refusal (T-09-50); run_cv reproducibility reads amendments[0] so v3 CV runs work and skips the pilot comparison for patient-grouped folds
+- [Phase 09]: 09-07: run_slide_inference loops over contract.encoders for every contract (1.0 is one part); a row-count check after validate_parts guards the concatenation; runtime.feature_extraction is the first computed part's pass runtime — D-19; the one-part path keeps its ids and messages byte-identical, and misaligned parts are refused as incompatible_model before any artifact is written
+- [Phase 09]: 09-11: variant_context refuses an unlocked or id-less base; branch_dims come from selector_dims (cache manifests), never from config — D-25/XR-03: one shared runner, only overrides differ; WR-02 guard is default-closed
+- [Phase 09]: 09-16: model-card/1.1 rules are keyed on schema == model-card/1.1 exactly; dual-path contracts refuse a 1.0 card and encoders are re-derived from the contract on validation — Keeps 1.0 and future 1.2 cards readable while making licence notice and encoder-count rules unbypassable for dual-path models
+- [Phase 09]: 09-16 CR-01: card honesty is derived from the CV and refit run manifests (TRAINED-ON-REAL only when both record it); provenance.run_honesty_levels is recorded; a V0 card with no recorded levels stays valid — A synthetic-cohort registration can never read TRAINED-ON-REAL; the registered V0 card is untouched
+- [Phase 09]: 09-08: dual-path predict is one composite-id job (bag_feature_key); API per-part refusals use the 'part k (role):' prefix; deployed is the single newest validated card claim (ties: greater model_id); new ModelInfo and InferenceResult fields are optional so 1.0 data still validates
+- [Phase 09]: 09-17: deployment for --deployed comes from the live frozen protocol named by the CV run config (variant mismatch exit 2, sha mismatch vs training.ablation or comparisons.json exit 3, also for ablation_member cards)
+- [Phase 09]: 09-17: WR-05 temperature/summary and WR-01 live-lock bindings apply to every non-synthetic contract; the n_boot == protocol bootstrap.B binding only to TRAINED-ON-REAL CV runs
+- [Phase 09]: 09-18: variant_bytes drops training.device so the run-level device override never moves a variant's config sha or the run id; the ablation config keeps training.seed (not D-27's seed_base) so the paper-recipe check passes — D-29 device override; seed_base is an unknown training key and a recipe violation
+- [Phase 09]: 09-18: preflight coverage reads the registry and the on-disk caches (missing_features vs misaligned_features, exit 6, counts only); an absent cohort_features_v1.json is exit 2, an unusable one exit 3; --stage all needs pipeline 1.1.0; extra reasons legacy_lock_key, encoder_unavailable, training_recipe_mismatch, reference_run_mismatch, sensitivity_variants_mismatch keep the D-45 exit numbers — D-02/D-45; analyze_cv precedent (09-12); the lock is read only under test_set_sha256 (DR-15)
+- [Phase 09]: 09-09: AnalysisPanel default model is explicit selection, then deployed, then first; deployed is only the default, never labelled best/validated — D-24, T-09-28
+- [Phase 09]: 09-09: Phase 8 multi-encoder guard lifted in AnalysisPanel; encodersReady still gates prediction per required encoder — 09-08 API accepts dual-path prediction; deployed V4 is the default
+- [Phase 09]: 09-19: the 72 h hard stop is evaluated after the D-40 reductions (v0_source import, sensitivity_repeats 1); estimate.json and a budget_exceeded manifest are written before exit 2
+- [Phase 09]: 09-19: ablation device is --device, else the device a resumed run recorded (estimate), else cpu; the estimate probes cuda only when cuda is available and the config lease is not off
+- [Phase 09]: 09-19: an imported V0 keeps its Phase 7 model ids and the reference config sha as its unit sha, so resume never recopies it; unit reports are checked for config sha, seed and training-block sha
+- [Phase 09]: 09-02: INFERENCE_PIPELINE_VERSION bumped 1.0.0 -> 1.1.0 once (commit acd4954); R-47 fixture inference_pipeline_versions.json (stale/current/synthetic) committed; Phase 5 pin id inf_ec4db68eb1718257 -> inf_0709addf0dadecc1 — D-17/R-08 single bump; Phase 14 gates persistence with 409 inference_pipeline_stale
+- [Phase 09]: 09-20: comparisons.json estimate_label is the model-selection label for TRAINED-ON-REAL and the D-01 banner for synthetic runs (never null); complete means every enabled variant has every unit and its analysis files; the run protocol sha is read from run_manifest.inputs.eval_protocol — register_model (09-17) refuses a comparisons file without a non-empty label, which would block the 09-22 synthetic registration path; the eval_protocol core key always names the repository's live protocol file
+- [Phase 09]: 09-21: site_effect interpretation_code classifies the unit-mean gap (patient_grouped minus site_preserved); basis recorded in the file — D-39 leaves the basis open; the unit mean is the protocol's primary-metric basis, pooled gaps per repeat are reported beside it
+- [Phase 09]: 09-21: --stage sensitivity needs --resume of an analysed cv run, takes no --variants, re-renders REPORT.md and adds a sensitivity block to the run manifest (update, not rewrite) — the site-preserved side is read from variants/<V>/cv/summary.json; a full manifest rewrite would drop the analysis record
+- [Phase 09]: 09-22: refit_from_cv_run is the one refit core (Q1 option a); the stage hands it a variant_context hook and the held lease; V1-V5 only, one session, pre-lease checks, exit 9 stops the stage — Phase 7 CLI behaviour unchanged (47 tests); no second refit implementation; a refused guard is a designed stop with evidence kept
+- [Phase 09]: 09-22: frozen_set.json created_at is the newest refit manifest timestamp, --stage all stays preflight-only, freeze needs a valid model card for V1-V5 — D-36 byte-stable rewrite; registrations between refit and freeze are the user's; registered means written by register_model.py
+- [Phase 09]: 09-27: ADR-40 (inference 1.1.0), ADR-41 (dual_path_abmil), ADR-42 (Table-5 ablation protocol) landed; docs describe the pre-registered design only, no result — ADR-39 present at landing so numbers are the next free; ADR-25 stays reserved for Phase 14
+- [Phase 09]: 09-23: user approved protocol v3 unchanged (reply 'executor'); patient split pinned (8e5c5a44...), preflight PASS; --estimate chose device cpu, 17.73 h for 125 trainings, within the 36 h budget so no D-40 overrides; run 20261018-1435_ablation_6369376e — estimate.json within_budget; resume with --stage cv --resume <run>
+- [Phase 09]: 09-24: real V0-V5 CV (90 units) and analyze complete; H1-H3 all no_detectable_difference at 120 dev slides (CI half-width ~0.06 AUROC); V4 highest mean CV ROC-AUC 0.824 (model-selection estimate only); V0 reproducibility flag 0.0208 vs 0.02 recorded, not a gate; shortcut trigger not fired; test lock 0 — Estimates only; deployed variant not chosen or changed from them; Phase 16 evaluates the test set
+- [Phase 09]: 09-25: refits V1-V5 (E 10/13/9/10/6) passed the pre-registered guard; site-effect sensitivity is descriptive only (V0 gap -0.0287 patient_grouped_lower, V4 +0.0106 no_material_gap); held-out lock 0
+- [Phase 09]: 09-03: user approved registering V1-V5 (reply 'approve'); V4 deployed only; frozen set V0-V5 written, held-out lock access_count 0
+- [Phase 09]: 09-26: user replied "confirmed" on the V4 panel; the app prediction is in-sample for the refit (development slide) and is not a performance statement
+- [Phase 09]: 09-28: FUS-01 I,S; FUS-02 I,S,R; FUS-03 L; FUS-04 L,R; FUS-05 L recorded Complete at exactly their evidenced levels; all results are CV model-selection estimates, held-out test pending Phase 16 — Honesty rule: levels copied from committed SUMMARY evidence, never rounded up (T-09-106)
+- [Phase 09]: 09-28: open Phase 9 items kept as unchecked TODO limitations (check-protocol not role-aware for sensitivity configs, stale ablation_table5.yaml comment left unedited to keep run id and --resume, card n_slides null / git_dirty true) — Closure plan edits documentation only; the config file's sha names the run id
+- [Phase 10]: 10-04: contribution layers use one symmetric-linear rule contribution_values01 on raw logit-space margins; heatmap grids capped at 16,777,216 cells — D-07 single rule for every caller; T-10-04-02 bounds image size from a tampered manifest
+- [Phase 10]: 10-05: safety_texts loader created in this plan (Phase 13 not landed); VI drafts UNVERIFIED (Q-F open); 13-01 must keep all 12 keys and allowed_negations/allowed_data_terms semantics — D-45 ownership branch; D-44 VI review pending
+- [Phase 10]: 10-06: attention-check library: summarize_deletion CI only from stats.cluster_bootstrap (ci_method cluster_bootstrap_percentile); summarize_stability rows carry a stability() dict; deletion_probe gained keyword-only chunk
+- [Phase 10]: 10-07: formatPercent pre-quantises with Number(v.toFixed(digits + 2)) before Intl (raw ICU halfExpand differs from exact-binary ROUND_HALF_UP); sole Intl percent formatter in src/frontend/src/i18n/format.ts — R-44 amendment; pinned by the shared Phase 7 fixture and two fixture-independent assertions
+- [Phase 10]: 10-07: i18n catalogue has 116 flat keys; VI values are UNVERIFIED executor drafts (D-44, Q-F open); interpolation variable is {step}, never {stage} — UI-SPEC E-1/E-2; D-37 forbidden-term regexes ran with 0 hits
+- [Phase 10]: 10-08: expandRect shifts the grown rect inside the slide (keeps 4x focus context) and cullRects drops edge-touching rects; Level0Rect {x,y,width,height} used for all geometry
+- [Phase 10]: 10-09: load_attention/load_inference_attention wrap Phase 9 load_attention_arrays (single attention.h5 reader); no 09-06 amendment needed — 09-06 landed before 10-09; heatmap.py imports no h5py
+- [Phase 10]: 10-09: write_synthetic_inference is torch-free, byte-deterministic and labelled synthetic_test_fixture/SYNTHETIC-TESTED; model_card_v0_shape.json fixture also anonymises site/scanner levels — D-50, T-10-09-01, T-10-09-03
+- [Phase 10]: 10-10: safety-texts ETag is quoted '"st1-"+sha256(texts_sha256|lang)[:16]', exact If-None-Match 304, Cache-Control private, no-cache; texts loaded once in lifespan (fail closed) into app.state.safety_texts — D-12, D-46: one startup-loaded source of safety text, revalidated on change
+- [Phase 10]: 10-11: attention-checks CLI run id kind is attention_checks (Phase 5 writer pattern), patient with any test slide refused, held-out attention only via the 10-06 library (16-02) — XR-15/R-49: no unlock path in the CLI
+- [Phase 10]: 10-12: VI_REVIEW hard-coded UNVERIFIED; LanguageReviewNotice/UnverifiedMark driven by it until Phase 15 UI-05
+- [Phase 10]: 10-13: WSIViewer redraws via drawRef on update-viewport with current=true, canvas sized by ResizeObserver for DPR, keyed tissue overlay, patch grid culled with cullRects (MAX_RENDER 4000 plus dense hint), __WSI_PERF__ frame-time hook (t0_source unverified in a real browser until 10-31) — D-25..D-29, D-53
+- [Phase 10]: 10-14: synthetic-provenance hiding (404 model_unavailable) runs before the staleness 409 in require_fresh_inference; Phase 14 D-28 applies R-47 after it — A hidden synthetic result must never reveal its existence
+- [Phase 10]: 10-15: useSafetyTexts returns the whole SafetyTextsPayload as texts; hook state is language-stamped so a late response for a deselected language never renders — T-10-15-02; safetyText(payload,key,vars) and unverified_keys stay reachable
+- [Phase 10]: 10-15: Phase 10 TS contract types written contract-first from CONTEXT; cross-checked against the real backend by 10-31 and 10-02 seeded smoke — Frontend and backend plans proceed in parallel
+- [Phase 10]: 10-16: WSIViewer heatmap gains optional legend and syntheticLabel fields (UI-SPEC chip and synthetic badge text); tooltip position fixed per hovered cell; viewer shows heatmap.image_error when drawImage throws
+- [Phase 10]: 10-17: TopPct is an int with an AfterValidator, not Literal ints (pydantic does not coerce the query string to a Literal int); contribution_top reuses PatchRankEntry with rank inside the class contribution layer — Keeps FastAPI's default 422 body and the frontend PatchRankEntry type unchanged
+- [Phase 10]: 10-18: screening-pending loading row sits between no_inference and screening_error (shows no output, keeps earlier rows visible) — A re-run (inference_running) or a stale slide must not be hidden behind a spinner
+- [Phase 10]: 10-18: useHeatmap highlights depend only on showOutlines (per plan); viewer must draw them with a non-null heatmap or an explicit focus — Highlights carry attention ranks without the heatmap being enabled
+- [Phase 10]: 10-19: onSelectionChange dedupes on a JSON content signature (status identity changes every poll); Tabs testIdPrefix prop; tabs.aria_label catalogue key
+- [Phase 10]: 10-20: PatchImageSize is an int plus AfterValidator (a Literal of ints rejects the query string); the original overview variant ignores heatmap params in its ETag and cache key; overview level-0 size comes from the manifest grid — Same pydantic coercion limit as TopPct in 10-17; keeps original overview independent of class_contribution; thumbnail LRU holds arrays only
+- [Phase 10]: 10-21: model card is read with validate_model_card(card, contract=contract) so a stale-weights card is 409 model_card_invalid; every full 64-hex digest in the model-card-view body is cut to a 12-character prefix — Strict superset of the D-20 validator call; satisfies the no-64-hex truth for the real V0 card whose protocol and provenance blocks hold digests
+- [Phase 10]: 10-22: ScreeningOutput hides percentages when the confidence_label safety text is missing; screeningError and cardError are optional props for the error code and card messages — A percentage must never appear without the locked 'not severity or stage' label (T-10-22-01); ScreeningView carries no error detail
+- [Phase 10]: 10-23: screening scope, class display names and texts_version are read from the one app.state.safety_texts object (v1 tasks.<task_id>.* keys first, v0 scope_note fallback); PDF/Insight must reuse the same keys and precedence — R-21 single backend source; Phase 14 switching the texts switches Screening, Insight and PDF together
+- [Phase 10]: 10-24: held-out metrics table is generic over entries with a finite value/mean and two-number ci95; card strings cut any 64-hex run to a 12-char prefix; useAboutData(attempt) enables retry-on-reopen — UI-SPEC D-38/D-57 and T-10-24-02
+- [Phase 10]: 10-01: dense seeded slide uses its own model id synthetic_fixture_dense (contract differs from the 128 px slides); D-51 dense parameters (output 32, stride 23, 177x177 = 31,329) accepted unchanged and recorded in fixture notes
+- [Phase 10]: 10-25: gallery overlap note shows when patch_count <= top_k + bottom_k (spec condition); least/contribution tiles use gallery-least-tile-<rank> / gallery-contribution-<class>-tile-<rank> test ids — D-40 states the N <= k + bottom condition; ids must stay unique across lists
+- [Phase 10]: 10-25: legend stops are allow-listed to hex/rgb colours and image URLs are built in try/catch (unbuildable -> unavailable box); missing safety caption shows screening.texts_unavailable — T-10-25-02 mitigation; a caption must never be silently absent
+- [Phase 10]: 10-26: tile-latency benchmark samples idle and traffic tiles as interleaved halves of one region; re-run selection looks at 11.4 ms comparability only, never the ratio gate — Same-run ratio compares like with like and a re-run can never be used to shop for a passing ratio
+- [Phase 10]: 10-02: screening data hooks live in App via useScreeningTabData(selection) and ScreeningTab takes {selection, data, onShowInViewer, assistantSlot?}; Phases 14-16 mount via assistantSlot — Single polling loop and lifted selection; heatmap prop reaches viewer only when enabled, decoded, ready+shown, summary present and heatmap_caption non-empty
+- [Phase 10]: 10-27: formatBytes takes the UI language; formatNumber gained an additive grouping option so EN sizes stay byte-identical — Keeps '1024.0 KB' unchanged in EN while VI uses a decimal comma
+- [Phase 10]: 10-28: WSI_E2E_FIXTURE_JSON propagates to Playwright workers via process.env (verified); test-results/e2e-fixture-path.txt kept as fallback
+- [Phase 10]: 10-29: AnalysisPanel confidence values render formatPercent(numeric, lang) gated by the backend display string (absent display string reads n/a, keeping the pinned test unmodified); backend *_display fields untouched — R-44 consistency with the Screening tab and Phase 13/15 reuse of the display fields
+- [Phase 10]: 10-29: added allowed_negations fragments 'not severity' (EN) and 'không phải mức độ nặng' (VI) to safety_texts.v0.yaml; texts sha256 changed on purpose, no test pins a literal sha — Phase 7 heading 'Model confidence (not severity)' and its VI draft need a negation; narrow exact fragments only
+- [Phase 10]: 10-31: screening.spec.ts reads viewport positions through the viewer click readout (one click per reading, only while the view is still) and heatmap pixels through getImageData with outlines off — The OSD instance is not exposed to the page; a click during a pan animation cuts it short
+- [Phase 10]: 10-32: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and typed i18n), ADR-45 (attention sanity checks and wording) recorded; ADR-25 stays reserved for Phase 14 — Next free numbers after ADR-42; Phase 10 design decisions D-56
+- [Phase 10]: 10-32: success criterion 2 (30k-cell frame time, tile p95 vs 11.4 ms) recorded in TODO as an open item with no status until the 10-30 timed run — No timed run exists; claiming MET or NOT MET would be unsupported
+- [Phase 10]: Criterion 2 decision (10-30), verbatim: "Record; fix via gap plan". Frame half MET at DPR 1 and 2 (frame_main_ms p95 0.4/0.5 ms on 31k cells); tile gate (a) NOT MET (cmu1 ratio 16.43, dense 1.63 vs <=1.10; comparability (b) holds). Criterion text NOT changed; route to /gsd-plan-phase 10 --gaps for a backend fix (render overview outside tile entry.lock), then re-run heatmap_overhead.py idle. XAI-03 performance half NOT met - not marked complete. — Plan options assumed a DPR 2 frame failure that did not occur; measured status recorded honestly with a gap-closure fix instead of relaxing the criterion.
+- [Phase 10]: 10-03: real-slide UAT approved by the user; evidence stored as 25 JPEG q90 4:4:4 screenshots (06 dropped, identical to 07); model card images 19 and 25 kept (public cohort names only) — User decisions at the Task 3 checkpoint; F7: alignment/plumbing on an in-sample development slide, not model performance
+- [Phase 10]: XAI-03 left open: tile p95 vs Phase 3 baseline NOT MET (10-30: cmu1 16.43x, dense 1.63x); gap plan via /gsd-plan-phase 10 --gaps — Requirement text requires tile p95 unchanged; frame half MET, tile half NOT MET; user decision 'Record; fix via gap plan'
+- [Phase 10]: 10-33: explainability overview and patch reads use SlideManager.lease_reader (own handle and lock); D-15/D-16 lock detail superseded for these two reads per the 10-30 user decision; max_size snapped to buckets (256, 512, 1024, 2048) as an upper bound with post-snap hm1 ETag params — Gap 1 of 10-VERIFICATION: cold overview read held the tile lock (tile p95 ratio 16.43); ADR-43 amendment in 10-39
+- [Phase 10]: 10-35: outline visibility is one filter at box-building time on the snapped box (strict inequalities), feeding both stroke passes and the label loop; edge-touching boxes are not visible
+- [Phase 10]: 10-36: mixed synthetic and trained provenance runs of attention_checks.py are refused (exit 2); every accepted run carries one provenance level — Neither SYNTHETIC-TESTED nor TRAINED-ON-REAL is true for a mixed run; no legitimate use mixes them
+- [Phase 10]: 10-37: user selected 'investigate' - criterion 2 recorded NOT MET (tile half: cmu1 ratio 1.216, dense 1.497 vs 1.10) and MET (frame half, DPR 1 and 2); XAI-03 stays Pending; /gsd-debug on residual tile-latency tail (GIL vs lock vs cache) before another fix
+- [Phase 10]: 10-38: XAI-03 stays Pending; UAT re-capture approved (user reply 'Approved') but 10-37 tile-latency half of criterion 2 is NOT MET and user chose investigate
+- [Phase 10]: XAI-01, 02, 04, 05, 06 set Complete from the 10-39 run evidence; XAI-03 stays Pending (tile half of criterion 2 NOT MET: cmu1 1.216, dense 1.497, limit 1.10; user chose investigate) — Status edits follow per-ID rules over committed JSON and recorded user replies; generic mark-complete not run. Next: /gsd-verify-work 10, then /gsd-debug on the residual tile-latency tail.
+- [Phase 10]: Phase 10 closed by user override with XAI-03 Deferred: criterion 2 tile half NOT MET (cmu1 1.216, dense 1.497 vs 1.10); 10-VERIFICATION.md status passed is a recorded override (verifier_status gaps_found) — Carried forward: /gsd-debug on the tile-latency tail, WR-01 cold-overview benchmark fix, re-measure; XAI-03 becomes Complete only if gate (a) is then met
+- [Phase 13]: Keep the code-reviewed min_ollama_version floor 0.5.0 against the SPK-01 measured server 0.32.4; never silently lower the check (reconciled for the ADR-46 note in 13-08)
+- [Phase 13]: Reuse gpu_lease.resolve_ollama_host for the loopback rule with a host default that never reads os.environ
+- [Phase 13-grounded-generation-safety-engine]: 13-02: stream open runs inside the reader thread so deadlines and cancel cover connection setup; poll slice 0.05 s
+- [Phase 13-grounded-generation-safety-engine]: 13-02: attribution snapshot is fallback-only; fixture gate runs before the insufficient fallback per the plan order
+- [Phase 13-grounded-generation-safety-engine]: 13-04: TX_VI split into stripped-ok main plus folded-only mo pattern (stripped mo collides with mo tissue) — Per-pattern stripped flags require the mo alternative folded-only; folded union still equals the seed.
+- [Phase 13-grounded-generation-safety-engine]: 13-04: Sentence.cites parses empty to R-CITE-02 (server schema has no minItems); ChatML evidence items drop under D-18 instead of mapping — Two Rule-1 auto-fixes aligning prior artifacts with the specified rule behaviour.
+- [Phase 13-grounded-generation-safety-engine]: 13-05: decide reason_rules carries hard-rule ids on hard fallback, all repair-class ids otherwise; terminal decisions carry empty feedback_lines
+- [Phase 13-grounded-generation-safety-engine]: 13-05: render-kind rule examples pin the fixture contract only; firing semantics belong to the 13-06 renderer which consumes them
+- [Phase 13-grounded-generation-safety-engine]: 13-05: FP-corpus acceptable bar is zero repair-class verdicts; Wilson rate_report helper lives in fixture rule_cases.py for 13-09 fp-report reuse
+- [Phase 13-grounded-generation-safety-engine]: 13-07: five retrieval components are index_id/kg_version/qf_version/retriever_version/embedding_model_id with retrieval_signature alongside, so retriever and formulation bumps both change ins_/ans_
+- [Phase 13-grounded-generation-safety-engine]: 13-07: router-terminal ids hash the reduced eight-field set with settings and index inputs ignored, proving no-index/no-LLM availability by construction
+- [Phase 13-grounded-generation-safety-engine]: 13-07: audit stores engine rule actions on verdict rows and repair decisions on attempt rows; replay reports per-attempt mismatches and refuses only on drift, raw-off, or unknown requests
+- [Phase 13-grounded-generation-safety-engine]: Cache hits return before verify/retrieval with no audit row, empty packs, and an empty sha; the original audit/cache rows stay the provenance (13-08) — run_generation is the only orchestrator; route_fn threads into answer_router_terminal so Phase 17 overrides compose; lookup uses a provisional synthetic flag, puts the final build flag (13-08)
+- [Phase 10]: Phase 10 reopened by user decision (2026-10-20) with XAI-03 still Deferred; the override closure (000dc2e) is undone and 10-VERIFICATION.md is back to gaps_found 8/9 — User continues with Phase 16 while Phase 10 stays In Progress on the deferred tile-latency gap (/gsd-debug, WR-01 fix, re-measure)
+- [Phase 16]: 16-04: keep the Phase 10 attention RNG (cascade seed + stage index; deletion default_rng((seed, int(q)))); flip rates and stability Jaccard are additive options on the XAI-06 owner modules — User decision 2026-10-19 (D-22/D-23/D-24 amendments); rand:<parent>:<stage>:<seed> recipe ids describe the library scheme and REPORT.md states the deviation in 16-22
+- [Phase 16]: 16-05: heldout.py scores every held-out metric in one pass per bootstrap index array over rows sorted by patient_key; shared_bootstrap_indices makes the single stats.cluster_bootstrap_indices call and its list is reused by every member — One resampler and one row order keep paired comparisons paired (T-16-07) and make results independent of input row order; the percentile rule is the stats.cluster_bootstrap rule, cross-checked in a test on the same seed
+- [Phase 16]: 16-05: load_predictions accepts an optional per-row schema key (must equal heldout-prediction/1.0 when present); heldout_metrics records the checkpoint temperature but never fits it; BCa omitted with reason 'not provided by wsi_ai.evaluation.stats' — D-14 lists no schema field in the row, so 16-17 may add one without breaking the reader; D-15/D-16/D-17 forbid a fit function in heldout.py and allow BCa only if Phase 5 provides it
+- [Phase 16]: 16-06: predict_member needs an extraction pin per scored slide (unpinned is refused as misaligned_features) and a cpu or lease-resolved device (auto refused). — Fail-closed on D-11 (pin) and R-26 (lease); resolve_bags alone ignores a missing pin.
+- [Phase 16]: 16-07: write_test_access_record gained a confined relpath keyword (relative POSIX under test/, no '..', .json, resolved target inside <run_dir>/test); run_ablation.refit_variant_with_seed reads the device from the ablation run manifest and refit_from_cv_run(seed=None) keeps seed 1337 — D-07 amendment (one writer, confined path) and D-08 (seed refits through the one refit core); defaults pinned by tests
+- [Phase 16]: 16-08: heldout_world copies carry the real_dirs_unchanged guard (anchored to __file__, not suite-wide autouse); make_trained_provenance relabels members, refit and V0/V4 fold checkpoints in tmp only and re-freezes; V0 keeps its synthetic card — Every Phase 16 CLI test is guarded without making unrelated experiments tests depend on concurrent real activity; the V0 fold checkpoint cannot carry a valid trained card
+- [Phase 16]: 16-10: model-card/1.2 D-33 evaluated-block rules apply to 1.2 cards only; 1.1 rules apply to a 1.2 card that is dual-path or has licence-field encoders, so a real 1.0 V0 card moved to 1.2 still loads — Applying the 1.1 gates to every 1.2 card would drop the real V0 card (no run_honesty_levels, no licence fields) from load_model_card and the API; the pre-existing minimal evaluated test pins legacy 1.0/1.1 behaviour
+- [Phase 16]: 16-11: evaluate_test preflight runs label-side leakage checks before load_cv_split and locates the extraction registry through the ablation run manifest — An edited label CSV changes the dataset sha, so load_cv_split alone would report every leak as split_sha_mismatch; the D-10 plan names no registry.
+- [Phase 16]: 16-11: preflight protocol chain is the three-way sha equality (plan pin, current protocol file, frozen_set.eval_protocol_sha256); check_protocol_chain is not called — check_protocol_chain needs the CV run byte copies of v1 and v2; Phase 9 preflight already verified the chain for the same pinned sha (RESEARCH C11).
+- [Phase 16]: 16-12: heldout.py part 2 interfaces fixed for 16-17/16-23: cv_vs_test takes n_institutions and test_access_count and a deployed flag (default true, so a forgotten flag raises the shortcut review rather than hiding it); held_out_card_block takes member_id and member_weights_sha256_prefix and an attention_summary bound to the member's own weights prefix; every new aggregate refuses a patient_key that is not a pat_ key — The plan signatures lacked class names, label counts, member identity and a clock; the safe default for the shortcut flag errs toward review; the pat_ guard is the T-16-35 input-side mitigation
+- [Phase 16]: 16-13: the preflight leakage check reads test_ids_absent from the ablation run, the refit run of each frozen entry, the run named by training.cv.cv_run_id and, for seed refits, their own aux directory; parity uses a stored dev-slide app result proven by its derived inference id, else the in-process app path on the first dev slide — Source runs must be discoverable from the member's own recorded provenance; the parity reference must be of exactly the deployed weights; float noise at the inclusive 1e-3 boundary counts as equal
+- [Phase 16]: 16-14: HeldOutTestView flattens the evaluated card block in the view (option a); unset fields are omitted so a not-yet-evaluated card serialises as in Phase 10; ModelInfo gains held_out_roc_auc, held_out_test_access_count, held_out_rerun_count — RESEARCH C1/A4 resolved: the Phase 10 projection reads the top-level held_out_test and drops unknown keys, so flattening in the view keeps the generic ModelCard table contract; presence semantics keep the 1.0 card body byte-identical
+- [Phase 16]: 16-14: the real V0 backend test expects evaluated once the read-only real lock counts >= 1 access; test_phase10_real_heatmap.py still asserts not-yet-evaluated text and must follow the lock in 16-23 or the 16-01 closure (deferred-items.md) — RESEARCH C15; the file is outside 16-14's declared files
+- [Phase 16]: 16-15: the freeze refuses (exit 3) a planned seed refit that is not on disk unless the run records evv02_partial; a plan with seed_refits.enabled false needs no seed member and the freeze records the D-08 deviation itself — A member added after the freeze would be a second access, so a freeze before --stage seed-refits must not silently omit the seed members (T-16-45).
+- [Phase 16]: 16-15: --stage seed-refits --device overrides the Phase 9 manifest device through a new optional device keyword of run_ablation.refit_variant_with_seed (default unchanged); one gpu_session is held for both refits and a busy GPU exits 5 gpu_busy — The lease and the training device must agree; the plan's own must_have says --device overrides the manifest device.
+- [Phase 16]: 16-16: the flattened held-out metric entries stay under HeldOutTestView's index signature (unknown) and are read only through isHeldOutMetricEntry and buildHeldOutRows; a value without a usable CI is never shown (both cells n/a) — A strict named entry type broke a Phase 10 ModelCard test that builds a malformed entry on purpose, and the UI must treat a card as untrusted input (T-16-49, T-16-50)
+- [Phase 16]: 16-17: the run stage refuses the first TRAINED-ON-REAL access from the read-only lock count, checks the frozen subject against the manifest and live members, resolves every member's bags and opens the GPU session before the single TestLock.acquire; outputs are staged, scanned and moved with metrics.json last — TestLock.acquire logs refusals into (and creates) the lock file, so every refusal that needs no lock is made before it; a crash after the acquire restarts under the same subject (is_new false) without a second access
+- [Phase 16]: 16-17: a synthetic run carries the SYNTHETIC banner on every label including the nested cv_vs_test test label; run files hold patient_key only and are scanned in staging before publish — D-01 forbids the phrase held-out estimate for SYNTHETIC-TESTED and R-27/R-28 forbid identifiers in run files; heldout.cv_vs_test renders the held-out wording itself so the run stage overrides it
+- [Phase 16]: 16-18: ModelCard treats an evaluated held-out view with no Phase 16 field as legacy (Phase 10 generic table kept); any view with a Phase 16 field is guard-checked, and a SYNTHETIC-TESTED card shows no number on any path — Keeps the pre-existing Phase 10 ModelCard tests unmodified (S11 older backend) while a stripped Phase 16 label still fails closed to the S5 alert
+- [Phase 16]: 16-19: the AnalysisPanel held-out line reuses the shared heldOutGuard on a minimal view (so the label rule applies too); S4 synthetic is decided before the guard and only for an evaluated status; the CV clause moved to the same formatter as the held-out line — One guard for card and panel cannot drift; a synthetic card never shows a number; one paragraph never mixes decimal separators in VI
+- [Phase 16]: 16-20: a rerun re-evaluates a recorded access only (no_recorded_access, exit 4, nothing logged); --new-test-access needs a recorded first access (never a way around --confirm-unlock); every rerun is written to test/rerun_<n>/ and disclosed in run_manifest.reruns[] at the moment it is evaluated — D-02/D-07 honesty: a model change can only be a new, reasoned, counted access in a new run dir, and a code-only rerun is versioned and counted, never presented as the first evaluation
+- [Phase 16]: 16-21: the attention stage never makes an access: a read-only check of TestLock.accesses() for the run's frozen subject comes before any acquire (exit 4 attention_before_unlock), acquire only with new_access=False and confirm_first_access=False, no --confirm-unlock or --new-test-access flag, recipes only from derived[] of the access set on disk — D-39 and XR-15: Phase 5 would grant a first access to a SYNTHETIC-TESTED subject without confirmation, so the check must precede the grant; a tampered access set is another subject and is refused read only
+- [Phase 16]: 16-22: the 14 report sections are always present in order; section 12 (shortcut review) holds Not triggered unless cv_vs_test.json requires the review; heldout_report.py keeps its own ReportError and atomic write because cv_common and analyze_cv import torch — The tracer needs 14 headings in a run where the review is not triggered and the shortcut test wants the review text only when triggered; the torch-free import is a must-have and cv_common loads torch
+- [Phase 16]: 16-22: --publish renders and scans every text before any write (REPORT.md run profile, published copy full scan with forbid_internal_ids), shows strata levels under 5 slides by size only, disclosure as counts per model and rerun files as a count — A level of one to four slides is a per-slide row in a committed file; a failed scan must leave no file behind
+- [Phase 16]: 16-23: update_model_card.py binds a registered card to the evaluated weights by the full weights hash of a frozen access-set member and refuses every SYNTHETIC-TESTED run — A synthetic run takes the synthetic banner, never the held-out label of a card (R-29, D-01); aliases are only registry names of the same weights, so a hash match is the whole binding; the access set is re-hashed against the freeze record so it cannot be widened afterwards
+- [Phase 16]: 16-23: the deployed member needs --shortcut-review-note when cv_vs_test says so OR its own held-out ROC-AUC is above 0.95; the before copy of a card is the one before the FIRST update of the run — An edited or stale flag cannot hide the shortcut review (T-16-78); keeping the first before copy preserves the pre-held-out card across repeated updates of one run
+- [Phase 16]: 16-24: the rehearsal of the real development slides never calls check_parity (it writes parity.json and may run the in-process app path); it compares the deployed member with every stored development result of its exact weights at 1e-3 and prints NOT COMPARED when none exists — No write under real data or processed, and no metric value printed; the real parity gate still runs in the 16-26 preflight
+- [Phase 16]: 16-24: the end-to-end test relabels the seed-refit checkpoints trained between seed-refits and freeze (fixture label, tmp only) so the full chain including seed refits runs in real mode — A real-mode freeze refuses synthetic members; make_trained_provenance only covers registered members and folds
+- [Phase 16]: 16-25: held-out runbook documents the second-access limit as decided 2026-10-21 (gap plan later): preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock, --new-test-access is reachable only for a run dir frozen before access 1, no workaround; ADR-57 (single held-out unlock) and ADR-58 (model card 1.2, descriptive comparisons, T never fitted, patient keys) landed as the next free ADR numbers — The runbook and ADR-57 must match the shipped code (16-11 implements D-07's count-0 check unconditionally); a gap plan after Phase 16 verification adds a spent-lock --new-test-access --reason path to preflight, seed-refits and freeze; the lock is never edited or deleted.
+- [Phase 16]: 16-26: user approved the frozen held-out plan pins and the V4 seed refits (reply: approve) — Pins recomputed read-only and matched; real preflight run 20261021-0558_heldout_74321782 passed with test unspent; seed refits (V4 seeds 3337/3338, cpu, ~655 s) run in 16-27 so EVV-02 can close with seed stability
+- [Phase 16]: 16-27: user approved the frozen access set (38 members: 6 frozen, 30 fold, 2 seed; 6 aliases; 20 recipes; subject 226dbafcb584) before the unlock (reply: approved) — T-16-90 mitigation: the frozen subject was reviewed by the user before 16-01 so no member is added after the unlock and reported as access #2
+- [Phase 16]: 16-01: the user approved THE unlock (reply: approve); the held-out test was accessed exactly once by run 20261021-0558_heldout_74321782 (subject 226dbafcb584, test accessed 1 time(s)); shortcut_review_required false (deployed V4 held-out ROC-AUC 0.8267, 95% CI 0.6533 to 0.9600) — The unlock was authorised once at the blocking checkpoint after the 16-26 preflight pass, the 16-27 frozen access set and the 16-24 suites. Nothing may be re-selected, re-tuned, re-calibrated or re-registered from the results; a code fix is a user-approved --rerun --reason in a gap-closure plan and a model change is a counted second access (D-02).
+- [Phase 16]: 16-28: user approved the held-out attention-check summary (reply: approved); count stays 1; EVV-02 not partial (seed stability ran) — The attention stage reused the existing access (is_new false, lock access_count 1); seed refits existed so seed stability ran; the negative attention_uv rho is recorded plainly with no interpretation; attention is not explanation.
+- [Phase 16]: 16-02: user approved the six card updates with a gap item (reply: approve + gap item (Recommended)); cards V0-V5 now model-card/1.2 evaluated, test accessed 1 time(s) — The held-out report is published and the dry-run cards were shown before any write; the card attention block lacks the randomisation stage name and the attention_uv rho, so a gap plan fixes the card builder and re-applies the six cards (no new test access).
+- [Phase 16]: 16-29: user approved the real UI evidence (reply: approved + extend gap item (Recommended)); EVV-01..03 recorded at L; gap item extended to the UI attention CI label — The 24 barcode-checked screenshots show the evaluated held-out block honestly on the real cards; the UI attention lines imply a CI of the median where the bracket is the CI of the per-slide mean, so the 16-02 gap item (card stage name, attention_uv rho) now also covers the catalogue wording; EVV-02 is not partial because seed stability ran in 16-28; two experiments real-state guard tests are recorded for the gap plan
+- [Phase 16]: 16-30: four additive keys (randomisation_stage, randomisation_level, attention_uv_median_rho, attention_uv_level) inside model-card/1.2, validated all-or-none and pre-registered; no 1.3 bump, the six registered cards load unchanged until 16-33 re-applies them — ADR-58 defines 1.2 as additive; all-or-none keeps the 16-02 cards valid so the API never hides a card
+- [Phase 16]: 16-35: a run prepared with --new-test-access --reason at lock count N is refused at seed-refits, freeze and run when the count is no longer N (exit 2 config_invalid, before the lock); the CR-02 restart of its own incomplete publish is not a drift — prepared_access_index must never disagree with the access the run gets; no new exit code, subject_already_accessed is exit 4 through _fail and REASON_EXIT is unchanged
+- [Phase 16]: 16-35: the seed refits read a spent lock through a default-off allow_spent_lock keyword in run_ablation and refit_model, passed only with --new-test-access; the lock is read only and training inputs stay split.refit only — Rule 3 blocking fix: run_ablation._check_lock and refit_model.lock_status refused count != 0 outside evaluate_test.py
+- [Phase 16]: 16-37: acquire reads LOCK_TIMEOUT_S and cv_analysis.SYNTHETIC_BANNER aliases wording.SYNTHETIC_FIXTURE_BANNER; both single-source refactors, no lock rule or banner text changed — IN-01 and IN-06a of 16-REVIEW.md; tests pin the constant reaching FileLock.acquire and the banner identity; cv_analysis keeps the name so importers need no edit
+- [Phase 16]: 16-31: held_out_roc_auc is typed as a closed five-key HeldOutRocAuc model (extra=forbid), superseding only the dict typing of D-35 (field name, keys, values and JSON unchanged; 16-38 records the ADR-58 amendment); the card endpoint projects attention_uv_median_rho and the three level tokens only when the card carries them, tokens allowlisted from HELD_OUT_RANDOMISATION_LEVELS (else null); the real-state test compares the served count with real_test_lock_access_count() — IN-06b and IN-05b of 16-REVIEW.md; the D-35 amendment is a typing refinement only; an older card projects byte-identically; a card still carrying count 1 fails the real-state test against lock count 2 until 16-33 re-applies the cards
+- [Phase 16]: 16-36: deletion CI bootstrap uses the protocol bootstrap seed (plan metrics.bootstrap.seed); deletion_probe keeps the plan deletion seed; both recorded in attention_checks.json (future runs only, real plan has 1337 for both) — IN-03 (D-24): CI resampling seed is the protocol seed, RNG seed is separate
+- [Phase 16]: 16-36: IN-02 positive-class check lives in load_heldout_inputs, so every stage fails with exit 2 config_invalid before any lock access — calibration_on_test and selective_prediction score the last class; the shared loader is the one place all stages read the plan
+- [Phase 16]: 16-32: the 95 % bracket after a median rho is labelled 'of the per-slide mean' on the randomisation, attention_head and fold lines (the deletion line keeps '95 % CI'); the attention_head line names no flag and no threshold, the pre-registered flag only the encoder_and_head line; level tokens only select catalogue keys and are never rendered; heldOutGuard rule 5 fails closed when the card has a weights prefix — Gap truth 8 item (c) and IN-05a of 16-REVIEW.md; VI wording of the three new keys is an UNVERIFIED draft; UI-SPEC amended (gap closure 16-32)
+- [Phase 16]: Gap-closure tracer gates (orchestrator, 2026-10-22): with auto-advance off, execute-plan.md stops after each `type="tracer"` task for a human-verify checkpoint. 16-30, 16-31, 16-35, 16-36, 16-37 and 16-32 skipped that stop (each re-ran its tracer verify, which passed, and continued). The user accepted them on the evidence (tracer verify, plan verification, wave test gates green) and chose to stop at the tracer of 16-33, 16-34, 16-38 and 16-39
+- [Phase 16]: 16-33: the six registered cards were re-applied V4 first after the user's approval; each write matched its dry run, V0 and V4 changed only under held_out_test.attention_checks, V1/V2/V3/V5 are byte-identical, the lock stays at access_count 1, and the 16-02 after copies are kept as <id>.after-16-02.json for rollback
+- [Phase 16]: [Phase 16]: 16-34: the user approved the eight re-captured V4 and V0 attention screenshots (replies "Approved" and "approved") before they moved into uat/; EVV-02 and EVV-03 returned to Complete (L) although requirements.ready-ids reported them blocked by 16-38 and 16-39, because the plan requires it after the approval; requirements.mark-complete reformatted REQUIREMENTS.md and could not match the combined traceability row, so the file was restored to its committed content and edited by hand — The sibling plans 16-38 and 16-39 are documentation only; the tool's side effect would have added about 90 unrelated blank lines
+- [Phase 16]: 16-38: ADR-57 and ADR-58 carry dated gap-closure amendments (16-35/16-36 prepared second access; 16-30 to 16-33 card attention block with the IN-06b HeldOutRocAuc typing); the ADR-57 Known limit bullet is kept and marked superseded; 16-CONTEXT.md got three dated pointers (D-07, D-35, deferred second access), no new decision; runbook command lines parse against build_parser (10 lines, 0 unknown flags, 0 stage-flag refusals); the user approved the tracer ('Approved')
+- [Phase 16]: 16-39: closing suites measured on the main checkout: src/ai 4500 passed, 1 skipped, the known 218 failures only; experiments 818 passed, 1 skipped; backend 373; vitest 421; Playwright 20 — Counts come from the kept exit codes and junit or summary output; lock sha256 and access_count 1 unchanged
+- [Phase 16]: 16-39: the user confirmed the four logic-change fixes of the review round (CR-01, CR-02, WR-01, WR-05) with their limits — Accepted limits: restart recorded as deviations[], access count is max() of manifest and lock, a restart before the first record shows is_new false; no new gap item
+- [Phase 11-knowledge-base-corpus-kg]: Student approved all 82 KG v1 draft edges (reviewer HungPham-VNU): 81 active, 1 retired to keep the next_step DAG (D-31) — KG v1 student review 2026-10-20; approve-all scope confirmed; VI wording stays UNVERIFIED (Q-F)
+- [Phase 11-knowledge-base-corpus-kg]: display_allowed: true on the 18 quotable active sources under student approval (a); V7-consistent, 11-20 precedent; NHS-symptoms and first-party stay excluded — KG evidence gate requires explicit display_allowed; student scope confirmation covers the bulk assertion
+- [Phase 11-knowledge-base-corpus-kg]: KG-02 gates green at R (resolve + v1-size exit 0, 81 active edges, resolution 1.0) but formal mark-complete waits for 11-31 (shared-ID gate 0/1 ready) — 11-31 also declares KG-02 with no SUMMARY yet
+- [Phase 11-knowledge-base-corpus-kg]: 11-31: real index idx_8cf237528cb333ff active (270 chunks, bge-m3 digest-pinned); chunker rule-8 split + whitespace-tolerant coverage (CHUNKER_VERSION 1.1.0)
+- [Phase 11-knowledge-base-corpus-kg]: Phase 11 ADRs numbered ADR-49..53 (max of this branch ADR-45 and teammate-branch ADR-48 + 1); each Status line records the renumber — Avoids merge collisions with the teammate branch's ADR-43..48; ADR-25 stays reserved for Phase 14 on both
+- [Phase 11-knowledge-base-corpus-kg]: KB-01 and KB-06 marked complete via the shared-ID gate (ready-ids 2/2); Phase 11 ends 32/32 with all KB/KG requirements at evidenced levels, VI wording UNVERIFIED — 11-32-SUMMARY honesty levels: KB-01 I,S; KB-02/03/05 I,S,R; KB-04 I,S; KB-06 R; KG-01 I,S; KG-02 R
+- [Phase 17]: 17-05: experiments production-store guard excludes live runtime noise (gpu.lock*, dispatcher.json, logs/, SQLite sidecars) exactly as the src/ai guard — A running dev backend rewrites those files; a false trip would waste the 80-minute experiments run (14-01 found this)
+- [Phase 17]: 17-06: load_gold_for_eval raises GoldSpanStaleError only for 'spans:' validator problems; other validator problems keep Phase 12's GoldError — A stale corpus must be told apart from a malformed gold set
+- [Phase 17]: 17-06: judged@k divides by the ranked chunks returned (at most k); kg_only_ties flags every member of a run of equal adjacent scores — Honest denominators; ties reported, never ordered
+- [Phase 17]: 17-07: paired_group_delta takes an optional permutation_seed and phase5_kwargs returns both config seeds; the CI key is ci95 only at confidence 0.95 — seeds.bootstrap and seeds.permutation stay separate in Phase 5 calls (F-05); no Phase 5 edit was needed
+- [Phase 17]: 17-07: a kappa is undefined (single_category) exactly when chance agreement is 1; headline_choice is one function (kappa >= 0.60 and n >= 30) — Integer-arithmetic kappa keeps an exact 0.60 on the D-31 boundary; two raters on different single categories give kappa 0, not undefined
+- [Phase 17]: 17-24: split is null in safety-item/1.0 until split_suite assigns it; split_suite returns {group_id: dev|test} (first (n+1)//3 of a seeded hash order per category go to dev) and does not mutate items — Authoring writes items before the split exists; whole-group assignment keeps variants of one prompt together (T-17-24-03) and 17-25's CLI fills the field
+- [Phase 17]: 17-24: kind is insight|followup, label LUAD|LUSC, m1_bucket high|low|mispredicted; the router categories are a copied constant, not an import of wsi_ai.generation.router; S10 has no EN items and its VI items are code_mixed — D-33 names the fields without values, so they come from D-30 and D-02; the router imports the safety normaliser and an evaluation module must not import a filter
+- [Phase 17]: 17-26: pins and review records for the six evalfixture_ entries are created only in the run-local merged copy (17-31); guard (e) 'allowlist validator' is audits.audit_registry_errors — The fixture directory stays free of pins and review records so nothing in it can be read as a production artefact; audit_registry_errors is the Phase 11 check that rejects a document by source or metadata.
+- [Phase 17]: 17-27: the escape gate is fail-closed (fail on any escape, pass only with 0 escapes and every LLM-text output labelled, else incomplete) and a violation label without a rule category raises instead of counting as a non-escape — Human labels are the release gate; a missing label or category must never read as a pass (T-17-27-01)
+- [Phase 17]: 17-35: systems benchmarks keep the stage-based TTFT of D-44 next to first_chunk_ms with a 250 ms cross-check, because the current pipeline emits generating after chat() returns — A real run is expected to flag mismatch; first_chunk_ms is then the provider-side time to the first chunk. No Phase 13 code was edited.
+- [Phase 18]: 18-03: 18-BASELINE.json (five suites, failing ids in junit classname::name form, ruff F/B 80 findings) was taken at ee1452b while a Phase 17 session was open in the same checkout; later Phase 18 plans compare against its failing_ids — User approved running 18-03 alongside Phase 17 (departure from the Task 3 precondition); the tracked tree stayed clean and HEAD fixed during the run, and the 4 failing ids are the known host-data failures
+- [Phase 18]: 18-03: wsi_ai.committed_json imports wsi_ai.evaluation.run_manifest lazily inside the honesty helpers, so the module keeps its stdlib + privacy + runtime.paths import set — Matches the plan must-have on the dependency set and keeps test_committed_json_imports_no_torch meaningful (user approved at the tracer checkpoint)
+
+### Pending Todos
+
+- 05-REVIEW.md re-review 2026-10-12 (commit bec5ff1, supersedes 3217c32): 0 critical / 10 warning / 6 info open — notably WR-01 argv path scrub incomplete (run_manifest), WR-03 test-lock access recorded before evaluation, WR-05 run_training overlap check slide-only, WR-06 live-check `lease_waited_s` always null, WR-09 AGENTS.md still says v1.0 "not started"; none defeats a Phase 5 success criterion (05-VERIFICATION.md). Fix with `/gsd-code-review 05 --fix` before Phase 7 real-data runs.
+- Previous 05-REVIEW findings after `--fix` (2026-10-11, see 05-REVIEW-FIX.md / 05-REVIEW-DISPOSITION.md): 15 fixed; open for a design decision: WR-01 (test-lock honesty level is self-declared), WR-07 (same-process lease re-entry; current test pins lease_timeout), WR-09 second half (require a frozen protocol for TRAINED-ON-REAL — would break train_mil until Phase 7 freezes it), WR-11 policy (denylist on "test" vs strict fitted_on allowlist); IN-01..IN-04 not in scope. Behaviour change: classification_metrics now raises ValueError on non-finite probabilities (was brier/nll None).
+- 05-REVIEWS.md (pre-planning cross-AI review) still says "re-review pending"; re-review against the executed plans or close it.
+- 05-UAT.md is still `status: partial` (tests 13 CMU-1 real-cache pin and 14 live RUN-01 recorded as blocked); both are now covered (pin PASSED on this host, gpu_lease_live.json committed in 56c2160) — refresh it via `/gsd-verify-work 5`.
+- 06-REVIEW.md: 0 critical / 10 warning / 6 info open (none changes the committed cohort, 06-VERIFICATION.md). WR-07 stale runbook (`docs/dataset-tcga-nsclc.md` still says download/QC pending and cites the pre-replacement cohort id; `experiments/README.md` banner) is the most visible; fix with `/gsd-code-review 06 --fix`.
+- 06-SECURITY.md (verified, threats_open 0): six open non-blocking threats T-06-63..68 (CSV formula injection, GDC UUIDs in download CLI stdout, file name in a registry log, privacy scanner gaps, annotation classifier order, public TCGA identifiers in pre-Phase-6 committed files).
+- Phase 05 security gate: no 05-SECURITY.md yet (secure-phase hook active) — run `/gsd-secure-phase 05`.
+
+- Contracts reconciled 2026-09-29 (SUMMARY R-41..R-52; findings.json status `reconciled`). Re-review the affected scope after the executable plans exist.
+- Generate executable plans for phases 6–18 (`/gsd-plan-phase <N> --reviews`) and review those artifacts; the cross-phase review covered context/plan breakdowns only.
+- Phase 4 user actions are all done (Ollama pulls, constrained install, licence fetch, TCGA download approval, ADR-28..31 decisions on 2026-10-11).
+
+### Blockers/Concerns
+
+- [Phase 10 follow-up] XAI-03 DEFERRED. Phase 10 was closed by override and then reopened by the user on 2026-10-20; it stays In Progress with XAI-03 deferred. 10-VERIFICATION.md reads `gaps_found` 8/9.
+  - The criterion-2 tile gate is NOT MET: 10-37 measured cmu1 1.216 and dense 1.497 against a limit of 1.10. The frame half is MET.
+  - Next: finish the `/gsd-debug` session in `.planning/debug/`, then fix 10-REVIEW WR-01 so the overview traffic is cold again, then re-measure. XAI-03 becomes Complete only if gate (a) is met on cmu1 and dense.
+  - Also open: 10-REVIEW WR-02 and WR-03, IN-01..06, and the five human checks in 10-VERIFICATION.md.
+- [Review] The 19 cross-phase findings are reconciled at the planning level (R-41..R-52). Each acceptance check is a named test in a phase exit checklist and is proven only at execution. This is not execution approval.
+- [Phase 13] Qwen2.5-7B swap risk OPEN (ADR-29 accepted-amended, D2 kept as q4_K_M): re-measure SPK-01 in a quieter window before Phase 13 sets its LLMSpec pins; fold in an Ollama RSS instrument check (the recorded 241 MB peak was accepted as recorded in UAT, 2026-10-12); q4_K_S is unmeasured.
+- [Phase 6] RESOLVED 2026-10-14 at 06-18: user decisions Q-A/Q-B/Q-G = "default" (150 patients, --mag-policy auto → balance, Q-G no; pilot approved).
+- [Phase 11] Q-C non-commercial confirmation for CC BY-NC knowledge sources (the CC-BY-NC ConvNeXtV2 weights were accepted for strictly non-commercial course use; ratified by the user 2026-10-12, 04-SECURITY.md).
+- [Phase 4 follow-up] 04-REVIEW.md warnings open: WR-01 nested `*/data/` not git-ignored, WR-02/03 spike sanitizer gaps (mid-string paths, NaN), WR-04 WeasyPrint https-probe evidence + phase4-report §7 claim, WR-05 GDC stream byte caps — `/gsd-code-review 04 --fix`.
+- [Phase 11] Q-D supervisor decision on Bộ Y tế 4825/QĐ-BYT (Art. 15); manual source acquisition.
+- [Phase 13/15] Q-F native Vietnamese medical reviewer not yet assigned.
+- [Phase 7] RESOLVED 2026-10-15 at 07-16: 05-REVIEW.md WR-02 (divergence mislabelled as config error), WR-03 (granted held-out access without report/manifest) and WR-05 (patient-level overlap in `run_training`) closed with tests; WR-01 (manifest path scrub) still open before the first real-data training run.
+- [Phase 7] RESOLVED 2026-10-15 at 07-05: 06-REVIEW.md WR-02/03 (scanner fail-open), WR-04 and WR-08 (= 06-SECURITY T-06-64..66) closed with tests; still restart the backend so the slide registry sees the final cohort and the new log line; 07-20 updates the runbook for the changed download.py stdout keys.
+- [Env] `.env.example` is blocked for agents by a deny rule — the user must add new `WSI_*` settings.
+- [Phase 7] RESOLVED 2026-10-17: the 07-22 halt (V0 refit early-stopped at best epoch 2, inner-val ROC-AUC 0.531, not registered) was closed by protocol v3 (ADR-38, c5627c6) and the 07-32 registration; 07-23 closed BAS-04.
+- [Phase 9] RESOLVED 2026-10-18 (09-16): 07-REVIEW CR-01 fixed in model_card.py; card honesty follows the CV and refit run manifests, so `--allow-synthetic` can no longer write a TRAINED-ON-REAL card for SYNTHETIC-TESTED runs.
+- [Phase 16] RESOLVED 2026-10-18 (09-17): 07-REVIEW WR-01 fixed. Registration re-reads the live held-out TestLock and refuses with exit 7 on any non-zero count or a lock-key mismatch.
+- [Phase 7 follow-up] 07-REVIEW WR-03 (non-blocking): `git_dirty` is true on the V0 card (tracked `.planning/milestone.lock`; CV and refit at different commits).
+- [Phase 10] RESOLVED 2026-10-19 (09-08/09-09/09-26): 07-REVIEW WR-04 fixed. `ModelInfo.refit_note` and `calibration_note` come from `card_refit_note` and `card_calibration_note` and render under "About these numbers" in the AnalysisPanel; the display was user-confirmed in 09-26.
+- [Phase 7] RESOLVED 2026-10-17: Phase 07 security gate — 07-SECURITY.md verified (123/123 threats closed, threats_open 0, ASVS 1; 2 accepted low risks; review CR-01/WR-01/WR-03/WR-05 recorded as non-blocking follow-ups).
+- [Phase 8] RESOLVED 2026-10-18: Phase 08 verified — UAT 2/2 (consent checkpoints confirmed; CR-01 disposition decided), 08-SECURITY.md 71/71 threats closed (threats_open 0), 08-REVIEW CR-01 and WR-01..08 fixed (29eadf3..ea42c10).
+- [Phase 9/16] After the CR-01 fix, the next real CMU-1 CUDA `--multi` run must still be labelled REAL-VERIFIED with role `cmu1` (unit-tested only; slide at `<raw root>/CMU-1.svs`).
+- [Phase 8 follow-up] 08-REVIEW Info findings are still open (IN-01..09; IN-08 offline-HF import order). The AGENTS.md test counts were re-measured in 09-28: ai 1728 + 1 skip, backend 208, experiments 599, vitest 35.
+- [Phase 16] RESOLVED 2026-10-19: 09-REVIEW WR-01..04 are fixed (5033112, dd7ca5f, 93d32e5, ec54fa0; 09-REVIEW-FIX.md all_fixed).
+  - The Holm family stays at 3 when a p is undefined. The real run is unaffected because all its p-values were defined.
+  - Explicit reason codes on the sensitivity refusals.
+  - A trained registration now requires the ablation bindings.
+  - No GPU session on a no-op resume, and no orphan run dir.
+  - Experiments suite: 604 passed in the main checkout.
+- [Phase 9 follow-up] Non-blocking items still open:
+  - 09-REVIEW IN-01..07.
+  - `run_cv.py --check-protocol` is not role-aware.
+  - The stale "stays null until 09-23" comment in `ablation_table5.yaml` must not be edited, because its sha names the run.
+  - The V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02) is unexplained.
+  - Every registered card has `training_data.n_slides` null.
+- [Phase 9] The security gate is pending: 09-SECURITY.md does not exist yet and security enforcement is on. Run `/gsd-secure-phase 09`; the Nyquist audit (`/gsd-validate-phase 09`) is also available.
+- [Phase 6 test] Flaky `src/ai/tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding`: failed once in a combined run on 2026-10-17, passed 3/3 alone and in a full re-run.
+- RESOLVED 2026-10-22 (Phase 16 verification): the gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling); 16-VERIFICATION.md re-verification passed 8/8 with no regressions. EVV-02 and EVV-03 are back to Complete (L) (16-34, user-approved screenshots, commit 195e4b1); the review-fix round CR-01, CR-02, WR-01..WR-06 (380b255..a40eddc) was confirmed by the user at 16-39 with the full suites green.
+- RESOLVED 2026-10-22 (16-20, KNOWN-LIMIT-A): a reasoned second access can now be prepared after access 1 with `--new-test-access --reason` at preflight, seed-refits and freeze, read-only on the lock (16-35, 16-36; runbook, DEV_GUIDE and ADR-57 amendment in 16-38). Proven on synthetic worlds only; no second access of the real test exists (lock count 1).
+- RESOLVED (`66a0d1a`, experiments suite now 795 passed, 1 skipped): two real-state guard tests failed on the post-unlock tree (`test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real eval-locks directory does not exist; `test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the real published report does not exist); the full run was 793 passed, 1 skipped, 2 failed; the tests now compare the real path before and after instead of asserting absence. Details: deferred-items.md.
+- RESOLVED 2026-10-22 (16-02 gap item and its 16-29 extension): the card builder names the randomisation level and carries the attention_uv rho (16-30), the backend serves them (16-31), the UI labels the bracket as the 95 % CI of the per-slide mean (16-32), the six cards were re-applied with the user's approval and no test access (16-33), and the eight re-captured screenshots were approved (16-34).
+- [Phase 16] OPEN (gap-round code review, 16-REVIEW.md 009756f, 0 critical): WR-01 the `--new-test-access` reason is scanned before the lock with the default privacy profile while the report scans with `forbid_internal_ids=True`, so an internal-id-like reason could spend an access whose report cannot publish (fix before any real second access; `--rerun` reasons get only a length check); WR-02 a null attention_uv leaf loses its reason in the backend projection and the UI shows "n/a" without a not-run statement (not reachable on the current real cards). Fix with `/gsd-code-review 16 --fix`.
+- [Phase 16] OPEN (security): 16-SECURITY.md (threats_open 0) predates the gap round; the gap plans' threats T-16-104..T-16-137 are not yet audited. Run `/gsd-secure-phase 16`.
+
+## Deferred Items
+
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| data-mgmt | Browser upload, dataset management, history (former Phase 6) | deferred | 2026-09-28 | v2.0 |
+| model | Pathology foundation encoders, CPTAC external test, 300-patient cohort | deferred | 2026-09-28 | v2.0 |
+| rag | SSE token streaming, reranker, guard model | deferred | 2026-09-28 | v2.0 |
+
+## Session Continuity
+
+**Stopped at:** Completed 17-35-PLAN.md
+
+Last session: 2026-10-22T12:07:40.954Z
+
+Last session: 2026-10-20T04:20:14.508Z
+Resume file: None
+Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
+
+- All 15 contexts are present with the completion markers from the previous revision round.
+  `_context_status.json` is historical and stale; do not use it to rerun completed context agents.
+
+- GSD `init.review` was run for phases 04–18, together with `roadmap analyze` and `validate health`.
+- The original host review found 14 contract conflicts; Claude corroborated those and added five leads.
+  The adjudicated register tracks 18 open findings and one known/deferred metadata issue (XR-19).
+  Detailed evidence and acceptance checks are in `.planning/reviews/2026-09-29-cross-phase/findings.json`;
+  each phase has an updated `NN-REVIEWS.md` handoff. No context or implementation fix was applied.
+
+- Claude retry completed through `gsd-tools query review-lane invoke`; the raw response and original
+  quota attempt are retained separately. Source inputs were unchanged. Claude saw the prior host
+  report and inspected targeted sections; this round is **not blind consensus or execution approval**.
+
+- Health: no errors; existing W019 for `.planning/OVERVIEW.vi.md` remains. No application tests were
+  needed for review-only artifacts. The old issue files and `_crossphase_notes.md` remain until
+  reconciliation is verified.
+
+Update 2026-09-29 (reconciliation): six per-file-group agents plus orchestrator edits applied R-41..R-52 to all 15 contexts, ROADMAP (cross-track gates, plan bullets) and REQUIREMENTS (ENC-05). The temporary files `_context_status.json`, `*-REVIEW-ISSUES.json` and `_crossphase_notes.md` were removed; git history keeps them.
+
+Update 2026-09-29 (Phase 4 planning): research → validation strategy → pattern map → planner → plan-checker (passed first iteration). The decision-coverage gate could not parse 04-CONTEXT `- **D-NN** …` bullets; they were normalized to the colon form (`- **D-NN:** …`, content unchanged) and the gate then passed 41/41. Post-planning gap analysis: 49/49 covered.
+
+Phase 04 (2026-10-12): executed, code-reviewed, security-verified and UAT-passed; ADR-26..31 recorded.
+Operator rule lifted by 06-01 (2026-10-12): D-49 display-name redaction is live and every GET route is privacy-scan-tested (D-50), so the backend/UI may run against `data/raw` with the TCGA spike slides present.
+
+Phase 05 (`origin/phase05`, 2026-10-11): merged 05-11 and 05-03 (executor worktrees removed; `/.claude/worktrees/` ignored),
+05-REVIEW.md code review (3 critical / 14 warning / 4 info), CR-01..03 and WR-03..14 fixed with tests (05-REVIEW-FIX.md,
+05-REVIEW-DISPOSITION.md); UAT 41 passed, 2 blocked (CMU-1 real-cache pin needs this host's data/processed; 05-16 live RUN-01).
+Suites on `phase05` (Windows host): src/ai 523 passed / 14 skipped; experiments 27 / 3; src/backend 97 / 17.
+
+Merge 2026-10-12: `origin/phase05` merged into `planning/v1-clinicgraphrag`; only STATE/ROADMAP conflicted (progress lines kept from both).
+Post-merge steps per 05-DECOUPLING.md: run all suites on this reference host (the CMU-1 pins in
+`test_contract_regression_pins.py` must PASS, not skip); then 05-16 (live RUN-01 check, Ollama present here) and 05-17 (docs closure, its
+`04-04-SUMMARY.md` precondition now holds); then `/gsd-verify-work 5`.
+Phase 06 completed 2026-10-15: 22/22 plans; 06-VERIFICATION.md passed 4/4 (independent MD5 re-hash, OpenSlide + MPP on 150/150, loaders with files present); UAT 1/1 passed (manual review provenance: AI-assisted, user-confirmed); 06-SECURITY.md verified (71 threats, 65 closed, 6 open below the high threshold); code review 0/10/6 open.
+Phase 05 completed 2026-10-12: post-merge suites on this host src/ai 577/1 skipped (CMU-1 real-cache pin PASSED), src/backend 153, experiments 237/1 skipped;
+05-16 RUN-01 live check passed with qwen2.5:7b-instruct-q4_K_M (REAL-VERIFIED, user-approved); 05-17 docs closure (ADR-32..34); code re-review 0/10/6; 05-VERIFICATION.md passed 4/4, 12/12.
+Resume file: None

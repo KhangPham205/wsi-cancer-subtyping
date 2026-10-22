@@ -40,7 +40,8 @@ include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra -q"
+addopts = "-ra -q -m 'not ollama'"
+markers = ["ollama: needs a live local Ollama with the pinned model; run with -m ollama"]
 asyncio_mode = "auto"
 filterwarnings = [
     "ignore::DeprecationWarning",

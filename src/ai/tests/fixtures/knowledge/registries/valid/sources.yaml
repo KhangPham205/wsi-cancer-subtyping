@@ -1,0 +1,173 @@
+# Test-only registry (11-04): fictional entries, approvers and URL paths; no source text.
+schema_version: "sources/1.0"
+corpus_id: test_corpus
+corpus_version: "2026.10.0"
+labels: [LUAD, LUSC]
+non_commercial_use: null
+sources:
+  - source_id: test_nci_page
+    status: active
+    title: "Test NCI patient page"
+    publisher: "National Cancer Institute"
+    url: "https://www.cancer.gov/test/nsclc-patient-page"
+    format: html
+    acquisition: http
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2025
+    source_version: "2025-05-15"
+    evidence_type: patient_education
+    evidence_level: "not graded"
+    guideline_context: "Test NCI page"
+    licence:
+      id: LicenseRef-NCI-free-of-copyright
+      url: "https://www.cancer.gov/policies/copyright-reuse"
+      verified_at: "2026-09-28"
+      verified_quote: "Test licence statement."
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: notice_required,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    display_allowed: true
+    attribution:
+      citation: "Test NCI patient page. National Cancer Institute. {url}. Updated {source_version}. Accessed {retrieved_at:%m/%d/%Y}. Section: {section}."
+      credit_line: "Test NCI patient page was originally published by the National Cancer Institute."
+      translation_notice: "The National Cancer Institute does not endorse this translation."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["Overview"], topic: overview}
+      - {path: ["Overview", "Subtypes"], self_only: true, topic: histopathology}
+      - {match_prefix: "Diagnosis", topic: care_pathway, applicable_labels: [LUAD]}
+    excluded_sections:
+      - {match_prefix: "Treatment", reason: dosage}
+      - {match: "Clinical Trials", reason: off_topic}
+    excluded_block_types: [figure, image, caption, reference_list, navigation]
+    unknown_heading_policy: fail
+    html: {profile: cancer_gov, main_selector: "main", drop_selectors: ["nav"]}
+    review:
+      proposed_by: "Test Curator"
+      approved_by: "Test Curator"
+      approved_at: "2026-10-01"
+      record: "reviews/test_nci_page.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+
+  - source_id: test_pmc_article
+    status: active
+    title: "Test open-access review"
+    publisher: "Test Journal"
+    url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/"
+    identifiers: {pmcid: PMC1234567, pmid: "12345678", doi: "10.0000/test.0001"}
+    format: jats_xml
+    acquisition: efetch
+    language: en
+    audience: health_professional
+    jurisdiction: INTL
+    publication_year: 2018
+    source_version: "2018-03-14"
+    evidence_type: review
+    guideline_context: "Test 2018 (review)"
+    classification_edition: WHO-2015
+    licence:
+      id: CC-BY-4.0
+      url: "https://creativecommons.org/licenses/by/4.0/"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Test A. Test open-access review. Test Journal. 2018. CC BY 4.0. {url}"
+      adapted_attribution: "Translated/adapted from Test A. (2018), CC BY 4.0; changes were made."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["1. Introduction"], topic: ihc}
+    excluded_sections:
+      - {path: ["3. Neuroendocrine Markers"], reason: off_label}
+    excluded_block_types: [figure, caption, reference_list]
+    review:
+      proposed_by: "Test Curator"
+      approved_by: "Test Curator"
+      approved_at: "2026-10-01"
+      record: "reviews/test_pmc_article.md"
+    refetch: {cadence_days: 180, on_change: re-review}
+
+  - source_id: test_cdc_manual
+    status: active
+    title: "Test CDC page"
+    publisher: "Centers for Disease Control and Prevention"
+    url: "https://www.cdc.gov/test/lung-cancer-basics.html"
+    format: html
+    acquisition: manual
+    language: en
+    audience: patient
+    jurisdiction: US
+    publication_year: 2024
+    source_version: "2024-07-01"
+    evidence_type: patient_education
+    guideline_context: "Test CDC page"
+    licence:
+      id: LicenseRef-CDC-public-domain
+      url: "https://www.cdc.gov/other/agencymaterials.html"
+      verified_at: "2026-09-28"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: false,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "Source: CDC. Test CDC page. {url}. Accessed {retrieved_at:%Y-%m-%d}."
+      no_endorsement: "Use of this material does not imply endorsement by CDC, ATSDR, HHS or the United States Government."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {path: ["What is lung cancer?"], topic: overview}
+    html: {profile: cdc_gov}
+    review:
+      proposed_by: "Test Curator"
+      approved_by: "Test Curator"
+      approved_at: "2026-10-01"
+      record: "reviews/test_cdc_manual.md"
+      second_approval:
+        approved_by: "Test Supervisor"
+        approved_at: "2026-10-02"
+        basis: "manual acquisition"
+        record: "reviews/approvals/supervisor_2026-10-02.md"
+    refetch: {cadence_days: 90, on_change: re-review}
+
+  - source_id: firstparty_test_note
+    status: active
+    title: "Test first-party note"
+    publisher: "This project"
+    url: null
+    first_party: true
+    format: markdown
+    acquisition: repo
+    language: en
+    audience: patient
+    jurisdiction: INTL
+    publication_year: 2026
+    source_version: "v1"
+    evidence_type: project_statement
+    guideline_context: "Project note"
+    licence:
+      id: MIT
+      url: "https://opensource.org/license/mit"
+      verified_at: "2026-10-01"
+      permissions: {store: true, index: true, display_excerpt: true, display_translation: true,
+                    ground_llm: true, quote_in_repo: true, commercial: true}
+    attribution:
+      citation: "This project. Test first-party note ({source_version}). Section: {section}."
+    default_applicable_labels: [LUAD, LUSC]
+    sections:
+      - {match_prefix: "Test note", topic: ai_output}
+    repo_file: "firstparty/test_note.md"
+    review:
+      proposed_by: "Test Curator"
+      approved_by: "Test Curator"
+      approved_at: "2026-10-01"
+      record: "reviews/firstparty_test_note.md"
+    refetch: {cadence_days: 365, on_change: re-review}
+
+  - source_id: test_excluded_source
+    status: excluded
+    title: "Test proprietary guideline"
+    publisher: "Test Proprietary Publisher"
+    url: "https://www.example.org/guidelines"
+    licence: {id: LicenseRef-proprietary}
+    exclusion:
+      reason: "Test licence forbids copying and AI use"
+      evidence_url: "https://www.example.org/licence"
+      checked_at: "2026-09-28"

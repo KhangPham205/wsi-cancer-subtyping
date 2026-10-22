@@ -1,0 +1,41 @@
+{
+  "gpu": {
+    "driver": "595.91.07",
+    "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "vram_total_mib": 4096
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "measured_at": "2026-10-11T19:20:19Z",
+  "ollama": {
+    "digest": "845dbda0ea48",
+    "model": "qwen2.5:7b-instruct-q4_K_M",
+    "version": "0.32.4"
+  },
+  "passed": true,
+  "scenarios": [
+    {
+      "device": "cuda:0",
+      "error_code": null,
+      "lease_waited_s": null,
+      "llm_loaded_before": true,
+      "name": "worker_feature_extraction",
+      "outcome": "completed_cuda",
+      "size_vram_bytes": 2142534368,
+      "unload_seconds": 0.256,
+      "vram_free_after_mib": 3241,
+      "vram_free_before_mib": 1122
+    },
+    {
+      "device": "cuda:0",
+      "error_code": null,
+      "lease_waited_s": null,
+      "llm_loaded_before": true,
+      "name": "cli_train_mil",
+      "outcome": "completed_cuda",
+      "size_vram_bytes": 2142534368,
+      "unload_seconds": 2.008,
+      "vram_free_after_mib": 3236,
+      "vram_free_before_mib": 1120
+    }
+  ]
+}

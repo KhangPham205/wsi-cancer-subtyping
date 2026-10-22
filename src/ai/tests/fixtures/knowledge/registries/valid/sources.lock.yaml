@@ -1,0 +1,48 @@
+schema_version: "sources-lock/1.0"
+pins:
+  firstparty_test_note:
+    bytes: 1200
+    method: repo
+    pinned_at: "2026-10-03T09:00:00Z"
+    pinned_by: "Test Curator"
+    raw_file: "test_note.md"
+    retrieved_at: "2026-10-03T09:00:00Z"
+    sha256: "4444444444444444444444444444444444444444444444444444444444444444"
+    source_version: "v1"
+  test_cdc_manual:
+    acquired_by: "Test Curator"
+    acquired_from_url: "https://www.cdc.gov/test/lung-cancer-basics.html"
+    bytes: 40960
+    content_type: "text/html"
+    method: manual
+    pinned_at: "2026-10-03T09:00:00Z"
+    pinned_by: "Test Curator"
+    raw_file: "lung-cancer-basics.html"
+    retrieved_at: "2026-10-03T08:30:00Z"
+    sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+    source_version: "2024-07-01"
+  test_nci_page:
+    bytes: 81920
+    content_type: "text/html; charset=utf-8"
+    etag: "\"test-etag\""
+    final_url: "https://www.cancer.gov/test/nsclc-patient-page"
+    http_last_modified: "Thu, 15 May 2025 00:00:00 GMT"
+    method: http
+    pinned_at: "2026-10-03T09:00:00Z"
+    pinned_by: "Test Curator"
+    raw_file: "nsclc-patient-page.html"
+    retrieved_at: "2026-10-03T08:00:00Z"
+    sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+    source_version: "2025-05-15"
+    url: "https://www.cancer.gov/test/nsclc-patient-page"
+  test_pmc_article:
+    bytes: 204800
+    content_type: "text/xml"
+    method: efetch
+    pinned_at: "2026-10-03T09:00:00Z"
+    pinned_by: "Test Curator"
+    raw_file: "PMC1234567.xml"
+    retrieved_at: "2026-10-03T08:10:00.123456Z"
+    sha256: "2222222222222222222222222222222222222222222222222222222222222222"
+    source_version: "2018-03-14"
+    url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=1234567&retmode=xml"

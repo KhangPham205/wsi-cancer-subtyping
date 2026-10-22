@@ -1,0 +1,114 @@
+{
+  "conditions": {
+    "gpu_used_mib_before": 403,
+    "mem_available_bytes_before": 11000406016,
+    "notes": [],
+    "swap_used_bytes_before": 4115337216
+  },
+  "decision": {
+    "adr": "ADR-31",
+    "reasons": [
+      "all_checks_passed"
+    ],
+    "recommended": {
+      "fonts": "embedded Noto subsets only",
+      "renderer": "weasyprint",
+      "url_fetcher": "URLFetcher(allowed_protocols=['data'])"
+    },
+    "verdict": "go"
+  },
+  "git": {
+    "commit": "feda6806c7fb045dd975deec4e09bcbcd846820a",
+    "dirty": true
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 4096,
+    "logical_cpus": 16,
+    "nvidia_driver": "595.91.07",
+    "platform": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
+    "ram_total_bytes": 16365973504
+  },
+  "measured_at": "2026-10-11T15:48:00Z",
+  "name": "weasyprint_vi",
+  "notes": [
+    "CPU only; the 1-page render runs first and includes cold start (font and Pango initialisation)"
+  ],
+  "results": {
+    "checks": {
+      "font_names": [
+        "Noto-Sans",
+        "Noto-Sans-Bold",
+        "Noto-Sans-Mono"
+      ],
+      "font_rows": 6,
+      "only_embedded_noto_subsets": true,
+      "title_roundtrip_ok": true,
+      "vi_roundtrip_ok": true
+    },
+    "child": {
+      "torch_imported_in_child": false
+    },
+    "fetcher": {
+      "control_default_fetcher_loads_file_probe": true,
+      "fetcher_api": "weasyprint.urls.URLFetcher(allowed_protocols=['data'])",
+      "parameters": [
+        "timeout",
+        "ssl_context",
+        "http_headers",
+        "allowed_protocols",
+        "allow_redirects",
+        "fail_on_errors",
+        "kwargs"
+      ],
+      "probes": [
+        "https_remote_image",
+        "file_scheme_image"
+      ],
+      "probes_refused": {
+        "file_scheme_image": true,
+        "https_remote_image": true
+      },
+      "refused_count": 2,
+      "refused_log_records": 2,
+      "render_ok_with_refusals": true
+    },
+    "fonts": {
+      "families": [
+        "NotoSans-Bold",
+        "NotoSans-Regular",
+        "NotoSansMono-Regular"
+      ],
+      "sha256_prefixes": {
+        "NotoSans-Bold": "e83493c945848ecd",
+        "NotoSans-Regular": "89c3c497f618fdaa",
+        "NotoSansMono-Regular": "6b692c4b6d15ccf5"
+      }
+    },
+    "render": {
+      "child_peak_rss_mb": 112.2890625,
+      "pages_1p": 1,
+      "pages_5p": 5,
+      "render_ms_1p": 265.20687504671514,
+      "render_ms_5p": 238.54897497221828
+    },
+    "versions": {
+      "pango": "1.52.1",
+      "weasyprint": "70.0"
+    }
+  },
+  "schema": "spike-result/1.0",
+  "software": {
+    "packages": {
+      "weasyprint": "70.0"
+    },
+    "python": "3.12.3"
+  },
+  "spike_id": "SPK-05",
+  "unverified": [
+    "vietnamese_wording_not_reviewed_by_native_medical_reviewer",
+    "timings_are_one_cold_run_per_document_on_this_machine"
+  ]
+}

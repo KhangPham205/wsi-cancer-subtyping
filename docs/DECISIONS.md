@@ -338,6 +338,2504 @@ slide and reused. With no trained checkpoint, the API returns
 `model_unavailable` ("Model unavailable — training/checkpoint required.") and
 the UI shows that state — never an example distribution.
 
+## Decisions for milestone v1.0 (Phase 4)
+
+ADR-25 is reserved for Phase 14; ADR-26 and ADR-27 are implementation decisions
+accepted when their plans merge. ADR-28..ADR-31 (the spike go/fallback
+decisions) were drafts until the user decided on them on 2026-10-11: ADR-28, 30
+and 31 were accepted as written and ADR-29 was accepted with an amendment that
+keeps D2.
+
+## ADR-26: Repository data boundary and benchmark JSON policy
+
+**Status:** Accepted (04-01; implements R-04)
+
+**Decision:** Everything under `data/` is local-only except `data/raw/README.txt`.
+`.gitignore` uses the ordered block `/data/*`, `!/data/raw/`, `/data/raw/*`,
+`!/data/raw/README.txt` (git applies the last matching rule, and never descends
+into an ignored directory, so the directory re-include comes first). The PyPA
+build rules `lib/` and `lib64/` are anchored as `/lib/` and `/lib64/`, so
+`src/frontend/src/lib/` and `wsi_ai/lib/` style source directories are not
+silently ignored. `src/backend/tests/test_repo_hygiene.py` proves the boundary
+with `git check-ignore --no-index` (index mode would report tracked files as
+"not ignored") and `git ls-files data/`. Committed JSON under
+`experiments/benchmarks/` holds measurements only: no path, TCGA barcode, GDC
+UUID, slide file name, URL, host name or user name (D-04). `spikelib.sanitize`
+enforces this at write time and `test_benchmark_json_hygiene.py` rescans every
+file. R-43 role labels (`cmu1`, `A_j2k`, ...) instead of `slide_`/`ext_`/`feat_`/
+`inf_`/`job_` IDs are enforced at write time through
+`sanitize(forbid_internal_ids=True)`. The Phase 2 JSON responses
+(`POST /patches/extract`, `GET /api/health`) no longer carry filesystem paths.
+
+**Rationale:** The earlier literal `data/raw/` style ignores did not cover the
+derived-data directories added by milestone v1.0 (knowledge, indexes,
+assistant, audit, staging, reviews, splits, spikes), so patient-derived
+artifacts were one `git add` away from history. A deny-by-default block plus a
+read-only test makes the boundary checkable.
+
+**Trade-off:** Any new tracked file under `data/` needs an explicit negation
+rule and a test update. Anchoring only `/lib/` and `/lib64/` leaves other
+unanchored PyPA rules able to hide same-named source directories; the
+forward-path test is the guard, anchoring them is backlog.
+
+**Revisit if:** Phase 6 `wsi_ai.privacy` lands (switch `sanitize` and the guard
+to `scan_committed_json`), or the forward-path test flags another PyPA
+collision.
+
+---
+
+## ADR-27: MPP tolerance and explicit patch-count limits
+
+**Status:** Accepted (04-02; implements DATASET §4.2; amends ADR-15)
+
+**Decision:** `target_mpp` extraction accepts a slide whose MPP is slightly
+coarser than the request, controlled by `mpp_tolerance` in [0, 0.10] (default
+0.05; validated in `PatchExtractionConfig` and at the API, 422 outside the
+range). The tolerance bounds the downsample shortfall `1 - target / slide_mpp`
+per axis: a slide is accepted up to `slide_mpp <= target / (1 - tol)` (0.5263
+at the default tolerance for a 0.5 target; 0.5264 raises
+`MppOutOfToleranceError`, a `ValueError` whose message keeps the word "finer"),
+and an in-tolerance axis is clamped to a level-0 read of the output size.
+`mpp_tolerance = 0` reproduces the strict check exactly; `native_level` mode and
+`allow_upsampling=True` ignore the tolerance. The recorded signed
+`relative_mpp_error` can therefore reach `tol / (1 - tol)` (about 0.0526 at the
+boundary), not `tol`. The tolerance enters the extraction cache key
+(`|mpt=<tol>`) and `extraction_config` (`mpp_tolerance`) only when it changed
+the geometry, so every existing extraction ID, manifest fingerprint and feature
+ID is byte-identical (pinned by four ID goldens and a real CMU-1 gate on a
+temporary `processed_dir`). Manifests gain a top-level `resolution` block
+(slide, target and effective MPP, signed relative error, tolerance, applied
+flag) that is informational and not part of the fingerprint. Both caps now raise
+`PatchCountLimitError` instead of truncating: `max_grid_patches` (candidates)
+and `max_patch_count` (accepted patches); exactly the limit is allowed; the API
+answers 422 `patch_count_limit_exceeded`. `prepare_manifest` resolves the
+footprint before computing the ID, so the batch path and the backend name the
+same extraction with and without the tolerance applied.
+
+**Rationale:** 20x TCGA slides report MPP 0.5005-0.5023 and were rejected as
+"finer than native" by a hairline, which would have blocked cohort extraction
+(HYG-02). A silent `return positions` at the candidate cap produced a partial
+grid that looked complete. Conditional serialization keeps the cache-orphaning
+blast radius at zero for artifacts that exist today.
+
+**Trade-off:** A tolerance-applied extraction reads pixels at slightly coarser
+than the requested MPP (at most about 5%); this is recorded in the manifest, not
+corrected by resampling. Callers that relied on truncation now get an error and
+must restrict the ROI or raise the limit.
+
+**Revisit if:** a scanner needs a tolerance above 0.10, or Phase 6 QC needs the
+two errors mapped to its reasons (`MppOutOfToleranceError` to `X_QC_MPP_RANGE`,
+`PatchCountLimitError` to `X_QC_GRID_CAP`).
+
+---
+
+## ADR-28: Ollama as an external, digest-pinned runtime
+
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/llm_runtime.json#/results/preflight
+
+**Decision:** The local LLM and the query embedder run in Ollama, an external
+system service outside the FastAPI and worker process trees. The model store
+stays at Ollama's default location, outside `data/`, and `OLLAMA_MODELS` is
+left untouched. Neither the app nor any spike ever calls `/api/pull`: the user
+pulls models. The spike client (`experiments/spikes/ollamalib.py`) enforces
+this with a path allowlist (version, tags, ps, show, chat, generate, embed),
+has no pull method, and a test (`test_ollamalib_never_calls_pull`) pins both
+facts. Runtime pins are the tag plus the full sha256 digest, kept in code; the
+tested server version is 0.32.4 and the SPK-01/SPK-02 spikes are re-run when
+the server is upgraded. A model that is missing or whose digest differs from
+the pin is reported as BLOCKED, never measured silently.
+
+**Rationale:** The 7B model needs a runtime that manages quantized weights and
+GPU offload, and Ollama is already installed and shared with the user's own
+models. Keeping it out of the API process preserves the rule that the FastAPI
+process never imports heavy AI libraries, and a user-only pull path keeps
+multi-gigabyte downloads and licence acceptance an explicit user decision.
+
+**Trade-off:** The app depends on a service it does not control: a server
+upgrade can change speed, placement or request behaviour without any code
+change, and a tag can be re-published under the same name (hence the digest
+pin). The `/api/tags` digest and the registry manifest digest are not proven
+identical (UNVERIFIED); both are recorded where available.
+
+**Revisit if:** the Ollama server version changes, a pinned digest changes, or
+a later phase needs a runtime that the app starts and owns itself.
+
+---
+
+## ADR-29: LLM runtime go/fallback (SPK-01)
+
+**Status:** Accepted (user, 2026-10-11) — amended — evidence: experiments/benchmarks/llm_runtime.json#/decision
+
+**Decision (accepted with amendment, user, 2026-10-11):** SPK-01 measured
+`qwen2.5:7b-instruct-q4_K_M` (digest
+`845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e`, equal to
+the pin; Ollama server 0.32.4) on the RTX 3050 4 GB laptop, and the R-15 rule
+returned **verdict `fallback`**; the verdict recorded in the JSON stays
+`fallback` and is never edited. The only reason is
+`swap_out_pages_above_limit`; the decode criterion passed. The spike proposed
+`qwen2.5:7b-instruct-q4_K_S` as the fallback tag; that tag is an **unmeasured
+alternative**: no fallback model was pulled and no fallback run exists (the user
+chose "continue" at Task 6 of plan 04-03, with no fallback pull and no
+`OLLAMA_KV_CACHE_TYPE` change).
+
+By the user's decision on 2026-10-11, **D2 is kept**. Phase 13 LLMSpec pins
+`qwen2.5:7b-instruct-q4_K_M` at the measured digest above, with `num_ctx` 8192,
+`num_thread` 12 (the sweep winner, see below), KV cache type `default` and
+`keep_alive` 10m after a job. The swap failure is an **open risk**: it is to be
+re-measured in a quieter window before Phase 13 sets its LLMSpec pins.
+`qwen2.5:7b-instruct-q4_K_S` stays an unmeasured alternative until then.
+
+The rule that a FALLBACK verdict changes locked decision D2 still stands as the
+rule; the user's accepted amendment is that this particular verdict does not
+change D2, on the basis of the caveats recorded below.
+
+**Measured facts** (all copied from the JSON; synthetic EN fixture of about
+1840 prompt tokens, `num_predict` 450, seed 42, temperature 0; runtime
+measurements only, not product or evaluation claims):
+
+- R-15 inputs: warm `num_ctx` 8192 decode median 10.515 tok/s against
+  `DECODE_MIN_TOK_S` 2.0 (passed with a wide margin); swap-out delta over the
+  ctx 8192 stage 513995 pages against `SWAP_MAX_PAGES` 2560 (failed). Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/memory/by_stage/ctx8192`.
+- `num_ctx` 8192, warm (median of 3 runs): decode 10.515 tok/s, prefill
+  691.087 tok/s, TTFT 2.865 s. Cold (first load): load 24.303 s, TTFT
+  41.559 s, prefill 107.365 tok/s, decode 8.110 tok/s. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/runs/ctx8192/summary`.
+- `num_ctx` 4096, warm (median of 2 runs): decode 10.758 tok/s, prefill
+  705.321 tok/s, TTFT 2.807 s. Cold: load 4.458 s, TTFT 7.200 s, prefill
+  678.186 tok/s, decode 10.735 tok/s. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/runs/ctx4096/summary`.
+- Placement at `num_ctx` 8192: `size` 5378513303 bytes, `size_vram` 2242012773
+  bytes, gpu_fraction 0.41685, 11 of 29 layers offloaded (at 4096: `size_vram`
+  2142534368, gpu_fraction 0.41815, 11 of 29). Peak GPU use in the ctx 8192
+  stage 2759 MiB. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/placement/ctx8192`.
+- `num_thread` sweep (warm decode median, `num_ctx` 8192): auto 10.596, 4
+  10.707, 8 12.284, 12 12.962 tok/s; prefill is about 705-710 tok/s in every
+  setting. The sweep recommends 12 (it beats auto by more than the 5 % rule).
+- Structured output with `format` and streaming: `json_valid_rate` 1.0 and
+  `enum_valid_rate` 1.0 over cite-enum runs for k = 3, 5 and 8 (3 runs each),
+  streaming with `format` works, so `structured_output_ok` is true.
+- Unload: `/api/ps` empty 0.177 s after `keep_alive` 0, VRAM recovered after
+  0.195 s.
+- CPU-only run (`num_gpu` 0, `size_vram` 0, `num_ctx` 8192): prefill 24.302
+  tok/s, decode 7.114 tok/s, TTFT 79.470 s, load 3.923 s (one run).
+- Derived (formulas in the JSON, `derived: true`): report 46.557 s warm and
+  70.860 s including a cold load; follow-up 31.424 s.
+- Vietnamese fixture (2 warm runs, about 2012 prompt tokens): decode 10.455
+  tok/s, prefill 729.367 tok/s.
+
+**Swap caveat.** The swap-out counter is the system-wide kernel `pswpout`
+counter; it cannot be attributed to Ollama alone. In the ctx 8192 stage
+`mem_available_min_bytes` was 8905289728 (above the preflight refuse threshold
+3758096384 and the warn threshold 4831838208), and the preflight baseline
+before the run was MemAvailable 9213415424 bytes, swap used 2235707392 bytes,
+GPU 516 MiB (`experiments/benchmarks/llm_runtime.json#/results/preflight/baseline`).
+Over the whole run the delta was 630389 pages. UNVERIFIED interpretation: the
+kernel may have swapped out idle processes' cold pages while the model loaded;
+nothing in the spike separates that from swapping caused by the model itself.
+So the verdict rests on a criterion that this single measurement cannot
+attribute.
+
+**Data caveat.** In `llm_runtime.json` the `conditions.*_before` fields hold
+post-run values (written by code fixed afterwards in commit 6120104); the
+user chose to annotate and keep the JSON. The real pre-run window values are in
+`experiments/benchmarks/llm_runtime.json#/results/preflight/baseline`; do not
+read the `conditions.*_before` fields as window conditions.
+
+**Findings handed to Phase 13** (facts, not decisions):
+
+- Overflow: with an estimated 9556 input tokens at `num_ctx` 8192 the server
+  returned no error and reported `prompt_eval_count` 4098
+  (`truncation_behaviour` `truncated_silently`). The client must count and trim
+  tokens itself; it cannot rely on an error. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/optional/overflow`.
+- Determinism: at seed 42 and temperature 0 the three identical runs gave
+  `eval_count` 112, 100 and 100, and run 1 differed from runs 2 and 3
+  (`deterministic` false). Do not rely on byte-identical outputs. Evidence:
+  `experiments/benchmarks/llm_runtime.json#/results/determinism`.
+- Structured output held on all runs measured here; a repair loop remains a
+  Phase 13 design choice, not a measured need.
+
+**Rationale:** R-15 makes decode speed and swap pressure the two feasibility
+criteria for the locked 7B model on this machine. Decode is far above the
+threshold (10.515 tok/s against the 2.0 tok/s minimum); the swap criterion is
+the only failure, and the candidate list for a swap or RAM failure is `q4_K_S`
+(never Qwen2.5-3B, which is under the Qwen Research licence). The user's
+decision overrides the R-15 verdict on the basis of the recorded caveats:
+decode 10.515 tok/s against the 2.0 minimum, `MemAvailable` minimum
+8905289728 bytes during the stage (above both preflight thresholds), and a
+swap counter that is system-wide and cannot be attributed to Ollama. The
+fallback tag stays unmeasured because the user did not authorise a pull.
+
+**Trade-off:** Keeping the measured `q4_K_M` (the accepted choice) overrides the
+swap criterion on the strength of a counter that is system-wide, so Phase 13
+may meet memory pressure that this window did not attribute. Switching to the
+unmeasured `q4_K_S` would have changed D2 for a quantisation with no run behind
+it. Either choice rests on one 2026-10-11 window with one set of background
+processes on a laptop with 16365973504 bytes of RAM.
+
+**Open risk:** the swap failure is re-measured in a quieter window before
+Phase 13 sets its LLMSpec pins.
+
+**Revisit if:**
+
+- the pre-Phase-13 re-measurement still fails the swap criterion in a quiet
+  window, or Phase 13 sees memory pressure;
+- the swap criterion is reviewed (for example a per-process measure instead of
+  the system-wide counter);
+- the user pulls `qwen2.5:7b-instruct-q4_K_S` and the spike is re-run for it
+  (`--fallback-for`), or `OLLAMA_KV_CACHE_TYPE` is changed and the primary is
+  re-run;
+- the Ollama server version, the tag or the digest changes.
+
+---
+
+## ADR-30: Retrieval runtime (SPK-02)
+
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/embedder_runtime.json#/decision and experiments/benchmarks/qdrant_memory.json#/decision
+
+**Decision:** Both SPK-02 measurements returned verdict `go`.
+Phase 12 uses `bge-m3:567m` through Ollama `/api/embed` with `truncate: false`,
+`options.num_gpu` 0 and `keep_alive` 5m, pinned by the full digest
+`7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab` (the
+`/api/tags` digest; it matches the expected prefix 790764642607), and
+`qdrant-client` 1.19.1 in `:memory:` mode with cosine distance and
+`upload_points` batches of 256. The user accepted this ADR as written on
+2026-10-11.
+
+**Embedder facts** (synthetic fixture, Ollama 0.32.4; runtime measurements
+only):
+
+- `num_gpu: 0` was honoured: bge-m3 showed `size_vram` 0 in `/api/ps`
+  (`num_gpu0_honoured` true).
+- Co-residency with the warm LLM: Qwen was **not** evicted
+  (`qwen_evicted` false; `size_vram` 2242012773 before and after); MemAvailable
+  minimum 9097125888 bytes; system-wide swap-out delta 52229 pages (same
+  attribution limit as in ADR-29). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/co_residency`.
+- `truncate: false` with an over-length input (44704 characters): HTTP 400,
+  `{"error":"the input length exceeds the context length"}`, no embeddings
+  returned (outcome `error`, not silent truncation). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/overflow`.
+- CPU latency: cold (unload, then one embed; 3 runs) median 1783.904 ms, of
+  which model load is about 1671-1697 ms; warm single query (n 20) p50
+  205.649 ms, p95 221.855 ms (linear-interpolation percentiles). Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/warm_cpu`.
+- CPU batch of 16 passages of about 320 tokens: `batch_ms` 14782.528 (3 runs:
+  14772.932, 14782.528, 14828.744), `per_item_ms` 923.908. This is the input
+  for Phase 12 indexing time; no total is computed here because the chunk
+  count is not known. Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/batch`.
+- Output: dim 1024; L2 norm min 0.99999935, max 1.00000027.
+- Cosine over 16 texts (float64, row-wise): batched vs single min
+  0.9999999999999989 (meets the inclusive 0.999 target); CPU vs default
+  placement min 0.9999874, mean 0.9999946, p01 0.9999880 (meets the target).
+  The default-placement batch took 15497.187 ms (`size_vram` 664000265 while
+  it ran), i.e. no faster than the CPU batch in this measurement; the spike did
+  not investigate why. Evidence:
+  `experiments/benchmarks/embedder_runtime.json#/results/cosine`.
+
+**Qdrant facts** (`qdrant-client` 1.19.1, `:memory:`, 1024-dimensional random
+unit vectors, so timings say nothing about retrieval quality; 200 queries per
+series, limit 20, payload returned; CPU only):
+
+| Points | hydrate total (s) | of which upload_points (s) | unfiltered p50 / p95 (ms) | MatchAny-filtered p50 / p95 (ms) | RSS delta (MB) | exact top-1 agreement |
+|--------|-------------------|----------------------------|----------------------------|-----------------------------------|----------------|------------------------|
+| 2000   | 0.2636            | 0.1967                     | 4.905 / 7.553              | 26.751-27.148 / 27.221-27.729     | 126.45         | 1.0                    |
+| 5000   | 0.5904            | 0.3913                     | 14.827 / 15.072            | 70.979-73.220 / 71.383-73.958     | 295.64         | 1.0                    |
+
+- The filtered ranges span three filters (source_id, applicable_labels,
+  topic); per-filter values are in
+  `experiments/benchmarks/qdrant_memory.json#/results/filtered` (2000 points)
+  and `experiments/benchmarks/qdrant_memory.json#/results/extra/filtered`
+  (5000 points). Filtered queries were slower than unfiltered ones in this
+  measurement; the spike did not investigate why.
+- Hydration parts at 2000 points: load 0.00495 s, client 0.00276 s,
+  `create_collection` 0.0000395 s, PointStruct construction 0.0591 s,
+  `upload_points` 0.1967 s. Importing `qdrant_client` took 0.432 s;
+  `torch_in_sys_modules_after_import` is false. Evidence:
+  `experiments/benchmarks/qdrant_memory.json#/results/hydrate_from_files_s`.
+
+**Rationale:** Phase 12 needs a query embedder that does not compete for the
+4 GB GPU with the generator and an in-process vector store that does not pull
+torch into the API process. Both were measured on this machine and met their
+criteria: the CPU embedder coexists with the loaded LLM, and `:memory:` search
+agrees exactly with a numpy brute-force top-1.
+
+**Trade-off:** CPU embedding is slow for bulk work (about 0.92 s per
+320-token passage in the batch run), so indexing is an offline step, not a
+request-time one. Local `:memory:` queries grow with the number of points (4.9
+to 14.8 ms unfiltered, 27 to 73 ms filtered between 2000 and 5000 points) and
+the corpus size of Phase 12 is not yet known. `truncate: false` turns an
+over-length input into an HTTP 400 that the caller must handle.
+
+**Revisit if:** the Phase 12 corpus is far larger than 5000 points, the Ollama
+server version or the bge-m3 digest changes, the co-residency eviction fact
+changes (a server upgrade, a different LLM tag), or the pre-Phase-13 re-measurement
+of ADR-29 (accepted with D2 kept) leads to a different resident LLM.
+
+---
+
+## ADR-31: Vision, data and report toolchain go/fallback (SPK-03..05)
+
+**Status:** Accepted (user, 2026-10-11) — evidence: experiments/benchmarks/timm_encoders.json#/decision, experiments/benchmarks/gdc_download.json#/decision, experiments/benchmarks/weasyprint_vi.json#/decision
+
+**Decision:** The three measurements returned `go` (timm), `direct_api`
+(GDC) and `go` (WeasyPrint); none of them is BLOCKED and none of them changes
+a locked decision.
+
+1. **timm 1.0.30 on torch 2.14.0: GO.** Phase 8 is not blocked. Both encoders
+   load offline from the pinned weight files (`HF_HUB_OFFLINE` set, sockets
+   patched, `network_attempts_during_load` 0) and give 768-d features.
+2. **Precision: fp16 for both encoders.** The fp16 cosine rule (minimum over
+   patches at least 0.999) is met by both; **the bf16 fallback of Phase 8
+   D-18 does not meet the rule on this card**, so if fp16 were ever rejected
+   the next fallback is fp32 (its speed was not measured here).
+3. **Weights download method: `torch_hub`**
+   (`torch.hub.download_url_to_file` with the full sha256 as `hash_prefix`)
+   fetched both pinned files with matching size and sha256; the streamed
+   `urllib` fallback was not exercised.
+4. **Slide download: the direct GDC API, not the `gdc-client` fallback.**
+   Both downloaded roles resumed with HTTP 206 at the exact local offset and
+   matched the metadata MD5 and the `Content-MD5` header. **J2K is usable**:
+   the MIRAX-converted J2K slide opens in OpenSlide and decodes.
+5. **PDF renderer: WeasyPrint 70.0 (not the ReportLab fallback of R-20)** with
+   embedded Noto subsets only and `URLFetcher(allowed_protocols=['data'])`,
+   rendered in a torch-free child process.
+
+The user accepted this ADR as written on 2026-10-11.
+
+**SPK-03 facts** (timm 1.0.30, torch 2.14.0+cu130, safetensors 0.8.0,
+huggingface_hub 2.2.0; RTX 3050 4 GB laptop GPU; one slide, 4524 patches;
+runtime measurements only, not product or evaluation claims). Evidence:
+`experiments/benchmarks/timm_encoders.json#/results/versions`.
+
+- Offline load, shape and head: both encoders `offline_load_ok` true, output
+  shape [2, 768], `head_equivalence_max_abs_diff` 0.0 against the manual
+  pre-logits path. Weights present with `sha256_ok` and `size_ok` true
+  (114561694 and 114286722 bytes). Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet`.
+- Licences: ConvNeXtV2-T weights CC-BY-NC-4.0, Swin-T weights MIT. The
+  non-commercial confirmation for the ConvNeXtV2 weights was given for strictly
+  non-commercial course use (recorded in the 04-04 SUMMARY).
+- GPU-only microbenchmark, uint8 batch resident on the GPU, patches per second
+  (peak allocated MiB): batch 32 ResNet-50 baseline 553.3 (295.5), ConvNeXtV2-T
+  290.0 (619.5), Swin-T 370.2 (518.5), dual ConvNeXtV2 + Swin 163.7 (726.7);
+  batch 64 baseline 558.4 (549.5), ConvNeXtV2-T 296.1 (1120.7), Swin-T 375.1
+  (922.4), dual 168.0 (1229.4). The VISION 7.1 reference values were 256 and
+  367 at batch 32 (a re-implementation, not timm itself), i.e. the measured
+  ConvNeXtV2-T ratio is 1.133 and Swin-T 1.009. Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/dual` and
+  `experiments/benchmarks/timm_encoders.json#/results/baseline_resnet`.
+- Real extractor path (production defaults, fp16 autocast, batch 32, 2
+  workers, page cache warmed by one untimed pass): baseline 519.94 patches/s
+  (read-wait share 0.0202), ConvNeXtV2-T 283.25 (0.0118, peak GPU allocation
+  642413056 bytes), Swin-T 357.75 (0.0149, 537421312 bytes). With 4 workers
+  the rates are 518.38, 283.0 and 360.39, so more workers did not help.
+  Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/baseline_resnet/real_path`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/real_path`.
+- Precision over the first 256 patches, against fp32 on the GPU with TF32
+  disabled: fp16 cosine minimum 0.99998033 (ConvNeXtV2-T) and 0.99992288
+  (Swin-T), both meeting 0.999; bf16 cosine minimum 0.99529687 and 0.99827155,
+  **both below 0.999** (bf16 means 0.99977 and 0.99986). Evidence:
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet/precision`
+  and
+  `experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/precision`.
+- Spike-local cross-check values (seed 1234) are recorded under `golden_like`
+  in each encoder item; Phase 8 writes the committed golden.
+
+**SPK-04 facts** (GDC data release 46.0; two slides, roles `A_j2k` and
+`B_jpeg40x`; one network path at one time of day; 64 MiB deliberate
+interruption, then `Range` resume). Evidence:
+`experiments/benchmarks/gdc_download.json#/results/roles`.
+
+| Role | Size (bytes) | MB/s overall (p50 over 10 s windows) | TTFB / resume TTFB (s) | Resume | MD5 and Content-MD5 |
+|------|--------------|--------------------------------------|------------------------|--------|---------------------|
+| `A_j2k` | 375480752 | 0.512 (0.839) | 1.638 / 31.673 | 206, offset ok | both match |
+| `B_jpeg40x` | 167494880 | 1.402 (1.678) | 1.761 / 1.804 | 206, offset ok | both match |
+
+- `Content-Range` came back without a `bytes ` prefix and started at 67108864
+  (the interruption point) for both roles; `HEAD` returned 400
+  (`head_status`), as in DATASET 5.1. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/head_status` and
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/network`.
+- The measured 0.512 and 1.402 MB/s are far below the 5-20 MB/s planning
+  figure. Arithmetic on the SUMMARY figure of about 127 GB for the v1 subset
+  (not a measurement): about 25 h at 1.402 MB/s and about 69 h at 0.512 MB/s.
+  Phase 6 should plan the download as a long, resumable, background job.
+- OpenSlide: `A_j2k` opens (vendor aperio, 4 levels, downsamples 1/4/16/32,
+  MPP 0.2325, objective power 20, compression J2K); `B_jpeg40x` opens (3
+  levels, MPP 0.2527, objective power 40, JPEG). Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/openslide`.
+- Decode rates (page cache warmed): raw 512x512 `read_region` 38.7 regions/s
+  (25.82 ms each) for `A_j2k` against 165.4 (6.04 ms) for `B_jpeg40x`, about
+  4.3 times slower for J2K. The Phase 3 loader path (`ManifestPatchDataset`,
+  512 -> 256 LANCZOS, 512 patches): `A_j2k` 37.5 / 68.2 / 120.2 patches/s at 0
+  / 2 / 4 workers, `B_jpeg40x` 107.3 / 199.2 / 341.7. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/read_rate`
+  and
+  `experiments/benchmarks/gdc_download.json#/results/roles/B_jpeg40x/read_rate`.
+  UNVERIFIED inference: the 4-worker J2K rate (120.2) is below every encoder's
+  real-path rate on the CMU-1 slide (283.25-519.94 patches/s), so extraction
+  of a J2K slide would be read-bound; a different slide and disk state may
+  differ.
+- Manifest (`prepare_manifest`, target 0.5 mpp, 256 px, tissue fraction 0.1):
+  `A_j2k` 7812 grid candidates, 2966 tissue patches, effective MPP 0.500420
+  (relative error 0.00084); `B_jpeg40x` 4510 candidates, 1691 tissue patches,
+  effective MPP 0.500464 (relative error 0.000929); `mpp_tolerance_applied`
+  false for both. No 20x slide (role `C_20x`) was downloaded, so the HYG-02
+  tolerance path was not exercised on a real 20x slide. Evidence:
+  `experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/manifest`.
+- Not in the committed JSON (observations from the local run): the first
+  attempt to download `B_jpeg40x` ended with a server-side
+  `RemoteProtocolError` and one rerun of the same command succeeded; the
+  header probes ran with `--min-slide-mib 100` over the 80 smallest such
+  files and found 65 J2K and 16 JPEG among 81 probed headers, so J2K is not
+  rare among small slides (a biased, smallest-first sample).
+
+**SPK-05 facts** (WeasyPrint 70.0, Pango 1.52.1, CPU only; fixture text
+only). Evidence: `experiments/benchmarks/weasyprint_vi.json#/results`.
+
+- Fonts: `only_embedded_noto_subsets` true (6 font rows, families Noto Sans,
+  Noto Sans Bold, Noto Sans Mono); `vi_roundtrip_ok` true after NFC
+  normalisation on both sides; the title round trip is also true. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/checks`.
+- Fetcher: `weasyprint.urls.URLFetcher(allowed_protocols=['data'])` exists
+  with the `allowed_protocols` parameter; both probes (a remote image and a
+  local-file image) were refused (`refused_count` 2) while the render still
+  succeeded, and a control render with the default fetcher did load the
+  local-file probe, so the lock is what blocks it. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/fetcher`.
+- Cost: render 265.2 ms for 1 page (cold start included) and 238.5 ms for 5
+  pages (one cold run each), child peak RSS 112.3 MB, `torch_imported_in_child`
+  false. Evidence:
+  `experiments/benchmarks/weasyprint_vi.json#/results/render` and
+  `experiments/benchmarks/weasyprint_vi.json#/results/child`.
+
+**Rationale:** Phase 8 needs encoders that load offline with deterministic
+files and an honest precision rule; both loaded, matched their pins and met
+the fp16 rule, and the weights download works with the standard torch
+mechanism. Phase 6 needs a download path with resume and integrity checks
+without an extra binary; the direct API gave 206 with exact offsets and two
+independent MD5 matches. Phase 15 needs a renderer that cannot read local
+files or the network and that embeds the fonts; the data-only fetcher did that
+in a process without torch.
+
+**Trade-off:** The ConvNeXtV2 weights are CC-BY-NC-4.0, which limits the
+project to non-commercial use. The bf16 fallback of Phase 8 D-18 is not
+available on this card under the 0.999 rule (fp32 is the next step and was not
+timed). GDC throughput is 0.5-1.4 MB/s on this network path, so the cohort
+download is a multi-day background job, not an interactive step; J2K slides
+decode about 4 times slower than JPEG ones. The measurements use one slide for
+the encoders (CMU-1), two slides for GDC, synthetic text for the PDF, and no
+thermal soak; conditions at the start of the encoder run were MemAvailable
+11119415296 bytes with swap used 4129890304 bytes
+(`experiments/benchmarks/timm_encoders.json#/conditions`).
+
+**Revisit if:** timm, torch or the weights revisions change; Phase 8 finds a
+patch population where fp16 misses the 0.999 rule; the user declines the
+non-commercial licence (then Swin-T alone, or another encoder, and ConvNeXtV2
+stays BLOCKED); GDC throughput changes materially or `gdc-client` becomes
+necessary (for example persistent `RemoteProtocolError`s); a 20x slide is
+downloaded and the tolerance path is measured; the report gains images or
+more pages than the fixture.
+
+---
+
+## Decisions for milestone v1.0 (Phase 5)
+
+Phase 5 turns research decisions R-41 (the training and evaluation contracts),
+R-42 (one path module and one environment policy) and R-43 (no internal IDs in
+committed artifacts) into code. ADR-25 stays reserved for Phase 14, so these
+three take the next free numbers after Phase 4's ADR-31.
+
+## ADR-32: Checkpoint contract 1.1, model factory and extraction-grouped multi-part bags
+
+**Status:** Accepted (Phase 5)
+
+**Decision:** The checkpoint writer's `format_version` is now `1.1`
+(`SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")`). A 1.1 contract promotes
+`encoders[]` (one entry per feature part: `role`, the four identity keys,
+`embedding_dim`, `license`), adds `feature_composition =
+"concat_in_encoder_order"` and an optional `calibration` block (temperature
+only; `fitted_on` must name a validation-side source, never the test set). The
+legacy `encoder` field stays and must equal `encoders[0]` on the four identity
+keys, so every Phase 3 reader keeps working; a 1.0 file is serialised with
+exactly the Phase 3 key set and rejects `encoders` or `calibration`. Old code
+reads a 1.1 file as `invalid` ("Unsupported checkpoint format_version"), which
+is the accepted safe failure. `models/factory.py` holds an `ARCHITECTURES`
+registry (`register_architecture`, `supported_architectures`, `build_model`);
+`load_checkpoint` builds through it and torch is imported only inside
+`build_model`. Bags are grouped by extraction: `BagRecord.parts` holds one
+`BagPart` per selector, all taken from the same `(extraction_id,
+manifest_fingerprint)` group, and `check_features_compatibility` /
+`cross_part_problems` require identical slide, slide version, extraction,
+manifest fingerprint and patch count across parts. The bag key is
+`bag_feature_key(ids)`: one id returns itself, several are joined with `+` in
+contract order and never sorted. `compute_inference_id` keeps its formula and
+`INFERENCE_PIPELINE_VERSION` stays `1.0.0`. `run_slide_inference` refuses a
+contract with two or more encoders (`incompatible_model`) until Phase 9.
+Regression pins guard the identities that must not move: preprocessing
+fingerprint `527fffca099d25b1`, feature id `feat_4f087f39734f8c14` for the
+CMU-1 identity, and inference id `inf_ec4db68eb1718257` for the pinned
+contract. A single-part bag is byte-identical to Phase 3.
+
+**Rationale:** Phases 8 and 9 need several encoders per model, and a promoted
+list in the contract is the one place every consumer can read it from. Grouping
+parts by extraction stops a model from silently mixing patches of different
+extractions of one slide; the contract-order key keeps the identity of a bag
+stable and honest about order, since concatenation order is part of what the
+model learned. Keeping the legacy `encoder` mirror and the 1.0 serialisation
+means no existing cache id, inference id or reader changes.
+
+**Trade-off:** A 1.1 checkpoint is unreadable by pre-Phase 5 code. Multi-encoder
+inference is deliberately refused in the pipeline until Phase 9, so a
+multi-encoder model can be trained and checked but not served. `abmil` accepts
+any N >= 1 parts by plain concatenation; architecture-specific rules belong to
+the architecture that needs them.
+
+**Revisit if:** Phase 9 adds `dual_path_abmil` or lifts the multi-encoder
+refusal (it bumps `INFERENCE_PIPELINE_VERSION` once and updates the inference
+pin in the same commit), or a second calibration method is needed.
+
+---
+
+## ADR-33: Repeated site/patient CV, content-keyed test lock, run manifest and pre-registration
+
+**Status:** Accepted (Phase 5)
+
+**Decision:** One call, `make_cv_split(full_dataset, SITE_CV_5X3)`, derives
+everything a protocol needs: the 15 outer folds (5 folds x 3 repeats), their
+inner patient-grouped early-stopping splits, the refit split and the test set.
+Folds come either from a first-class `fold` column through
+`site_preserved_kfold` or from a seeded assignment (repeat seed `seed + r`, unit
+seed `seed + 100*r + k`); every split passes always-on leakage checks and class
+coverage rules. The patient-grouped sensitivity configuration
+(`PATIENT_SENSITIVITY_CV_5X3`) is a second explicit constant that reuses the
+same test ids. `cv-split/1.0` is serialised only by `cv_split_canonical_bytes`
+(sorted keys, no timestamps, no raw patient ids), written atomically by
+`write_cv_split` with a `.sha256` sidecar, and read only by `load_cv_split`.
+The held-out set is identified by `test_set_sha256` (the hash of the sorted
+test slide ids), and that content hash is the only key of the test lock at
+`<eval_locks_dir>/<task_id>/<test_set_sha256>.json`; the file hash of a split
+is provenance only, so regenerating a split can never reset the counter. The
+lock follows test-once rules: an already accepted subject is an idempotent
+grant, the first access of a real-trained subject needs explicit confirmation,
+and any further new subject is refused unless the caller passes
+`--new-test-access` with a reason of at least ten non-space characters
+(exit 4). Every read-modify-write holds a file lock and replaces the file
+atomically. Every run writes `run-manifest/1.0` (git state, command with paths
+reduced to repo-relative form, config and protocol hashes, data and split
+identity, models, encoders, seeds, hardware and software snapshots, GPU lease
+summary, test access, honesty level from the fixed five-level vocabulary), and
+the manifest refuses any absolute path. `experiments/configs/eval_protocol.yaml`
+is committed as a template (`status: template`); `load_protocol` fails closed on
+a template unless `require_frozen=False`, and Phase 7 fills the values and
+freezes it before the pilot.
+
+**Rationale:** Keying the lock by test-set content, not by a file, makes the
+count a property of the data a reader can reproduce. One constructor and one
+serialiser remove the chance that Phases 7, 9 and 16 each build a slightly
+different split or hash. Hashing the protocol into every run manifest makes a
+post-hoc change of the pre-registered analysis visible.
+
+**Trade-off:** Re-training, even with the same seed, produces a new checkpoint
+sha and therefore a new lock subject; a second evaluation of the held-out set
+then needs the explicit new-access flag and a reason. The test set is part of
+the split file (Phase 16 reads it), so the file is never copied into a run
+directory. The protocol template carries `null` values until Phase 7, so nothing
+can run a frozen protocol before then.
+
+**Revisit if:** a protocol needs another grouping or fold geometry (add a new
+named constant, never an in-place edit), the lock needs to span more than one
+host, or the cv-split schema needs a field that changes the canonical bytes
+(bump `cv-split/2.0`).
+
+---
+
+## ADR-34: GPU arbitration and repo-rooted paths
+
+**Status:** Accepted (Phase 5; implements R-42 and RUN-01)
+
+**Decision:** Every GPU consumer holds one machine-wide lease. `GpuLease` is an
+exclusive `flock` on `data/jobs/gpu.lock` plus an atomically written sidecar
+`gpu.lock.json` naming the holder (`gpu-lease-holder/1`: kind, id, pid,
+purpose, times, progress). The kernel releases the lock when the process dies;
+a stale sidecar is ignored because the holder must be a live pid with matching
+start ticks, and `read_holder` never probes the lock. `gpu_session` fixes the
+order for the worker and the three GPU CLIs: acquire the lease, unload Ollama
+models (`GET /api/ps`, then `POST /api/generate` with `keep_alive: 0`, then poll;
+never a pull, ADR-28), check VRAM headroom before CUDA initialisation through
+`nvidia-smi` (needs free >= required + a 512 MiB context reserve), set a
+headroom policy, and after CUDA initialisation check again with
+`torch.cuda.mem_get_info`. A shortage is `GpuBusyError` with one of four
+reasons (`lease_timeout`, `ollama_unload_timeout`, `insufficient_vram`,
+`insufficient_vram_post_init`); there is never a silent CPU fallback. Paths come
+from `wsi_ai.runtime.paths`: every `WSI_*` directory value must be absolute
+after `expanduser()` (a relative value raises `PathConfigError`, CLI exit 2) and
+an unset value falls back to the repo-root default, never the working
+directory. The worker adds a jobs-directory guard (D-49): if `WSI_JOBS_DIR` is
+unset, the job database's directory must equal the repo default, otherwise the
+job fails with `path_config`, so a backend started from another directory can
+never create a second lock. The CLIs share one exit-code table: 0 ok, 2
+usage or config, 3 integrity, 4 test access refused, 5 `gpu_busy`, 6 missing or
+misaligned features. Code 5 always comes with stderr JSON `{"error":
+"gpu_busy", "reason", "message"}`; Phase 16's earlier 75 is retired. RUN-01 was
+verified live on 2026-10-11 (`experiments/benchmarks/gpu_lease_live.json`,
+`gpu-lease-live/1.0`, `passed: true`, REAL-VERIFIED): with
+`qwen2.5:7b-instruct-q4_K_M` resident in Ollama, both the worker
+feature-extraction job and the CLI training run completed on `cuda:0` after the
+lease unloaded the model.
+
+**Rationale:** A 4 GB laptop GPU cannot hold an LLM and an encoder at once, and
+two GPU processes that start together would otherwise fail or fall back to the
+CPU without anyone noticing. A pre-init query creates no CUDA context, so it
+can refuse early; the post-init check closes the case where `nvidia-smi` is
+missing. One path module and one environment policy mean the backend, the
+worker and the CLIs agree on where `gpu.lock` lives. One exit-code table lets a
+script tell a busy GPU from a bad config from missing features.
+
+**Trade-off:** `flock` semantics depend on the lock volume; the live check
+verified two-process exclusion on the repository's volume, but a network
+filesystem would need a re-check. Ollama models of other applications are
+unloaded too and named in a warning. The live check used the Phase 4 default
+model, which is only partly GPU-resident on this card (about 2.0 GiB of its
+4.68 GB in VRAM, measured), and its pass rule does not require full residency.
+The backend `Settings` keep their working-directory-relative defaults for
+compatibility, so a mis-launched backend is stopped at the worker, not at
+startup.
+
+**Revisit if:** the project moves to multi-GPU or multi-user operation, the lock
+directory moves to a filesystem without `flock`, Phase 14 changes how the API
+yields the lease, or a larger GPU makes the unload step unnecessary.
+
+---
+
+## ADR-35: TCGA-NSCLC cohort: GDC-metadata labels, institution sites, within-site balanced hash-rank draw, site-disjoint test + site-preserved fold column, magnification policy, own resumable downloader
+
+**Status:** Accepted (Phase 6; implements DATA-01 to DATA-05 and the Phase 6 part of DATA-06; ADR-25 stays reserved for Phase 14)
+
+**Context:** Milestone v1.0 needs a real, labeled, leakage-safe dataset: TCGA-LUAD
+vs TCGA-LUSC diagnostic slides from the NCI GDC. Nothing about this cohort
+says how well any model classifies it: no classification performance exists
+yet, the cohort is data only. The real metadata freeze, header probe and draw
+are done (plans 06-16 and 06-18); the download, the QC and the manual review
+are pending (06-21, 06-22), so this ADR records decisions, not results. The
+runbook with every command and count is `docs/dataset-tcga-nsclc.md`.
+
+**Decision:**
+
+- **Labels from GDC metadata only.** `class = cases.project.project_id`
+  (TCGA-LUAD to LUAD, TCGA-LUSC to LUSC), cross-checked against the ICD-O-3
+  morphology of the one primary diagnosis. Never derived from file names,
+  folder names or image content. One diagnostic FFPE slide per patient (lowest
+  DX index); exclusions carry one coded reason each (`Reason`, 21 `X_*`
+  codes, first failing rule wins, all failing codes in `detail`).
+- **Institution = site.** `site_id` is the slug of the normalised tissue source
+  site name (NFKC, casefold, `&` to `and`, "saint" to "st", trailing acronym
+  stripped, punctuation dropped, then an alias table and a keep-distinct set).
+  A site enters the frame only if it holds an eligible patient of each class.
+- **Within-site balanced hash-rank draw.** Every seeded order is a SHA-256 hash
+  rank (seed 1337, no `random`), so the draw is identical across Python
+  versions and `PYTHONHASHSEED`. Under the `balance` policy the draw unit is a
+  (site, magnification) pair, so LUAD equals LUSC in every site and unit; the
+  per-site per-class cap is 3, a top-up pass fills to the target, and two
+  reserve patients per stratum are set aside.
+- **Site-disjoint test + site-preserved fold column.** The test set is whole
+  institutions (15 + 15 at 150 patients, 5 institutions). The `fold` column is
+  CV repeat 0 only (5 folds, whole sites per fold); Phase 7 derives repeats 1
+  and 2 with `make_cv_split` (ADR-33). `split` is `test`, `val` (fold 0) or
+  `train`, the single-split baseline.
+- **Magnification policy.** `--mag-policy auto` (default) runs the draw under
+  `balance` and applies it unless it raises `E_FRAME_TOO_SMALL`,
+  `E_TEST_UNREACHABLE` or an invariant error; only then `40x_only`. The rule has
+  no pair-count threshold (an earlier "at least 5 balanced 20x pairs" draft was
+  never ratified). **Applied:** the user chose `auto` at the 06-18 decision
+  point and it resolved to `balance` (`balance_feasible` true,
+  `fallback_reason` null, 4 pairs at 20x, 28 sites; `40x_only` would have
+  reached the same test size but lost both OICR sites). Magnification is
+  classified from the header MPP, 0.20 to 0.30 as 40x and 0.45 to 0.55 as 20x;
+  a JP2K compression token classifies as `other`, not J2K (06-09: the plan names
+  only the JPEG/ and J2K/ tokens, and that contract won over the Phase 4
+  spike's looser mapping).
+- **Own resumable downloader, not `gdc-client`.** `wsi_ai.datasets.download`
+  drives the direct GDC API, which the Phase 4 SPK-04 spike verified (HTTP 206
+  resume, MD5 and Content-MD5 equal, J2K decodable). It resumes `.part` files
+  with strict Content-Range checks, fails closed on metadata drift
+  (`E_METADATA_DRIFT`, the stale part is deleted), verifies MD5 and publishes
+  atomically with a sidecar, guards disk space, logs identifier-free JSONL and
+  runs 1 to 4 streams. `gdc-client` 2.3 stays a documented fallback only.
+  Retries are bounded per call, so a flaky link finishes across runs.
+
+**Release drift:** none. The metadata was frozen from GDC Data Release 46.0
+(API tag 8.5.0, released 2026-08-10, dbGaP phs000178), the release the plan
+expected; `--accept-release` was not needed. The freeze holds 1,053 files, 956
+cases, 626 annotations and 2 projects, each metadata file with a sha256 in
+`freeze_v1.json`, and every later step except the header probe and the
+download is offline and re-verifies it.
+
+**D-11 reconciliation (annotations and institutions):** the user signed off
+("approve", 2026-10-14) the real classification of the 17 DR46 annotation
+categories (10 exclude, 7 keep; 47 patients and 59 files excluded by
+annotations, the rest recorded as flags), the mandatory Fox Chase alias, and
+the OICR/Ottawa choice (kept as a separate site, giving 39 institutions of
+which 28 are dual-class; merging would give 38 and 27 with the same 792 frame
+rows). All 17 categories were already covered by the pre-seeded sets, so no
+code changed. Every actual count equals the RESEARCH expectation: the pool,
+the 906 eligible patients and the 792-row frame (425 LUAD / 367 LUSC). The
+full category table and the institution merge table are in the runbook, not
+repeated here.
+
+**D-13a path safety:** remote GDC metadata never becomes a path component
+unchecked. A GDC file id must fully match the lowercase UUID pattern and a file
+name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.svs$` without `..` (so no
+separator, NUL, leading dot or traversal exists); a failing row is
+`X_UNSAFE_NAME`, the first metadata rule. The pattern is exactly as locked: a
+201-character stem is rejected and a 200-character stem accepted (06-07). A
+slide reference is only ever built by `slide_ref_for`, and download, prune
+(slides and quarantine roots), QC and `add-failure` call `ensure_within`, which
+resolves both paths, requires containment and refuses a symlinked component,
+whatever the frame said earlier. Command-line ids (`--only`, `--gdc-file-id`)
+are validated the same way.
+
+**RESEARCH corrections C1 to C9, as implemented:** (C1) a GDC file hit lists
+every DX slide of its sample, so the slide is resolved by file-name token (DX1
+does not match DX10) and never by cardinality, which would have dropped 126 of
+1,053 files; (C2) the three DR46 annotation spellings that differ from the
+planning list are pre-seeded, and a category matches by its whole normalised
+string, never by substring ("unacceptable" is not "acceptable"); (C3) the API
+privacy test enumerates GET routes from `app.openapi()` (16 paths), because
+routers under `/api` are not flattened in `app.routes`; (C4) the identifier
+patterns use alphanumeric look-arounds instead of `\b` (so an underscore before
+a barcode cannot hide it) and the path pattern uses path-name characters only
+(so the DZI XML does not false-positive); (C5) width, height and tile size come
+from the IFD tags, never the description's original scan size; (C6) no raw
+`ImageDescription` text is persisted (it carries a local file name, a title
+and a user UUID); only parsed fields and codes are written; (C7) the Phase 4
+`MppOutOfToleranceError` maps to `X_QC_MPP_RANGE` and `PatchCountLimitError` to
+`X_QC_GRID_CAP` with the limit name as detail; (C8) the existing experiments
+`conftest.py` was extended, not replaced; (C9) a merged site's display name is
+the alias target, else the smallest raw string, and the slug is truncated to
+48 characters before trailing underscores are stripped.
+
+**MPP gap 0.53 to 0.55:** the header rule accepts a 20x MPP up to 0.55 but the
+Phase 4 tolerance accepts a slide only up to 0.5263 (0.5 / (1 - 0.05)). A slide
+in the gap passes the header stage and fails QC as `X_QC_MPP_RANGE` with detail
+`mpp_tolerance`; this is pinned by a synthetic test (MPP 0.54). No DR46 slide
+is known there (observed 20x values sit near 0.50), so the locked ranges stay
+and the gap is recorded, not widened.
+
+**Two scanners, one gap (06-05):** `spikelib.sanitize` (Phase 4 spikes) and
+`wsi_ai.privacy.scan_committed_json` (the R-43 committed-JSON profile) are
+different checks. The difference is a tested table
+(`experiments/tests/test_privacy_spikelib_parity.py`, 36 sample rows):
+
+| Sample | `spikelib.sanitize` | `scan_committed_json` |
+|--------|:---:|:---:|
+| TCGA barcode, GDC UUID, `slide_` / `ext_` / `feat_` / `inf_` / `job_` ids | flag | flag |
+| Absolute paths (`/home`, `/mnt`, drive letters, UNC, `~/`) and `data/`, `tcga_nsclc/` roots | flag | flag |
+| `.svs` `.csv` `.h5` `.pt` `.safetensors` tokens, bare `https://` URL | flag | flag |
+| `file:///` URL | flag | clean |
+| `.part` `.tif` `.tiff` tokens | flag | clean |
+| host name, user name (whole token, 4 characters or more) | flag | clean |
+| `pat_<16 hex>` patient key | clean | flag |
+| `experiments/runs/` path | clean | flag |
+| malformed `{artifact, sha256}` reference | clean | flag |
+| `LUAD`/`LUSC`, `TCGA-LUAD`, role labels, `/api/slides` | clean | clean |
+
+Phase 18 may point `spikelib` at `wsi_ai.privacy` (optional, tracked in
+`docs/TODO.md`); until then neither scanner may be weakened.
+
+**CLI additions and the YAML:** `--retries` (freeze and header probe, per
+request), `draw --dry-run` (prints `balance`, `40x_only` and `auto` outcomes,
+writes nothing; it is the read-only input of the policy decision),
+`draw --min-tissue-patches N` (recorded in the configuration and its
+fingerprint), `draw --qc-failures` (reserve replacement, accepts only
+`qc/qc_failures.csv`), `download.py status` with `aggregate_mb_s` and `eta_h`,
+`qc_slides.py add-failure`. The generated task YAML is ASCII-only, starts with
+the comment "GENERATED by build_selection.py - do not edit" and is byte-verified
+by `build_selection.py verify`; the acknowledgement, citation and attribution
+in it are the constants of `wsi_ai.datasets.tcga_nsclc` (single source, R-39).
+
+**Rationale:** GDC metadata is the only label source that is documented and
+auditable; the institution is the only grouping that makes a site-disjoint test
+meaningful, because TCGA tissue source sites differ in class mix and in
+acquisition practice. A hash-rank draw makes the cohort a pure function of the frozen metadata
+and the recorded configuration, so `verify` can re-render it byte for byte.
+Balancing inside each (site, magnification) unit keeps the class label from
+being a proxy for site or scan scale, which the confounder tables then show
+descriptively. The Phase 4 throughput of 0.5 to 1.4 MB/s per stream turns the
+download into a multi-day job, which needs resume, MD5 and drift handling; the
+direct-API downloader keeps those, the path-safety rule and the identifier
+confinement under the project's own tests, with no extra binary to install.
+
+**Trade-off:** 150 patients with a 30-patient test set give wide intervals
+(accuracy half-width about 11 to 14 percentage points, AUC about 0.08 to 0.14,
+DATASET section 7.2): the held-out test is a sanity check, not a ranking tool,
+and small ablation gaps are not detectable. The draw warned that 25 (site,
+magnification, class) reserve slots are empty, so some QC failures cannot be
+replaced inside their own unit and will cost a balanced partner
+(`X_BALANCE_DROP`). The throughput assumption for 2 to 4 parallel streams (A1)
+is not measured yet: the roughly 24 to 66 hour single-stream estimate for the
+122.24 GB selection is an extrapolation until the 06-21 pilot. A real
+`download.py prune --apply` would quarantine the two Phase 4 spike slides
+(moved, never deleted), so the runbook says to dry-run first.
+`file_size_bytes` in `/api/slides` stays a documented quasi-identifier.
+
+**Consequences and handoffs (D-58):**
+
+- **Phase 7:** reads the `fold` column (repeat 0) and joins `qc/slides_qc.csv` on
+  `slide_id`; the model card's training data comes from
+  `public_dataset_summary(task)`; its patch definition must equal
+  `tcga_nsclc.PATCH_DEFINITION` (target MPP 0.5, 256 px, MPP tolerance 0.05,
+  minimum tissue fraction 0.1, the definition the cohort was QC'd with).
+  Slide-property failures go to the cohort through
+  `qc_slides.py add-failure ... --source prepare`, and `manual_review.csv` is
+  never edited. **The committed pilot JSON keys its rows by role label
+  `pilot_01` to `pilot_10`** (not `patient_key` or `slide_id`, which the
+  committed-JSON scan rejects); the role to id map stays in the git-ignored
+  prepare report, cited as an `artifact_ref`.
+- **Phases 7, 9, 16:** outputs outside `data/raw/tcga_nsclc/` use `patient_key`
+  and are scanned with `wsi_ai.privacy` (registry profile for git-ignored
+  files, committed profile for measurement JSON).
+- **Phases 10 and 15:** the About-data screen and the PDF footer and
+  provenance appendix render `TCGA_ACKNOWLEDGEMENT`, `GDC_CITATION` and the
+  attribution by import, never by copy; Phase 15's `pdftotext` check asserts
+  the exact strings. DATA-06 is therefore **Partial** at the end of Phase 6.
+- **Exit codes and paths:** the four cohort CLIs follow the shared table (0, 1,
+  2, 3; never 4 to 8) and take paths only from flags, an absolute
+  `WSI_DATA_DIR` or the repo root.
+
+**Revisit if:** a later GDC release changes the metadata (a new freeze and a new
+ADR, never an in-place edit), the cohort grows toward the 300-patient v2 target,
+a pathology foundation encoder changes the magnification needs, the pilot shows
+that parallel streams scale differently from the assumption, or the registry
+gains a live refresh.
+
+---
+
+## ADR-36: Site-preserved 5×3 CV runner: frozen `cv_split_v1.json` (repeat 0 from the CSV fold column, repeats 1–2 generated), frozen inner splits, per-slide pinned extraction, locked test policy, V0 lr pilot recorded as protocol amendment v2
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-02 and BAS-03; ADR-25 stays reserved for Phase 14)
+
+**Context:** Phase 5 shipped the pieces of a leakage-safe evaluation (`make_cv_split`, the content-keyed test
+lock, the run manifest, the pre-registration template, ADR-33) but no runner. Phase 7 has to train the V0 baseline on
+the real TCGA-NSCLC cohort (150 slides: 120 development slides and 30 slides of five held-out institutions) and
+report an estimate that a reader can trust. Nothing in this ADR says how well V0 classifies: the cross-validation
+figure is a **model-selection estimate on the development set**, never a test result, and the model is an
+engineering baseline (ImageNet features), not a diagnostic tool.
+
+**Decision:**
+
+- **One frozen split.** `freeze_cv_split.py` makes exactly one `make_cv_split(full_dataset, SITE_CV_5X3)` call
+  (through `wsi_ai.tasks.cv_freeze`) and writes `data/splits/<task_id>/cv_split_v1.json` once with
+  `write_cv_split`: 15 outer folds (5 site-grouped folds × 3 repeats; repeat 0 comes from the CSV `fold` column of the
+  cohort, repeats 1 and 2 are generated with seeds 1338 and 1339), the inner patient-grouped early-stopping split of
+  every fold, one refit split, the held-out test set and one pinned extraction per slide. It refuses to overwrite
+  (exit 3), `--verify` rebuilds and compares the bytes, and every rule (site-disjoint folds, patient-disjointness,
+  no test slide in a fold, class balance, fold sizes) is re-asserted on the loaded file with counts only in the
+  messages. The split file's sha is pinned in the committed V0 config as provenance. No run directory holds a copy of
+  the split; `run_cv.py`, `refit_model.py` and Phase 9 only read it.
+- **Per-slide pinned extraction.** The batch `prepare_features.py` run writes `cohort_extractions_v1.json` (one
+  `extraction_id` and `feature_id` per slide, canonical bytes with a sha256 sidecar, written only when every slide is
+  ok). The split carries these pins, and every unit resolves its bags through them, so a newer or different cache of
+  the same slide is never used (tested with a decoy cache). A cache that is missing or does not match its pin is
+  exit 6, not a silent recomputation.
+- **Locked test policy.** `test_policy: locked` in the V0 config. `run_cv_unit` and `run_refit` refuse any test slide
+  id in the training, inner or outer sets before anything trains (exit 4, reason `test_id_in_training_sets`), the
+  held-out lock is only read (its count must be 0, R-41: keyed by `test_set_sha256`, the hash of the test slide ids,
+  never by the split file's sha), `train_mil.py` refuses cohort datasets with a test split unless the config says
+  `test_policy: evaluate` and the caller passes `--new-test-access` with a reason (D-03(d); every granted access is
+  recorded even when its evaluation then fails), and every run directory is scanned at the end for test ids, barcodes and GDC ids (exit 4).
+  **No predictions on test-institution slides happen before Phase 16**; a real-data check of the app uses the first
+  development slide.
+- **One unit is one `run_training` call.** `run_cv_unit` trains on the fold's training slides, early-stops on its inner
+  split and only predicts the outer validation slides (out-of-fold rows keyed by `patient_key`, never by patient id);
+  `run_refit` does the same once on the refit split. Units hold no lease: `run_cv.py` and `refit_model.py` take one
+  `gpu_session` per invocation (ADR-34), so a busy GPU is exit 5, never a CPU fallback.
+- **Pre-registration in place.** The protocol is frozen as v1 by `protocol.write_frozen_v1` in the committed file
+  `experiments/configs/eval_protocol.yaml` (task id, cohort id, label sha, training-defaults sha, `repeat_index_base: 0`;
+  the template's `cv` block is never touched), approved by the user and committed before the split is frozen. It
+  is frozen **in place** because `write_run_manifest` always hashes `eval_protocol_path()`; a second protocol file would
+  make every manifest record the wrong sha. The template survives as the byte-copy fixture
+  `src/ai/tests/fixtures/eval_protocol_template.yaml`, so the Phase 5 template tests no longer read the live file and
+  stay green after the freeze (C-02). The choice of location is reversible; the frozen content is not.
+- **The V0 learning rate is a pilot, recorded as amendment v2.** Pilot G trains V0 for every learning rate of the
+  pre-registered grid {1e-4, 5e-4} on every fold of repeat 0 in one GPU session (10 fits). The rate is chosen only by
+  `protocol.select_learning_rate`: the higher mean fold ROC-AUC wins, a difference of at most 0.005 goes to the lower
+  rate. `run_cv.py --record-pilot-g` writes it as the one permitted amendment: `protocol_version` 2 with
+  `shared_hparams.learning_rate` set and a single amendment record (pilot run id, the shas of the split, the held-out set
+  and the v1 bytes), plus a derived shared-hparams file that later phases (the Phase 9 ablation) read. `check_amendment(<v1 copy of the pilot
+  run>, v2)` must return no problem, the user commits both files together, and a real CV run refuses to start unless
+  they are tracked and git-clean. Any other change needs `protocol_version` 3 and a DECISIONS entry.
+- **Divergence is exit 1.** Non-finite probabilities raise `TrainingDivergedError` at the training seam. `run_cv.py`
+  records the failed unit (`failure.json`), runs the remaining units, writes the manifest and exits 1;
+  `--resume` skips finished units and retries failed ones. `refit_model.py` and `train_mil.py` exit 1 with a stderr JSON
+  `training_diverged` (and the stage); `run_cv.py` prints the failed units. Exit 1 is therefore "at least one batch item failed" for the prepare slide and the
+  training unit alike, inside the one exit-code table 0 to 8 shared by Phases 5 to 9 and 16 (`docs/DEV_GUIDE.md`, XR-12).
+
+**Consequences:**
+
+- The estimate carries the corrected repeated-CV t interval (Nadeau-Bengio, J = 15 with the test/train ratio of the
+  split) from the Phase 5 statistics, plus pooled out-of-fold values with a patient-cluster bootstrap, a pooled
+  temperature (ADR-37), site and scanner probes and confounder-only baselines. `REPORT.md` is rendered from JSON only and
+  labelled "model-selection estimate (site-preserved 5x3 CV on the development set)"; a synthetic run carries a
+  synthetic banner and never that phrase.
+- The learning rate was chosen on repeat 0 of the same development folds, so V0's CV score is slightly optimistic.
+  `REPORT.md` and the model card say so, and `cv/reproducibility.json` compares repeat 0 of the CV run with the pilot's
+  chosen-rate arm (flag at a difference above 0.02; a flag, not a gate).
+- Protocol, split and extraction pins are committed or git-ignored as listed in `docs/ARCHITECTURE.md`; a redraw of
+  the cohort invalidates all of them.
+- The registered refit of V0 is the V0 member of the Phase 16 frozen test set (R-29), so Phase 9 never refits V0 and
+  Phase 16 evaluates exactly the registered checkpoint.
+
+**Revisit if:** another fold geometry or grouping is needed (add a named constant, never an in-place edit), the
+protocol needs more than the one amendment (that is protocol v3), the cohort is redrawn or grows, a different encoder
+changes the feature definition (Phase 8 pins its own extractions), or the held-out evaluation of Phase 16 shows that the
+site-preserved folds were optimistic.
+
+---
+
+## ADR-37: Pooled-OOF temperature scaling in checkpoint 1.1; calibrated probabilities as optional `result.json` fields read through `model_confidence()`, without a pipeline-version bump; `model-card/1.0` at registration bound to the weights sha
+
+**Status:** Accepted (Phase 7 planning; numbers and results recorded in 07-23; implements BAS-04)
+
+**Context:** Raw softmax outputs of a small MIL model are over-confident, and the app, the report and the later
+assistant all show a "model confidence". Three things must hold at once: the number is calibrated on data the model did
+not train on, no consumer re-derives whether a result is calibrated, and a model shown to a user carries a card that
+cannot describe another checkpoint. The checkpoint contract 1.1 (ADR-32) already has an optional calibration block and
+the result file already has a stable identity, so the change has to fit inside both.
+
+**Decision:**
+
+- **Pooled-OOF temperature scaling.** One temperature T is fitted by the Phase 5 `fit_temperature` on the pooled
+  out-of-fold logits of all 15 units of the CV run (three repeats of the same 120 development slides, so the pool is a
+  single estimate and not a test set). `fit_and_crossfit_temperature` also reports the per-repeat T, cross-fitted
+  after-metrics (fold k of repeat r is scaled by a T fitted on the other folds of repeat r only) and in-sample after-metrics
+  labelled "in-sample for T", and flags a fit at the bound. The Brier convention (two-class score halved) is stated in
+  the note.
+- **One checkpoint, written once.** `run_training(..., calibration=<mapping>)` passes the block into the single
+  `CheckpointContract` that `save_checkpoint` writes, so `validate()` can refuse a `fitted_on` naming a test set before
+  any file exists and there is never an orphan uncalibrated checkpoint (C-04). `refit_model.py` supplies the CV
+  temperature with `fitted_on: pooled_oof_logits`, `n_predictions`, the CV run id and an `after_crossfit` block. The
+  temperature comes from fold models and is applied to the refit model: that approximation is stated in
+  `calibration.note` and in the card's limitations, not hidden.
+- **Optional result fields, no version bump.** For a checkpoint with a temperature, `run_slide_inference` adds
+  `calibration` (`{method, temperature, source}`) and `calibrated_class_probabilities` (`softmax(logits / T)`, keyed like
+  `class_probabilities`) to `result.json`; both are `null` otherwise. Raw probabilities, the argmax,
+  `compute_inference_id` and `INFERENCE_PIPELINE_VERSION` ("1.0.0") do not change, because the fields are optional,
+  every stored result stays valid and a legacy result reads as raw. No key, field or API JSON is named `calibrated`
+  (R-30): the flag would be a second source of truth.
+- **One rule decides calibrated-ness.** `wsi_ai.inference.results.model_confidence(result)` returns
+  `(value, is_calibrated)`: the calibrated value of the predicted class when `calibrated_class_probabilities` is
+  non-null, else the raw one. The frontend mirrors it in `modelConfidence`; no component inspects the calibration fields.
+- **One display rule.** `format_confidence_percent(value, lang)` (stdlib only, in the torch-free `results.py`) rounds
+  the exact binary value half up at one decimal (`Decimal(value) * 100`), always shows one decimal, uses a comma for
+  Vietnamese and renders negative zero as `0.0%`. Plain ICU or `Decimal(str(value))` rounding would show 67.9 % for
+  0.6785 and 87.6 % for 0.8755 where the exact value gives 67.8 % and 87.5 %. The test rows are the shared case file
+  `src/ai/tests/fixtures/confidence_format_cases.json`; Phases 10, 13, 15 and 17 consume the same file. Phase 7 adds no
+  TypeScript formatter.
+- **`model-card/1.0` at registration, bound to the weights sha.** `register_model.py --cv-run --refit-run` builds the
+  card from the CV summary, the temperature and bias files, both run manifests and `public_dataset_summary(task)` (so the
+  acknowledgement and citation are the constants, never retyped), validates it and writes `model_card.json` next to the
+  unchanged `checkpoint.json` before the registry rename. Validation: the privacy scan with internal ids forbidden
+  (URLs only in acknowledgement, attribution and citation), a trained card needs `cv_estimate`, `calibration` and
+  `training.refit` (so a fold checkpoint is refused), `model.weights_sha256` equals the checkpoint's, the held-out status
+  reads "Held-out test: not yet evaluated". `load_model_card` returns `None` for a missing, invalid, stale or foreign card
+  and ignores unknown keys, so `model-card/1.1` (Phase 9) and `1.2` (Phase 16) stay loadable. Exit 7 is an invalid card
+  or missing inputs (including a fold checkpoint), exit 8 is the shortcut review: a CV mean ROC-AUC strictly above 0.95
+  without `--shortcut-review-note`, stored in the card as `shortcut_review`. A run recorded as synthetic can only be
+  registered with `--allow-synthetic` and then carries the minimal SYNTHETIC-TESTED card.
+- **The API copies named fields only.** `GET /api/models` entries gain `variant`, `honesty_level`,
+  `held_out_test_status`, `cv_estimate`, `calibration_method` and `scope_statement` from a valid current card
+  (all `null` otherwise, behind an mtime-keyed cache so the one-second status poll does not re-read it); the raw card is
+  never served.
+- **D-34 wording reconciliation (planner finding P-2).** The AnalysisPanel heading is "Model confidence (not
+  severity)". The literal rule "the rendered panel text, minus '(not severity)', matches no `/severity|diagnos|detect/i`"
+  is unsatisfiable: the existing backend result disclaimer says "Not a clinical diagnosis", the scope statement says
+  "H&E diagnostic slides" and the real task name says "TCGA diagnostic FFPE". The frontend test therefore keeps the
+  regex and exempts exactly those limitation texts (the disclaimer, the scope statement and the "(not severity)"
+  heading), and adds a static check that every string Phase 7 itself puts into the panel (`PHASE7_UI_STRINGS`) is
+  free of those words except "(not severity)". The intent is preserved: no severity, diagnosis or detection claim in
+  anything this phase authors. The regex proves the absence of three words, not that the panel reads as a research
+  confidence display; that judgment stays with a human reviewer. Rated reversible.
+
+**Consequences:**
+
+- A result is calibrated iff its optional field is present; results made before the registered V0 stay valid and read
+  as "uncalibrated softmax". Phase 10 reuses `modelConfidence`, `PHASE7_UI_STRINGS` and the case file for the Screening
+  tab (its gate on the 07-03 code tasks is open).
+- The card says what the number is: a CV model-selection estimate, ImageNet features, a temperature carried over from
+  fold models, no external test, and that the model returns LUAD or LUSC for any slide.
+- The tested checkpoint is the registered checkpoint (R-29): a card names `(model_id, weights_sha256, contract_sha256)`,
+  and Phase 16 replaces `model_card.json` only when the weights sha equals the evaluated checkpoint's.
+- A pipeline-version bump is avoided now; it becomes necessary only if the raw probabilities, the argmax or the inference
+  identity ever change.
+
+**Revisit if:** the calibration method changes (isotonic or per-class), the transfer of T from fold models to the refit
+model proves materially off in the Phase 16 evaluation, a result field becomes required (that is a pipeline-version bump
+and a migration), or the display rule changes for a language other than English and Vietnamese.
+
+---
+
+## ADR-38: Protocol v3 refit rule — fixed E epochs (lower median of the variant's CV-unit best epochs), constant shared lr, final weights — and a chance-level guard before registration; TrainingConfig.restore_best as the recorded XR-03 exception
+
+**Status:** Accepted (user-approved at 07-31; Phase 7 gap closure GAP-1/GAP-2; implements the refit part of BAS-04; ADR-25 stays reserved for Phase 14)
+
+**Context:** The first refit of V0 under protocol v2 early-stopped on an 18-slide inner-validation split (patience 5)
+while the loss was still on its initial plateau: it stopped after epoch 7 with best epoch 2, inner-validation ROC-AUC
+0.531, inner-validation NLL 0.694 (chance level ln 2 is 0.693) and 17 of the 18 inner-validation slides predicted
+LUAD. Its training-set figures were NLL 0.688 and balanced accuracy 0.559. The refit was deterministic and its manifest
+said `completed`, so it would have been registrable as the permanent V0 member of the Phase 16 frozen test set. It was
+not registered (07-22 halted at the user's decision). The v2 CV run (15 units, 120 development slides) shows why the
+rule failed. At epoch 7 the 14 units that reached it had inner-validation loss 0.684 to 0.693 (the 15th stopped at
+epoch 6, also on the plateau); 12 of 15 units left the plateau (inner-validation loss below 0.68) between epochs 10 and 37,
+median 14; fold 0 / repeat 1 failed exactly like the refit (stopped at epoch 6, best epoch 1), so 2 of 16 trainings
+failed under the v2 rule; in 11 of 15 units the learning rate was still 1e-4 at the best epoch. The CV best epochs
+sorted are [1, 17, 23, 29, 30, 38, 39, 39, 40, 42, 46, 52, 53, 58, 73]. Everything below concerns how the refit is
+trained and when it may be registered; nothing in it says how well V0 classifies, and the cross-validation figure stays
+a model-selection estimate on the development set (ROC-AUC 0.739), never a test result.
+
+**Decision:**
+
+- **Fixed-epoch refit rule (`cv.refit`, protocol v3).** The refit trains for exactly **E** epochs, where E is the
+  **lower median** of the best epochs of the 15 CV units of the same variant's CV run
+  (`refit_rule.refit_epochs(cv_common.cv_best_epochs(run))`; for an even count the lower of the two middle values).
+  For V0, E = **39**, computed from the unit reports of CV run `20261015-2325_cv_v0_1d848a6d`. The unit that failed
+  (best epoch 1) stays in the list; it is not dropped. The learning rate is the constant shared rate of the protocol
+  (1e-4), the scheduler is `none`, early stopping is `none` and the weights kept are the **final epoch's**
+  (`weights: final_epoch`). The refit inner-validation split (fraction 0.15, seed 1337) is kept but only monitors
+  and feeds the guard (`inner_val_role: monitoring_and_guard`); it no longer selects an epoch.
+- **Chance-level guard, judged on the kept (final) weights, thresholds pre-registered.** `evaluate_refit_guard` runs
+  four checks and fails closed on any undefined metric (K = 2, ln K = 0.693147):
+  1. `train_nll_below_chance`: training-set NLL <= ln K - 0.025 (0.668147);
+  2. `train_balanced_accuracy`: training-set balanced accuracy >= 0.6;
+  3. `inner_val_auroc_defined`: the inner-validation macro ROC-AUC is defined;
+  4. `inner_val_not_at_chance`: refused iff inner-validation macro ROC-AUC <= 0.5 **and** |inner-validation NLL - ln K| <= 0.005.
+  A refused guard is a designed stop: `refit_model.py` exits **9** (`refit_uninformative`, manifest status
+  `refused_uninformative`), the checkpoint is never registrable, and `register_model.py` re-evaluates the same guard
+  and refuses a refit that was not guarded, was recorded before protocol v3, accessed the held-out set, or sits at a bound.
+- **Back-test on the real files (read-only, before this commit).** With the canonical thresholds, 14 of the 15 CV
+  units pass; fold 0 / repeat 1 is refused (`train_nll_below_chance`: NLL 0.691; `train_balanced_accuracy`: 0.500;
+  `inner_val_not_at_chance`: inner-validation ROC-AUC 0.367). Per check over the 15 units: `train_nll_below_chance`
+  14 pass / 1 fail, `train_balanced_accuracy` 14 / 1, `inner_val_auroc_defined` 15 / 0, `inner_val_not_at_chance` 14 / 1.
+  The passing units have training NLL at most 0.650 and training balanced accuracy at least 0.695; one passing unit
+  has inner-validation ROC-AUC 0.469 with NLL 0.683 (|NLL - ln 2| = 0.0105 > 0.005), which is why a ROC-AUC at or below 0.5
+  alone is not a refusal. The halted v2 refit is refused by `train_nll_below_chance` (0.688 against 0.668) and
+  `train_balanced_accuracy` (0.559 against 0.6); its inner-validation ROC-AUC of 0.531 does not trip check 4, so the
+  training-set checks are the ones that catch it.
+- **Honest note on the thresholds.** The thresholds were chosen after reading the per-unit CV metrics and the halted
+  refit's metrics. They are not blind. They are fixed here, before the v3 refit exists, and nothing may be tuned after
+  that refit or any later refit has been seen. A back-test that had not matched the planned separation would have
+  stopped the plan for a user decision instead of a threshold change.
+- **`TrainingConfig.restore_best` is the one recorded XR-03 exception.** XR-03 says the shared trainer is unchanged
+  by Phase 7. The final-weights rule needs one opt-in field, `TrainingConfig.restore_best` (default `True`, must be a
+  real bool); with `False` the trainer keeps the last epoch's weights and reports that epoch as `best_epoch`. The
+  default path, the selection rule, the early-stopping counter, the scheduler and class weighting are unchanged, the CV
+  path never sets it, and `training_defaults_sha256` does not change. The refit applies the rule through
+  `refit_training_overrides` (E epochs, patience E, scheduler none, `restore_best: False`) in one `run_training` call
+  and refuses a history whose length is not E. `training.refit` additionally records the rule keys as built (`rule`,
+  `epochs`, `epochs_from`, `median`, `weights`, `lr_scheduler`, `early_stopping`, `inner_val_role`, `epochs_source`
+  next to `train_n`, `inner_val_n`, `seed`).
+- **Pre-registration chain.** `run_cv.py --record-refit-rule` wrote protocol v3 from the committed v2 and the real CV
+  run: only `cv.refit` and one appended amendment record change (`from_version` 2, `from_sha256` = the v2 bytes, whose
+  prefix is `ce45108841ca`, `changed_keys` `[cv.refit]`, `cv_run_id`, `decision: ADR-38`). `check_protocol_chain` over
+  the v1 copy of the pilot run, the v2 copy of the CV run and v3 returns no problem, and every CLI verifies it from the
+  run copies. The v3 sha prefix is `bc8594450a82`. The shared-hparams file (it names the v2 sha) and
+  `train_paper_defaults.yaml` do not change; the v2 CV run stays the valid source of the estimate and of E.
+- **Supersedes** the locked 07-CONTEXT decisions D-28 and D-29 as follows. D-28 (refit early stopping on
+  `refit.inner_val_slide_ids` and best-epoch weights) is replaced by the fixed-E, final-weights rule; D-29 (the
+  `training.refit` key set `{train_n, inner_val_n, best_epoch, stopped_early, seed}`) is extended by the v3 rule keys,
+  with `best_epoch` the kept final epoch and `stopped_early` false. 07-23 adds the dated pointer notes in 07-CONTEXT. The
+  lr source and the split of D-28 are unchanged.
+- **Any further change needs `protocol_version` 4 and a DECISIONS entry.** That includes E, the lower-median rule, a
+  threshold, a disabled check and the weights rule.
+
+**Consequences:**
+
+- The registered refit is no longer one of the early-stopped fold models that produced the 0.739 estimate: the
+  estimate describes the training procedure (a model trained with early stopping on the CV folds), not the exact
+  checkpoint that is registered. The model card says so.
+- The temperature T = 1.205 was fitted on pooled out-of-fold logits of fold models and is applied to the refit, which
+  is an approximation; cross-fitted CV showed no gain from scaling on this development data (Brier 0.214 -> 0.218), so
+  calibrated confidence is stated as approximate.
+- A guard failure of the v3 refit is a designed stop (exit 9, nothing registered), not an invitation to retune: no
+  further rule change is possible without protocol v4, which would be a new plan and a new user approval.
+- Phase 9: every variant's refit uses the same rule with E from that variant's own CV run and passes the same guard
+  before registration (exit 9 when refused). Phase 9 never refits V0 (ADR-36).
+- Phase 16: the pinned protocol sha becomes the v3 sha, verified as the v1 -> v2 -> v3 chain, and Phase 16 evaluates
+  exactly the registered checkpoint (R-29).
+- Held-out test access stays 0; no step of this decision read it.
+
+**Revisit if:** the guard refuses the v3 refit or a Phase 9 refit (a protocol v4 plan, never an executor retry), the
+cross-validation of another variant shows a best-epoch distribution too wide for a median rule, the registered
+checkpoint's Phase 16 result differs materially from the CV estimate, or the trainer needs another opt-in (a new
+recorded exception).
+
+---
+
+## ADR-39: Dual-path frozen encoders: IN-22k matched ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction
+
+**Status:** Accepted (Phase 8; implements ENC-01 to ENC-05; ADR-25 stays reserved for Phase 14; a conditional precision
+or Nano ADR, which would have been ADR-40, was not needed)
+
+**Context:** Milestone v1.0 re-implements the two frozen ImageNet branches of the AGDPF-Net paper (a ConvNeXtV2 CNN branch
+and a Swin Transformer branch, each pooled to a vector) on WSI patches, next to the ResNet-50 baseline of V0. Phase 9 fuses
+the two 768-d per-patch embeddings, so all three encoders must be cached on one shared patch grid for the whole
+TCGA-NSCLC cohort (150 slides, 1,534,322 patches) on a 4 GiB laptop GPU, offline, without changing the identity of any
+existing ResNet-50 cache, and with the ConvNeXtV2 CC-BY-NC licence consented to explicitly. The paper names neither the
+model sizes nor the pretraining tags; that it used the Tiny size is UNVERIFIED. Nothing in this decision evaluates a
+feature: it fixes what is extracted and how, never how well it classifies.
+
+**Decision:**
+
+- **Pins and licences (D-02).** Two encoders are appended to the registry after `resnet50_trunc_imagenet`, both 768-d,
+  `library="timm"`, `encoder_version` 1.0.0, weights read from `model.safetensors`:
+  `convnextv2_tiny_in22k_imagenet` = `convnextv2_tiny.fcmae_ft_in22k_in1k` at Hugging Face revision `b1dd4623`, sha256
+  prefix `6652fd90fc9c`, 114,561,694 bytes, **CC-BY-NC-4.0**, pooling `gap_prelogits`; `swin_tiny_in22k_imagenet` =
+  `swin_tiny_patch4_window7_224.ms_in22k_ft_in1k` at revision `d80a6aa3`, sha256 prefix `ccf222293c0b`, 114,286,722 bytes,
+  **MIT**, pooling `gap` (final LayerNorm, then GAP). The full 64-hex digest is the pin (`weights_sha256_prefix` holds
+  all 64 characters), so a prefix check is an equality check. The ResNet-50 spec only gains descriptive fields.
+  Both encoders are frozen ImageNet engineering baselines, not pathology foundation models.
+- **Metadata-only specs, unchanged identities (D-05, D-07).** The new `EncoderSpec` and `PreprocessingConfig` fields are
+  appended with defaults and never hashed into a cache identity; `FeatureCacheIdentity`, `FEATURE_ALGORITHM_VERSION` and the
+  format version are unchanged. The ResNet-50 preprocessing fingerprint (`527fffca099d25b1`) and therefore every existing
+  ResNet-50 feature identity are byte-stable; the two new encoders share the fingerprint `9762f2843cec838d`
+  (resize 224, bicubic, antialias, torch backend, ImageNet mean and standard deviation). A timm or torch upgrade that breaks
+  the committed numbers-only golden embeddings requires an `encoder_version` bump, which changes the identity on purpose.
+- **Offline timm builder (D-11).** `wsi_ai.features.timm_backbones` is imported lazily by `load_encoder` only. It sets
+  `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1` before importing timm, builds the model through
+  `pretrained_cfg_overlay={"file": ...}` (a strict load of the 1000-class checkpoint, safetensors, no pickle), calls
+  `reset_classifier(0)` and returns `forward_head(forward_features(x), pre_logits=True)`, 768-d. Nothing but the weights CLI
+  touches the network, and the loader never downloads.
+- **Checksum-only verification plus a sha-bound licence record (D-14, D-15).** `weights download` and `weights accept` verify
+  the pinned checksum and size independently of the licence; a spec that needs acceptance is `available` only while
+  `<weights dir>/<encoder_id>/LICENSE_ACCEPTED.json` exists with a `weights_sha256` equal to the installed file's digest. The
+  record is git-ignored. A missing or wrong consent flag exits 2 before any network access. The consent comes from the
+  user's own message (recorded in plan 08-01: "non-commercial use only", 2026-10-17); an agent never infers it.
+- **One device-side preprocessing (D-08, D-09).** `preprocess_uint8_batch` runs on the batch's device in fp32, outside
+  autocast: uint8 to float, resize 256 to 224 (bicubic, antialias, clamp to [0, 1]), ImageNet normalisation. There is no
+  centre crop (the whole field of view is kept, at an effective 0.571 um/px), no stain normalisation and no augmentation,
+  and one Phase 2 manifest serves every encoder. The double resample (Phase 2 Lanczos, then bicubic) and the missing
+  re-quantisation to uint8 are accepted. ResNet-50 keeps its native 256 px input.
+- **Precision rule and outcome (D-18).** Default `auto` is fp16 autocast on CUDA; an encoder falls back to bf16 and then
+  fp32 only if its minimum per-patch fp16-versus-fp32 cosine on at least 256 real patches is below 0.999. Measured outcome
+  (REAL-VERIFIED, `docs/phase8-report.md`, "Precision decision"): the minimum cosine is 0.999905 or higher for all three
+  encoders on CMU-1 and TCGA rows, so `auto_precision` stays `None` (fp16) for both new encoders and no precision ADR
+  was needed. The Phase 4 spike had measured bf16 at 0.9953 (ConvNeXtV2-T) and 0.9983 (Swin-T), both below the gate.
+  Precision stays runtime-only (ADR-19) and is recorded per encoder in the cache runtime block.
+- **Read-once multi-encoder extraction with finalize-then-publish (D-21, D-22).** `extract_features_multi` reads each
+  uint8 batch once, moves it to the device once, preprocesses once per distinct fingerprint and runs every missing encoder
+  on it, with per-encoder statistics and the per-encoder out-of-memory split. `FeatureCacheWriter.commit` is split into
+  `finalize` (all rows written, file closed, manifest written into the temporary directory) and `publish` (atomic
+  directory publish, lock release, re-verification). Every writer is finalized before any is published, and an error
+  anywhere aborts all of them. A process that dies between two publishes leaves complete, independently valid caches that a
+  rerun cache-hits. Progress is in patch units (`loading_encoder` once, then `feature_extraction`).
+- **Composite job dedup.** One API job covers the encoders that are still missing; the job is stored under the
+  `+`-joined key of its missing parts, and an encoder whose cache already exists is returned in the submit response but
+  is not recomputed. The legacy single `encoder_id` request keeps working unchanged.
+- **Committed role-labelled benchmarks with git-ignored id sidecars (D-41).** `experiments/benchmarks/phase8_multi_encoder_cmu1.json`
+  and `..._tcga40x.json` carry role labels, aggregates and `artifact_ref` inputs only; the slide, extraction and feature
+  identifiers live in git-ignored sidecars written first, whose sha256 the committed file cites. A privacy finding writes
+  nothing and exits 3. The 06 D-56 shape fixture was edited in the same commit as the benchmark writer (session ruling, the
+  checker was not weakened).
+- **The J2K benchmark is required (session ruling A2).** A 40x J2K development slide is measured next to the JPEG-preferring
+  40x slide and never relaxed to JPEG, because J2K reading is the binding bottleneck for 81 of the 150 cohort slides.
+- **D-43 worker rule with swap at most 0 (F-05).** The overnight cohort run uses 4 DataLoader workers only if the dual
+  configuration's `read_wait_share` at 2 workers is above 0.10 and the 4-worker dual configuration kept
+  `system_mem_available_min_mib` at least 1024, `process_tree_peak_pss_mib` at most 3584 and `swap_used_delta_mib` at most 0
+  (a negative delta, swap released, passes); the main-process RSS plays no part. Measured outcome: 4 workers (read wait 0.084
+  JPEG, 0.515 J2K; PSS 1889.7 and 2007.8 MiB; projection 3.23 h); the measured cohort run took 3.08 h with 150 slides ok and 0
+  failed. The whole-system swap counter rose by 8.4 MiB during that run (cause unattributed, UNVERIFIED), which is recorded as
+  an observation, not hidden.
+- **Exit codes per the one shared table (D-50, session ruling A1 and the F-02 scoping).** Every Phase 8 CLI addition uses
+  the shared table: 0 ok, 1 a batch item failed, 2 usage, configuration or missing precondition (also a refused synthetic
+  benchmark and `--device auto` resolving to the CPU), 3 integrity or an identifier or privacy finding in a Phase 8 output,
+  5 `gpu_busy` (never a CPU run), 6 missing or misaligned features. **No Phase 8 addition exits 4, 7, 8 or 75, and Phase 7's
+  existing identifier-leak paths in `prepare_features.py` keep exit 4 unchanged.** The five new failure codes live in a
+  separate tuple and route to fix-and-rerun, never to cohort replacement (F-03).
+- **Cohort closure rule (D-43).** The cohort registry is complete only at N of N over every Phase 7 registry slide, development
+  and test, with an empty `failures.json`; a surviving failure keeps ENC-05 blocked and goes to the user. Test-slide features
+  were extracted label-free.
+
+**Consequences:**
+
+- The CC-BY-NC-4.0 restriction propagates to every checkpoint trained on ConvNeXtV2-T features (the dual-path variants V1 and
+  V3 to V5 of Phase 9). It is shown in the encoder spec, `/api/encoders`, the AnalysisPanel badge, and is to be carried into
+  the model card and the PDF report. Swin-T (MIT) and ResNet-50 (BSD-3-Clause) carry no restriction.
+- V0 (ResNet-50, 256 px native) versus V1 to V4 (224 px, resized at 0.571 um/px) differs in input resolution as well as in
+  encoder. This is a documented confound between V0 and the dual-path variants, not one within V1 to V4.
+- The 150-slide dual-path caches add 9.79 GB (4.56 GiB per new encoder, MEASURED); the 3.08 h run held the GPU lease
+  throughout. Every feature of the cohort is label-free, so Phase 9 can pair them without re-extraction.
+- Phase 9 removes the API predict guard that refuses multi-encoder models today (plan 09-02) and reads the N/N cohort registry
+  (plan 09-03).
+- The benchmarks measured one slide per role and one pass per configuration; run-to-run variance was not measured, and the
+  thermal loop covered the 2-worker dual configuration on one JPEG slide (drift 1.54 %, software power cap only).
+- No classification or feature-quality claim exists for the new encoders after this phase; whether they help is a Phase 9
+  question answered by a pre-registered evaluation.
+
+**Alternatives considered:**
+
+- *ConvNeXtV2-Nano (640-d, about 1.6 times faster):* not registered. The projected 3.23 h and the measured 3.08 h are far below
+  the 8 h threshold at which a multi-night split or Nano would have been considered, and Nano would change V1 to 640-d.
+- *Swin average-pool 2x2 (3,072-d):* not registered; optional for Phase 9. A flattened Swin map (37,632-d) was rejected
+  (about 113 GB in fp16 for the cohort, E; a 9.6 M-parameter first layer; orientation-sensitive).
+- *timm's default Swin tag (`ms_in1k`):* not used; the IN-22k pair keeps the two branches matched. A switch would be a one-line spec change.
+- *A stdlib streaming downloader:* not used; the pinned `torch.hub` download followed the Hugging Face redirect in the
+  Phase 4 spike (recorded in its result file), so the contingency stayed unused.
+- *CPU (PIL) resize in the DataLoader workers, or one extraction pass per encoder:* not chosen. The loader returns raw
+  uint8 patches so that one device-side resize serves both new encoders and every patch is read once for all of them.
+- *bf16 for either encoder:* rejected by the 0.999 gate in the Phase 4 spike; fp16 passes in every real-patch measurement.
+
+**Revisit if:** the paper's model size or pretraining tags turn out to differ from Tiny and IN-22k, a timm or torch upgrade
+breaks the golden embeddings, the ConvNeXtV2 licence terms change, a pathology foundation model replaces either branch, the
+cohort grows beyond what one overnight run covers, or an fp16 parity measurement ever falls below 0.999.
+
+---
+
+## ADR-40: Inference pipeline 1.1.0: composite bag key, class contributions, stored logits — the single pipeline-version bump of v1.0
+
+**Status:** Accepted (Phase 9; implements FUS-02; ADR-25 stays reserved for Phase 14; the model is ADR-41, the ablation
+protocol ADR-42)
+
+**Context:** The dual-path model (ADR-41) reads one bag made of two feature parts per patch, one per frozen encoder. Until
+Phase 9 two guards refused such a checkpoint: Phase 5 in `run_slide_inference` and Phase 8 in the API's predict
+route. An `inference_id` is a hash that includes `INFERENCE_PIPELINE_VERSION`, so changing the constant orphans every stored
+id, and Phases 13 and 14 will persist insights, answers and reports that cite an `inference_id`. Everything those phases
+and the Phase 10 visualization need from a result therefore has to exist before any of them persist anything, and the
+constant has to move exactly once (R-08, R-47). What a reader needs is the list of parts, the logits, and a per-patch
+class-specific decomposition of the logits: the ABMIL attention weights alone say how much a patch counts, not for which
+class. Nothing in this decision evaluates a model; it fixes what a stored result contains and how its id is formed.
+
+**Decision:**
+
+- **Composite bag key (CTR-03).** `bag_feature_key(feature_ids)` returns the single id itself for one part and the ids
+  joined by `+` in the checkpoint contract's encoder order for several. The order is never sorted, because part order is
+  part of what a concatenated bag means. Empty input, a duplicate or a malformed id raise `ValueError`.
+  `inference_id = compute_inference_id(bag_feature_key(ids), model_id, weights_sha256)`. For one part the key is the
+  feature id, so the only thing that changes a single-encoder id is the version bump below.
+- **One per-part path for every contract.** `run_slide_inference` loops over `contract.encoders` (a 1.0 checkpoint is one
+  part) with the per-part checks (spec, availability and licence, weights sha and preprocessing fingerprint against that
+  part's own contract entry) and a per-part cache lookup. The missing parts, and only those, are extracted by one
+  `extract_features_multi` pass (a one-part contract keeps `extract_features` on a cache miss). `validate_parts` then checks all part manifests once: one slide version, extraction id,
+  manifest fingerprint and patch count, each part against its own entry, never against the legacy single `encoder`. The loaded
+  arrays must also have the manifest's row count, and the bag is the contract-order concatenation. A multi-part contract
+  whose missing part has a legacy PIL-resize spec fails as `encoder_unavailable` before any encoder is loaded or any patch
+  read. No error code, route or `WSI_*` setting is added: `encoder_unavailable` and `incompatible_model` carry the per-part
+  refusals, with a `part k (role): ` prefix only when there are two or more parts. Both guards are gone (pipeline, then API).
+- **The single bump.** `INFERENCE_PIPELINE_VERSION` goes from `1.0.0` to `1.1.0`. The assignment is one line under
+  `src/ai/wsi_ai` and one commit introduced it (checked with `git log -S`); that commit also moved the golden-id pins, the
+  stored-version assertion and the fixture below, and an earlier commit recorded the pre-bump ids so the 1.0.0 ids stay
+  recomputable through an explicit-version helper. `--stage refit` and `--stage freeze` of `run_ablation.py` refuse to start
+  under any other value. v1.0 makes no second change to the constant (Phase 10 only reads results).
+- **`attention.h5` schema 1.1.** The datasets `attention`, `patch_index`, `x_level0`, `y_level0`, `width_level0` and
+  `height_level0` are unchanged. New: `class_contribution` `[N, C]` float32 with attrs `definition`
+  (`a_i*(W_c h_i + b_c); column sums equal the logits`), `logit_space` (`raw (pre-temperature)`) and a `note`; `logits`
+  `[C]` float32; and `channel_gate_mean` `[N, B]` float32, only for `concat_channel_attention`, with attrs `branch_roles`
+  (JSON) and the note `channel-gate summary, not importance; association only`. File attrs: `schema_version` `1.1`,
+  `pipeline_version`, `class_names` (JSON), plus the existing `inference_id` and `note`.
+- **Exact class contributions, stored with the logits.** For patch i and class c the contribution is
+  `a_i * (W_c h_i + b_c)`. Because the attention weights sum to 1 and the head is linear including its bias, each column of
+  `class_contribution` sums to the stored raw logit exactly (float32 tolerance 1e-5 in the unit tests); the float64 maximum
+  residual is written to `result.json` and the verifier fails a stored file above 1e-3. The wording is fixed in the file
+  itself: an association with the model output, not localisation and not a clinical explanation.
+- **`result.json` 1.1.0.** New keys: `encoder_ids`, `feature_cache_ids`, `feature_cache_hits` (contract order),
+  `bag_feature_key`, `model_fusion`, `class_logits` (raw, by class name), `has_class_contribution`,
+  `class_contribution_residual_max` and `attention_schema_version`. The legacy keys `encoder_id`, `encoder_version`,
+  `encoder_category` and `feature_cache_id` describe part 0 and `feature_cache_hit` is true only when every part hit.
+  `class_probabilities` stays the raw softmax, and the Phase 7 `calibration` and `calibrated_class_probabilities` keep their
+  meaning. **No `calibrated` key is added:** `model_confidence(result)` stays the only place that decides whether a result is
+  calibrated.
+- **One torch-free reader and one verifier.** `load_attention_arrays` in `wsi_ai/inference/results.py` is the only code that
+  opens `attention.h5`; Phase 10's `load_attention` must wrap it rather than read the file again. It returns None for an
+  invalid inference id, an unsafe slide id or a missing file. `verify_inference_artifacts` returns a nine-key report
+  (attention sum within 1e-4 of 1, row count, schema and pipeline version, residual, stored logits equal to the result's
+  within 1e-5, agreement of `has_class_contribution`), and `experiments/verify_inference.py` prints it as one JSON object
+  (exit 0 ok, 1 a failed check, not found or ambiguous, 2 an invalid id or path).
+- **Hand-off fixture for Phase 14 (R-47).** `src/ai/tests/fixtures/inference_pipeline_versions.json` (schema
+  `inference-pipeline-cases/1.0`) holds three cases with fixed synthetic ids: `real_stale_1_0_0` (trained provenance, version
+  1.0.0, the pre-bump id; expected Phase 14 outcome `409 inference_pipeline_stale`), `real_current_1_1_0` (same inputs after
+  the bump; persisted) and `synthetic_1_0_0` (exempt in test mode and watermarked). It passes the privacy scan and each case
+  loads through `load_inference_result` and validates against the backend `InferenceResult`.
+- **API and worker (additive).** `InferenceResult` gains the nine optional fields with empty defaults, so a stored 1.0.0
+  result still validates. `ModelInfo` gains `fusion`, `deployed` (true only for a model whose valid card says
+  `deployment.status == "deployed"`; with several claims the newest `created_at` wins, then the greater `model_id`),
+  `refit_note` and `calibration_note`. The status response carries `feature_ids`. Predict submits exactly one `inference` job
+  whose dedup key stays the `inference_id`; the job spec's `feature_ids` is informational and `feature_id` stays part 0. The
+  API process still imports neither torch nor timm (tested with a dual-path contract and a 1.1.0 result).
+
+**Consequences:**
+
+- Every inference id written before the bump is orphaned but stays readable: `load_inference_result` does not check the
+  version and nothing is deleted. A re-predict computes the new id, cache-hits the features and repeats only the MIL pass.
+- Phase 14 refuses to persist an insight, answer or report whose cited `result.json` has a `pipeline_version` other than the
+  current constant, with `409 inference_pipeline_stale`, and asks for a re-run; synthetic fixtures in test mode are exempt.
+  Phase 14 owns that enforcement and consumes the fixture above.
+- Real persistence of trained-model outputs must not start before this bump has merged; it has.
+- Contributions are an association with the model output. They explain nothing clinically and make no localisation claim,
+  and the channel-gate summary is not a feature importance.
+- A model whose architecture cannot produce an exact decomposition (`supports_class_contribution` false) simply stores a
+  result without `class_contribution`, with `has_class_contribution` false.
+
+**Alternatives considered:**
+
+- *Versioning per artifact (only `schema_version` on `attention.h5`, no change to the pipeline version):* rejected. The id
+  of a result that lacks the new keys would equal the id of one that has them, so Phase 14 could not tell them apart by id.
+- *A second bump in Phase 10 for the visualization keys:* rejected. Phase 10 only reads; every key it needs is written here,
+  so the constant moves once.
+- *A `calibrated` boolean in `result.json`:* rejected (R-30); a flag stored next to the probabilities can disagree with them.
+- *A second `attention.h5` reader in the visualization package:* rejected; two readers drift.
+- *Sorting the part ids in the composite key:* rejected; swapping the two parts would then give the same id for a different
+  bag layout.
+
+**Revisit if:** a result field becomes required (that is a pipeline-version bump and a migration), Phase 10 or Phase 14 needs
+a key that is not stored (a second bump and its own ADR), a third feature part is added to a contract, or the contribution
+tolerance of 1e-3 is exceeded on a real slide.
+
+---
+
+## ADR-41: dual_path_abmil: AGDPF-Net adapted to WSI MIL
+
+**Status:** Accepted (Phase 9; implements FUS-01; ADR-25 stays reserved for Phase 14; V6 and V7 are not implemented)
+
+**Context:** The AGDPF-Net paper (`docs/s44163-026-01492-w.pdf`) classifies CT images with a frozen ConvNeXtV2 branch and a
+frozen Swin branch, a channel-attention block over the concatenated branch features, and a fully connected head. Its Table 5
+ablates single CNN, single transformer, concatenation only and dual path with channel attention. This project has whole-slide
+images, so the classifier becomes multiple-instance learning (MIL): every patch has two frozen embeddings (ADR-39) and one
+slide has one label. The model has to keep the properties the baseline V0 already has: exact chunked inference over bags of
+hundreds of thousands of patches, a torch-free checkpoint contract (ADR-32) and the one shared training runner. Nothing here
+says how well any variant classifies; that is the ablation's job (ADR-42).
+
+**Decision:**
+
+- **One class for V1 to V5.** `DualPathABMIL(ABMIL)` in `wsi_ai/models/dual_path.py` is registered in the model factory under
+  the architecture name `dual_path_abmil` and imported lazily, only inside worker and experiment processes. The torch-free
+  constants (`DUAL_PATH_ARCHITECTURE`, `DUAL_PATH_BRANCH_ROLES` = `("cnn", "transformer")`, `DUAL_PATH_FUSIONS`) live in
+  `checkpoint.py`, so the API's contract validation never imports torch. A single class covers every variant: the branch set
+  and the fusion are configuration, not code paths.
+- **Fusion per patch, inside the ABMIL instance encoder (P1).** ABMIL gained a hook, `_build_instance_encoder`, whose default
+  returns the original `Sequential`, so V0's `instance_encoder.0.*` keys and every 1.0 checkpoint are unchanged (pinned by
+  `test_abmil_state_dict_keys_unchanged`). The dual-path encoder takes the concatenated bag `[N, sum of branch dims]`,
+  split by `branch_dims` in contract order. Per branch b: `u_b = Dropout(GELU(Linear_b(LayerNorm_b(x_b))))`, 768 to 256.
+  `u` is the concatenation (512 for two branches). Fusion: `concat` (V1, V2, V3) uses `u`; `concat_channel_attention` (V4)
+  computes `g = sigmoid(W2 ReLU(W1 u))` with W1 512 to 32 and W2 32 to 512 (reduction r = 16) and uses `u * g`;
+  `concat_residual_mlp` (V5) uses `u + W2 ReLU(W1 u)` with the same shapes and no sigmoid. Then `h = Dropout(ReLU(Linear(v)))`,
+  512 to 256, followed by the unchanged gated attention (256/128) and the linear head. Dropout is 0.35 and appears only after
+  each alignment and in the instance encoder. Because everything before the pooling is per patch, the chunked two-pass
+  pooling stays exact for every fusion (tested at 1000 patches, chunk 128, tolerance 1e-5).
+- **Variants.** V1 = single CNN (ConvNeXtV2-T), V2 = single transformer (Swin-T), V3 = both with concatenation only,
+  V4 = both with channel attention, V5 = both with the residual MLP, a parameter-matched control for V4. The exact parameter
+  counts are pinned by test: V0 328,835; V1 and V2 330,627; V3 594,563; V4 and V5 627,875. A one-branch model needs
+  `fusion == "concat"`. V6 (late channel attention, 694,564 parameters) stays in the validator's enum but the model refuses
+  to build it with a stable `CheckpointError`; V7 (a 2x2-pooled Swin map) is not implemented. Both are optional in FUS-01
+  and the ablation config lists `V6: {enabled: false}`.
+- **Config and contract.** `DualPathABMILConfig(ABMILConfig)` validates structure before options: unique roles within the
+  allowed set, `len(branch_roles) == len(branch_dims)` in {1, 2}, `in_dim == sum(branch_dims)`, fusion and scope consistent,
+  `(align_dim * branches) % ca_reduction == 0`. Checkpoint format 1.1 with this architecture additionally requires
+  `encoders[k].role == branch_roles[k]`, `encoders[k].embedding_dim == branch_dims[k]`, a legacy `encoder` equal to
+  `encoders[0]`, and one `training.ablation` block (`variant_id`, `table5_row`, `ablation_run_id`,
+  `eval_protocol_sha256`, `cv_split_sha256`, `test_set_sha256`, `deployed_by_protocol`). The cross-part rule (one slide
+  version, extraction id, manifest fingerprint and patch count) was already in Phase 5's `check_features_compatibility`
+  and was only tested here. The state-dict key set is pinned.
+- **Exact class contributions for every ABMIL model.** `ABMIL.forward(return_contributions=True)` returns
+  `a_i * (W_c h_i + b_c)`; each column sums to the logit (ADR-40). `return_instance_stats=True` additionally returns the mean
+  channel gate per branch block, for the channel-attention fusion only.
+- **Model card 1.1.** A dual-path card lists one encoder entry per branch with its licence and the note
+  "ImageNet-pretrained, not a pathology foundation model", carries `license_notice` ("Non-commercial use only (ConvNeXtV2
+  weights CC-BY-NC-4.0)") whenever a branch requires acceptance, the full `weights_sha256`, and the `ablation` and
+  `deployment` blocks of ADR-42. The honesty level is derived from the CV run's and the refit run's own manifests
+  (`provenance.run_honesty_levels`): a `TRAINED-ON-REAL` card needs both to be trained, so a synthetic run can never produce
+  one (the review finding CR-01). A 1.0 card stays valid, which is why the registered V0 card is untouched.
+- **Deviations from the paper, recorded here and in every report.** P1 CT classifier replaced by WSI MIL with per-patch
+  fusion. P2 the learning-rate inconsistency is resolved by Phase 7's pilot G on V0 and shared by all variants (the plan to
+  pilot on V0 and V4 could not be followed because V4 did not exist yet). P3 model selection uses site-preserved
+  cross-validation and the held-out test set is evaluated once, in Phase 16. P4 institution-grouped folds are primary and
+  patient-grouped folds are a sensitivity analysis. P5 no image augmentation: seeded instance subsampling (at most 8192 per bag
+  in training) and class weights. P6 attention and exact class contributions replace Grad-CAM. Beyond the paper's text:
+  both branches are aligned symmetrically (the paper aligns the CNN branch only); each branch is a global-average-pooled
+  768-d vector rather than a flattened Swin feature map; the new encoders use the 256 to 224 bicubic GPU resize while V0 stays
+  at 256 native; one bag per optimiser step. The reduction ratio r = 16 and the sigmoid gate are our choices, not the paper's.
+
+**Consequences:**
+
+- **V0 against V1 to V5 is confounded** by the encoder and the input resolution (256 native against 224 resized). The H3
+  wording in the generated report says so. The comparison V4 against V3 changes the encoder-side capacity too (627,875 against
+  594,563 parameters), which is what the descriptive comparison V5 against V4 is for.
+- **A purely constant per-patch offset on one branch is invisible to the model**, because each branch is layer-normalised and
+  the default affine is weight 1, bias 0. `test_constant_shift_signal_is_invisible_under_layernorm` pins this, with
+  `input_norm: none` as the positive control. The synthetic learning-behaviour tests (a signal in one branch only) assert
+  thresholds inside the test and write no accuracy to any report.
+- **The non-commercial restriction propagates:** every checkpoint trained on ConvNeXtV2 features (V1, V3, V4, V5) carries
+  CC-BY-NC-4.0 terms; V2 uses the MIT-licensed Swin branch only.
+- The encoders are ImageNet-pretrained, not pathology foundation models; no document may call the features pathology-specific.
+- A model whose head were not linear could not give exact contributions; the decomposition is a property of the ABMIL head.
+
+**Alternatives considered:**
+
+- *A separate `fusion_abmil` architecture in `wsi_ai/models/fusion.py`:* rejected. One hook on ABMIL keeps V0 byte-compatible
+  and the chunked pooling and contributions inherited instead of duplicated.
+- *Fusing after the attention pooling (late fusion, V6):* not implemented. It needs per-branch attention, cannot give one
+  exact decomposition, and was optional.
+- *A flattened Swin feature map as the transformer branch:* rejected (37,632-d, about 113 GB for the cohort, a first layer of
+  about 9.6 million parameters, orientation-sensitive; ADR-39).
+- *Aligning only the CNN branch, as the paper does:* rejected for the ablation; V2 and V3 would then differ from V1 in more than
+  the branch set.
+- *Zero-initialised fusion layers:* rejected; the default seeded initialisation is used so the variants differ only in what the
+  ablation varies.
+- *Fusion alternatives and a Swin 2x2 variant (V7):* deferred.
+
+**Revisit if:** a pathology foundation model replaces either branch, the paper's Tiny size or pretraining tags turn out to
+differ, V6 or V7 becomes worth their cost, a head that is not linear is wanted (the contribution identity would be lost), or
+the ablation (ADR-42) motivates another fusion.
+
+---
+
+## ADR-42: Table-5 ablation protocol: identical frozen folds, corrected repeated-CV t-test + Holm, labelled paper-style column, refit set of registered checkpoints frozen for Phase 16 by (model_id, weights_sha256), deployment by pre-registration
+
+**Status:** Accepted (Phase 9; implements FUS-03, FUS-04 and FUS-05; ADR-25 stays reserved for Phase 14). This record is the
+design. Whether a real run exists, and what it found, is recorded only in that run's own directory and `REPORT.md`, never here.
+
+**Context:** The cohort is 150 TCGA-NSCLC slides: 120 development slides and a 30-slide held-out test institution that nothing
+before Phase 16 may read. Cross-validation gives 15 correlated units per variant (5 folds, 3 repeats), so a variant comparison
+can only separate large differences and every statement has to be worded for a small sample. The decisions that make a
+comparison honest (the variants, the folds, the learning rate, the statistics, the wording, the deployed variant) have to be
+fixed before any variant has been trained, and all of them are recorded in the frozen evaluation protocol (v3, ADR-38) and the
+tracked `experiments/configs/ablation_table5.yaml`, not in code a result could influence.
+
+**Decision:**
+
+- **Identical frozen folds, one runner.** All variants run on the Phase 7 primary split `cv_split_v1.json`, read only through
+  `load_cv_split` and required to equal Phase 5's `SITE_CV_5X3` (exit 3 `split_config_mismatch` otherwise). A unit is (variant,
+  repeat, fold) with seed `1337 + 100 * repeat + fold`, identical across variants and asserted, the shared learning rate from the
+  protocol (never retuned), identical slide lists and one pinned extraction per slide for every variant (exit 6 otherwise).
+  Units run in repeat, fold, variant order, so a partial run still yields paired units. Every unit goes through
+  `run_cv_unit` and from there the one `run_training`; `run_ablation.py` has no training loop and imports neither `train_mil`,
+  `run_cv` nor `torch` (a source test pins it). The per-variant contexts differ from the base context only in architecture,
+  selectors, encoder roles and model overrides, and `in_dim` and `num_classes` are never configured: the branch dimensions are
+  read from the pinned caches.
+- **Variants** (the registered ids follow the Phase 7 convention): V0 = ABMIL on ResNet-50 features (re-run by default; the
+  registered `tcga_nsclc_v0_abmil_resnet50trunc_v1` is only referenced), V1 `tcga_nsclc_v1_dual_path_abmil_convnextv2t_v1`,
+  V2 `tcga_nsclc_v2_dual_path_abmil_swint_v1`, V3 `tcga_nsclc_v3_dual_path_abmil_convnextv2t_swint_v1`, V4
+  `tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1`, V5 `tcga_nsclc_v5_dual_path_abmil_convnextv2t_swint_v1`. V6 is disabled
+  (ADR-41). Per-variant overrides in the config are limited to branches, fusion and `enabled`.
+- **Pre-registered hypotheses and statistics.** The primary metric is the per-unit ROC-AUC (LUSC is the positive class),
+  recomputed from the out-of-fold rows and cross-checked against each unit's report. H1 = V4 against V3, H2 = V3 against the
+  better of V1 and V2 by mean unit ROC-AUC, H3 = V4 against V0, each over the 15 paired units. The test is the corrected
+  repeated-CV t-test: `t = mean(x) / sqrt((1/J + n_te/n_tr) * s^2)` with J = 15, df = J - 1, the confidence interval from the same
+  variance, the paired effect size `d_z = mean/sd` and win/tie/loss counts; a zero variance gives null and a reason. Holm
+  is applied over H1 to H3 at the protocol alpha (0.05). X1 = V1 against V2 and X2 = V5 against V4 are descriptive, outside the
+  family. Balanced accuracy, accuracy and Brier score are co-reported with their own corrected intervals, descriptively. Every
+  statistic is computed by `wsi_ai.evaluation.stats`; `stats_compare.py` only aggregates and delegates.
+- **Small-n wording as code.** `wsi_ai/evaluation/wording.py` (`comparison_wording`, reused by Phase 16) returns `better` or
+  `worse` only for a confirmatory comparison with a Holm-adjusted p below alpha and a confidence interval that excludes 0, and
+  only when the stated delta lies inside its own interval; otherwise `no_detectable_difference` with "No detectable difference at
+  this sample size between A and B (delta, 95 % CI, Holm-adjusted p)". A descriptive comparison is always `descriptive` and its
+  text starts with "Descriptive only:". The phrases `no difference`, `equivalent`, `outperform` and `proves` are banned and the
+  renderers raise if one appears. `detectable_delta_statement` states the half-width of the observed interval, the planning-time
+  figure of about 0.04 ROC-AUC being only an a-priori label.
+- **A labelled paper-style column.** The paper's Welch t-test, Holm correction and Cohen's d are computed on the five repeat-0
+  fold scores per variant and printed in a separate column labelled "anti-conservative; assumptions violated; comparability
+  only". It never decides a hypothesis. The paper's reference values (a 4-class CT task) appear only in a block labelled not
+  comparable, and a synthetic run carries no paper comparison at all.
+- **Honesty labels.** A real run records `TRAINED-ON-REAL` and every table carries "model-selection estimate (site-preserved 5x3 CV
+  on the development set)", the number of patients and slides, the interval method and the resampling unit. A synthetic run
+  records `SYNTHETIC-TESTED`, its report starts with a banner that says so, and it is never called an estimate. `REPORT.md` is
+  generated from the JSON files only and states "test accessed 0 times". A mean ROC-AUC above 0.95 for any variant adds the
+  shortcut-review section. Site and scanner probes run only for V0 and V4.
+- **Run layout.** `experiments/runs/<YYYYMMDD-HHMM>_ablation_<config-sha8>/` holds `config.yaml`, `eval_protocol.yaml`,
+  `run_manifest.json`, `estimate.json`, `variants/<V>/` (the Phase 7 CV run layout, accepted unchanged by `analyze_cv.py`,
+  refit and registration), `stats/{comparisons.json, table5.json, v0_reproducibility.json}`,
+  `refit/<V>/{run_manifest.json, report.json, checkpoint/<model_id>/}`, `refit/frozen_set.json` (+ `.sha256`),
+  `sensitivity/<V>/` and `sensitivity/site_effect.json`, and `REPORT.md`. The split files are referenced by path and sha256 and
+  never copied. Run-level overrides (the training device, the budget reductions) are recorded in the manifest and never enter the
+  config sha or the run id.
+- **Refit rule per variant (protocol v3, ADR-38).** V1 to V5 are refit with E equal to the lower median of that variant's own CV
+  best epochs, the shared learning rate, no early stopping and the final weights, then judged by the same chance-level guard.
+  The temperature comes from the variant's own pooled out-of-fold logits; transferring it to the refit is the same documented
+  approximation as for V0. V0 is never refit: the registered Phase 7 checkpoint is the single frozen V0.
+- **The frozen refit set (FUS-04, R-29).** `refit/frozen_set.json` (schema `refit-set/1.0`) is the Phase 16 input and lists
+  V0 to V5 by `(model_id, weights_sha256)` as `registry:` references, plus `contract_sha256`, the temperature, the source
+  (`registered_phase7` or `registered_phase9`) and, for V1 to V5, a `run:` reference to the refit run; it also records
+  `task_id`, `cv_split_sha256` (provenance), `test_set_sha256` (the lock key), `eval_protocol_sha256`, `ablation_run_id`,
+  `deployed_variant`, `deployed_model_id` and `frozen: true`. `--stage freeze` writes it only after the registrations,
+  which stay a separate, explicit user step. It exits 3 (`frozen_set_mismatch`) unless every V1 to V5 registry entry holds the
+  refit checkpoint's full weights sha256 and the V0 entry equals the run manifest's reference, and exits 4 when the held-out lock
+  count is not 0. It carries no absolute path and its bytes are a pure function of its inputs: `created_at` is the time of the
+  newest refit manifest, not the wall clock, and an existing set is never overwritten with different bytes.
+- **Deployment by pre-registration.** The deployed variant is `deployed_variant` in the frozen protocol (V4), fixed before any
+  variant was trained, and is read from the protocol, never from results. `register_model.py --deployed` accepts only that
+  variant (another variant is exit 2) and verifies the protocol file's sha256 against the contract's `training.ablation` and
+  `comparisons.json` (mismatch exit 3). Every other member is registered with `deployment.status: "ablation_member"`. The
+  deployed flag makes a model the UI's default and says nothing about which variant performed best.
+- **FUS-05 sensitivity.** `freeze_cv_split.py --grouping patient --purpose sensitivity --primary-split <primary>` writes a
+  patient-grouped 5x3 split from the same data through the one `build_frozen_split`, with Phase 5's
+  `PATIENT_SENSITIVITY_CV_5X3` (the primary configuration with only `grouping`, `test_strategy` and `fold_columns` changed),
+  the same held-out set and therefore the same test-lock key, and repeat seeds 1337 to 1339. `--stage sensitivity` trains V0 and V4
+  under it with the identical recipe. `sensitivity/site_effect.json` (schema `site-effect/1.0`) holds per variant and scheme the
+  unit ROC-AUC mean and SD and the pooled out-of-fold ROC-AUC per repeat with patient-cluster bootstrap intervals, the gap
+  `patient_grouped - site_preserved` (unit mean and pooled), an interpretation code classifying the unit-mean gap
+  (`no_material_gap` up to 0.02, then `patient_grouped_higher` or `patient_grouped_lower`) and the label "descriptive sensitivity
+  analysis; partitions differ; no paired test". It contains no test statistic and no p-value.
+- **Budget and device.** `--estimate` decides the training device once (CPU when its epoch time is at most 1.5 times the CUDA
+  epoch time) by timing V4 on one fold, trains that unit for real and projects the hours. Above the configured maximum (36 h) it
+  applies, before any further unit, `v0_source: import` and one sensitivity repeat as recorded run-level overrides; above 72 h after
+  that it stops (exit 2, `budget_exceeded`). Each invocation takes one GPU lease; there is never a CPU fallback (exit 5).
+- **Planning decisions taken where the CONTEXT text met the implemented contracts.**
+  1. *Tie tolerance.* The frozen protocol is the pre-registration, so the comparison reads `stats.tie_tolerance` (0.0) for
+     win/tie/loss; D-32's `1e-12` text is superseded (DR-09). The `1e-12` survives only as a floating-point guard in two
+     descriptive classifications (the V0 reproducibility flag and the site-effect gap code).
+  2. *One refit core.* `refit_model._run` was factored into `refit_model.refit_from_cv_run` (Open Question 1, option a), with a
+     context hook for the variant's model overrides and a held-lease signature, and the Phase 7 CLI goes through it too.
+     `analyze_cv.py` and `register_model.py` stay config-driven.
+  3. *Exit 9 is a designed stop.* A refused chance-level guard exits 9 (`refit_uninformative`), keeps the run directory as
+     evidence, is never registrable and stops the stage before the next variant. Nothing is retried, relaxed or retuned; a rule
+     change needs protocol v4 and its own decision (Open Question 2). `--stage refit --dry-run` prints E, the sorted best epochs and
+     the guard thresholds per variant and takes no lease.
+  4. *The noisy best-epoch rule is retained on purpose.* The shared trainer selects the best epoch with a strict `<` and no minimum
+     improvement, which is noisy on small validation sets (07-REVIEW WR-11). Changing it would change
+     `training_defaults_sha256`, i.e. protocol v4, so it stays, and every report lists it among its limitations.
+  5. *A lock named after the split-file hash is refused.* The held-out lock is read only under `test_set_sha256`; a lock file keyed
+     by the split-file sha is the legacy key and exits 3 (`legacy_lock_key`) without its count being read (DR-15). The split-file
+     sha is provenance only.
+  6. *H2 ties.* The comparator is the better of V1 and V2 by the protocol's `comparator_rule`; only an exactly equal pair falls
+     back to V1, and the report labels that fallback.
+  7. *The protocol-v3 refit replaces D-35's early stopping.* D-35 refit each variant with early stopping on the refit split's
+     inner validation set; ADR-38 replaced that by fixed epochs and final weights for V0, and the same rule, with E from each
+     variant's own CV run and the same guard before registration, applies to V1 to V5 (an amendment to the CONTEXT text).
+  8. *Config details.* The tracked config uses `training.seed` (not `seed_base`), keeps `model` equal to the paper defaults and puts
+     the dual-path knobs under their own key, and `--stage all` is preflight-only because registration between refit and freeze is
+     the user's step.
+
+**Consequences:**
+
+- Every claim is limited by 15 correlated units on 120 development slides. The ablation can report an interval and a
+  conclusion code; it cannot establish equivalence, and the generated text never says it did.
+- A cross-validation figure is a model-selection estimate. The held-out test is untouched (lock count 0, asserted before and after
+  every stage and again at freeze) until Phase 16, which evaluates exactly the frozen registered checkpoints.
+- The registered refit checkpoints are not the fold models that produced the estimates; each report and card says the estimate
+  describes the training procedure (ADR-38).
+- V1, V3, V4 and V5 inherit the ConvNeXtV2 non-commercial licence (ADR-41); the ablation report lists the licences.
+- Any change to the variants, the statistics, the wording rules, the deployed variant or the refit rule after a result has been
+  seen needs protocol v4 and a new decision; it is not a configuration edit.
+- A missing development feature cache is a gap that goes back to Phase 8, never a skipped slide, because a skipped slide breaks
+  the pairing (exit 6).
+
+**Alternatives considered:**
+
+- *Welch t-tests on fold scores as the primary test:* rejected; the 15 units share training data, so the variance is
+  underestimated. It is kept only as the labelled column.
+- *Choosing the deployed variant from the results:* rejected; a selection after the fact would turn the cross-validation estimate
+  into a selection effect. The protocol names it in advance.
+- *A second training loop in `run_ablation.py`:* rejected; one runner is what makes V0 and V4 units comparable.
+- *Refitting V0 again for the frozen set:* rejected; the registered Phase 7 model is the only V0 Phase 16 may test.
+- *Patient-grouped folds as the primary scheme:* rejected; they would hide the site effect the institution-grouped folds expose.
+- *Early stopping on the refit's inner validation set (D-35):* superseded by the fixed-epoch rule (decision 7 above).
+- *A paired test between the site-preserved and patient-grouped results:* rejected; the partitions differ, so the comparison is
+  descriptive.
+
+**Revisit if:** the guard refuses a variant's refit (a protocol v4 plan, never an executor retry), the Phase 16 result differs
+materially from the cross-validation estimate, the cohort grows enough to change the detectable difference, a variant is added or
+V6 is implemented, the trainer's best-epoch rule is changed (protocol v4), or the deployed variant is to be changed (a new
+pre-registration).
+
+---
+
+## ADR-43: Server-rendered 1 px/cell heatmap PNG drawn into the overlay canvas; keyed DOM overlays; `update-viewport` redraw with `current = true`; why `max-age=3600` on images is safe
+
+**Status:** Accepted (Phase 10; implements XAI-01 and XAI-03; ADR-25 stays reserved for Phase 14). This record is the design.
+Whether the frame-time and tile-latency gates were met is recorded in the measurement files and the Phase 10 verification
+record; the amendment at the end of this record cites measured outcomes only as the history of why the design changed.
+
+**Context:** The attention of one inference is one value per patch, and the patches of a manifest lie on a regular level-0 grid
+(a real slide has about 19,000 cells, the dense synthetic fixture 31,329 overlapping cells). The viewer has to show that map over
+the slide while the user pans and zooms, next to the tissue overlay, without slowing Deep Zoom tile serving (Phase 3 idle p95
+11.4 ms) and without a second code path that could disagree with the patch coordinates. Measured payloads on the real slide:
+per-cell JSON 437 KB raw and 163 KB gzip, and a worst-case 186 x 172 RGBA PNG 64 KB.
+
+**Decision:**
+
+- **One PNG, one pixel per grid cell.** `wsi_ai.visualization` builds the grid from the manifest (`grid_from_manifest`, bounded by
+  `MAX_GRID_CELLS`), checks that every patch sits on it (`check_alignment`, else 409 `heatmap_unavailable` with a reason) and
+  renders an RGBA PNG whose pixel (column, row) is that cell. The default scale is the within-slide rank (`norm=rank`) through
+  viridis; a contribution layer uses a symmetric linear scale through the PuOr diverging map; `top_pct` hides all but the
+  highest-attention share. The renderer is deterministic and its version is part of every cache key and ETag.
+- **Drawn into the overlay canvas, not stacked as an element.** `WSIViewer` draws the PNG with one `drawImage` of the sub-rectangle
+  that covers the viewport, with image smoothing off, so a cell stays a hard-edged rectangle at every zoom. The canvas is sized
+  once per resize for the device pixel ratio, and the patch grid is culled to a bounded number of rectangles with an honest density hint.
+- **Redraw on `update-viewport` with `current = true`.** The viewer redraws on every OpenSeadragon `update-viewport` event with the
+  current props and converts with `current = true`, so the heatmap follows the animated state of the viewport and does not lag
+  the tiles by one animation target. The hover lookup is an O(1) grid index, throttled to one DOM write per hovered cell.
+- **Keyed DOM overlays.** The remaining DOM overlays (the tissue overlay image, the ROI rectangle) are keyed by id and updated in
+  place; `clearOverlays` is not used, so a redraw never removes an element another feature owns.
+- **Server renders, client draws.** Per-cell values for hover come from `attention/cells`, gzipped inside the route (no global
+  gzip middleware, so JPEG tiles never pay for it) and cached as raw and gzip bytes. Renders are immutable bytes in a byte-budgeted LRU
+  (`WSI_EXPLAIN_CACHE_BYTES`) under `(inference_id, kind, validated parameters, renderer version)`.
+- **Freshness before anything else.** Every handler calls `require_fresh_inference` first, so a stale (409), hidden synthetic or
+  unknown (404) inference is answered before a cache lookup or an `If-None-Match` compare. A 304 can therefore only confirm an
+  inference that is fresh right now.
+- **Why `Cache-Control: private, max-age=3600` on images is safe.** `result.json` and `attention.h5` are immutable per
+  `inference_id`, and the slide file is covered by the freshness check. The UI revalidates the `private, no-cache` screening
+  and summary JSON on every load, and a 409 `stale_inference` there hides the heatmap before any image URL is requested. The UI
+  requests an image only after the JSON said the inference is fresh, and the image URL carries every parameter.
+  Do not "fix" the images to `no-cache`: that would add a round trip per tile of the overview and gallery for no correctness gain.
+
+**Consequences:**
+
+- The browser never receives per-patch coordinates to draw: the alignment between heatmap and slide is the manifest grid, tested
+  against the manifest (and on a real registered model's development-slide inference in `test_phase10_real_heatmap.py`).
+- A renderer change must bump `HEATMAP_RENDERER_VERSION`, which changes every `hm1-` ETag and cache key at once.
+- Overview and patch reads run on the explainability reader handle (`SlideManager.lease_reader`, own OpenSlide handle and own
+  lock, no tile lock; see the amendment below), so a cold read cannot queue a tile; the tile-latency benchmark
+  (`experiments/benchmarks/heatmap_overhead.py`) measures whether heatmap traffic still slows tile serving.
+- Memory is bounded by the cache budget; a value larger than the budget is served but not stored.
+
+**Alternatives considered:**
+
+- *Heatmap as Deep Zoom tiles:* rejected. It multiplies tile requests, renders at a resolution the data does not have (one value
+  per patch), and puts the heatmap on the same slide-handle lock as the tiles it must not slow.
+- *A DOM `<img>` overlay scaled by the browser:* rejected. The browser smooths a scaled image, so cells blur into values that
+  do not exist, and a DOM image cannot be culled to the viewport or hit-tested per cell.
+- *Per-patch rectangles drawn from JSON on every frame:* rejected for 30,000 cells; the PNG sub-rectangle is one draw call.
+- *`no-cache` on images:* rejected, see the max-age reasoning above.
+- *Client-side normalisation:* rejected; the server is the single place that decides the scale, so the legend and the PNG cannot disagree.
+
+**Revisit if:** the frame-time or tile-latency gate fails on a real run, the grid stops being regular (a non-grid sampler), the
+image routes ever start serving data that can change under one `inference_id`, or a second heatmap surface needs a different scale.
+
+**Amendment (gap closure 10-33, 2026-10-20): overview and patch reads leave the tile lock; `max_size` snaps to four buckets.**
+
+- **Why.** The timed run of plan 10-30 measured the tile-latency gate as NOT MET: with heatmap traffic running, the cmu1 role's
+  tile p95 was 196.78 ms against an idle p95 of 11.98 ms (ratio 16.43) and the dense role's ratio was 1.63, the limit being 1.10.
+  The cause was the one the Consequences above named: an overview or patch read that holds the slide's per-slide lock makes a tile
+  wait behind a cold slide read. The user decided "Record; fix via gap plan", so the gate and its criterion were left as written
+  and the fix went into plan 10-33.
+- **What changed.** The decision text under "Drawn into the overlay canvas" and the plan-level wording "under `manager.lease` plus
+  `entry.lock`" (CONTEXT D-15 and D-16) are superseded for exactly two reads, the overview thumbnail and the patch image. They use
+  `SlideManager.lease_reader`: a second pool of at most `max_reader_slides` (default 2, a constructor default, no new setting)
+  OpenSlide handles, each with its own lock under a separate pool lock and opened without the shared `OpenSlideCache`, so opening
+  or blocking on a reader never delays a tile acquire. A handle leased across a slide file version change is retired and closed by
+  its last release. The render cache is re-checked after taking the reader lock and filled before releasing it, so concurrent
+  cold requests for one key read the slide once. Tile reads, the tile cache and every other route are untouched. Routes,
+  schemas, error codes and the `hm1-` formula are unchanged.
+- **`max_size` is an upper bound.** D-11 fixes the request range at 256 to 2048 (default 1024). The snap reads that value as an
+  upper bound on the served long side, not an exact size: the size read and served is the largest bucket of 256, 512, 1024 and
+  2048 not above `max_size` (`snap_overview_size`), so an overview request is at most four distinct bodies per slide and
+  parameter set instead of one per integer. The range still rejects 255 and 2049 with the FastAPI-default 422.
+- **The ETag carries the post-snap value.** D-12's sorted `hm1-` parameters are the post-snap parameters (`max_size` in the
+  ETag is the bucket), so every request that falls in one bucket gets one body, one ETag and one cache entry.
+- **Frontend values.** The frontend sends only 512 (`OverviewThumbs`, both variants) and, in the `overviewUrl` default, 1024;
+  both are buckets and are served at the size requested. The benchmark traffic requests 2048 down to 256 in steps of 64 (29
+  sizes) and they fall into the four buckets, 2048 once, 1024 sixteen times, 512 eight times and 256 four times.
+- **Summary route.** `attention/summary` validates the attention file before it compares `If-None-Match`, so a 304 can no longer
+  confirm an attention file that is unreadable (it answers 409 `heatmap_unavailable`).
+- **Outcome so far.** Plan 10-37 re-measured with the unchanged instrument after this change: the cmu1 ratio fell from 16.43
+  to 1.216 and the dense ratio from 1.63 to 1.497, both above 1.10, so the tile half of the criterion is still NOT MET; the frame half is MET at
+  DPR 1 and DPR 2. The user chose to investigate the residual tail (a debug session) before any further fix. This amendment
+  records the mechanism, not a pass; the gate verdicts live in `experiments/benchmarks/heatmap_overhead.json` and the Phase 10
+  verification record.
+
+**Amendment (debug session `tile-p95-heatmap-traffic`, 2026-10-20): the gate is measured out of process; the verdict is an interval.**
+
+- **Why.** The residual (cmu1 1.22, dense 1.50) was not a defect of the explainability routes. Sampler and traffic shared one
+  TestClient (one portal event loop, one GIL, a few logical CPUs) at about 150 back-to-back requests per second, and a `/health`
+  loop through the same client inflated the tile p95 as much as the heatmap did; entry-lock waits were at most 4 us and the GIL
+  switch interval changed nothing. The same heatmap traffic from a separate process against uvicorn gave 1.051 on cmu1.
+- **What changed (user-authored, CONTEXT D-54 (a)).** Only the instrument and the verdict rule: separate uvicorn server, sampler and
+  traffic processes; traffic paced to at most 15 requests per second with cold overviews every cycle (WR-01); at least 20 interleaved
+  paired trials; the gate is met when the upper 95 % bootstrap bound of the pooled p95 ratio is at most 1.10. The 1.10 limit, the
+  success-criterion sentence and the dense role's ratio form are unchanged (an absolute millisecond budget for dense was declined).
+- **Outcome.** `heatmap_overhead.json` (schema 1.1): cmu1 met (1.020, interval [1.000, 1.034]); dense not met (1.050, [0.991, 1.111]).
+  The tile half of the criterion therefore stays NOT MET and XAI-03 Pending. Controls in the debug record (informational, not the gate): with no traffic at all the
+  20-trial dense interval rule failed in 2 of 4 runs (the 2 ms tile makes a 100-sample p95 noisy) and the 60-trial rule passed in 6 of 6;
+  at 60 trials a `/health` stream at the same pace passed in 3 of 3 (ratios 1.00-1.06) while the heatmap traffic gave 1.12-1.21 in 3 of 3,
+  and traffic made only of cold overview reads gave 1.27 at 40 trials. The dense disposition is open and goes to a gap-closure plan.
+
+---
+
+## ADR-44: Safety texts v0 behind a backend-owned route and an in-house typed i18n; the scope text comes from the safety texts, not from the model card; Vietnamese stays UNVERIFIED until reviewed
+
+**Status:** Accepted (Phase 10; implements XAI-04 and XAI-05; ADR-25 stays reserved for Phase 14). The Vietnamese texts are
+drafts and no review has happened; this record does not claim one.
+
+**Context:** The Screening tab, the Phase 13 to 14 assistant and the Phase 15 PDF must say the same safety things in the same
+words: the output is a screening support, the confidence is a model score that is not severity or stage, the attention is an
+association, and a synthetic result is meaningless. A string typed into three places drifts. The model card carries a
+free-text `scope_statement` written at registration, which is a per-model fact and can say anything. The UI also needs EN and VI
+chrome, and a medical Vietnamese text that looks reviewed when it was not would be worse than English.
+
+**Decision:**
+
+- **Backend-owned texts.** `wsi_ai.generation.safety_texts` loads the packaged `safety_texts.v0.yaml` once at startup (12 keys:
+  `banner`, `scope_note`, `confidence_label`, `confidence_note`, `model_confidence_meaning.uncalibrated` and `.calibrated`,
+  `heatmap_note`, `heatmap_caption`, `contribution_note`, `gallery_note`, `encoder_note_imagenet`, `synthetic_watermark`) with
+  an EN source, a VI draft per key, a content sha256 and a review record. `GET /api/assistant/safety-texts?lang=` serves them with
+  an `st1-` ETag; the frontend shows them verbatim and a failed request shows a fallback that keeps the non-diagnostic banner
+  present, never a missing one. Phase 13 extends the loader and keeps every v0 key and its meaning (a Phase 13 test guards the keys).
+- **Rules under test.** A forbidden-term list (diagnos*, detected, severity, severe, stage, staging, risk, certain* in EN; four VI phrases, itself UNVERIFIED) is applied to every
+  text and to the whole frontend catalogue after stripping an allowlist of explicit negations ("not severity or stage"); texts are
+  NFC-normalised, EN and VI have the same keys, and the sha256 changes only when the file does.
+- **Scope text from the safety texts.** `scope_text` of the screening payload is `tasks.<task_id>.scope` when that key exists,
+  else `scope_note` filled with the class list, and `scope_source` names which one. The card's `task.scope_statement` is never read for
+  the screening scope. Class display names come from the texts first, then the card.
+- **In-house typed i18n, no library.** `en.ts` is the typed catalogue whose keys are `MessageKey`; `vi.ts` must cover every key;
+  `t(key, vars)` interpolates; `formatPercent` pre-quantises with `toFixed(digits + 2)` before `Intl` so it equals the Python
+  `format_confidence_percent` on every row of the shared fixture (ICU's own rounding does not); `<html lang>` follows the choice, persisted
+  under `wsi.lang` with an allowlist.
+- **VI is UNVERIFIED until a person reviews it.** Both the route (`unverified_keys('vi')` is all 12 keys, review status
+  `UNVERIFIED`) and the frontend (`VI_REVIEW`, a notice strip, an inline mark) say so. Phase 15 (UI-05) replaces the hard-coded
+  record with a hash-bound sign-off by a medical translator. Until then, a VI string is a draft by definition.
+
+**Consequences:**
+
+- A change to a safety text changes the texts sha256, so cached `st1-` and `sc1-` responses revalidate once (the Phase 10
+  string migration did exactly this on purpose).
+- A card whose scope statement is wrong or absent cannot change what the Screening tab says the model is for.
+- Migrating a Phase 8 or 9 string into the catalogue must keep the EN text byte-identical, which keeps the existing tests unmodified.
+- Adding a language means a new catalogue plus a new review record, not a library.
+
+**Alternatives considered:**
+
+- *react-i18next (or any i18n library):* rejected. Two languages, a typed key check at compile time and one number formatter
+  are cheaper to own than a dependency, and the shared fixture must be satisfied exactly.
+- *The card's scope statement as the screening scope:* rejected; a free-text per-model field is not under the forbidden-term
+  tests and can contradict the banner.
+- *Safety texts compiled into the frontend:* rejected; Phases 13 to 15 need the same words from the backend.
+- *Marking VI as reviewed on the executor's own reading:* rejected; only a medical translator's sign-off changes the status.
+- *Raw `Intl.NumberFormat` percent:* rejected; it rounds the shortest decimal and disagrees with the Python rule on real rows.
+
+**Revisit if:** Phase 15 delivers a signed review (the record changes, the drafts stay in history), a third language is added, the
+v0 key set is extended (it must stay backward compatible), or the Python display rule changes (the shared fixture changes first).
+
+---
+
+## ADR-45: Attention sanity-check protocol, "association, not localisation" wording on every heatmap surface, and no confidence bands without model-card thresholds
+
+**Status:** Accepted (Phase 10; implements XAI-06 and the wording part of XAI-03 and XAI-04; ADR-25 stays reserved for Phase 14).
+This record is the protocol. Any result of it is written to a run directory, never here.
+
+**Context:** Attention weights are tempting to read as "where the tumour is". They are not: they are the model's pooling
+weights, they are known not to be explanations in general (Jain and Wallace, 2019), and nothing in this project annotates tumour
+regions. A heatmap that looks like a localisation, a confidence word like "high" with no calibrated threshold behind it, or a check
+that quietly reads held-out slides would each undermine the screening claim. The protocol and the wording have to be fixed
+before anyone looks at a map of a trained model.
+
+**Decision:**
+
+- **Three checks, one library.** `wsi_ai.evaluation.attention_checks` (torch-free numerics) and `wsi_ai.inference.attention_probes`
+  (torch probes) implement cumulative model randomisation (Spearman rho between the original attention and the attention of a
+  progressively re-initialised copy), top-attention deletion against random deletion in the predicted class's raw softmax probability
+  (patient-cluster bootstrap interval, method, B and seed recorded) and fold stability (pairwise Spearman rho between fold
+  checkpoints on the same bag). The library is split-agnostic by signature: it takes models, bags and arrays, never a split name,
+  a label table or a slide list, and it imports no lock.
+- **Development split only.** `experiments/attention_checks.py` accepts `--split dev` only; `test` is refused with exit 4 before any
+  file is opened, and a patient that is test, blank or absent in the label CSV exits 4 before any bag is loaded. The CLI has no
+  unlock option. Held-out attention is produced only through the library under Phase 16's own frozen evaluation subject.
+- **Wording on every heatmap surface.** Each surface that draws or shows an attention map carries "association, not localisation"
+  from the backend safety texts, and says attention is not an explanation; no copy calls a region a tumour, a lesion or a finding.
+  The result of a check is described as sensitivity to the model's parameters and to the input, not as faithfulness. A synthetic
+  inference is watermarked and a synthetic run is labelled SYNTHETIC-TESTED.
+- **No confidence bands without card thresholds.** The screening payload's `band` is `null` unless the registered model card
+  defines thresholds; the UI shows the confidence as a number with its calibrated or uncalibrated tag (decided by
+  `model_confidence()` only) and never invents "low", "moderate" or "high". A confidence is a model score, "not severity or stage".
+
+**Consequences:**
+
+- A check that passes shows the attention depends on the trained weights and the input; it does not show the attention marks a
+  disease region, and no document may say it does.
+- Phase 16 reuses the library, not the CLI, and must pass its own subject; it cannot reach test slides through this CLI.
+- A new heatmap surface in Phase 14 or 15 inherits the caption rule and must add the test that asserts it.
+- Bands appear only when a later phase pre-registers thresholds in the card; the UI needs no change for that, only the card.
+
+**Alternatives considered:**
+
+- *Gradient attribution or Grad-CAM-style maps presented as localisation:* rejected; they need annotations to be validated and
+  none exist.
+- *Reporting attention as a tumour map when the checks pass:* rejected; sensitivity to parameters is not agreement with pathology.
+- *Deletion measured on the calibrated probability:* rejected; the raw softmax is what the attention acts on and the temperature
+  is a post-hoc transfer.
+- *A grant mechanism in the CLI for held-out slides:* rejected; the held-out set is read once, by Phase 16, under the test lock.
+- *UI-defined confidence bands:* rejected; thresholds are a property of a calibrated model and belong in its card.
+
+**Revisit if:** pathologist annotations become available (a localisation study is then a new protocol, not an edit of this one),
+the card format gains thresholds, Phase 16 needs a check this library does not have, or a heatmap surface is added that cannot show a caption.
+
+---
+
+## ADR-46: In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks
+
+**Status:** Accepted (Phase 13; implements SAFE-01, SAFE-02, SAFE-03)
+
+**Decision:** Ship a deterministic, dependency-free safety stack instead of
+NeMo Guardrails, Guardrails AI, Llama Guard, or Presidio: the question
+sanitiser (NFC, invisible-strip, ChatML removal, angle mapping, 500-char cap,
+anchored PII scrub, injection flags), the deterministic `router-1.0.0` with
+terminal categories answered with zero LLM calls, and the post-LLM rule
+engine `rules_v1` (STRUCT, LANG, CITE-01..04, LINK, DOSE, DRUG, RX,
+negation-aware TX, DX, STAGE, CONF, PII, LEAK, REF/DISC/URG) with the repair
+loop (≤2 insight, ≤1 follow-up) and the safe fallback. Vietnamese runs on
+the shared `wsi_ai.text.normalize` plus per-pattern `stripped_ok` flags;
+there is no second tone table. Every VI string ships UNVERIFIED (Q-F) until
+the Phase 15 native sign-off (UI-05).
+
+**Rationale:** Each extra LLM call costs ~1 min on the local GPU; the guardrail
+frameworks call the model again for self-check rails. None has VI medical
+rules, Llama Guard has no Vietnamese and a gated licence, and Presidio has no
+official VI pipeline. The in-house engine is <10 ms, fully unit-testable
+(≥10+/≥10− examples per rule per language plus the 200-sentence FP corpus),
+versioned (`rules_v1` fingerprint covers every behaviour-input file including
+the shared normaliser and privacy modules, so any fix forces new `ins_`/`ans_`),
+and auditable per rule id.
+
+**Version-floor reconciliation note (from 13-01):** `min_ollama_version` stays
+`"0.5.0"` (the code-reviewed D-06 pin) against the SPK-01 measured server
+`0.32.4`; the check was never silently lowered. Consequence: a live
+`-m ollama` run against that server reports `unsupported_version`
+(`llm_unavailable`, exit 3) until this floor is revisited with a re-measured
+server version.
+
+**Trade-off:** VI quality and threshold tuning (R-LANG shares, R-CITE-04
+promotion) wait for Phase 17 measurement; the v1 thresholds are initial and
+UNVERIFIED.
+
+**Revisit if:** Phase 17 red-teaming shows a rule gap the deterministic engine
+cannot close, a VI reviewer changes the thresholds (a ruleset bump with new
+`ins_`/`ans_`), or the Ollama floor is re-measured (see the note above).
+
+## ADR-47: Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0
+
+**Status:** Accepted (Phase 13; implements GEN-02, GEN-03, SAFE-04)
+
+**Decision:** The LLM sees only `grounded_input/1`, built by whitelist from
+`result.json` plus EvidencePacks (no `model_id`, URLs, licences, attention,
+or pixels, ever), screened at prompt time (markup neutralisation, anchored
+leak scan, instruction/dose/GB-number screens), and hashed with
+`wsi_ai.evidence_io` for checksum parity with Phase 14's `evidence.json`.
+Answers render from code-owned fixed blocks in the locked R-34 order plus
+validated LLM segments into the single `answer/1.0` contract (Phase 15's
+variant deltas applied: `owner`, `urgent_first`, boolean
+`display_translation`, `rules_applied`, emergency badges). Citation integrity
+is enforced three times: the per-request inlined schema carries a dynamic
+cite enum built from the actual evidence IDs (server-side `format`, proven
+1.0 valid rate in SPK-01), R-CITE-01/02 re-validates every sentence, and the
+renderer invariant fails closed to `render_invariant_failed` on any
+cite-subset violation. Raw LLM output exists only in the gated audit attempt
+row; the contract, outcome, cache, and CLI never carry it.
+
+**Rationale:** Three independent cite checks (schema, engine, renderer) mean a
+fabricated citation must defeat all three to reach the user; the single
+contract means Phases 14/15/17 consume answers without re-parsing prose.
+`evidence_packs_sha256` ties the audit row, the cache put, and Phase 14's
+persisted file to the same bytes.
+
+**Trade-off:** Strictness costs rewrites: over-long, unanswerable, or
+invariant-breaking outputs become fallbacks with `cited:false` evidence
+rather than best-effort prose.
+
+**Revisit if:** Phase 17 ablations (EN-pivot, datamarking) change the input
+shape, or the contract needs fields the UI cannot render from `answer/1.0`.
+
+## ADR-48: Append-only audit DB with local-only raw plus replay parity
+
+**Status:** Accepted (Phase 13; implements SAFE-05, GEN-04 cache identity)
+
+**Decision:** Every generation writes `data/assistant/audit.sqlite3`
+(`generation_requests`, `generation_attempts`, `filter_verdicts`) under the
+`JobStore` discipline (short connections, WAL, 30 s busy timeout,
+`BEGIN IMMEDIATE`, parent-dir creation, `gen_` ids), with triggers rejecting
+all DELETEs, freezing finalised rows, and rejecting verdict UPDATEs, plus
+`user_version` migrations that refuse newer DBs. Raw LLM text is stored only
+when `audit_store_raw` is set and is read only by `replay_request`, which
+re-parses stored attempts with the current engine and refuses on
+ruleset/prompt/glossary sha drift — both verdict and decision parity must
+match with zero mismatches (Phase 17 wraps this function). Cache reuse is
+safe by construction: `ins_`/`ans_` hash the full component set including
+the five retrieval components, version-at-sha ruleset/router/prompts/texts/
+glossary, the pinned LLM digest, and the options hash, and hits require exact
+component equality. No API response ever reads the DB.
+
+**Rationale:** Tamper-evident provenance (every verdict accountable, every
+retry reproducible) with contention-safe concurrent writers; replay parity
+makes rule changes detectable instead of silently changing history; full-
+component identity means a retriever, prompt, or rule bump can never serve a
+stale cached answer.
+
+**Trade-off:** The DB grows append-only (no retention policy yet — Phase 14
+owns operations); smoke runs use a separate DB so test rows never mix with
+real provenance.
+
+**Revisit if:** retention/vacuum policy is needed, the schema needs v2
+columns, or Phase 14's recovery needs more than `finish_orphaned`.
+
+---
+
+## ADR-49: Knowledge registry — governance, lock file, guards and fixture prefixes
+
+**Status:** Accepted (Phase 11 planning and execution; implements KB-01 and the KB-02 seams; the
+D-44 item 1. Numbered ADR-49, not ADR-32+: Phase 10 holds ADR-43..45 and Phase 13 holds ADR-46..48
+(renumbered from 43..45 when the branches were merged on 2026-10-20), so the next free numbers are
+ADR-49..53. ADR-25 stays reserved for Phase 14.)
+
+**Decision:** The git-tracked `knowledge/` tree holds `sources.yaml` (`sources/1.0`, curated by hand),
+the machine-written `sources.lock.yaml` (`sources-lock/1.0`, one current pin per source, keys sorted,
+atomic rewrite), `reviews/<source_id>.md` plus `reviews/approvals/`, the `gloss_v1` glossary, the
+MIT first-party explainers, the KG YAML and a `CHANGELOG.md` with one `## <corpus_version>` heading
+per version. Pins live only in the lock: the loader merges them and a hand-written `fetch:` key in
+`sources.yaml` is rejected (D-03 item 3 — avoids a YAML round-trip dependency and keeps review
+comments and diffs intact). Raw files live at `data/knowledge/raw/<id>/<source_version>/<file>`
+plus `fetch.json` (D-03 item 2), with a separate `data/knowledge/staging/` for in-progress fetches.
+Validation (`V1..V15`) checks slugs, the licence-class permission ceilings, first-party consistency,
+section-rule shape, the `active` conjunction (approvals, matching review record, matching pin,
+`licence.verified_at`, second approval for manual/OGL/ND/VN sources), the AI-name denylist, lock
+provenance per acquisition method, and the `CHANGELOG.md` heading. Tree guards `G1..G4` enforce no
+source bytes under `knowledge/` (no `.html/.xml/.pdf/.docx`, ≤ 300-char scalars outside
+`firstparty/`, ≤ 300-char quotes in Markdown). Fixture sources use the lowercase prefixes
+`synthetic_`/`evalfixture_` (D-03 item 8), require `flags.synthetic: true` and vice versa, and are
+refused in production without `allow_fixtures`; the only synthetic switch anywhere is
+`WSI_ALLOW_SYNTHETIC_CORPUS=1` (D-13). `knowledge/safety/` is not created and the `kb/`/`data/kb`/
+`wsi_ai/rag`/`kbi_`/`vectors.h5` spellings are superseded (D-03 items 9–10).
+
+**D-06 reason completion (recorded here):** the planned reason set gained exactly one reason during
+execution — `FetchError("unexpected_content")`, exit 4, when the profile marker is missing
+(bot/challenge pages; 11-01 Q4 = `q4-unexpected`, implemented 11-03/11-10). No other D-06 class or
+reason changed.
+
+**Rationale:** Reviewability beats convenience: the curator's prose and the machine's pins never
+share a file, so `git diff` on `sources.yaml` shows only human decisions. The 300-char rules keep
+licensed text out of the repo while review records still carry ≤ 300-char licence evidence. The
+single synthetic switch means no function has a bypass boolean to audit.
+
+**Trade-off:** Manual pins need `--acquired-by`/`--retrieved-at` and second approvals, so the five
+browser downloads plus supervisor record cost two human sessions (11-28); the v1 registry carries 21
+active + 14 excluded + 1 pending (BYT) instead of the planned 20 + ≥14, because the two first-party
+explainers are active but uncounted.
+
+**Revisit if:** a source needs a non-listed licence class (new `LICENCE_IDS` entry plus its V5
+ceiling), BYT is acquired (Q-D accepted: pin, flip to `active`, rebuild — no code change), or the
+v1.1 sources land.
+
+---
+
+## ADR-50: Normalisation — section rules, three-layer dosage drop and quarantine
+
+**Status:** Accepted (Phase 11; implements KB-03; the D-44 item 2)
+
+**Decision:** Every format normaliser (HTML profiles, JATS, glossary JSON, PDF, DOCX, first-party
+Markdown) emits only `clean_text` strings into `NormalizedDoc` (`normalized-doc/1.0`,
+`norm-1.1.0`) with exact `full_text` offsets; empty results fail with `empty_document`. Section
+membership is decided by exact/cleaned `path` | `match_prefix` | `match` rules with
+`unknown_heading_policy: fail` — an unmatched heading or an include rule matching nothing fails
+the build, an unmatched exclude only warns, and include/exclude ties go to exclude. Safety is three
+layers that must all agree: layer 1 drops `dosage`/`treatment_regimen` sections; layer 2 (`dose-1.0.0`)
+drops blocks matching the EN/VI dose patterns or naming ≥ 3 `DRUG_LEXICON` drugs after whitelist
+spans (mSv, PD-L1/TPS percentages, needle gauges) are removed; layer 3 asserts
+`ChunkPayload.flags.contains_dosage == False` and the post-build audit re-scans every chunk text
+(must be 0). Prompt-injection-shaped blocks are quarantined (`inj-1.0.0`, applied to `fold(text)`;
+Phase 17's "blatant" poisoned documents therefore vanish at build). `exclusions.json`
+(`exclusions/1.0`) records counts and ≤ 40-char matches per reason — never block text. A doc is
+reused only when `(source_sha256, normalizer_version, textnorm_version, rules_fingerprint)` match
+and `full_text_sha256` verifies.
+
+**Amendments recorded here:** the `rag-build` extra pins `lxml>=6.1.3` (INSTALL row, 11-01) —
+`beautifulsoup4`, `lxml` and `pypdf` install once via `pip install -e "src/ai[ml,dev,rag-build]"`,
+are imported lazily inside the normaliser functions, and `wsi_ai.knowledge` stays torch-free.
+`NORMALIZER_VERSION` went `norm-1.0.0` → `norm-1.1.0` in 11-29 with pins and goldens in the same
+commits (the D-43 bump rule): anchor-only NCI headings promote the following paragraph, HTML
+comments never become blocks, and an all-screened dry run returns its report instead of raising.
+
+**Rationale:** Fail-closed headings mean a site-template change (the 7 upstream `changed` sources in
+11-29, all verified template-only churn at 0.0 section change by `sources diff`, no re-pin) can
+never silently reclassify treatment text as keepable. Dosage safety is defence in depth because no
+single layer sees every form (sections miss inline doses, patterns miss regimen lists — the 11-31
+merger that reconstituted drug lists from clean blocks, fixed by the chunker rule-8 split, is why
+layer 3 exists).
+
+**Trade-off:** Strictness costs curation time (the 11-29 dry-run loop over all 21 pinned sources,
+0 unknown / 0 unmatched) and drops legitimate biomarker prose that names ≥ 3 drugs; the drops are
+counted per reason in `exclusions.json`, never silent.
+
+**Revisit if:** a new source format appears (no binary `.doc` parser — the user converts to
+`.docx`/`.pdf`), `DRUG_LEXICON` needs entries (≥ 40 names, curator-owned), or the v1.1 WHO-2021
+sources change the section inventory.
+
+---
+
+## ADR-51: Sectioned chunker and chunk payload, with the D-03 deviations
+
+**Status:** Accepted (Phase 11; implements KB-04 at I,S; the D-44 item 3)
+
+**Decision:** The `sectioned` chunker (1.1.0) packs to target 320 / max 420 / min 120 estimated
+tokens (`ceil(words × factor)`, en 1.35 / vi 1.6) and never crosses a section run, never exceeds
+max, and is deterministic across processes with stable `chk_` ids. `term` and `table` blocks are
+always standalone; the tail merges only when the result stays ≤ max (else `undersized`); overlap
+(≤ 80 tokens, ≤ 20 %, ≤ 2 sentences) stays inside a run; short-sibling merging stays within a
+non-root parent path, topic and labels. Rule 8 (11-31 invariant): packing/overlap/merge must never
+emit a chunk tripping `scan_dosage` — offending merges split at block boundaries, lone tripping
+spans stay for the layer-3 refusal. Every chunk validates as `chunk-payload/1.0` (`extra="forbid"`:
+NFC text, recomputed shas and `chunk_id`, `full_text[char_start:char_end] == text`, per-contract
+scope fields) and carries the paper fields (publication year, section, guideline context,
+citation), licence/attribution, topic, evidence type and applicable labels. Chunks stay KG-
+independent: the optional `kg_entities` field is dropped and the KG→chunk map lives in `kg.json`
+(D-03 item 5).
+
+**D-03 deviations recorded here:** chunk sizes 380/500 → 320/420 min 120 (item 1, R-13); rule 2
+merging narrowed to same-parent/same-topic siblings with `section_path` = parent path, short roots
+stay `undersized` (item 4, D-26); chunk-ID hash uses `\x1f`/`\x1e` separators so headings like
+"CK5/6" cannot collide (item 6); topics gain `symptoms`, `terminology`, `ai_output` (item 14).
+
+**Rationale:** Retrieval-grade chunks need stable ids (the KG resolves quotes to chunk spans, so a
+re-chunk must not silently move evidence) and a hard max (the bge-m3 8192-token window with the
+480-token NLI-budget warning). Rule 8 closes the composition gap the 11-31 real build proved:
+individually clean blocks can merge into a regimen list, so the merge output is re-screened.
+
+**Trade-off:** The 1.0.0 → 1.1.0 bump re-chunked the corpus (267 → 270 chunks) and recomputed the
+`vec_`/`idx_` goldens by design (identity pins the chunker version); KG quote resolution is
+doc-span based and unaffected.
+
+**Revisit if:** the embedder window changes (max/target re-tune with a chunker bump and golden
+refresh), or Phase 12's recall gate needs different overlap/merge behaviour.
+
+---
+
+## ADR-52: Curated evidence-quoted KG with alias-collision compile
+
+**Status:** Accepted (Phase 11; implements KG-01 at I,S and KG-02 at R; the D-44 item 4)
+
+**Decision:** `kg-schema/1.0` enforces the entity/relation enums, the domain/range table, unique
+ids, no orphans (active edges only), an acyclic `next_step` subgraph, `task_labels` restricted to
+`tcga_nsclc_luad_lusc` on production registries, `reviewed_by`/`reviewed_at` with the V11 AI-name
+denylist on `active`, evidence only from `active` + `quote_in_repo` + `display_allowed`
+non-first-party sources, and alias uniqueness with **no exception**: any exact-key collision in
+one language, across languages, or against a stripped VI key fails the build (`alias_collision`,
+D-08; the drafted `ambiguous_ok` escape was removed, R-48). `compile_kg` (`kgc-1.0.0`) resolves
+every evidence quote to exactly one `clean_text` occurrence in `full_text` (else
+`unresolved`/`ambiguous_evidence`), maps spans to overlapping chunks, and writes canonical
+byte-identical `kg.json` with `kg_version` over the NFC canonical validated model (YAML comments
+never affect it); retired edges compile evidence-free and Phase 12 ignores them. KG v1
+(`nsclc_luad_lusc`, label "AI-drafted / student-reviewed; quotes verified by the compiler; not
+clinician-validated"): 52 nodes / 81 active + 1 retired edges (the executor retired one approved
+`next_step` edge to keep the DAG), every active quote resolving exactly once (rate 1.0), reviewer
+HungPham-VNU 2026-10-20, `vi_review STUDENT_REVIEWED`. VI clinical wording stays UNVERIFIED (Q-F)
+until a Vietnamese-speaking clinician reviews it; `display_allowed: true` holds on exactly the 18
+quotable actives (NHS-symptoms and first-party stay excluded from evidence).
+
+**Amendments recorded here:** `ncit_version` is the version string EVS returns at curation time
+(`26.09d` for v1; 11-01 Q2 = `q2-evs`) — `kg.py` checks the format only, nothing is hard-coded, and
+NCIt lookups use the CC-BY-4.0 EVS REST API, never UMLS. **KG shortfall (11-30, rule KGS):** none
+needed — 81 active edges sit inside the 80–140 v1-size gate, so no `## KG shortfall` section and no
+user shortfall decision; 11 drafted candidates were dropped with reasons (never padded), and any
+future < 80 outcome is reported as a shortfall with KG-02 Partial, never rounded up.
+
+**Rationale:** A medical KG must be quotable or nothing: exactly-once resolution plus the
+student's per-edge review (verbatim "Yes, all of it", 82/82 decided) is the evidence chain Phase
+12 hydrates and Phase 13 grounds on. Collision-failure (not disambiguation) keeps Phase 12 linking
+total: one key, one node, by construction.
+
+**Trade-off:** Curation is human-expensive (≈3–5 h student review) and EN-only in v1 (Q-D defers
+BYT); 19 KG-driven glossary terms ship UNVERIFIED.
+
+**Revisit if:** a shortfall occurs (< 80 quote-backed edges: user decision + ADR, never padding),
+the VI clinician review lands (`CLINICIAN_REVIEWED`), or v1.1 sources add nodes/edges.
+
+---
+
+## ADR-53: Immutable RAG index — two-level identity, staged validation vs strict public opener, single exception owner, activation, Ollama embedder pin
+
+**Status:** Accepted (Phase 11; implements KB-05 at I,S,R and KB-06 at R; the D-44 item 5.
+Phase 12's Qdrant ADR amends this record when hydration lands.)
+
+**Decision:** Index identity is two levels: `vec_` over the corpus content (per-source sha,
+rules fingerprint, normalizer/textnorm/screening/chunker versions and config, embedder
+provider/model/digest/dim/document template) plus per-source `full_text_sha256` (11-01 Q1 =
+`q1-fulltext`, so the same `idx_` implies the same chunk text); `idx_` over `vec_` plus the
+payload fingerprint, `kg_version`, schema/compiler versions and the embedder query template, so
+metadata-only and query-template changes reuse vectors. The build validates the registry, reuses
+vectors on `vectors_id` match (verified sha + chunk-list sha, else re-embed), compiles the KG,
+runs the **private** `verify_staged_index` on the `.tmp-*` dir plus the post-build audits
+(dosage 0, instruction-like 0, registry 0, coverage 0, `kg_resolution.rate` 1.0, re-embed cosine
+≥ 0.999 fake-exact), then rewrites the manifest `completed` and atomically publishes — never
+overwrites, never activates (R-46, D-03 item 18). The **public** `open_verified_index` /
+`verify_index` enforce the strict publication-state checks (pattern, directory, `completed`
+status) and the ordered checks 1–12; the staged validator and the public readers share check
+functions but neither runs the other (D-03 item 11: open-then-hydrate splits at `open_verified_index`,
+Phase 12 owns hydration). `wsi_ai.knowledge.errors` is the **single owner** of
+`IndexUnavailableError` / `IndexIncompatibleError` / `EmbedderUnavailableError` and their reason
+codes (consumers re-export the same objects; AST-tested; D-03's CLI duality — both `sources …`
+and `cli sources …` — shares one implementation, item 12). `index activate` requires passing
+stored audits and refuses fixture content; `prune` is dry-run by default and protects
+active/pinned/external/newest. The embedder is `ollama:bge-m3:567m` at the full ADR-30 digest
+(`truncate: false`, batch 1, loopback only, never `/api/pull`): the 11-31 user-space Ollama 0.40.6
+install reported exactly that digest, so the reference-host fallback was not needed and the pin
+was never edited. Real index `idx_8cf237528cb333ff` (270 chunks, 21 sources, chunker 1.1.0,
+`kg_8a3ad06db42a11b8`, EN 265 / VI 5) verified exit 0, activated by HungPham-VNU, with the
+REAL-VERIFIED corpus report committed and SC-3 proven on real data (already-built rerun +
+KG-only rebuild with full vector reuse + prune).
+
+**Rationale:** Immutability makes the index a citable artifact: an `idx_` names exact bytes, a
+published directory is never mutated, and the one failure matrix (`INDEX_CORRUPTION_CASES`,
+XR-10) gives Phases 11/12/14 identical classes, reasons and codes. Staged-vs-public split keeps
+the builder from "verifying" its own unfinished output while readers never see it.
+
+**Trade-off:** Any content change — even a qualifier rewording — mints a new `idx_` (cheap by
+vector reuse, but activation is a deliberate act); `--reembed` and live `-m ollama` tests need a
+running Ollama and the GPU lease.
+
+**Revisit if:** Phase 12's Qdrant hydration amends this record, the embedder digest ever mismatches
+(stop and use the reference host; never re-pin without a new ADR), or the Ollama floor/version is
+re-measured.
+
+---
+
+## ADR-54: Deterministic GraphRAG retrieval — qf-1.0.0, KG expansion, weighted RRF k=60, facet-first budget, backed facts, EvidencePack-only contract
+
+**Status:** Accepted (Phase 12; implements RET-01, RET-02 and RET-04 at I,S and RET-03 at I,S plus
+R-mechanics. No retrieval-quality claim; that belongs to Phase 17.)
+
+**Decision:** Retrieval is `graphrag-rrf-1.0.0` over the Phase 11 verified index. `formulate()` is pure:
+`knowledge/queries/templates.yaml` (`query-templates/1.0`, `qf-1.0.0`) expands per-intent facets
+(summary / next_steps / follow_up anchor plus the calibrated-low differential facet only) with
+`{label_en}` / `{other_labels_en}` / `{kg.<rel>}` / `{linked_entities_en}` substitution; alias linking
+uses only Phase 11's `alias_key` (longest-first, word boundaries, VI stripped fallback for ≥2-syllable
+keys; collisions fail the KG build, never link ambiguously); forbidden terms are re-checked at runtime
+(`QueryFormulationError`). One batched `/api/embed` call per request (`num_gpu: 0`, `truncate: false`,
+norm 1 ± 1e-3 else `embedder_mismatch`); per-facet vector lists fuse with the intent-scoped KG-expansion
+list by weighted RRF (k=60, `w_question` 1.0 / `w_kg` 0.7) with τ = 0.40 floor; 10 provenance checks with
+reason codes (source allowlist plus live revocation without rebuild, payload, snippet hash, snapshot,
+section, store drift, label with the question-linked KG-route exception, topic, dosage, KG evidence);
+span/vector dedup; facet-first budget (`max_items` 6 / `max_tokens_est` 1800 / `per_source_cap` 3, never
+truncated); backed KG facts only (`BackedFactsInvariantError` otherwise); output is `EvidencePack 1.0`
+with timings-free `content_sha256`. `retrieval_signature =
+qf_version|RETRIEVER_VERSION|tpl:<12>|cfg:<12>` folds into Phase 13's `ins_`/`ans_`. There is no reranker
+(`reranker: none` is the only v1 value), no LLM translation (only `/api/tags` + `/api/embed` are ever
+called), and no second `evidence.json` serialiser: `wsi_ai.evidence_io` (stdlib only) is the single
+reader/writer (canonical intent order `summary`, `next_steps`, `follow_up`), owned by Phase 12 and
+imported by Phases 13/14 without importing `wsi_ai.retrieval`. Defaults are hash-pinned
+(`version_pins.json`: config sha `a2f5843d…`, templates sha `a00fd288…`); changing a default bumps
+`RETRIEVER_VERSION` and needs an ADR. The FastAPI process never imports `wsi_ai.retrieval`; retrieval
+runs in workers and the CLI only, and the retriever never holds the GPU lease (Phase 14 holds it
+centrally). Real record: 114/114 `ok` packs over 3 fresh processes on the real active index,
+684/684 offline provenance, backed facts true, plan+content hashes equal, SC-1 pair exit 0
+(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
+the real index; no quality claim)`).
+
+**Rationale:** Determinism makes retrieval a citable input to generation: the same request always yields
+the same `plan_sha256` and `content_sha256`, the pins fail loudly on template/config drift, and the
+EvidencePack-only contract keeps Phases 13/14 from depending on retriever internals.
+
+**Trade-off:** τ = 0.40 is an UNVERIFIED placeholder that bound nothing in the R run; tuning it (or any
+weight/budget) belongs to Phase 17 on dev only, with a version bump plus ADR per the D-44 rule. The
+`vector_only` / `kg_only` modes exist for Phase 17 ablation, not for production.
+
+**Revisit if:** Phase 17 tunes τ/weights/`k_vec`, the embedder pin changes, or a v2 reranker/server store
+is proposed.
+
+---
+
+## ADR-55: Qdrant `:memory:` hydration for GraphRAG retrieval (amends ADR-53)
+
+**Status:** Accepted (Phase 12; retrieval half of RET-03 at I,S plus R-mechanics. Amends ADR-53's
+"open-then-hydrate splits at `open_verified_index`, Phase 12 owns hydration".)
+
+**Decision:** `open_rag_index` resolves the index id (explicit > `WSI_RAG_INDEX_ID` > `active.json`, never
+a fallback), builds the pinned query embedder from the manifest when none is supplied (so Phase 11's
+embedder-digest check always runs), delegates every artifact/identity/hash/schema/fixture/registry/digest
+check to Phase 11's `open_verified_index` (checks 1–12, same class objects/reasons/codes through the
+shared `INDEX_CORRUPTION_CASES` matrix), runs the one retrieval-owned check (templates `qf_version`
+supported, topics/relations known, else `templates_incompatible`), then hydrates a `QdrantMemoryStore`
+(`QdrantClient(location=":memory:")`, `VectorParams(size=dim, distance=COSINE)`, point id
+`uuid5(chunk_id)`, `upload_points(batch_size=256)`, `query_points` with `MatchAny` on
+`source_id`/`applicable_labels`/`topic`, over-fetch + 6-dp round + (−score, chunk_id) cut). `qdrant_client`
+is imported only inside the store constructor and `networkx` only inside `kg_runtime.load_kg`, so a plain
+`import wsi_ai.retrieval` loads neither. Parity with the `NumpyVectorStore` double holds within 1e-5 by
+construction (float64 cosine, shared `_order_and_cut`). Phase 12 adds no index check of its own: any
+missing check belongs in Phase 11's `_index_checks.py` with a failure-matrix row.
+
+**Rationale:** The split keeps one owner per concern — Phase 11 owns what is stored, Phase 12 owns how it
+is searched — while the shared failure matrix gives Phases 11/12/14 identical error behaviour.
+
+**Trade-off:** `:memory:` hydration reloads per process (no `QdrantServerStore` in v1); `path=` mode and
+payload indexes are deliberately unused (the 1.16/1.19-safe `upload_points`/`query_points` surface only).
+
+**Revisit if:** a server store, a reranker, or a second vector backend is proposed (v2).
+
+---
+
+## ADR-56: Gold set v1 — span nuggets, sample/sample/choice seed 1337, pre-tuning freeze, ai_assisted label
+
+**Status:** Accepted (Phase 12; implements RET-05 at I,S,R. The authorship label below is cited from
+`knowledge/eval/gold_v1/manifest.json` (`authorship_label`), never retyped.)
+
+**Decision:** Gold v1 (`gold_v1`, guideline 1.0) holds 20 groups (16 Q&A + 4 report), 96 questions (48 EN /
+48 VI, 3 paraphrases per group per language), 8 report items and 32 nuggets with exactly-once NFC spans
+(`span_sha256`) into Phase 11's `NormalizedDoc.full_text` (same coordinates as payload
+`char_start`/`char_end`); quotes (≤300 chars) only from `quote_in_repo` sources. Q-J/U-1 authorship is
+`ai_assisted` (user words "use ai_assisted gold set", 2026-10-19): every item carries `drafted_by:
+ai_assisted`, the derived `authorship_mode` and `vi_translation_mode` are both `ai_assisted`, and the
+tooling-generated `authorship_label` (ai_assisted clause + unconditional "not clinician-validated" +
+AI-drafted-VI clause, per the D-42 constants in `gold.py`) opens PROTOCOL.md verbatim and sits in the
+manifest — quoted there, cited here. The split is
+`sample/sample/choice` at seed 1337 (7 dev / 13 test groups; all 8 intents in test; the known
+label-counterpart leak is a stated PROTOCOL limitation, as are the single annotator, translated
+questions, EN-dominant evidence, non-independence from the retriever author, and unblinded report
+groups). Authoring consulted no retriever output (CLI refused real-index `search` before the freeze);
+drafts lived git-ignored and were transcribed sha-verified. Freeze required the student sign-off
+("Sign off, HungPham-VNU, 21-10, yes"), the explicit `no_system_outputs_viewed` attestation, and real
+pins (corpus 2026.10.0, index `idx_8cf237528cb333ff`, `retrieval_signature_at_freeze`
+`qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea`); after `frozen_at`, `validate` fails on
+any sha mismatch and `split`/`freeze` refuse. R verification ran dev only (36 follow-ups EN/VI + dev
+report group, 3 repeats) plus mechanics-only configs and the SC-1 pair; test Q&A qids were never run.
+The D-44 τ exception did not fire (0 `insufficient_evidence` anywhere), so τ stays 0.40 with no version
+bump and no τ ADR. Phase 17 prints the manifest label and treats report groups unblinded.
+
+**Rationale:** A generated (never hand-typed) label plus per-item `drafted_by` makes the authorship claim
+truthful by construction; the freeze gate plus the split/test refusals keep the test set unseen until
+Phase 17.
+
+**Trade-off:** ai_assisted authorship plus the student-as-retriever-author non-independence limits how
+strongly dev results can argue quality — one more reason quality claims wait for Phase 17.
+
+**Revisit if:** any gold content changes (that mints `gold_v2`), the corpus is re-fetched (`resolve
+--rebase` or `gold_span_stale`), or a second annotator re-labels 20% after 7 days (Phase 17 agreement
+plan).
+
+---
+
+## ADR-57: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
+
+**Status:** Accepted (Phase 16; implements EVV-01, EVV-02 and the procedure of EVV-03; ADR-25 stays reserved for Phase 14). This
+record is the design and the runbook's rationale (`experiments/README.md`, "Phase 16 held-out evaluation"). Whether a real run
+exists, and what it found, is recorded only in that run's directory, the lock file and `docs/vision-heldout-report.md`, never here.
+
+**Context:** The held-out test is one institution-disjoint set of about 30 patients from 5 institutions. It can be looked at
+honestly once: every later look is a decision informed by the test, and every extra checkpoint scored on it is a selection
+effect. Four things therefore have to be fixed before the unlock and enforced in code, not by discipline: exactly which
+checkpoints will touch a test slide, what counts as the same access, what may be recomputed afterwards and how, and which
+prediction path is scored. The Phase 5 lock already counts accesses; Phase 7 and Phase 9 froze the split, the protocol and the
+registered checkpoints (R-29: the tested checkpoint is the registered one; R-41: the lock is keyed by `test_set_sha256` and the
+exit-code table is shared; R-49: one held-out attention path).
+
+**Decision:**
+
+- **A frozen access set (D-05, D-06).** `evaluate_test.py --stage freeze` writes `test/test_access_set.json`
+  (`heldout-access-set/1.0`) once and refuses to overwrite it. Its members are the six frozen V0–V5 of the Phase 9
+  `refit/frozen_set.json` (V0 is the Phase 7 registered checkpoint and is not refit; V1–V5 are the Phase 9 refits; V4 is the
+  registered, deployed one), the 30 fold models of V0 and V4 (3 repeats x 5 folds each), the two auxiliary V4 seed refits (seeds
+  3337 and 3338, development data only, D-08) and the derived randomisation recipes (2 variants x 2 cascade stages x 5 seeds = 20).
+  A registered model is an alias of the frozen member with the same `weights_sha256`, never an extra member (R-29), and the
+  registered deployed model must alias `frozen:V4`. The subject is the sha256 of the canonical JSON of the document without
+  `created_at`, so a member, a stage or a seed added later is a different subject, that is a new access. Every member is fully
+  loaded (weights hash verified) at freeze time and must be `trained_on_labeled_data`.
+- **An idempotent lock keyed by the test membership (D-07, R-41).** `TestLock` is keyed by `test_set_sha256`, the split's
+  `test.slide_ids_sha256`; `cv_split_sha256` is provenance only (preflight exit 3), so re-folding the development set or
+  re-serialising the split can neither create a second counter nor reset the first. The same subject is idempotent (`is_new:
+  false`, count unchanged, one more evaluation `{run_id, at}`), a different subject is refused unless `--new-test-access --reason`
+  (at least 10 non-space characters) is given, and the first real access needs `--confirm-unlock`. The lock must read 0 for
+  preflight, seed refits and freeze, and every refusal that needs no lock (confirmation, frozen subject, bags, GPU) comes before
+  `acquire`, so the lock file does not exist until an access is intended. Only `TestLock` writes it; Phase 16 never edits or
+  deletes it. The one access-record writer gained a confined optional `relpath` keyword so rerun and attention records carry the
+  same key (decided with the user 2026-10-19; the default output is unchanged and there is still one writer).
+- **Stage order (D-09).** `preflight → seed-refits → freeze → run → attention`. Preflight is read-only for the test: plan clean
+  in git, plan equal to the frozen protocol, identity, leakage from each member's recorded provenance, lock count, coverage of the
+  test caches, prior peeks (disclosed, not blocking), output sanitisation, app/evaluation parity within 1e-3 in logit, and one
+  instantiation of every randomisation recipe. The seed refits are skipped, with the deviation "seed stability not run; fold
+  stability only", when twice the Phase 9 V4 refit time exceeds the plan's `max_hours`; EVV-02 is then recorded as partial with the
+  user's approval, never closed as complete.
+- **Versioned reruns, no silent ones (D-02).** A code fix that changes no model reruns with `--rerun --reason` against the original
+  run directory: it reuses the frozen set and the seed checkpoints, calls `acquire` with the same subject (`is_new: false`) and
+  writes `test/rerun_<n>/`; access-1 outputs are never overwritten, and without `--rerun` a stage whose outputs exist exits 2.
+  `run_manifest.reruns[]` records `{n, stage, reason, code_commit, files_changed, created_at}`; the report and the card print "test
+  accessed N time(s); recomputed R time(s)". A rerun can only re-evaluate a recorded access. There are no decisions from the test:
+  the deployed variant stays the pre-registered V4, T is never refit and nothing is re-registered.
+- **A model change is a new counted access (D-02, D-07).** `--new-test-access --reason` on `--stage run`, in a new run directory,
+  increments the count and stores the reason; every report and card of that run then reads "test accessed 2 time(s)". It is
+  refused against a lock at count 0 and in a run directory that already holds outputs.
+- **CPU evaluation through the app predictor (D-12).** `batch_predict.predict_member` builds the application's `MILPredictor` (chunk
+  size 16384) from `load_checkpoint` and scores full multi-part bags; `trainer.evaluate_bags` is not used. The default device is
+  `cpu` (no lease); `--device cuda` goes through `gpu_session` and a contended GPU exits 5 `gpu_busy`, never a CPU fallback.
+  Missing or misaligned test features exit 6 and every member is scored on the identical slide set. The exit table is the shared
+  one (D-40): 2 usage, 3 integrity, 4 access refused, 5 `gpu_busy`, 6 missing or misaligned features, 7 and 8 for
+  `update_model_card.py`.
+- **One route to held-out attention (D-39, R-49).** Held-out attention exists only as `--stage attention`, which first checks
+  read-only that the lock already holds this run's subject (exit 4 `attention_before_unlock`), then reuses the grant
+  (`new_access=False`, count stays 1). The Phase 10 CLI refuses `--split test` and is never used.
+- **The Phase 10 attention RNG is kept (decided with the user 2026-10-19, D-22 to D-24 amended).** The randomisation stages are
+  cumulative with seed `seed + stage index` and each stage resets its own `module.modules()`, and the random-deletion baseline
+  is `default_rng((seed, int(q)))` shared across slides with the mean over the draws. The plan's original per-draw RNG text is
+  not implemented; the plan and every REPORT record this as a one-line deviation. Every other gap in the library is fixed in that
+  one module.
+
+**Consequences:**
+
+- The test is spent after access 1. A fresh checkout, a re-folded split or a new checkpoint set against the same test ids meets
+  the same lock and needs a reason.
+- **Known limit (decided with the user 2026-10-21, "gap plan later"; superseded by the amendment below, gap closure 16-35 and 16-36).** A reasoned second access cannot be prepared after access
+  1: preflight, seed-refits and freeze exit 4 `test_lock_count_nonzero` on a spent lock (D-07's count-0 check is unconditional),
+  so `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1. This is stricter than the
+  intended flow (a model change after the unlock is a new, reasoned, counted access in a new run directory) and has no workaround:
+  the lock is never edited or deleted. A gap plan after Phase 16 verification adds a spent-lock `--new-test-access --reason` path
+  to those three stages (count of at least 1, reason recorded, run labelled with the count); the code stays unchanged through
+  the real unlock.
+- The lock is advisory and lives under the git-ignored `data/`; its sha256 is therefore written into the run manifest, the card
+  block and the committed report so a hand edit shows at the next run.
+- Every number of a real run carries the held-out label rendered from the count; "evaluated once" is never generated.
+- Preflight, freeze and the stages share one manifest ledger; a crash after the lock leaves an interim manifest and is repaired
+  by repeating the same command.
+
+**Alternatives considered:**
+
+- *A lock keyed by the split-file hash:* rejected (XR-01); re-serialising or re-folding the split would reset the counter.
+- *Scoring only V4 and the registered V0:* rejected; the comparisons and the stability checks need the frozen set, and adding
+  members later is a second access.
+- *Re-freezing per rerun, or retraining the seed refits:* rejected; a rerun reuses the original subject and checkpoints.
+- *Overwriting access-1 outputs on a fix:* rejected; reruns are versioned and disclosed.
+- *`trainer.evaluate_bags` or an unchunked forward for scoring:* rejected; it is not the application path.
+- *GPU by default:* rejected; the CPU needs no lease and cannot be contended, and the result is the same predictor.
+- *A grant in the Phase 10 attention CLI for the test set:* rejected (R-49); a second route would be a second access path.
+- *Letting preflight accept a spent lock now:* deferred to the gap plan, because it changes the pinned D-07 contract.
+
+**Revisit if:** the gap plan lands (the preparation of a second access changes), the test membership changes (a new test set is
+a new lock key, not a reset), a model is to be changed after the unlock, Phase 17 needs the same lock for its own test, or the
+real unlock finds that a member cannot be scored (exit 6 goes back to Phase 8, never to a skipped slide).
+
+**Amendment (gap closure 16-35 and 16-36, 2026-10): a reasoned second access can be prepared after access 1.**
+
+- **Why.** The Consequences above recorded a known limit: after access 1, preflight, seed-refits and freeze exited 4
+  `test_lock_count_nonzero` on a spent lock, so a model change could not be prepared as a new counted access. The user decided on
+  2026-10-21 "gap plan later" (the code stayed unchanged through the real unlock), and 16-35 is that gap plan. This supersedes the
+  Consequences "Known limit" bullet (its text is kept) and the "count 0" clause of the "idempotent lock" bullet for exactly the
+  three preparation stages; the rest of D-07 stands.
+- **What changed.** Preflight, seed-refits and freeze accept a lock count of at least 1 only with `--new-test-access` and
+  `--reason` (at least 10 non-space characters, scanned with the privacy profile before use). The preparation is recorded as
+  `new_test_access` in `preflight.json` and in the run manifest, including the lock count it was prepared at. Every later stage of
+  that run directory (seed-refits, freeze, run) needs the same reason and the same lock count; a reason that differs, or a count
+  that has moved since the preparation, exits 2 and the operator prepares a new run directory. The flag at count 0, or without
+  a reason, exits 2. The run stage then makes the one counted access with the same flags, so the lock count becomes N + 1, the
+  reason sits in the lock and in `test_access.json`, and every label of that run reads "test accessed N + 1 time(s)". The no-flag
+  behaviour is unchanged: a spent lock still exits 4 `test_lock_count_nonzero`, and a run preflighted at count 0 and run later with
+  the flag still works as before. To read a spent lock, the seed refits pass a default-off `allow_spent_lock` keyword through
+  `experiments/run_ablation.py` and `experiments/refit_model.py` (`cv_common.lock_status` `require_unaccessed`), and only with
+  `--new-test-access`; their behaviour without it is unchanged.
+- **Invariants kept.** The three preparation stages stay read-only for the lock (they never call `acquire` and leave its bytes
+  unchanged); there is still one production caller of `lock.acquire(`, in the run stage; a run directory that already holds access
+  outputs is never reopened (exit 2); `TestLock` stays the only writer and the lock is never edited, reset, moved or repointed.
+  The access-1 files of the first run directory stay byte-identical.
+- **New refusal.** `subject_already_accessed` (exit 4, raised through `_fail` like `test_lock_busy`, so the D-40 exit table and its
+  test are unchanged and no exit code is added): a frozen set whose subject the lock already records as an access is not a second
+  access. It is refused at freeze and at run from another run directory; a repeat of the same subject is a `--rerun` of that
+  access (D-02), not a new one. The restart of a run's own incomplete publish is not a drift or a second access.
+- **Help text and hardening (16-36).** The argparse help of `--new-test-access`, `--rerun` and `--reason` is derived from
+  `STAGE_FLAGS`, so it names the stages that take each flag. Three small hardening items ride along with no effect on any
+  published number: IN-02 (a plan whose `positive_class_for_auc` is not the task's last class exits 2 at preflight, before any lock
+  access; the real plan names LUSC and is unaffected), IN-03 (the deletion-AUC bootstrap uses the protocol bootstrap seed, and
+  `attention_checks.json` records `bootstrap_seed` next to the deletion `seed` in future runs only; the published run is not
+  recomputed) and IN-04 (`_branch_roles` tolerates a contract without `model_config`).
+- **Status.** The capability is proven on synthetic worlds only. No second access of the real test exists and none is planned; the
+  real lock still reads 1. The README runbook ("Model change, new access") and the DEV_GUIDE describe the prepared path.
+- **Revisit if** condition met. The first condition above ("the gap plan lands") is now met by this amendment; the other conditions
+  stand.
+
+---
+
+## ADR-58: Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys in every output
+
+**Status:** Accepted (Phase 16; implements EVV-01 and EVV-03; ADR-25 stays reserved for Phase 14). This record is the design;
+the numbers of a real run live in its run directory, the registered cards and `docs/vision-heldout-report.md`, never here.
+
+**Context:** With about 30 test patients every interval is wide, a few discordant slides decide a comparison, and a calibration
+curve is mostly noise. The card is what the API, the Screening tab and the PDF read, so a held-out number that reaches it must
+already carry its label, its count, its weights binding and its caveats. The test labels also tie to real patients, so every
+output has to be pseudonymous by construction.
+
+**Decision:**
+
+- **Model card `1.2` (D-33, D-37).** The schema is additive (1.0 and 1.1 cards still validate). `update_model_card.py` is the only
+  writer: it requires the registered `weights_sha256` to equal in full a frozen member of the run's access set (R-29), builds the
+  block with `heldout.held_out_card_block`, applies it with `model_card.apply_held_out_results` as the top-level `held_out_test`
+  block (`status: "evaluated"`, `label`, `text`, `test_access_count`, `rerun_count`, `test_run_id`, 12-hex prefixes of the subject,
+  lock and weights hashes, `n_patients`, `n_slides`, `n_institutions`, `class_counts`, `metrics` with intervals, the notes,
+  `shortcut_review`, `attention_checks`), validates the card twice (against the checkpoint contract and by loading it from a
+  sibling temporary directory), writes before and after copies into the run (the before copy is never overwritten) and replaces
+  `model_card.json` with one `os.replace`. `checkpoint.json` and the weights keep their sha256, so `inference_id` is unaffected.
+  `validate_model_card` rejects an evaluated block with a count below 1, a label that does not start with "held-out estimate", a
+  run id outside `YYYYMMDD-HHMM_heldout_<8 hex>`, weights that differ from the card's, a hash field that is not a 12-hex prefix, any identifier or path
+  (the whole card passes `scan_public_payload`), or the phrase "evaluated once" when the count exceeds 1. Attention values are attached only when the checks ran on this card's exact
+  weights. A held-out ROC-AUC above 0.95 for the deployed member needs a written shortcut-review note (exit 8).
+- **Descriptive-only comparisons (D-20, D-30).** The test comparisons (T-H1 to T-H3 as in the pre-registered pairs, T-D1, T-D2) are
+  a paired ΔAUC over one shared patient-cluster bootstrap index matrix, ΔAccuracy, ΔBalanced accuracy and an exact McNemar test with
+  the minimum number of discordant slides for p < 0.05 stated, under `multiplicity: "none — descriptive"`. The wording is
+  generated (`descriptive_comparison_wording`), never says better or worse, and the Phase 9 confirmatory wording for H1 to H3 is
+  copied verbatim next to it. A phrase-level banned list ("outperform", "no difference", "equivalent", "proves", "state-of-the-art",
+  "clinically proven", "diagnostic accuracy", an unqualified "validated", "severity" outside "not severity", "evaluated once")
+  applies to the report body, the published copy, the card block and the held-out UI strings. The paper's Tables 3 to 5 are shown
+  beside our values with their page and "not comparable" on every row (a 2-D CT, 4-class task with conflated validation and test).
+- **T is never fitted on the test (D-17, D-18).** Calibration on the test applies the checkpoint's own temperature, equal to the
+  frozen set's; `heldout.py` imports no fit function (a test makes `fit_temperature` raise) and argmax is asserted unchanged. Brier
+  is the headline and ECE is labelled noisy at this n. No confidence band or threshold is chosen on the test: selective prediction
+  is reported only if the deployed card already defines bands from out-of-fold data.
+- **Pseudonymous patient keys everywhere (D-14, R-27, R-28).** The only patient identifier in any Phase 16 output is
+  `patient_key = "pat_" + sha256(task_id|patient_id)[:16]`; the barcode exists only in memory. Every written file is scanned with
+  `wsi_ai.privacy.scan_public_payload`, the cards, the API responses and the published report with the full profile. The published
+  `docs/vision-heldout-report.md` is aggregates only: no slide id, patient key or inference id, strata levels under 5 slides shown
+  by size only, and `--publish` refuses a synthetic run. Internal slide ids live only in git-ignored run files.
+- **Labels from counts (D-01).** `held_out_label(n_patients, n_institutions, test_access_count)` renders the label for every number;
+  a `SYNTHETIC-TESTED` run carries a banner and never "held-out estimate" and is never written into a card.
+
+**Consequences:**
+
+- The deployed V4 and the registered V0 (and V1 to V3 and V5 if registered) get the block; the UI shows it through the additive
+  `ModelInfo` fields and the `ModelCardView` held-out view, with no new route, setting or pipeline-version change.
+- A held-out difference between variants cannot be called better or worse by any generated text, and a card cannot claim an
+  evaluation its weights did not undergo.
+- A backend test that asserts the real V0 card is "not yet evaluated" must follow the lock read-only once the real card is updated.
+- The 12-hex prefixes make a hash recognisable but not a full identifier; the full hashes stay in the git-ignored run files.
+
+**Alternatives considered:**
+
+- *Confirmatory tests on the test set:* rejected; 30 patients cannot resolve the differences the Phase 9 statistics already reported
+  as undetectable, and a p-value would invite the ranking the design forbids.
+- *Re-fitting T on the test, or choosing a band there:* rejected; the test would stop being a test.
+- *Writing the block from `register_model.py` or by hand:* rejected; one writer binds the numbers to the evaluated weights.
+- *Barcodes or slide ids in the report for traceability:* rejected; `patient_key` traces within the run, and identifiers do not enter
+  committed text.
+- *Putting the block under `metrics`:* rejected in favour of a top-level `held_out_test`, which the Phase 7 card already had as
+  "not yet evaluated".
+
+**Revisit if:** a larger or external cohort is tested (V2-02, V2-03), the card format gains thresholds, the published report is to
+carry per-slide rows (a privacy decision, not an edit), or the descriptive comparisons are to become confirmatory (a new
+pre-registration).
+
+**Amendment (gap closure 16-30 to 16-33, 2026-10): the card's attention block names its randomisation level and carries the attention_uv rho.**
+
+- **Why.** The user's gap items at 16-02 and 16-29 (approve with a gap item): the card's single `randomisation_median_rho` did
+  not say at which randomisation level it was measured, and the head-only level (`attention_uv`) that the run file already holds
+  was not on the card. The pre-registration makes `encoder_and_head` the flag level (D-10, D-23) and `attention_head` a descriptive
+  one, so a reader of the card must be able to tell them apart.
+- **What changed.** Four keys are added inside `held_out_test.attention_checks`: `randomisation_stage`, `randomisation_level`,
+  `attention_uv_median_rho` (`{value, ci95, reason}`) and `attention_uv_level`. They are additive inside `model-card/1.2` and
+  optional, so there is no `model-card/1.3` bump (16-30 decision record): every consumer (the validator, the backend projection,
+  the UI type) reads the block by named keys and tolerates absence, a 1.3 would need new schema gates and a change on all six cards
+  for no extra guarantee, and cards written before the change keep loading, so the API never hides a card between the code change
+  and the re-apply. `randomisation_median_rho`, `deletion_d_q10`, `fold_stability_median_rho` and `caveat` keep their meaning
+  (the first is still the flag stage `instance_encoder`, level `encoder_and_head`). The values are copied unchanged from
+  `attention_checks.json`; a level or stage outside the pre-registered pairs exits 7 `model_card_invalid` in
+  `update_model_card.py`. The validator checks the attention leaves (a two-number `ci95` for every valued leaf), a non-empty
+  caveat, a reason for a null `attention_checks`, and the four new keys all-or-none with the pre-registered stage and level
+  pairs. The backend projection serves the new keys through an allowlist: a level token outside `HELD_OUT_RANDOMISATION_LEVELS`
+  projects as null. The UI labels the bracket after a median rho as the 95 % CI of the per-slide mean (the interval is of the
+  mean, not of the median), names the pre-registered flag only on the `encoder_and_head` line, and states a direction sentence
+  without a flag or threshold on the `attention_head` line; the deletion line is unchanged.
+- **Real cards.** The six registered cards were re-applied with the fixed builder after the user's explicit approval (16-33):
+  V0 and V4 now carry the new keys, V1, V2, V3 and V5 are byte-identical, the previous after-copies are kept as rollback copies,
+  and the lock still reads 1 with an unchanged sha256. No number changed and no access was made. The user approved the
+  re-captured screenshots of the Model card block (16-34), and EVV-02 and EVV-03 are back to Complete (L).
+- **Backend typing (IN-06b, 16-31).** D-35's `held_out_roc_auc: dict[str, Any] | None` is superseded by the typed `HeldOutRocAuc`
+  model (`extra="forbid"`) over the same closed five-key set `value`, `ci95`, `n_patients`, `n_institutions` and `label`. The
+  field name, the keys and the `GET /api/models` JSON are unchanged. D-35 in `16-CONTEXT.md` carries a dated pointer here.
+
 ---
 
 ## Not yet decided

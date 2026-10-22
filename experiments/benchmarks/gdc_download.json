@@ -1,0 +1,233 @@
+{
+  "conditions": {
+    "gpu_used_mib_before": 404,
+    "mem_available_bytes_before": 11109826560,
+    "notes": [],
+    "swap_used_bytes_before": 4115431424
+  },
+  "decision": {
+    "adr": "ADR-31",
+    "reasons": [
+      "every role resumed with 206, an adjacent Content-Range and matching MD5 / Content-MD5"
+    ],
+    "recommended": {
+      "downloader": "direct_gdc_api",
+      "j2k_usable": true
+    },
+    "verdict": "direct_api"
+  },
+  "git": {
+    "commit": "feda6806c7fb045dd975deec4e09bcbcd846820a",
+    "dirty": true
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 4096,
+    "logical_cpus": 16,
+    "nvidia_driver": "595.91.07",
+    "platform": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
+    "ram_total_bytes": 16365973504
+  },
+  "measured_at": "2026-10-11T15:47:55Z",
+  "name": "gdc_download",
+  "notes": [
+    "page cache warmed by an untimed read pass before the read-rate runs"
+  ],
+  "results": {
+    "data_release": "Data Release 46.0 - August 10, 2026",
+    "definitions": {
+      "mb_s": "decimal MB/s = bytes / 1e6 / seconds; mb_s_overall spans both streams including each TTFB, excluding the MD5 pass",
+      "mb_s_p50_10s": "median MB/s over complete 10-second windows of the combined stream timeline (null: no complete window)",
+      "resume_offset_ok": "Content-Range start equals the partial-file length exactly (no gap, no overlap)"
+    },
+    "head_status": 400,
+    "roles": {
+      "A_j2k": {
+        "honesty_level": "REAL-VERIFIED",
+        "manifest": {
+          "effective_mpp_x": 0.5004199218750001,
+          "effective_mpp_y": 0.5004199218750001,
+          "footprint": {
+            "height": 551,
+            "width": 551
+          },
+          "grid_candidates": 7812,
+          "manifest_reused": false,
+          "mpp_tolerance_applied": false,
+          "prepare_seconds": 0.378,
+          "relative_mpp_error_x": 0.00084,
+          "tissue_patches": 2966
+        },
+        "network": {
+          "bytes_transferred": 375480752,
+          "content_md5_matches": true,
+          "content_range_raw": "67108864-375480751/375480752",
+          "content_range_total_ok": true,
+          "interrupt_at_bytes": 67108864,
+          "interrupt_clamped": false,
+          "mb_s_overall": 0.512,
+          "mb_s_p50_10s": 0.839,
+          "md5_ok": true,
+          "published": true,
+          "restarted_from_zero": false,
+          "resume_http_status": 206,
+          "resume_offset_ok": true,
+          "size_bytes": 375480752,
+          "size_gib": 0.35,
+          "size_ok": true,
+          "stream_seconds": 732.925,
+          "ttfb_resume_s": 31.673,
+          "ttfb_s": 1.638,
+          "windows_10s": 73
+        },
+        "openslide": {
+          "app_mag": 20,
+          "compression": "J2K",
+          "level0_height": 35072,
+          "level0_width": 68608,
+          "level_count": 4,
+          "level_downsamples": [
+            1.0,
+            4.0,
+            16.0,
+            32.0
+          ],
+          "mpp_x": 0.2325,
+          "mpp_y": 0.2325,
+          "objective_power": 20.0,
+          "open_ok": true,
+          "thumbnail_s": 0.211,
+          "vendor": "aperio"
+        },
+        "raw_read_region_512": {
+          "ms_per_region": 25.82,
+          "patches_per_second": 38.7,
+          "positions": "evenly_spaced_manifest_tissue_patches",
+          "region_pixels": 512,
+          "regions": 64,
+          "seconds": 1.653
+        },
+        "read_rate": {
+          "num_workers_0": {
+            "patches": 512,
+            "patches_per_second": 37.5,
+            "seconds": 13.637
+          },
+          "num_workers_2": {
+            "patches": 512,
+            "patches_per_second": 68.2,
+            "seconds": 7.51
+          },
+          "num_workers_4": {
+            "patches": 512,
+            "patches_per_second": 120.2,
+            "seconds": 4.259
+          },
+          "page_cache_warmed": true,
+          "patches": 512
+        }
+      },
+      "B_jpeg40x": {
+        "honesty_level": "REAL-VERIFIED",
+        "manifest": {
+          "effective_mpp_x": 0.500464453125,
+          "effective_mpp_y": 0.500464453125,
+          "footprint": {
+            "height": 507,
+            "width": 507
+          },
+          "grid_candidates": 4510,
+          "manifest_reused": false,
+          "mpp_tolerance_applied": false,
+          "prepare_seconds": 0.437,
+          "relative_mpp_error_x": 0.000929,
+          "tissue_patches": 1691
+        },
+        "network": {
+          "bytes_transferred": 167494880,
+          "content_md5_matches": true,
+          "content_range_raw": "67108864-167494879/167494880",
+          "content_range_total_ok": true,
+          "interrupt_at_bytes": 67108864,
+          "interrupt_clamped": false,
+          "mb_s_overall": 1.402,
+          "mb_s_p50_10s": 1.678,
+          "md5_ok": true,
+          "published": true,
+          "restarted_from_zero": false,
+          "resume_http_status": 206,
+          "resume_offset_ok": true,
+          "size_bytes": 167494880,
+          "size_gib": 0.156,
+          "size_ok": true,
+          "stream_seconds": 119.429,
+          "ttfb_resume_s": 1.804,
+          "ttfb_s": 1.761,
+          "windows_10s": 11
+        },
+        "openslide": {
+          "app_mag": 40,
+          "compression": "JPEG",
+          "level0_height": 27912,
+          "level0_width": 41831,
+          "level_count": 3,
+          "level_downsamples": [
+            1.0,
+            4.0001,
+            16.0036
+          ],
+          "mpp_x": 0.2527,
+          "mpp_y": 0.2527,
+          "objective_power": 40.0,
+          "open_ok": true,
+          "thumbnail_s": 0.154,
+          "vendor": "aperio"
+        },
+        "raw_read_region_512": {
+          "ms_per_region": 6.04,
+          "patches_per_second": 165.4,
+          "positions": "evenly_spaced_manifest_tissue_patches",
+          "region_pixels": 512,
+          "regions": 64,
+          "seconds": 0.387
+        },
+        "read_rate": {
+          "num_workers_0": {
+            "patches": 512,
+            "patches_per_second": 107.3,
+            "seconds": 4.771
+          },
+          "num_workers_2": {
+            "patches": 512,
+            "patches_per_second": 199.2,
+            "seconds": 2.57
+          },
+          "num_workers_4": {
+            "patches": 512,
+            "patches_per_second": 341.7,
+            "seconds": 1.498
+          },
+          "page_cache_warmed": true,
+          "patches": 512
+        }
+      }
+    }
+  },
+  "schema": "spike-result/1.0",
+  "software": {
+    "packages": {
+      "httpx": "0.28.1",
+      "numpy": "2.5.3",
+      "openslide-python": "1.4.6"
+    },
+    "python": "3.12.3"
+  },
+  "spike_id": "SPK-04",
+  "unverified": [
+    "one run on one network path at one time of day: rates vary with GDC load",
+    "decode rates cover the sampled regions only, not a whole-slide pass",
+    "download rates depend on the slide sizes chosen by the smallest-first selection"
+  ]
+}

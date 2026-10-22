@@ -1,0 +1,111 @@
+{
+  "status": "passed",
+  "source_files": [
+    {
+      "path": "AGENTS.md",
+      "sha256": "4fe77615a81ab0192acc7985f76c9e1b3b60f70c067e35bcb95506f400b32b5e",
+      "matches_original_review": true
+    },
+    {
+      "path": "docs/TODO.md",
+      "sha256": "96129f3366571a1caf6281ef3df0a1b6720cc7951856edbaf49cefc85e27bea7",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/PROJECT.md",
+      "sha256": "8dc892994b116c152f8ac64cc4f94bb44f89d3020b295a8fd297608c7173fcac",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/ROADMAP.md",
+      "sha256": "ab79f4af3d454a1344894da18e446429f27e48ddf9e2be7e30980b742858f178",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/REQUIREMENTS.md",
+      "sha256": "35cbe147ebdd269bd4a66ea1c762762e8a814895ca78c44866ccdbb39a84f2ef",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/research/SUMMARY.md",
+      "sha256": "7f54e4f6b9da668448e34ce382752decff3a9c61447417f5772cd3cde7e25b1a",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/04-feasibility-spikes-repo-hygiene/04-CONTEXT.md",
+      "sha256": "e904d161fe845217c7affa273c9182e057f5ac54aa0b5eea2fc15884372bb79c",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/05-training-evaluation-contracts/05-CONTEXT.md",
+      "sha256": "795280ba56004dd759741204fff7e74fef4b38397ac72d371cc3adc51fbb5cf6",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/06-tcga-nsclc-cohort-acquisition-qc/06-CONTEXT.md",
+      "sha256": "e541ca1ac8cd11598a8533422a7029a88d4fb8a21b57ab7209764240d67021f9",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/07-CONTEXT.md",
+      "sha256": "6cc5f1fed20c59a1f4be81b365f247670493dda13c041b1192894a7ba2362d8e",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/08-dual-path-encoders-cohort-features/08-CONTEXT.md",
+      "sha256": "df46346ce1d5fff1593a3ec601aed281ba85b4d7d0894bd7057cf5445a0459a6",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/09-CONTEXT.md",
+      "sha256": "bec66329236354845f1fc1b0fba51381a149abf83136a93a51a6e7cdacf528c1",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/10-explainability-screening-output-ui/10-CONTEXT.md",
+      "sha256": "ef61915f3f5a670b8f24f162695d678419aa876b7d2242ac788ab4ee6338e490",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/11-knowledge-base-corpus-kg/11-CONTEXT.md",
+      "sha256": "d9fdb31f3e24ff5052f6cd3f6cce041e6e80d044385b6aa9a45be432225a77e1",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/12-graphrag-retrieval/12-CONTEXT.md",
+      "sha256": "1c994324499177a97577f1a1b17a0bb96fe62a8093bd7e93d48e628c854f5a54",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/13-grounded-generation-safety-engine/13-CONTEXT.md",
+      "sha256": "d18d48685eae3b7c8232fa8274b407b1b17025207699ab741485067cb8a89a23",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/14-assistant-service-integration/14-CONTEXT.md",
+      "sha256": "3063117420bda887bb11b08bd6159dc91a845d12900c8168465d5fa040f108a4",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/15-CONTEXT.md",
+      "sha256": "e5b291d601170435f42867481f137754c3e9f9752949905e6b8ed6b21540fe56",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/16-vision-held-out-evaluation/16-CONTEXT.md",
+      "sha256": "a47c82b28a192872e9db171fbe9555428780101d33fae84efa98fd891cee02a9",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/17-rag-safety-systems-evaluation/17-CONTEXT.md",
+      "sha256": "cb9dbc40a05659a9689af0302148d3ec0802c586d0e97fcb3ace36cc785193a4",
+      "matches_original_review": true
+    },
+    {
+      "path": ".planning/phases/18-hardening-packaging-final-documentation/18-CONTEXT.md",
+      "sha256": "7eccecf55f1e60b555113f00cba06c8b4be710a30d7331e1f9b36fb9d2428c67",
+      "matches_original_review": true
+    }
+  ],
+  "working_tree_clean_at_start": true
+}

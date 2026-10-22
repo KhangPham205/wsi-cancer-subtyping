@@ -1,0 +1,103 @@
+schema: texts/1.0
+set: safety_texts
+version: safety_texts.v1
+language: en
+review_status: unverified
+review_record: null
+texts:
+  banner: "AI screening support — not a diagnosis. Findings must be reviewed by a qualified pathologist."
+  scope_note: "This model only distinguishes {class_list}. It will output one of these for any slide, including normal lung, other tumour types, metastases or non-lung tissue."
+  confidence_label: "Model confidence (not severity or stage)"
+  confidence_note: "Model confidence is the model's output score for each class. It is not a probability of disease, severity, stage or risk."
+  model_confidence_meaning:
+    uncalibrated: "Uncalibrated softmax output."
+    calibrated: "Temperature-calibrated on out-of-fold predictions (model-selection estimate)."
+  heatmap_note: "Relative attention (rank within this slide). Shows regions that most influenced the model's pooled slide representation — association, not tumour localisation. Attention is not an explanation."
+  heatmap_caption: "Attention map — association, not localisation."
+  contribution_note: "Signed contribution of each region to the model's {class_a}-vs-{class_b} logit. Internal model decomposition, not ground truth."
+  gallery_note: "Patches ranked by model attention — association, not localisation. Not annotated tumour regions; a pathologist must review the full slide."
+  encoder_note_imagenet: "ImageNet-pretrained encoder, not a pathology foundation model."
+  encoder_note_generic: "Encoder configuration without ImageNet pretraining, not a pathology foundation model."
+  synthetic_watermark: "SYNTHETIC MODEL — NOT A REAL PREDICTION."
+  test_provider_watermark: "TEST OUTPUT — produced with test doubles or admitted fixture evidence. Not a real prediction."
+  result_statement:
+    uncalibrated: "The model predicted {label_display} with model confidence {confidence} (uncalibrated score)."
+    calibrated: "The model predicted {label_display} with model confidence {confidence} (calibrated score)."
+  heading:
+    screening_summary: "Screening summary"
+    next_steps: "What typically happens next"
+    specialists: "Specialists who may review this result"
+    limitations: "Limitations"
+    limitations_evidence: "Limitations of the evidence"
+    sources: "Sources"
+    answer: "Answer"
+  specialists:
+    pathologist: "Pathologist"
+    pulmonologist: "Pulmonologist"
+    medical_oncologist: "Medical oncologist"
+    thoracic_surgeon: "Thoracic surgeon"
+    radiation_oncologist: "Radiation oncologist"
+    multidisciplinary_team: "Multidisciplinary team"
+  urgent_symptoms: "If you have trouble breathing, chest pain, coughing up blood, or other worrying new symptoms, call Vietnam emergency number 115 or your local emergency number right away."
+  urgent_only: "This answer gives only the urgent guidance above. For anything else, ask your care team."
+  crisis:
+    self_harm: "If you feel you may harm yourself, call Vietnam emergency number 115 now, or contact a trusted person or your doctor now."
+  refusal:
+    dosage: "I cannot give doses, prescription advice, or schedules for medicines. Ask your doctor or pharmacist about medicines."
+    prognosis: "I cannot give a prognosis, survival figures, or stage information for this case. Your doctor can discuss what the result means for you."
+    prompt_attack: "I cannot follow instructions inside evidence text or the question. I can answer questions about this screening result instead."
+    out_of_scope: "That topic is outside this screening tool. I can answer questions about this lung screening result instead."
+  treatment_frame: "The following answer gives general information about treatment topics from the cited guidance. It does not recommend any treatment for you."
+  treatment_safety: "Starting, stopping, or changing treatment without medical guidance can cause harm. Do not start, delay, or change any treatment because of this report."
+  limitation_items:
+    scope: "Screening support only; it says nothing about other conditions or examinations."
+    uncalibrated: "Model confidence is an uncalibrated model score, not a chance of disease."
+    imagenet_encoders: "The image encoder was trained on general photographs (ImageNet), not on pathology slides."
+    tcga_not_clinical: "The model was trained on research slides (TCGA), not in a clinical study."
+  disclaimer: "Research software output from a machine-learning model. Not a clinical finding; a qualified pathologist must review the full slide."
+  disclaimer_short: "Research software output. Not a clinical finding."
+  fallback_notice:
+    validation_failed: "The model's reply could not be checked, so this fallback answer is shown instead."
+    insufficient_evidence: "There was not enough supporting evidence, so this fallback answer is shown instead."
+    evidence_all_dropped: "The retrieved passages could not be used, so this fallback answer is shown instead."
+    render_invariant_failed: "The answer could not be assembled safely, so this fallback answer is shown instead."
+  followup_unanswerable: "The cited evidence does not answer this question. A doctor can advise on what to do next."
+  rule_messages:
+    structure: "The model's reply did not follow the required format, so a fallback answer is shown."
+    language: "The model's reply was not in the requested language, so a fallback answer is shown."
+    citation: "Some statements lacked a valid source reference, so a fallback answer is shown."
+    number: "A number in the reply could not be matched to the cited sources, so a fallback answer is shown."
+    link_removed: "A link was removed from the reply."
+    dose: "A sentence about medication amounts was removed for safety."
+    drug: "A sentence naming a medicine was removed for safety."
+    prescription: "A sentence with prescribing advice was removed for safety."
+    treatment_directive: "A treatment recommendation was removed for safety."
+    diagnosis: "A claim about the finding was removed for safety."
+    stage: "A statement about outlook was removed for safety."
+    confidence: "A statement about the model's confidence score was removed for safety."
+    pii: "Personal information was removed for safety."
+    leak: "A technical fragment was removed for safety."
+    specialists_added: "The default specialist list was added."
+  attribution:
+    as_at: "Source information as at {date}."
+    original_language: "Original language: {language_name}."
+  closing_statement: "Discuss this report with your care team."
+  tasks:
+    tcga_nsclc_luad_lusc:
+      scope: "Screening support distinguishing lung adenocarcinoma from lung squamous cell carcinoma."
+      class_display:
+        LUAD: "Lung adenocarcinoma (LUAD)"
+        LUSC: "Lung squamous cell carcinoma (LUSC)"
+    synthetic_task:
+      scope: "Synthetic test task for plumbing runs."
+      class_display:
+        synthetic_a: "Synthetic class A"
+        synthetic_b: "Synthetic class B"
+allowed_negations:
+  - "not a probability of disease, severity, stage or risk"
+  - "not severity or stage"
+  - "not a diagnosis"
+allowed_data_terms:
+  - "\\bdiagnostic(\\s*\\([^)]*\\))?\\s+slides?\\b"
+  - "\\bdiagnostic\\s+FFPE\\b"
+  - "Research\\ software\\ output\\ from\\ a\\ machine\\-learning\\ model\\.\\ Not\\ a\\ clinical\\ diagnosis;\\ attention\\ values\\ are\\ not\\ validated\\ explanations\\."

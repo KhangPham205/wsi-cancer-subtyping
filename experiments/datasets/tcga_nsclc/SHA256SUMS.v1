@@ -1,0 +1,17 @@
+753356f030c51ef166d9717aa19bf9a68f78f22337479260d4aa4c898cd7a264  ../../../data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv
+93e0f98c1fec04bb50a87ccb97adfa3f25ebefecd00ebde21a39a5823a3659e4  ../../../data/raw/tcga_nsclc/manifest/exclusions_v1.csv
+c04bbdbde888f52e5489e0ec747ce69b0890f78f152e6730ee7d5f30bf132947  ../../../data/raw/tcga_nsclc/manifest/frame_v1.csv
+23cc21be3d3323775787b1e2d83b8fbff036cb15277d25bc74db5272ad91812f  ../../../data/raw/tcga_nsclc/manifest/replacements_v1.csv
+cbddc4b37204fbc90fa696974f497a756be289c182e8045594dbb65159b3bf86  ../../../data/raw/tcga_nsclc/manifest/reserve_v1.csv
+d5779dedaed6f251d8263abda4bd8d9fb0bf722662a870c26d8793eaf211161b  ../../../data/raw/tcga_nsclc/manifest/selection_v1.csv
+dc9946c8a128cc49d6a3215f736b940b6c9504a25d576cdea0b771f89f9be1b6  ../../../data/raw/tcga_nsclc/manifest/summary_v1.json
+cc795646aa1e038d1910bc20924d553dc029457c02f01d936fd2288e76c3d947  ../../../data/raw/tcga_nsclc/metadata/freeze_v1.json
+1cdeb65463d48abf8278f7e62621909610eff0e9bc27432d6957fb2bcb336c1a  ../../../data/raw/tcga_nsclc/metadata/gdc_annotations_dr46.json
+7ee09bb7afbb656fda80c1ea1b58f5d1dd9921dc1fe568da0d74043e9401b7bf  ../../../data/raw/tcga_nsclc/metadata/gdc_cases_dr46.json
+aa3acbe28454de5a4e750b8ff50daf1463ed6b162db5d154dea2dd188f314fd7  ../../../data/raw/tcga_nsclc/metadata/gdc_files_dr46.json
+253ff3d7bbef13ffef4b94c697b5f1d1fa4d9611f36b61b84bc7dfa11f03b236  ../../../data/raw/tcga_nsclc/metadata/gdc_manifest_dr46.tsv
+f7b716c4a4c2567325092b64bd0c82e90a19625ab1bbf621913dfd05eefcc0b8  ../../../data/raw/tcga_nsclc/metadata/gdc_projects_dr46.json
+a8b1c69f9cfc678486e1c897aee6d878f47fab9cb4c60eb6818598bbe30a7139  ../../../data/raw/tcga_nsclc/metadata/gdc_status.json
+c0e55265233cc07f989d17fc2c25d2858a1ce2661a3e392241cf8b10202f22a1  ../../../data/raw/tcga_nsclc/qc/headers_v1.jsonl
+dc81d271432fd7a04c774b6b1889494984756c5a57e09ab0ea3a8faf9002ffbb  ../../../data/raw/tcga_nsclc/qc/qc_failures.csv
+f3b74576f08f773f567868a464f056a2c531015285dc2d768c1809889787568f  ../../configs/tcga_nsclc_luad_lusc.yaml

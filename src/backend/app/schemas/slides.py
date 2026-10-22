@@ -25,7 +25,6 @@ class SlideStatus(str, Enum):
 class HealthResponse(BaseModel):
     status: str = "ok"
     openslide_version: str | None = None
-    data_dir: str
     slides_count: int
 
 

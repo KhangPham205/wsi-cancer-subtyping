@@ -1,0 +1,56 @@
+# Alias-collision fixture (c): stripped VI keys equal (D-08).
+#
+# Node A carries VI "hóa mô", node B carries VI "hòa mô": different exact keys,
+# the same stripped key "hoa mo". Minimal valid KG otherwise (see
+# per_language.kg.yaml). Fails validate_kg (and compile_kg in 11-20) with
+# alias_collision.
+kg_schema_version: "1.0"
+kg_id: test_corpus
+kg_label: Alias collision fixture (stripped-key)
+ncit_version: "26.08e"
+vi_review:
+  status: STUDENT_REVIEWED
+  reviewer: Test Curator
+  reviewed_at: "2026-10-02"
+nodes:
+  - id: subtype:luad
+    type: Subtype
+    name: {en: Lung adenocarcinoma, vi: Ung thư biểu mô tuyến phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUAD}
+  - id: subtype:lusc
+    type: Subtype
+    name: {en: Lung squamous cell carcinoma, vi: Ung thư biểu mô vảy phổi}
+    aliases: {en: [], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUSC}
+  - id: marker:hoa_mo_a
+    type: IHCMarker
+    name: {en: Histochemistry assay A, vi: Hóa mô miễn dịch}
+    aliases: {en: [], vi: [hóa mô]}
+  - id: marker:hoa_mo_b
+    type: IHCMarker
+    name: {en: Histochemistry assay B, vi: Hòa mô bệnh học}
+    aliases: {en: [], vi: [hòa mô]}
+edges:
+  - id: e:luad.marker_positive.hoa_mo_a
+    source: subtype:luad
+    relation: marker_positive
+    target: marker:hoa_mo_a
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active
+  - id: e:lusc.marker_positive.hoa_mo_b
+    source: subtype:lusc
+    relation: marker_positive
+    target: marker:hoa_mo_b
+    evidence:
+      - source_id: test_nci_page
+        quote: Adenocarcinoma of the lung shows glandular patterns and mucin production in tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-01"
+    status: active

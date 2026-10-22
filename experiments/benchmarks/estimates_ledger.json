@@ -1,0 +1,318 @@
+{
+  "counts": {
+    "analytic": 2,
+    "deferred": 3,
+    "derived": 3,
+    "measured": 11
+  },
+  "definitions": {
+    "BLOCKED": "the evidence item was BLOCKED or unavailable; see blocked_reason",
+    "REAL-VERIFIED": "measured or derived from measured inputs on this machine; not a product evaluation result",
+    "UNVERIFIED": "planning figure or analytic value; no measurement on this machine",
+    "analytic": "computed from a closed formula and stated assumptions; not a measurement",
+    "deferred": "owned by a later phase (deferred_to); BLOCKED when its evidence item was BLOCKED or missing",
+    "derived": "computed here from measured inputs with the stated formula",
+    "measured": "read from a REAL-VERIFIED item of a committed spike JSON; evidence is a resolving pointer"
+  },
+  "entries": [
+    {
+      "deferred_to": "Phase 7 BAS-01",
+      "honesty_level": "UNVERIFIED",
+      "id": "patches_per_slide",
+      "note": "partial evidence only: two slides, chosen smallest-file-first among files of at least 100 MiB, tissue fraction threshold 0.1; they say nothing about the cohort mean. The 10-slide pilot of Phase 7 replaces this.",
+      "partial_evidence": {
+        "A_j2k": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/manifest/tissue_patches",
+        "B_jpeg40x": "experiments/benchmarks/gdc_download.json#/results/roles/B_jpeg40x/manifest/tissue_patches"
+      },
+      "partial_values": {
+        "A_j2k": 2966,
+        "B_jpeg40x": 1691
+      },
+      "planning_value": "about 10k mean, up to 30k (E)",
+      "quantity": "tissue patches per slide at 0.5 mpp, 256 px",
+      "source_ref": "SUMMARY key numbers",
+      "status": "deferred"
+    },
+    {
+      "assumptions": {
+        "patches_per_slide": 10000,
+        "slides": 150
+      },
+      "deferred_to": "Phase 8 ENC-05",
+      "derived_value": 3.4370821053470513,
+      "evidence_inputs": {
+        "convnextv2_pps": "experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet/real_path/workers_2/patches_per_second",
+        "resnet50_pps": "experiments/benchmarks/timm_encoders.json#/results/baseline_resnet/real_path/workers_2/patches_per_second",
+        "swin_pps": "experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/real_path/workers_2/patches_per_second"
+      },
+      "formula": "slides * patches_per_slide * (1/resnet_pps + 1/convnextv2_pps + 1/swin_pps) / 3600, the three real-path rates (2 workers) taken as three separate passes",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "cohort_extraction_triple_pass_h",
+      "note": "three separate passes is an upper bound for a shared-read triple pass, which Phase 8 ENC-05 builds and measures; slides = 150 assumes one diagnostic slide per patient of the v1 subset and patches_per_slide is itself an unverified estimate",
+      "planning_value": "about 3.6 h at 10k patches per slide (E)",
+      "quantity": "cohort feature extraction time, three encoders, hours",
+      "source_ref": "SUMMARY key numbers",
+      "status": "derived",
+      "unit": "hours"
+    },
+    {
+      "evidence": "experiments/benchmarks/llm_runtime.json#/results/runs/ctx8192/summary/decode_tok_s_median",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "qwen_decode_tok_s",
+      "measured_value": 10.515374506206015,
+      "planning_value": "5-7 tok/s (E)",
+      "quantity": "Qwen2.5-7B Q4 decode speed, warm, num_ctx 8192",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "tok/s"
+    },
+    {
+      "evidence": "experiments/benchmarks/llm_runtime.json#/results/runs/ctx8192/summary/prefill_tok_s_median",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "qwen_prefill_tok_s",
+      "measured_value": 691.087084500829,
+      "planning_value": "200-280 tok/s (E)",
+      "quantity": "Qwen2.5-7B Q4 prefill speed, warm, num_ctx 8192",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "tok/s"
+    },
+    {
+      "evidence": "experiments/benchmarks/llm_runtime.json#/results/runs/ctx8192/summary/load_s_cold",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "qwen_cold_load_s",
+      "measured_value": 24.303047276,
+      "planning_value": "3-15 s (E)",
+      "quantity": "Qwen2.5-7B Q4 cold load, num_ctx 8192",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "s"
+    },
+    {
+      "assumptions": {
+        "output_tokens": 450,
+        "prompt_tokens": 2600
+      },
+      "deferred_to": "Phase 17 EVR-05",
+      "derived_value": 46.556670192763086,
+      "derived_value_with_cold_load": 70.85971746876308,
+      "evidence_inputs": {
+        "est_report_s": "experiments/benchmarks/llm_runtime.json#/results/derived/est_report_s/value",
+        "est_report_s_with_cold_load": "experiments/benchmarks/llm_runtime.json#/results/derived/est_report_s_with_cold_load/value"
+      },
+      "formula": "2600/prefill_tok_s + 450/decode_tok_s (the spike's est_report_s)",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "report_latency_s",
+      "note": "the end-to-end latency with retrieval, validation and PDF rendering is measured in Phase 17 EVR-05",
+      "planning_value": "about 1.5-2 min (E)",
+      "quantity": "report generation latency (2600 prompt tokens, 450 output tokens)",
+      "source_ref": "SUMMARY key numbers",
+      "status": "derived",
+      "unit": "s"
+    },
+    {
+      "assumptions": {
+        "output_tokens": 300,
+        "prompt_tokens": 2000
+      },
+      "deferred_to": "Phase 17 EVR-05",
+      "derived_value": 31.423645633229135,
+      "evidence_inputs": {
+        "est_followup_s": "experiments/benchmarks/llm_runtime.json#/results/derived/est_followup_s/value"
+      },
+      "formula": "2000/prefill_tok_s + 300/decode_tok_s (the spike's est_followup_s)",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "followup_latency_s",
+      "note": "the end-to-end latency with retrieval and validation is measured in Phase 17 EVR-05",
+      "planning_value": "about 1 min (E)",
+      "quantity": "follow-up answer latency (2000 prompt tokens, 300 output tokens)",
+      "source_ref": "SUMMARY key numbers",
+      "status": "derived",
+      "unit": "s"
+    },
+    {
+      "deferred_to": "Phase 7 / Phase 16",
+      "honesty_level": "UNVERIFIED",
+      "id": "expected_auc",
+      "note": "needs real features, a trained baseline and the evaluation protocol; no Phase 4 spike can measure it",
+      "planning_value": "0.85-0.93 (E, literature at this n)",
+      "quantity": "expected LUAD-vs-LUSC AUC",
+      "source_ref": "SUMMARY key numbers",
+      "status": "deferred"
+    },
+    {
+      "assumptions": {
+        "alpha_two_sided": 0.05,
+        "auc": 0.9,
+        "cases_per_class": 60,
+        "paired_correlations": [
+          0.6,
+          0.7
+        ],
+        "power": 0.8
+      },
+      "computed_value": {
+        "corr_0_6": 0.0734,
+        "corr_0_7": 0.0636,
+        "hanley_mcneil_se": 0.02929
+      },
+      "formula": "(z_(1-alpha/2) + z_power) * SE_HM(auc, n1, n2) * sqrt(2 * (1 - r)), SE_HM = Hanley-McNeil standard error of an AUC, r = correlation between the two models",
+      "honesty_level": "UNVERIFIED",
+      "id": "detectable_delta_auroc",
+      "note": "with 80 % power the computed minimum is above the 0.04 planning figure, which corresponds to about two standard errors of the paired difference (significance without a power requirement); the paper's ablation gaps stay far below either value",
+      "planning_value": "about 0.04 or more (E, computed)",
+      "quantity": "smallest detectable paired AUROC difference at about 120 development patients",
+      "source_ref": "SUMMARY key numbers",
+      "status": "analytic"
+    },
+    {
+      "assumptions": {
+        "expected_accuracies": [
+          0.78,
+          0.83,
+          0.88
+        ],
+        "interval": "Wilson 95 %",
+        "patients": 30
+      },
+      "computed_value": {
+        "acc_0_78": 14.31,
+        "acc_0_83": 13.2,
+        "acc_0_88": 11.77
+      },
+      "formula": "Wilson 95 % half-width: z*sqrt(p*(1-p)/n + z^2/(4*n^2)) / (1 + z^2/n), times 100",
+      "honesty_level": "UNVERIFIED",
+      "id": "test_set_ci_pp",
+      "note": "the planning range corresponds to an accuracy of about 0.83-0.90; at the lower expected accuracy of 0.78 the half-width is larger",
+      "planning_value": "+-11 to 13 pp (computed)",
+      "quantity": "95 % interval half-width of the test accuracy at about 30 patients, percentage points",
+      "source_ref": "SUMMARY key numbers",
+      "status": "analytic"
+    },
+    {
+      "deferred_to": "Phase 11 KB-06",
+      "honesty_level": "UNVERIFIED",
+      "id": "corpus_v1_size",
+      "note": "depends on the sources actually curated in Phase 11",
+      "planning_value": "20 docs, about 72k tokens, about 260-290 chunks (E)",
+      "quantity": "knowledge corpus v1 size",
+      "source_ref": "SUMMARY key numbers",
+      "status": "deferred"
+    },
+    {
+      "evidence": "experiments/benchmarks/embedder_runtime.json#/results/warm_cpu/p50_ms",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "embed_warm_query_ms",
+      "measured_value": 205.64919197931886,
+      "planning_value": "50-150 ms (E)",
+      "quantity": "bge-m3 warm single-query embedding latency on the CPU, p50",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "ms"
+    },
+    {
+      "evidence": "experiments/benchmarks/embedder_runtime.json#/results/cold_cpu/cold_ms_median",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "embed_cold_s",
+      "measured_value": 1783.9037589728832,
+      "planning_value": "1-3 s (E)",
+      "quantity": "bge-m3 cold embedding latency on the CPU (unload, then one embed), median",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "ms"
+    },
+    {
+      "evidence": "experiments/benchmarks/qdrant_memory.json#/results/hydrate_from_files_s/total",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "qdrant_hydration_2k_s",
+      "measured_value": 0.2636173840146512,
+      "planning_value": "< 2 s (E)",
+      "quantity": "qdrant-client local mode hydration of 2000 points",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "s"
+    },
+    {
+      "evidence": {
+        "A_j2k": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/network/mb_s_overall",
+        "B_jpeg40x": "experiments/benchmarks/gdc_download.json#/results/roles/B_jpeg40x/network/mb_s_overall"
+      },
+      "honesty_level": "REAL-VERIFIED",
+      "id": "gdc_mb_s",
+      "measured_value": {
+        "A_j2k": 0.512,
+        "B_jpeg40x": 1.402
+      },
+      "note": "two streams on one network path at one time of day; the slides were downloaded in two separate runs",
+      "planning_value": "5-20 MB/s (E)",
+      "quantity": "GDC direct-API download throughput, overall per slide",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "MB/s"
+    },
+    {
+      "evidence": {
+        "dataset_workers_0": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/read_rate/num_workers_0/patches_per_second",
+        "dataset_workers_2": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/read_rate/num_workers_2/patches_per_second",
+        "dataset_workers_4": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/read_rate/num_workers_4/patches_per_second",
+        "raw_read_region_512": "experiments/benchmarks/gdc_download.json#/results/roles/A_j2k/raw_read_region_512/patches_per_second"
+      },
+      "honesty_level": "REAL-VERIFIED",
+      "id": "j2k_decode_patches_per_s",
+      "measured_value": {
+        "dataset_workers_0": 37.5,
+        "dataset_workers_2": 68.2,
+        "dataset_workers_4": 120.2,
+        "raw_read_region_512": 38.7
+      },
+      "note": "one slide, sampled regions only, page cache warmed",
+      "planning_value": "UNVERIFIED (no planning figure; DATASET risk row says J2K decodes slowly)",
+      "quantity": "OpenSlide decode rate of a J2K (MIRAX-converted) slide",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "patches/s"
+    },
+    {
+      "evidence": "experiments/benchmarks/weasyprint_vi.json#/results/render/render_ms_5p",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "weasyprint_render_5p_s",
+      "measured_value": 238.54897497221828,
+      "note": "the fixture is a text report with embedded Noto fonts and no images; the real report is measured in Phase 15",
+      "planning_value": "<= 5 s (E)",
+      "quantity": "WeasyPrint render time of a 5-page report",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "ms"
+    },
+    {
+      "evidence": "experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet/microbench/bs32/ratio_to_reference/value",
+      "honesty_level": "REAL-VERIFIED",
+      "id": "timm_grn_speed_ratio",
+      "measured_value": 1.133,
+      "note": "the ratio is computed inside the JSON as measured / vision_reference; at batch 64 the same ratio is stored beside it",
+      "planning_value": "1.0 +- 15 % (UNVERIFIED)",
+      "quantity": "ConvNeXtV2-T GPU-only throughput divided by the 256 patches/s reference (batch 32)",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "ratio"
+    },
+    {
+      "evidence": {
+        "convnextv2_tiny_in22k_imagenet": "experiments/benchmarks/timm_encoders.json#/results/encoders/convnextv2_tiny_in22k_imagenet/precision/fp16_vs_fp32/min",
+        "swin_tiny_in22k_imagenet": "experiments/benchmarks/timm_encoders.json#/results/encoders/swin_tiny_in22k_imagenet/precision/fp16_vs_fp32/min"
+      },
+      "honesty_level": "REAL-VERIFIED",
+      "id": "fp16_cosine_min",
+      "measured_value": {
+        "convnextv2_tiny_in22k_imagenet": 0.9999803309149529,
+        "swin_tiny_in22k_imagenet": 0.9999228810948199
+      },
+      "planning_value": ">= 0.999 (target)",
+      "quantity": "minimum patch cosine of fp16 features against fp32 over 256 patches",
+      "source_ref": "04-CONTEXT specifics",
+      "status": "measured",
+      "unit": "cosine"
+    }
+  ],
+  "schema": "estimates-ledger/1.0"
+}

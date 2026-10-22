@@ -1,0 +1,55 @@
+# Query templates for deterministic query formulation qf-1.0.0 (D-15, RET-01).
+#
+# This file is the single source of every retrieval query string. Changing any
+# facet text, topic, relation, weight, override or confidence value changes
+# `templates_sha256`, which must then be re-pinned under a bumped `qf_version`
+# (12-08 owns the pins). `low_band_max` is an UNVERIFIED placeholder: changing
+# it bumps `qf_version` too.
+#
+# Placeholders:
+#   {label_en}            name.en of the resolved Subtype node
+#   {other_labels_en}     name.en of the sibling labels, " or "-joined
+#   {linked_entities_en}  name.en of the linked nodes (follow_up anchor only)
+#   {kg.<relation>}       name.en of the label node's out-neighbours over active
+#                         edges of <relation>, sorted, capped and ", "-joined
+schema_version: "query-templates/1.0"
+qf_version: "qf-1.0.0"
+relation_priority:
+  is_a: 1
+  confirmed_by: 1
+  has_feature: 2
+  marker_positive: 2
+  typically_tested_for: 2
+  referred_to: 3
+  next_step: 3
+  marker_negative: 4
+intents:
+  summary:
+    topics: [overview, histopathology, ihc, care_pathway]
+    relations: {is_a: 1, has_feature: 1, marker_positive: 1, confirmed_by: 1}
+    pathway_roots: false
+    facets:
+      - {id: definition, w: 1.0, t: "{label_en}: definition and place among non-small cell lung cancer subtypes"}
+      - {id: morphology, w: 1.0, t: "{label_en} histopathologic features on H&E: {kg.has_feature}"}
+      - {id: confirmation, w: 0.8, t: "how a pathologist confirms {label_en}: {kg.confirmed_by}; immunohistochemistry {kg.marker_positive}"}
+  next_steps:
+    topics: [care_pathway, ihc, molecular_testing, pdl1, staging_workup, referral_mdt]
+    relations: {confirmed_by: 1, marker_positive: 1, typically_tested_for: 1, referred_to: 2, next_step: 3}
+    pathway_roots: true
+    facets:
+      - {id: confirmation, w: 1.0, t: "after a histopathology finding of {label_en}: pathologist review and confirmation, {kg.confirmed_by}"}
+      - {id: biomarkers, w: 1.0, t: "{label_en}: biomarker and molecular testing typically performed: {kg.typically_tested_for}"}
+      - {id: staging, w: 0.8, t: "{label_en}: staging evaluation and imaging workup performed by the care team"}
+      - {id: referral, w: 0.8, t: "{label_en}: specialists and multidisciplinary team involved: {kg.referred_to}"}
+  follow_up:
+    topics: "*"
+    relations: {"*": 1}
+    pathway_roots: false
+    facets:
+      - {id: anchor, w: 0.7, t: "{label_en}: {linked_entities_en}", requires: linked_entities}
+label_overrides: {}
+confidence:
+  use: only_if_calibrated
+  low_band_max: 0.70
+  low_band_facet: {id: differential, w: 0.8, intents: [summary, next_steps],
+    t: "distinguishing {label_en} from {other_labels_en}: immunohistochemistry panel and pathologist confirmation when morphology is ambiguous"}

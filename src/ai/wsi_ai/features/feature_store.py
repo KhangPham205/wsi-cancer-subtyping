@@ -32,11 +32,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,7 @@ from typing import Any
 import numpy as np
 
 from wsi_ai.imaging.patch_manifest import PatchManifest, atomic_publish_dir
+from wsi_ai.runtime.filelock import FileLock, LockBusyError
 
 FEATURE_ALGORITHM = "frozen_encoder_patch_features"
 FEATURE_ALGORITHM_VERSION = "1.0.0"
@@ -52,6 +53,22 @@ FEATURES_DIRNAME = "features"
 FEATURES_H5 = "features.h5"
 FEATURE_MANIFEST = "feature_manifest.json"
 FEATURE_ID_PATTERN = re.compile(r"^feat_[0-9a-f]{16}$")
+
+
+def feature_job_key(feature_ids: Sequence[str]) -> str:
+    """Dedup key of a (possibly multi-encoder) feature job (D-30).
+
+    One feature id yields the id itself, so single-encoder keys stay byte-identical;
+    several yield the sorted unique ids joined by ``+``. Torch-free.
+    """
+    ids = list(feature_ids)
+    if not ids:
+        raise ValueError("feature_job_key needs at least one feature id")
+    for fid in ids:
+        if not isinstance(fid, str) or not FEATURE_ID_PATTERN.fullmatch(fid):
+            raise ValueError(f"not a feature id (expected feat_ + 16 hex): {fid!r}")
+    unique = sorted(set(ids))
+    return unique[0] if len(unique) == 1 else "+".join(unique)
 STATUS_COMPLETED = "completed"
 
 
@@ -177,7 +194,7 @@ def open_feature_cache(
     import h5py
 
     directory = Path(directory)
-    if not FEATURE_ID_PATTERN.match(directory.name):
+    if not FEATURE_ID_PATTERN.fullmatch(directory.name):
         raise FeatureCacheError(f"'{directory.name}' is not a published feature cache.")
     manifest_path = directory / FEATURE_MANIFEST
     h5_path = directory / FEATURES_H5
@@ -241,7 +258,7 @@ def list_feature_caches(processed_dir: Path, slide_id: str) -> list[dict[str, An
         return []
     found = []
     for child in root.iterdir():
-        if not child.is_dir() or not FEATURE_ID_PATTERN.match(child.name):
+        if not child.is_dir() or not FEATURE_ID_PATTERN.fullmatch(child.name):
             continue
         try:
             manifest = json.loads((child / FEATURE_MANIFEST).read_text())
@@ -256,44 +273,19 @@ def list_feature_caches(processed_dir: Path, slide_id: str) -> list[dict[str, An
 # --------------------------------------------------------------------------- #
 # Writing
 # --------------------------------------------------------------------------- #
-class _FileLock:
-    """Exclusive, non-blocking advisory lock (fcntl on POSIX, O_EXCL fallback)."""
+class _FileLock(FileLock):
+    """Feature-cache writer lock: the shared ``FileLock`` raising ``FeatureCacheBusyError`` (D-40)."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self._fd: int | None = None
-        self._exclusive_file = False
-
-    def acquire(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def acquire(self, timeout_s: float = 0.0, poll_s: float = 0.1) -> _FileLock:
         try:
-            import fcntl
-        except ImportError:  # pragma: no cover - non-POSIX fallback
-            try:
-                self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                self._exclusive_file = True
-            except FileExistsError:
+            super().acquire(timeout_s=timeout_s, poll_s=poll_s)
+        except LockBusyError:
+            if not self.uses_flock():  # pragma: no cover - non-POSIX fallback
                 raise FeatureCacheBusyError(f"Feature cache '{self.path.name}' is locked.") from None
-            return
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
             raise FeatureCacheBusyError(
                 f"Another process is writing feature cache '{self.path.name[len('.lock-'):]}'."
             ) from None
-        self._fd = fd
-
-    def release(self) -> None:
-        if self._fd is None:
-            return
-        try:
-            os.close(self._fd)  # closing the fd releases the flock
-        finally:
-            self._fd = None
-            if self._exclusive_file:
-                self.path.unlink(missing_ok=True)
+        return self
 
 
 class FeatureCacheWriter:
@@ -305,6 +297,21 @@ class FeatureCacheWriter:
             for rows, emb in batches:
                 w.write_batch(rows, emb)
             entry = w.commit(runtime_metadata)
+
+    Two-phase form (all-or-nothing publish across several writers, D-22)::
+
+        with ExitStack() as stack:
+            writers = [stack.enter_context(FeatureCacheWriter(...)) for ...]
+            ...  # write_batch on every writer
+            for w in writers:
+                w.finalize(runtime_metadata)   # flush, verify, write the manifest
+            entries = [w.publish() for w in writers]  # atomic rename, in order
+
+    ``commit(runtime)`` is exactly ``finalize(runtime)`` followed by ``publish()``.
+    A finalized but unpublished writer is aborted on context exit (tmp dir
+    removed, lock released). A crash between two ``publish()`` calls leaves
+    complete, independently valid caches plus ``.tmp-*`` directories for the
+    rest; a rerun cache-hits the finished ones and recomputes only the others.
     """
 
     CHUNK_ROWS = 256
@@ -333,6 +340,7 @@ class FeatureCacheWriter:
         self._emb = None
         self._written = np.zeros(manifest.patch_count, dtype=bool)
         self._committed = False
+        self._finalized = False
 
     # -- lifecycle ------------------------------------------------------------
     def __enter__(self) -> FeatureCacheWriter:
@@ -401,6 +409,18 @@ class FeatureCacheWriter:
         return int(self._written.sum())
 
     def commit(self, runtime: dict[str, Any]) -> FeatureCacheEntry:
+        self.finalize(runtime)
+        return self.publish()
+
+    def finalize(self, runtime: dict[str, Any]) -> None:
+        """Verify every row is written, close the h5 and write the manifest into ``tmp_dir``.
+
+        Nothing becomes visible to readers until ``publish()``.
+        """
+        if self._finalized:
+            raise FeatureCacheError("Writer is already finalized.")
+        if self._h5 is None:
+            raise FeatureCacheError("Writer is not open.")
         if not np.all(self._written):
             missing = int((~self._written).sum())
             raise FeatureCacheError(f"Cannot commit: {missing} patch rows have no embedding.")
@@ -429,6 +449,14 @@ class FeatureCacheWriter:
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         (self.tmp_dir / FEATURE_MANIFEST).write_text(json.dumps(manifest, indent=2))
+        self._finalized = True
+
+    def publish(self) -> FeatureCacheEntry:
+        """Atomically rename the finalized tmp dir to ``final_dir`` and verify it."""
+        if not self._finalized:
+            raise FeatureCacheError("Cannot publish: finalize() has not been called.")
+        if self._committed:
+            raise FeatureCacheError("Writer is already published.")
         atomic_publish_dir(self.tmp_dir, self.final_dir)
         self._committed = True
         self._lock.release()

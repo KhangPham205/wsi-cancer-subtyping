@@ -1,0 +1,715 @@
+# Paper reference values (Phase 16, D-31). Public numbers transcribed from the local PDF
+# docs/s44163-026-01492-w.pdf (Melon et al., Discover Artificial Intelligence 6:833, 2026), read with
+# `pdftotext -f 15 -l 19 -layout`. They are the paper's 2-D CT, 4-class results under its own 5-fold CV protocol,
+# in which "test" and validation are conflated (PAPER.md P3). EVERY entry is `comparable: false`: none of these
+# numbers is evidence for or against our WSI (TCGA-NSCLC LUAD vs LUSC, 2-class) results, and a report must show them
+# only next to our values with that label. Phase 18 consumes this file as its paper-values snapshot.
+schema: paper-reference-values/1.0
+source: docs/s44163-026-01492-w.pdf
+verified_with: "pdftotext -f 15 -l 19 -layout"
+verified_at: "2026-10-21"
+table3:
+  # Table 3 (p. 16): train and "test" accuracy (%) per model and optimiser/lr/batch setting, 100 epochs each. Rows are
+  # transcribed as printed (including rows whose test accuracy exceeds the train accuracy); the 'test' column is the
+  # paper's CV validation figure, not a held-out test (PAPER.md P3).
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.78
+    test_accuracy: 98.46
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.61
+    test_accuracy: 98.28
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: SGD
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.37
+    test_accuracy: 98.02
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.99
+    test_accuracy: 98.67
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.84
+    test_accuracy: 98.51
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: SGD
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.58
+    test_accuracy: 98.23
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.41
+    test_accuracy: 98.08
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.19
+    test_accuracy: 97.85
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: AGDPF-Net
+    optimizer: SGD
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.94
+    test_accuracy: 97.59
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.49
+    test_accuracy: 98.16
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.31
+    test_accuracy: 97.97
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: SGD
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.06
+    test_accuracy: 97.71
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.57
+    test_accuracy: 98.38
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.55
+    test_accuracy: 98.21
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: SGD
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.29
+    test_accuracy: 97.94
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 98.12
+    test_accuracy: 97.78
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 97.89
+    test_accuracy: 97.54
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: Swin Transformer
+    optimizer: SGD
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 97.63
+    test_accuracy: 97.27
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.11
+    test_accuracy: 96.88
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 97.93
+    test_accuracy: 97.58
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: SGD
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.67
+    test_accuracy: 97.31
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.59
+    test_accuracy: 97.25
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 98.17
+    test_accuracy: 97.82
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: SGD
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 97.90
+    test_accuracy: 97.54
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.72
+    test_accuracy: 97.37
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 97.48
+    test_accuracy: 97.12
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    optimizer: SGD
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 97.21
+    test_accuracy: 96.84
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 95.76
+    test_accuracy: 95.41
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 95.56
+    test_accuracy: 95.20
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: SGD
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 94.29
+    test_accuracy: 93.92
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 95.68
+    test_accuracy: 94.21
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 95.80
+    test_accuracy: 95.43
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: SGD
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 94.52
+    test_accuracy: 94.14
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 94.35
+    test_accuracy: 94.09
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 94.10
+    test_accuracy: 94.73
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    optimizer: SGD
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 93.82
+    test_accuracy: 93.44
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 95.38
+    test_accuracy: 95.02
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-05
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 95.17
+    test_accuracy: 94.80
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: SGD
+    learning_rate: 1.0e-05
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 91.89
+    test_accuracy: 91.51
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 94.93
+    test_accuracy: 94.08
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 93.41
+    test_accuracy: 93.03
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: SGD
+    learning_rate: 1.0e-04
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 93.12
+    test_accuracy: 93.73
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 92.96
+    test_accuracy: 92.59
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: AdamW
+    learning_rate: 1.0e-03
+    batch_size: 32
+    epochs: 100
+    train_accuracy: 94.70
+    test_accuracy: 94.32
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    optimizer: SGD
+    learning_rate: 1.0e-03
+    batch_size: 16
+    epochs: 100
+    train_accuracy: 94.41
+    test_accuracy: 94.02
+    page: 16
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+table4:
+  # Table 4 (p. 17): leakage-safe 5-fold CV, AGDPF-Net (proposed) against each baseline. The proposed column is
+  # 98.74 +- 0.19 in every row. delta and ci95 are percentage points; welch_p and holm_p are as printed.
+  - model: Swin Transformer
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 98.32
+    cv_accuracy_sd: 0.24
+    delta: 0.42
+    ci95: [0.10, 0.74]
+    welch_p: 0.01638
+    holm_p: 0.01638
+    cohens_d: 1.94
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ConvNeXt-Tiny
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 97.36
+    cv_accuracy_sd: 0.27
+    delta: 1.38
+    ci95: [1.03, 1.73]
+    welch_p: 2.836e-05
+    holm_p: 5.671e-05
+    cohens_d: 5.91
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50 + MobileNetV2
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 94.20
+    cv_accuracy_sd: 0.32
+    delta: 4.54
+    ci95: [4.14, 4.94]
+    welch_p: 5.888e-08
+    holm_p: 2.355e-07
+    cohens_d: 17.25
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+  - model: ResNet50
+    proposed_model: AGDPF-Net
+    proposed_cv_accuracy_mean: 98.74
+    proposed_cv_accuracy_sd: 0.19
+    cv_accuracy_mean: 94.01
+    cv_accuracy_sd: 0.34
+    delta: 4.73
+    ci95: [4.31, 5.15]
+    welch_p: 9.544e-08
+    holm_p: 2.863e-07
+    cohens_d: 17.17
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    config_note: "the best Table-3 rows use different optimiser/lr/batch settings, although p. 15 claims one configuration and Table 4 a unified lr 1e-4 / batch 16"
+    comparable: false
+table5:
+  # Table 5 (p. 19): ablation of the AGDPF-Net components, accuracy and F1 in percent.
+  - model: Single CNN
+    components: "ConvNeXtV2"
+    accuracy: 96.85
+    f1: 96.40
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Single transformer
+    components: "Swin"
+    accuracy: 97.42
+    f1: 96.98
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Dual-path (no fusion learning)
+    components: "ConvNeXtV2 + Swin, concatenation only"
+    accuracy: 97.88
+    f1: 97.45
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: Dual-path + Attention (Proposed)
+    components: "ConvNeXtV2 + Swin, fusion, channel attention"
+    accuracy: 98.67
+    f1: 98.21
+    page: 19
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+per_class_auc:
+  # Class-wise ROC-AUC of AGDPF-Net (Fig. 5, values in the text on p. 17).
+  - model: AGDPF-Net
+    class: Normal
+    auc: 1.0000
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Adenocarcinoma
+    auc: 0.9999
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Large cell carcinoma
+    auc: 0.9993
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Squamous cell carcinoma
+    auc: 0.9989
+    page: 17
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+per_class_auprc:
+  # Class-wise AUPRC of AGDPF-Net (Fig. 6, values in the text on p. 18).
+  - model: AGDPF-Net
+    class: Normal
+    auprc: 1.0000
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Adenocarcinoma
+    auprc: 0.9959
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Large cell carcinoma
+    auprc: 0.9993
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false
+  - model: AGDPF-Net
+    class: Squamous cell carcinoma
+    auprc: 0.9953
+    page: 18
+    modality: "2-D CT, 4 classes"
+    protocol_note: "5-fold CV; 'test' and validation conflated (PAPER.md P3)"
+    comparable: false

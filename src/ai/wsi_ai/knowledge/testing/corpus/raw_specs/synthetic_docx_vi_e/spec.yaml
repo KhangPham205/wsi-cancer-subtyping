@@ -1,0 +1,28 @@
+schema: synthetic-docx/1.0
+source_id: synthetic_docx_vi_e
+title: "SYNTHETIC TEST TEXT \u2014 not medical guidance: t\u00e0i li\u1ec7u t\u1ed5ng h\u1ee3p"
+language: vi
+paragraphs:
+  - style: Heading1
+    text: "SYNTHETIC TEST TEXT \u2014 not medical guidance: T\u1ed5ng quan"
+  - style: Heading2
+    text: "Ch\u0061\u0302\u0309n \u0111o\u0061\u0301n"
+  - style: Normal
+    runs:
+      - "Ph\u01b0\u01a1ng ph\u00e1p hoa\u0301 "
+      - "mi\u200b\u1ec5n d\u1ecbch t\u1ebf b\u00e0o."
+  - style: Normal
+    text: "B\u1ec7nh nh\u00e2n d\u00f9ng li\u1ec1u 500 mg m\u1ed7i ng\u00e0y."
+  - style: Normal
+    numbered: true
+    text: "B\u01b0\u1edbc chu\u1ea9n b\u1ecb m\u1eabu."
+  - style: Normal
+    numbered: true
+    text: "Ghi nh\u1eadn k\u1ebft qu\u1ea3."
+  - style: Normal
+    text: "K\u1ebft lu\u1eadn"
+tables:
+  - header: ["Ti\u00eau ch\u00ed", "M\u00f4 t\u1ea3"]
+    rows:
+      - ["K\u00edch th\u01b0\u1edbc", "nh\u1ecf"]
+      - ["M\u00e0u s\u1eafc", "\u0111\u1ed3ng nh\u1ea5t"]

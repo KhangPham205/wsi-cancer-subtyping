@@ -1,0 +1,284 @@
+# Synthetic retrieval KG fixture (12-01, D-43).
+#
+# About 15 nodes and 18 active edges covering every RETRIEVAL section-8.2
+# relation (is_a, has_feature, marker_positive, marker_negative,
+# confirmed_by, typically_tested_for, referred_to, next_step), including a
+# 3-step next_step DAG (intake -> workup -> mdt -> followup). EN/VI aliases
+# carry tone (hoa/hoá) and hyphen (TTF-1/TTF1) variants and are
+# collision-free across nodes. task_labels cover tcga_nsclc_luad_lusc
+# (LUAD/LUSC) plus synthetic_task (synthetic_a/synthetic_b).
+#
+# Every quote starts with the synthetic header: this text is test data, never
+# medical guidance.
+kg_schema_version: "1.0"
+kg_id: synthetic_retrieval
+kg_label: Synthetic retrieval fixture
+ncit_version: "26.08e"
+vi_review:
+  status: STUDENT_REVIEWED
+  reviewer: Test Curator
+  reviewed_at: "2026-10-19"
+nodes:
+  - id: subtype:luad
+    type: Subtype
+    name: {en: Lung adenocarcinoma, vi: Ung thư biểu mô tuyến phổi}
+    aliases: {en: [LUAD], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUAD}
+  - id: subtype:lusc
+    type: Subtype
+    name: {en: Lung squamous cell carcinoma, vi: Ung thư biểu mô vảy phổi}
+    aliases: {en: [LUSC], vi: []}
+    task_labels: {tcga_nsclc_luad_lusc: LUSC}
+  - id: subtype:synthetic_a
+    type: Subtype
+    name: {en: Synthetic glandular subtype, vi: Phân nhóm tuyến tổng hợp}
+    aliases: {en: [SYN-A], vi: []}
+    task_labels: {synthetic_task: synthetic_a}
+  - id: subtype:synthetic_b
+    type: Subtype
+    name: {en: Synthetic squamous subtype, vi: Phân nhóm vảy tổng hợp}
+    aliases: {en: [SYN-B], vi: []}
+    task_labels: {synthetic_task: synthetic_b}
+  - id: feature:glandular
+    type: HistologicFeature
+    name: {en: Gland formation, vi: Cấu trúc tuyến}
+    aliases: {en: [], vi: []}
+  - id: feature:keratin
+    type: HistologicFeature
+    name: {en: Keratinization, vi: Sừng hóa}
+    aliases: {en: [], vi: [Sừng hoá]}
+  - id: marker:ttf1
+    type: IHCMarker
+    name: {en: Thyroid transcription factor 1, vi: Dấu ấn TTF-1}
+    aliases: {en: [TTF-1, TTF1], vi: []}
+  - id: marker:pdl1
+    type: IHCMarker
+    name: {en: Programmed death-ligand 1, vi: Dấu ấn PD-L1}
+    aliases: {en: [PD-L1], vi: []}
+  - id: test:egfr
+    type: MolecularTest
+    name: {en: EGFR mutation testing, vi: Xét nghiệm đột biến EGFR}
+    aliases: {en: [EGFR], vi: []}
+  - id: procedure:ihc
+    type: DiagnosticProcedure
+    name: {en: Immunohistochemistry, vi: Nhuộm hóa mô miễn dịch}
+    aliases: {en: [IHC], vi: []}
+  - id: role:pulmonologist
+    type: SpecialistRole
+    name: {en: Pulmonologist, vi: Bác sĩ hô hấp}
+    aliases: {en: [], vi: []}
+  - id: step:intake
+    type: CarePathwayStep
+    name: {en: Initial pathology review, vi: Đánh giá mô bệnh học ban đầu}
+    aliases: {en: [], vi: []}
+  - id: step:workup
+    type: CarePathwayStep
+    name: {en: Staging workup, vi: Đánh giá giai đoạn}
+    aliases: {en: [], vi: []}
+  - id: step:mdt
+    type: CarePathwayStep
+    name: {en: Multidisciplinary team discussion, vi: Hội chẩn liên chuyên khoa}
+    aliases: {en: [], vi: []}
+  - id: step:followup
+    type: CarePathwayStep
+    name: {en: Follow-up planning, vi: Lập kế hoạch theo dõi}
+    aliases: {en: [], vi: []}
+edges:
+  - id: e:luad.has_feature.glandular
+    source: subtype:luad
+    relation: has_feature
+    target: feature:glandular
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Lung adenocarcinoma typically forms glandular structures with mucin production.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:lusc.has_feature.keratin
+    source: subtype:lusc
+    relation: has_feature
+    target: feature:keratin
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Squamous cell carcinoma shows keratinization with intercellular bridges.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:synthetic_a.has_feature.glandular
+    source: subtype:synthetic_a
+    relation: has_feature
+    target: feature:glandular
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. The synthetic glandular analogue mirrors adenocarcinoma morphology.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:synthetic_b.has_feature.keratin
+    source: subtype:synthetic_b
+    relation: has_feature
+    target: feature:keratin
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. The synthetic squamous analogue mirrors keratinizing morphology.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:luad.marker_positive.ttf1
+    source: subtype:luad
+    relation: marker_positive
+    target: marker:ttf1
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Adenocarcinoma nuclei commonly stain positive for TTF-1.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:luad.marker_positive.pdl1
+    source: subtype:luad
+    relation: marker_positive
+    target: marker:pdl1
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. PD-L1 testing is ordered on adenocarcinoma tissue samples.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:synthetic_a.marker_positive.ttf1
+    source: subtype:synthetic_a
+    relation: marker_positive
+    target: marker:ttf1
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. The synthetic glandular analogue stains positive for TTF-1.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:lusc.marker_negative.ttf1
+    source: subtype:lusc
+    relation: marker_negative
+    target: marker:ttf1
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Squamous cell carcinoma is typically negative for TTF-1.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:synthetic_b.marker_negative.ttf1
+    source: subtype:synthetic_b
+    relation: marker_negative
+    target: marker:ttf1
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. The synthetic squamous analogue is negative for TTF-1.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:luad.confirmed_by.ihc
+    source: subtype:luad
+    relation: confirmed_by
+    target: procedure:ihc
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Pathologists confirm adenocarcinoma with immunohistochemistry panels.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:lusc.confirmed_by.ihc
+    source: subtype:lusc
+    relation: confirmed_by
+    target: procedure:ihc
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Pathologists confirm squamous carcinoma with immunohistochemistry panels.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:luad.typically_tested_for.egfr
+    source: subtype:luad
+    relation: typically_tested_for
+    target: test:egfr
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Adenocarcinoma cases are typically tested for EGFR mutations.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:luad.referred_to.pulmonologist
+    source: subtype:luad
+    relation: referred_to
+    target: role:pulmonologist
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Adenocarcinoma patients are referred to a pulmonologist for workup.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:intake.referred_to.pulmonologist
+    source: step:intake
+    relation: referred_to
+    target: role:pulmonologist
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Initial pathology review refers unclear cases to a pulmonologist.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:synthetic_a.is_a.luad
+    source: subtype:synthetic_a
+    relation: is_a
+    target: subtype:luad
+    evidence:
+      - source_id: synthetic_guideline_a
+        quote: SYNTHETIC TEST TEXT — not medical guidance. The synthetic glandular analogue is classified under adenocarcinoma.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:intake.next_step.workup
+    source: step:intake
+    relation: next_step
+    target: step:workup
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Initial review is followed by staging workup.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:workup.next_step.mdt
+    source: step:workup
+    relation: next_step
+    target: step:mdt
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Staging workup is followed by multidisciplinary discussion.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active
+  - id: e:mdt.next_step.followup
+    source: step:mdt
+    relation: next_step
+    target: step:followup
+    evidence:
+      - source_id: synthetic_review_b
+        quote: SYNTHETIC TEST TEXT — not medical guidance. Team discussion is followed by follow-up planning.
+    curated_by: Test Curator
+    reviewed_by: Test Curator
+    reviewed_at: "2026-10-19"
+    status: active

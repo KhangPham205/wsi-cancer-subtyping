@@ -1,0 +1,14 @@
+<grounded_input>
+{{GROUNDED_INPUT_JSON}}
+</grounded_input>
+TASK: Write the AI Insight for this slide, in {{LANGUAGE_NAME}}.
+- screening_summary: 1–3 sentences explaining, from the evidence, what the predicted class generally is and how
+  pathologists usually confirm it. Cite E-items (M1 may be added).
+- what_typically_happens_next: 2–5 sentences on the usual general pathway (confirmation, additional tests, staging
+  work-up, multidisciplinary discussion). Cite E-items.
+- suggested_specialists: choose from the enum only.
+- specialist_rationale: at most 2 sentences, cited.
+- limitations: at most 2 sentences about limits stated in M1 or the evidence, cited.
+GLOSSARY (EN → {{LANGUAGE_NAME}}): {{GLOSSARY_BLOCK}}
+SCHEMA: {{SCHEMA_JSON}}
+Return JSON only.

@@ -89,6 +89,8 @@ class PatchExtractionParams(BaseModel):
     boundary_policy: BoundaryPolicy = BoundaryPolicy.SKIP
     max_patch_count: int = Field(default=100_000, gt=0, le=1_000_000)
     allow_upsampling: bool = False
+    mpp_tolerance: float = Field(default=0.05, ge=0.0, le=0.10)
+    """Allowed downsample shortfall in target_mpp mode (HYG-02); 0 = strict."""
 
 
 class PatchGridPreviewRequest(BaseModel):
@@ -138,6 +140,10 @@ class PatchGridPreviewResponse(BaseModel):
     target_mpp_y: float | None = None
     actual_mpp_x: float | None = None
     actual_mpp_y: float | None = None
+    effective_mpp_x: float | None = None
+    effective_mpp_y: float | None = None
+    mpp_tolerance_applied: bool = False
+    """True if the MPP tolerance changed the footprint (slide slightly coarser than target)."""
     roi: ROISpec | None = None
     patches: list[PatchRecordSummary]
     truncated: bool = False

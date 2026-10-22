@@ -66,6 +66,18 @@ class Settings(BaseSettings):
     ai_worker_enabled: bool = True
     # Synthetic test-fixture checkpoints are refused unless enabled (tests only).
     allow_synthetic_models: bool = False
+    # Phase 14 (14-01 D-14/D-18): Ollama host for unload calls (loopback only,
+    # server-side; workers resolve spec -> env -> this default).
+    ollama_host: str = "http://127.0.0.1:11434"
+    # Phase 14 (14-01 D-13): default GPU lease wait for worker jobs (seconds).
+    gpu_lease_wait_s: float = 1800.0
+    # Phase 14 (14-01 D-07): concurrent cpu-lane workers (report jobs).
+    ai_max_concurrent_cpu_jobs: int = 1
+    # Phase 14 (14-01 D-07/D-13): override for the gpu.lock path; None keeps
+    # the store DB parent gpu.lock (14-02 adds the absolute-only validator).
+    gpu_lock_path: Path | None = None
+    # Phase 10 (D-17): byte budget of the in-memory explainability render caches (default 64 MiB).
+    explain_cache_bytes: int = 67_108_864
 
     # --- CORS ---------------------------------------------------------------
     # Comma-separated origins. The Vite dev server defaults are included.

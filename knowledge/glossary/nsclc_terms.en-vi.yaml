@@ -1,0 +1,437 @@
+schema: glossary/1.0
+glossary_version: gloss_v1
+review: {status: UNVERIFIED, reviewer: null, reviewed_at: null}
+terms:
+  - id: nsclc
+    en: "Non-small cell lung cancer"
+    vi: "Ung thư phổi không tế bào nhỏ"
+    en_variants: [NSCLC]
+    vi_variants: [UTPKTBN]
+    kind: subtype
+  - id: adenocarcinoma
+    en: "Adenocarcinoma"
+    vi: "Ung thư biểu mô tuyến"
+    en_variants: [ADC]
+    vi_variants: []
+    kind: subtype
+  - id: lung_adenocarcinoma
+    en: "Lung adenocarcinoma"
+    vi: "Ung thư biểu mô tuyến phổi"
+    en_variants: [LUAD, "adenocarcinoma of the lung"]
+    vi_variants: []
+    kind: subtype
+  - id: squamous_cell_carcinoma
+    en: "Squamous cell carcinoma"
+    vi: "Ung thư biểu mô tế bào vảy"
+    en_variants: [SqCC]
+    vi_variants: []
+    kind: subtype
+  - id: lung_squamous_cell_carcinoma
+    en: "Squamous cell carcinoma of the lung"
+    vi: "Ung thư biểu mô tế bào vảy ở phổi"
+    en_variants: [LUSC]
+    vi_variants: []
+    kind: subtype
+  - id: large_cell_carcinoma
+    en: "Large cell carcinoma"
+    vi: "Ung thư biểu mô tế bào lớn"
+    en_variants: []
+    vi_variants: []
+    kind: subtype
+  - id: gland_formation
+    en: "Gland formation"
+    vi: "Sự hình thành tuyến"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: mucin_production
+    en: "Mucin production"
+    vi: "Sự tiết chất nhầy"
+    en_variants: [mucin]
+    vi_variants: ["chất nhầy"]
+    kind: histology
+  - id: keratinization
+    en: "Keratinization"
+    vi: "Sự sừng hóa"
+    en_variants: [keratinisation]
+    vi_variants: []
+    kind: histology
+  - id: he_staining
+    en: "Hematoxylin and eosin staining"
+    vi: "Nhuộm hematoxylin và eosin"
+    en_variants: [H&E, "H&E staining"]
+    vi_variants: []
+    kind: histology
+  - id: ffpe_block
+    en: "Formalin-fixed paraffin-embedded tissue block"
+    vi: "Mẫu mô đúc trong paraffin"
+    en_variants: [FFPE]
+    vi_variants: []
+    kind: histology
+  - id: formalin_fixation
+    en: "Formalin fixation"
+    vi: "Cố định mô bằng formalin"
+    en_variants: [formalin]
+    vi_variants: []
+    kind: histology
+  - id: biopsy_specimen
+    en: "Biopsy specimen"
+    vi: "Mẫu sinh thiết"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: small_biopsy
+    en: "Small biopsy"
+    vi: "Mẫu sinh thiết nhỏ"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: immunohistochemistry
+    en: "Immunohistochemistry"
+    vi: "Hóa mô miễn dịch"
+    en_variants: [IHC]
+    vi_variants: []
+    kind: histology
+  - id: ttf1
+    en: "TTF-1 (thyroid transcription factor-1)"
+    vi: "TTF-1 (dấu ấn ung thư biểu mô tuyến)"
+    en_variants: [TTF1, "TTF 1"]
+    vi_variants: []
+    kind: marker
+  - id: napsin_a
+    en: "Napsin A"
+    vi: "Napsin A (dấu ấn ung thư biểu mô tuyến)"
+    en_variants: [napsin]
+    vi_variants: []
+    kind: marker
+  - id: p40
+    en: "p40"
+    vi: "p40 (dấu ấn ung thư biểu mô vảy)"
+    en_variants: []
+    vi_variants: []
+    kind: marker
+  - id: ck56
+    en: "CK5/6 (cytokeratin 5/6)"
+    vi: "CK5/6 (dấu ấn ung thư biểu mô vảy)"
+    en_variants: ["CK 5/6"]
+    vi_variants: []
+    kind: marker
+  - id: pdl1_marker
+    en: "PD-L1"
+    vi: "PD-L1 (dấu ấn miễn dịch)"
+    en_variants: [PDL1]
+    vi_variants: []
+    kind: marker
+  - id: ki67
+    en: "Ki-67 (proliferation marker)"
+    vi: "Ki-67 (dấu ấn tăng sinh)"
+    en_variants: []
+    vi_variants: []
+    kind: marker
+  - id: molecular_testing
+    en: "Molecular testing"
+    vi: "Xét nghiệm sinh học phân tử"
+    en_variants: ["molecular biomarker testing"]
+    vi_variants: []
+    kind: molecular_test
+  - id: biomarker_testing
+    en: "Biomarker testing"
+    vi: "Xét nghiệm dấu ấn sinh học"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: egfr_testing
+    en: "EGFR testing"
+    vi: "Xét nghiệm gen EGFR"
+    en_variants: [EGFR]
+    vi_variants: []
+    kind: molecular_test
+  - id: alk_testing
+    en: "ALK testing"
+    vi: "Xét nghiệm ALK"
+    en_variants: [ALK]
+    vi_variants: []
+    kind: molecular_test
+  - id: ros1_testing
+    en: "ROS1 testing"
+    vi: "Xét nghiệm ROS1"
+    en_variants: [ROS1]
+    vi_variants: []
+    kind: molecular_test
+  - id: pdl1_testing
+    en: "PD-L1 testing"
+    vi: "Xét nghiệm PD-L1"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: ngs
+    en: "Next-generation sequencing"
+    vi: "Giải trình tự gen thế hệ mới"
+    en_variants: [NGS]
+    vi_variants: []
+    kind: molecular_test
+  - id: biopsy
+    en: "Biopsy"
+    vi: "Sinh thiết"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: bronchoscopy
+    en: "Bronchoscopy"
+    vi: "Nội soi phế quản"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: mediastinoscopy
+    en: "Mediastinoscopy"
+    vi: "Nội soi trung thất"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: fna_biopsy
+    en: "Fine-needle aspiration biopsy"
+    vi: "Chọc hút bằng kim nhỏ"
+    en_variants: [FNA, FNAB]
+    vi_variants: []
+    kind: procedure
+  - id: ebus_tbna
+    en: "Endobronchial ultrasound-guided transbronchial needle aspiration"
+    vi: "Chọc hút xuyên phế quản dưới hướng dẫn siêu âm"
+    en_variants: [EBUS-TBNA]
+    vi_variants: []
+    kind: procedure
+  - id: cryobiopsy
+    en: "Cryobiopsy"
+    vi: "Sinh thiết lạnh"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: surgical_biopsy
+    en: "Surgical biopsy"
+    vi: "Sinh thiết phẫu thuật"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: pet_scan
+    en: "PET scan"
+    vi: "Chụp cắt lớp phát xạ positron"
+    en_variants: [PET]
+    vi_variants: ["chụp PET"]
+    kind: procedure
+  - id: pathologist
+    en: "Pathologist"
+    vi: "Bác sĩ giải phẫu bệnh"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: pulmonologist
+    en: "Pulmonologist"
+    vi: "Bác sĩ chuyên khoa hô hấp"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: thoracic_surgeon
+    en: "Thoracic surgeon"
+    vi: "Bác sĩ phẫu thuật lồng ngực"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: medical_oncologist
+    en: "Medical oncologist"
+    vi: "Bác sĩ ung bướu nội khoa"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: radiation_oncologist
+    en: "Radiation oncologist"
+    vi: "Bác sĩ xạ trị"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: radiologist
+    en: "Radiologist"
+    vi: "Bác sĩ chẩn đoán hình ảnh"
+    en_variants: []
+    vi_variants: []
+    kind: specialist
+  - id: tumor_board
+    en: "Multidisciplinary tumour board"
+    vi: "Hội chẩn đa chuyên khoa"
+    en_variants: ["tumor board review", "multidisciplinary team"]
+    vi_variants: []
+    kind: care_step
+  - id: second_opinion
+    en: "Second opinion"
+    vi: "Ý kiến chẩn đoán thứ hai"
+    en_variants: []
+    vi_variants: []
+    kind: care_step
+  - id: staging_workup
+    en: "Staging work-up"
+    vi: "Đánh giá giai đoạn bệnh"
+    en_variants: ["staging evaluation"]
+    vi_variants: []
+    kind: care_step
+  - id: specialist_referral
+    en: "Specialist referral"
+    vi: "Giới thiệu đến bác sĩ chuyên khoa"
+    en_variants: [referral]
+    vi_variants: []
+    kind: care_step
+  - id: diagnosis_confirmation
+    en: "Histopathology diagnosis confirmation"
+    vi: "Xác nhận chẩn đoán mô bệnh học"
+    en_variants: []
+    vi_variants: []
+    kind: care_step
+  - id: follow_up
+    en: "Follow-up after diagnosis"
+    vi: "Theo dõi sau chẩn đoán"
+    en_variants: [follow-up]
+    vi_variants: []
+    kind: care_step
+  - id: lung_cancer
+    en: "Lung cancer"
+    vi: "Ung thư phổi"
+    en_variants: []
+    vi_variants: []
+    kind: general
+  - id: staging
+    en: "Staging"
+    vi: "Đánh giá giai đoạn"
+    en_variants: []
+    vi_variants: []
+    kind: general
+  - id: metastasis
+    en: "Metastasis"
+    vi: "Di căn"
+    en_variants: [metastases]
+    vi_variants: []
+    kind: general
+  - id: hemoptysis
+    en: "Hemoptysis"
+    vi: "Ho ra máu"
+    en_variants: ["coughing up blood"]
+    vi_variants: []
+    kind: general
+  - id: artificial_intelligence
+    en: "Artificial intelligence"
+    vi: "Trí tuệ nhân tạo"
+    en_variants: [AI]
+    vi_variants: []
+    kind: general
+  # --- 11-30 KG v1 additions (UNVERIFIED VI; student review pending, Task 2) ---
+  - id: lepidic_pattern
+    en: "Lepidic pattern"
+    vi: "Kiểu lepidic"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: acinar_pattern
+    en: "Acinar pattern"
+    vi: "Kiểu tuyến nang"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: papillary_pattern
+    en: "Papillary pattern"
+    vi: "Kiểu nhú"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: micropapillary_pattern
+    en: "Micropapillary pattern"
+    vi: "Kiểu vi nhú"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: solid_pattern
+    en: "Solid pattern"
+    vi: "Kiểu đặc"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: basaloid_pattern
+    en: "Basaloid pattern"
+    vi: "Kiểu basaloid"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: intercellular_bridges
+    en: "Intercellular bridges"
+    vi: "Cầu nối liên bào"
+    en_variants: []
+    vi_variants: []
+    kind: histology
+  - id: p63
+    en: "p63"
+    vi: "p63 (dấu ấn ung thư biểu mô vảy)"
+    en_variants: []
+    vi_variants: []
+    kind: marker
+  - id: kras_testing
+    en: "KRAS testing"
+    vi: "Xét nghiệm gen KRAS"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: braf_testing
+    en: "BRAF testing"
+    vi: "Xét nghiệm gen BRAF"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: met_testing
+    en: "MET exon 14 testing"
+    vi: "Xét nghiệm gen MET exon 14"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: ret_testing
+    en: "RET testing"
+    vi: "Xét nghiệm gen RET"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: ntrk_testing
+    en: "NTRK testing"
+    vi: "Xét nghiệm gen NTRK"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: her2_testing
+    en: "HER2 testing"
+    vi: "Xét nghiệm gen HER2"
+    en_variants: []
+    vi_variants: []
+    kind: molecular_test
+  - id: chest_ct
+    en: "Chest CT"
+    vi: "Chụp cắt lớp vi tính lồng ngực"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: brain_mri
+    en: "Brain MRI"
+    vi: "Chụp cộng hưởng từ não"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: pathology_review
+    en: "Pathology review"
+    vi: "Đánh giá mô bệnh học"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: transthoracic_biopsy
+    en: "Transthoracic needle biopsy"
+    vi: "Sinh thiết xuyên thành ngực"
+    en_variants: []
+    vi_variants: []
+    kind: procedure
+  - id: molecular_biologist
+    en: "Molecular biologist"
+    vi: "Chuyên gia sinh học phân tử"
+    en_variants: []
+    vi_variants: []
+    kind: specialist

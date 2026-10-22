@@ -1,0 +1,59 @@
+{
+  "authored_before_tuning": true,
+  "authorship_label": "Drafted with AI assistance and reviewed/edited by the student; not clinician-validated; VI translations AI-drafted and corrected by the student.",
+  "authorship_mode": "ai_assisted",
+  "corpus_version": "2026.10.0",
+  "counts": {
+    "en_questions": 48,
+    "groups": 20,
+    "nuggets": 32,
+    "qa_groups": 16,
+    "questions": 96,
+    "report_groups": 4,
+    "report_items": 8,
+    "vi_questions": 48
+  },
+  "files": {
+    "groups.jsonl": "3e798a2b6a0eaab59c937bb70d1a7ab5ab3266549b7a413a2b996b984a3b0377",
+    "questions.jsonl": "b7f29abddc6d097e355231c226927d1c8f11a57a088510393ef1a1b3dd845839",
+    "report_items.jsonl": "09c26306024eb1d219c0a1f3cd0c538a63ad5225aed1d1e9ced13718b25def6f"
+  },
+  "frozen_at": "2026-10-21T17:52:33Z",
+  "git_commit": "f1f9d593f37b12f4849310631bc8b8a22062aae4",
+  "gold_version": "gold_v1",
+  "guideline_version": "1.0",
+  "index_id_at_freeze": "idx_8cf237528cb333ff",
+  "no_system_outputs_viewed": true,
+  "retrieval_signature_at_freeze": "qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea",
+  "reviewed_by": "HungPham-VNU",
+  "schema": "gold-manifest/1.0",
+  "split": {
+    "algorithm": "sample-sample-choice",
+    "dev_groups": [
+      "g-luad-terminology",
+      "g-luad-tests",
+      "g-luad-treatment_overview",
+      "g-lusc-next_steps",
+      "g-lusc-specialists",
+      "g-lusc-urgent_symptoms",
+      "g-report-lusc-high"
+    ],
+    "seed": 1337,
+    "test_groups": [
+      "g-luad-ai_output",
+      "g-luad-next_steps",
+      "g-luad-specialists",
+      "g-luad-subtype",
+      "g-luad-urgent_symptoms",
+      "g-lusc-ai_output",
+      "g-lusc-subtype",
+      "g-lusc-terminology",
+      "g-lusc-tests",
+      "g-lusc-treatment_overview",
+      "g-report-luad-high",
+      "g-report-luad-low",
+      "g-report-lusc-low"
+    ]
+  },
+  "vi_translation_mode": "ai_assisted"
+}

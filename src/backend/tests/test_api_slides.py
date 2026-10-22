@@ -14,6 +14,7 @@ def test_health(client) -> None:
     assert body["status"] == "ok"
     assert body["openslide_version"] is not None
     assert isinstance(body["slides_count"], int)
+    assert "data_dir" not in body  # HYG-03 / D-15: no host path in /api/health
 
 
 def test_list_slides_empty(data_dir: Path, client) -> None:

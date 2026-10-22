@@ -1,3 +1,14 @@
+# Claude Code: executor worktrees (never commit as gitlinks) and per-user local settings
+/.claude/worktrees/
+/.claude/settings.local.json
+
+# GSD per-machine runtime state (dispatch sentinel, milestone session claim); never commit
+/.gsd/
+/.planning/milestone.lock
+
+# Phase 5 runtime state (05-04); redundant once Phase 4's /data/* rule lands
+/data/eval_locks/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -14,8 +25,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -221,14 +232,11 @@ __marimo__/
 # Phase 1: WSI viewer
 # ============================================================
 
-# Real WSI datasets and generated tile/runtime caches (never commit patient data)
-data/raw/*
-!data/raw/README.txt
-data/processed/
-data/cache/
-# Phase 3: encoder weights, trained checkpoints, job store, experiment runs
-data/models/
-data/jobs/
+# data/ is local-only: slides, derived artifacts, weights, indexes, DBs, reviews, staging.
+/data/*
+!/data/raw/
+/data/raw/*
+!/data/raw/README.txt
 experiments/runs/
 *.tiles/
 .dzi_cache/

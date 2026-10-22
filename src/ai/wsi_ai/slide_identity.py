@@ -9,13 +9,17 @@ experiment scripts, so every component derives the same ``slide_id`` and
 * ``slide_version`` = ``"size:mtime_ns:inode"``. It changes when the file
   content is replaced, which invalidates derived artifacts (manifests,
   feature caches, inference results).
+* ``public_display_name`` = the only name an API may show for a slide: a TCGA
+  barcode or GDC UUID in the path is replaced by a short opaque label (DATA-06).
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from wsi_ai import privacy
 
 SLIDE_ID_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
@@ -37,3 +41,19 @@ def slide_file_version(path: str | Path) -> str:
 
 def is_valid_slide_id(slide_id: str) -> bool:
     return bool(SLIDE_ID_PATTERN.match(slide_id))
+
+
+def public_display_name(relative_path: str | PurePosixPath, slide_id: str) -> str:
+    """The display name an API may show for the slide at *relative_path* (D-49).
+
+    A path part holding a TCGA barcode gives ``"TCGA slide <8 hex>"``; else a part
+    holding a GDC UUID gives ``"Slide <8 hex>"``; else the plain file stem. The
+    8 hex digits come from the opaque ``slide_id``, never from the file name.
+    """
+    normalised = str(relative_path).replace("\\", "/")
+    parts = PurePosixPath(normalised).parts
+    if any(privacy.TCGA_BARCODE.search(part) for part in parts):
+        return f"TCGA slide {slide_id[6:14]}"
+    if any(privacy.GDC_UUID.search(part) for part in parts):
+        return f"Slide {slide_id[6:14]}"
+    return PurePosixPath(normalised).stem

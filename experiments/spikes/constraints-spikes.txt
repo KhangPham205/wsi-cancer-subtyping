@@ -1,0 +1,13 @@
+# Pins of the CUDA / numpy / pydantic stack installed in src/backend/.venv (D-19).
+# Used with `pip install -c`, so pip fails instead of replacing these packages.
+# The pins are the installed *distribution-metadata* versions (importlib.metadata /
+# pip freeze), because pip matches constraints against those. The runtime attribute
+# torch.__version__ reports "2.14.0+cu130" (the CUDA 13.0 build) and
+# torchvision.__version__ "0.29.0+cu130"; "==2.14.0" matches both spellings under
+# PEP 440, whereas "==2.14.0+cu130" does NOT match the installed "2.14.0".
+# The post-install check (04-03 Task 10) still asserts torch.__version__ == "2.14.0+cu130".
+# Guarded by experiments/tests/test_spike_constraints.py.
+torch==2.14.0
+torchvision==0.29.0
+numpy==2.5.3
+pydantic==2.13.5

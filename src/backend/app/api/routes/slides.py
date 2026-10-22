@@ -4,25 +4,20 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import get_manager, get_registry, get_settings
+from app.api.deps import get_manager, get_registry
 from app.schemas.slides import HealthResponse, SlideMetadata, SlideSummary
 from app.services.slide_manager import openslide_version
 from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRegistry
-from app.core.config import Settings
 
 router = APIRouter(tags=["slides"])
 
 
 @router.get("/health", response_model=HealthResponse)
-def health(
-    registry: SlideRegistry = Depends(get_registry),
-    settings: Settings = Depends(get_settings),
-) -> HealthResponse:
+def health(registry: SlideRegistry = Depends(get_registry)) -> HealthResponse:
     summaries = registry.list_summaries()
     return HealthResponse(
         openslide_version=openslide_version(),
-        data_dir=str(settings.resolved_data_dir),
         slides_count=len(summaries),
     )
 

@@ -16,7 +16,9 @@ NATIVE_LEVEL:
 Key rules
 ---------
 - Never assume 40× or equate pyramid level with magnification.
-- Reject requests for finer-than-native resolution (no upsampling) by default.
+- Reject requests for finer-than-native resolution (no upsampling) by default,
+  except for a small, explicit ``mpp_tolerance`` (HYG-02): a slide whose MPP is
+  at most ``target / (1 - tol)`` is read at level 0 with a clamped footprint.
 - Use OpenSlide.read_region() correctly: location in level-0 coords, size in
   selected-level pixels.
 - Each patch record preserves both its level-0 footprint AND output dimensions.
@@ -35,6 +37,13 @@ from PIL import Image
 
 ALGORITHM_NAME = "patch_extraction_v1"
 ALGORITHM_VERSION = "1.0.0"
+
+DEFAULT_MPP_TOLERANCE = 0.05
+"""Default allowed downsample shortfall for target_mpp extraction (HYG-02)."""
+MAX_MPP_TOLERANCE = 0.10
+"""Upper bound of the accepted ``mpp_tolerance`` range (inclusive)."""
+_STRICT_EPS = 1e-9
+"""Float slack of the historical strict check (``ds < finest - 1e-9``)."""
 
 
 class ExtractionResolutionMode(str, Enum):
@@ -79,13 +88,33 @@ class PatchExtractionConfig:
     """How to handle patches crossing the slide boundary."""
 
     max_patch_count: int = 100_000
-    """Safety limit on total candidate patches."""
+    """Safety limit on accepted patches; exceeding it raises PatchCountLimitError."""
 
     allow_upsampling: bool = False
     """If True, allow requests for finer-than-native resolution."""
 
-    def cache_key(self) -> str:
-        return (
+    mpp_tolerance: float = DEFAULT_MPP_TOLERANCE
+    """Allowed downsample shortfall in target_mpp mode, in [0, 0.10].
+
+    A slide with ``slide_mpp <= target / (1 - mpp_tolerance)`` is accepted and
+    read at level 0 with the footprint clamped to the output size. 0 reproduces
+    the strict check. Ignored in native_level mode and with allow_upsampling.
+    """
+
+    def __post_init__(self) -> None:
+        if not (0.0 <= self.mpp_tolerance <= MAX_MPP_TOLERANCE):
+            raise ValueError(
+                f"mpp_tolerance must be within [0.0, {MAX_MPP_TOLERANCE}], "
+                f"got {self.mpp_tolerance}."
+            )
+
+    def cache_key(self, *, mpp_tolerance_applied: bool = False) -> str:
+        """Identity string of the geometry-relevant configuration.
+
+        The tolerance enters the key only when it changed the geometry, so every
+        identity created before the tolerance existed stays byte-identical.
+        """
+        key = (
             f"{ALGORITHM_NAME}:{ALGORITHM_VERSION}"
             f"|ow={self.output_width}|oh={self.output_height}"
             f"|rm={self.resolution_mode.value}"
@@ -96,6 +125,9 @@ class PatchExtractionConfig:
             f"|bp={self.boundary_policy.value}"
             f"|mc={self.max_patch_count}"
         )
+        if mpp_tolerance_applied:
+            key += f"|mpt={self.mpp_tolerance}"
+        return key
 
 
 @dataclass
@@ -104,7 +136,8 @@ class PatchRecord:
 
     Preserves both the level-0 spatial footprint and the output pixel
     dimensions, so the patch can be unambiguously reconstructed from the
-    source WSI.
+    source WSI. ``actual_mpp_*`` is the slide's level-0 MPP (not the effective
+    resolution of the output pixels, which the manifest ``resolution`` block holds).
     """
 
     patch_id: str
@@ -127,6 +160,68 @@ class PatchRecord:
 # --------------------------------------------------------------------------- #
 # Level-0 footprint computation
 # --------------------------------------------------------------------------- #
+class MppOutOfToleranceError(ValueError):
+    """Requested MPP is finer than the slide supports, even within the tolerance."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        slide_mpp_x: float,
+        slide_mpp_y: float,
+        target_mpp_x: float,
+        target_mpp_y: float,
+        mpp_tolerance: float,
+    ) -> None:
+        super().__init__(message)
+        self.slide_mpp_x = slide_mpp_x
+        self.slide_mpp_y = slide_mpp_y
+        self.target_mpp_x = target_mpp_x
+        self.target_mpp_y = target_mpp_y
+        self.mpp_tolerance = mpp_tolerance
+
+
+class PatchCountLimitError(ValueError):
+    """A grid exceeded ``max_grid_patches`` or ``max_patch_count`` (never truncated)."""
+
+    def __init__(
+        self,
+        limit_name: Literal["max_grid_patches", "max_patch_count"],
+        limit: int,
+        required: int | None = None,
+    ) -> None:
+        what = (
+            "candidate patches" if limit_name == "max_grid_patches" else "accepted patches"
+        )
+        needs = f" (needs {required})" if required is not None else ""
+        super().__init__(
+            f"The extraction would produce more than {limit_name}={limit} {what}{needs}. "
+            f"Restrict the region of interest, use a larger stride or footprint, "
+            f"or raise {limit_name}."
+        )
+        self.limit_name = limit_name
+        self.limit = limit
+        self.required = required
+
+
+@dataclass(frozen=True)
+class FootprintResolution:
+    """Resolved level-0 footprint and the resolution it actually delivers."""
+
+    footprint_w: int
+    footprint_h: int
+    native_level: int
+    native_downsample: float
+    mpp_tolerance_applied: bool = False
+    slide_mpp_x: float | None = None
+    slide_mpp_y: float | None = None
+    effective_mpp_x: float | None = None
+    effective_mpp_y: float | None = None
+
+    def as_tuple(self) -> tuple[int, int, int, float]:
+        return self.footprint_w, self.footprint_h, self.native_level, self.native_downsample
+
+
 def compute_level0_footprint(
     config: PatchExtractionConfig,
     slide_mpp_x: float | None,
@@ -144,18 +239,70 @@ def compute_level0_footprint(
     ValueError
         If the configuration is invalid or requests impossible resolution.
     """
-    if config.resolution_mode == ExtractionResolutionMode.TARGET_MPP:
-        return _footprint_target_mpp(config, slide_mpp_x, slide_mpp_y, level_downsamples)
-    else:
-        return _footprint_native_level(config, level_downsamples)
+    return resolve_level0_footprint(
+        config, slide_mpp_x, slide_mpp_y, level_downsamples
+    ).as_tuple()
 
 
-def _footprint_target_mpp(
+def resolve_level0_footprint(
     config: PatchExtractionConfig,
     slide_mpp_x: float | None,
     slide_mpp_y: float | None,
     level_downsamples: list[float],
-) -> tuple[int, int, int, float]:
+) -> FootprintResolution:
+    """Resolve footprint, native level and the delivered MPP (HYG-02, D-06).
+
+    native_level mode ignores the tolerance. In target_mpp mode the tolerance
+    bounds the downsample shortfall ``1 - target / slide_mpp`` per axis: an axis
+    inside it is clamped to a level-0 read of the output size (the slide is a
+    little coarser than requested and is not upsampled); an axis outside it
+    raises :class:`MppOutOfToleranceError`. ``mpp_tolerance == 0`` is the strict
+    check. ``allow_upsampling=True`` keeps the legacy geometry.
+    """
+    if config.resolution_mode == ExtractionResolutionMode.TARGET_MPP:
+        return _resolve_target_mpp(config, slide_mpp_x, slide_mpp_y, level_downsamples)
+    fp_w, fp_h, nl, ds = _footprint_native_level(config, level_downsamples)
+    return _with_effective_mpp(
+        config, fp_w, fp_h, nl, ds, slide_mpp_x, slide_mpp_y, applied=False
+    )
+
+
+def _valid_mpp(value: float | None) -> float | None:
+    return float(value) if value is not None and value > 0 else None
+
+
+def _with_effective_mpp(
+    config: PatchExtractionConfig,
+    fp_w: int,
+    fp_h: int,
+    native_level: int,
+    native_ds: float,
+    slide_mpp_x: float | None,
+    slide_mpp_y: float | None,
+    *,
+    applied: bool,
+) -> FootprintResolution:
+    smx = _valid_mpp(slide_mpp_x)
+    smy = _valid_mpp(slide_mpp_y)
+    return FootprintResolution(
+        footprint_w=fp_w,
+        footprint_h=fp_h,
+        native_level=native_level,
+        native_downsample=native_ds,
+        mpp_tolerance_applied=applied,
+        slide_mpp_x=smx,
+        slide_mpp_y=smy,
+        effective_mpp_x=smx * fp_w / config.output_width if smx is not None else None,
+        effective_mpp_y=smy * fp_h / config.output_height if smy is not None else None,
+    )
+
+
+def _resolve_target_mpp(
+    config: PatchExtractionConfig,
+    slide_mpp_x: float | None,
+    slide_mpp_y: float | None,
+    level_downsamples: list[float],
+) -> FootprintResolution:
     if slide_mpp_x is None or slide_mpp_x <= 0:
         raise ValueError(
             "Target-MPP extraction requires valid slide MPP metadata, "
@@ -179,22 +326,47 @@ def _footprint_target_mpp(
     eff_ds_x = fp_w / config.output_width
     eff_ds_y = fp_h / config.output_height
 
+    clamped_x = clamped_y = False
+    if not config.allow_upsampling:
+        tol = config.mpp_tolerance
+        floor = min(1.0 - tol, 1.0 - _STRICT_EPS)
+        for eff in (eff_ds_x, eff_ds_y):
+            if eff < floor:
+                raise MppOutOfToleranceError(
+                    f"Requested resolution is finer than the slide supports within "
+                    f"mpp_tolerance={tol}: slide MPP ({slide_mpp_x:.4f}, {slide_mpp_y:.4f}), "
+                    f"target MPP ({config.target_mpp_x}, {config.target_mpp_y}), "
+                    f"downsample {eff:.4f} < minimum {floor:.4f}. "
+                    f"Raise mpp_tolerance (max {MAX_MPP_TOLERANCE}) or set "
+                    f"allow_upsampling=True to override.",
+                    slide_mpp_x=float(slide_mpp_x),
+                    slide_mpp_y=float(slide_mpp_y),
+                    target_mpp_x=float(config.target_mpp_x),
+                    target_mpp_y=float(config.target_mpp_y),
+                    mpp_tolerance=tol,
+                )
+        # In tolerance but slightly finer than native: read level 0 as-is.
+        if eff_ds_x < 1.0 - _STRICT_EPS:
+            fp_w, eff_ds_x, clamped_x = float(config.output_width), 1.0, True
+        if eff_ds_y < 1.0 - _STRICT_EPS:
+            fp_h, eff_ds_y, clamped_y = float(config.output_height), 1.0, True
+
     # Select the native level whose downsample is <= effective downsample
     # (we read at a level that is at least as fine as needed, then resize down).
     # For anisotropic MPP, use the finer (smaller) downsample to avoid losing detail.
     eff_ds = min(eff_ds_x, eff_ds_y)
-
     native_level, native_ds = select_native_level(eff_ds, level_downsamples, config.allow_upsampling)
 
-    # Check: if the selected native level is coarser than the target (native_ds > eff_ds)
-    # and upsampling is not allowed, we'd be reading at lower resolution than requested.
-    # We allow this — we read at the best available native level and resize.
-    # But we warn if the native level is *finer* than requested and we're upsampling.
-    if native_ds < eff_ds * 0.99 and not config.allow_upsampling:
-        # Reading at a finer level than needed — this is fine, we resize down.
-        pass
-
-    return int(round(fp_w)), int(round(fp_h)), native_level, native_ds
+    return _with_effective_mpp(
+        config,
+        int(round(fp_w)),
+        int(round(fp_h)),
+        native_level,
+        native_ds,
+        slide_mpp_x,
+        slide_mpp_y,
+        applied=clamped_x or clamped_y,
+    )
 
 
 def _footprint_native_level(

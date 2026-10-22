@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -70,3 +71,27 @@ def test_corrupt_svs_listed_but_unopenable(data_dir: Path) -> None:
     records = reg.discover()
     assert len(records) == 1
     assert records[0].display_name == "broken"
+
+
+def test_stat_error_log_has_no_file_name(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """06-REVIEW WR-08: a stat failure logs the exception class only, never a file name or a path."""
+    secret = "SYNTH-secret-slide-name"
+    unreadable = data_dir / f"{secret}.svs"
+    unreadable.write_bytes(b"x")
+
+    def fail(self: SlideRegistry, path: Path) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(SlideRegistry, "_make_record", fail)
+    with caplog.at_level(logging.DEBUG, logger="app.services.slide_registry"):
+        assert SlideRegistry(data_dir).discover() == []
+    records = [r for r in caplog.records if r.name == "app.services.slide_registry"]
+    assert records, "the stat failure must still be logged"
+    text = " ".join(r.getMessage() for r in records) + " " + caplog.text
+    assert "PermissionError" in text
+    assert secret not in text
+    assert str(data_dir) not in text
+    assert str(data_dir.resolve()) not in text
+    assert ".svs" not in text

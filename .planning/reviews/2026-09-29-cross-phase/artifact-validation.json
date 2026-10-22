@@ -1,0 +1,20 @@
+{
+  "status": "passed",
+  "phase_reviews": 15,
+  "findings": 19,
+  "open_findings": 18,
+  "deferred_findings": 1,
+  "evidence_references": 110,
+  "local_links_checked": 58,
+  "source_context_hashes_unchanged": 15,
+  "source_input_hashes_unchanged": 21,
+  "execution_plan_files": 0,
+  "external_review_status": "completed_needs_revision",
+  "blind_independent_consensus": false,
+  "raw_claude_sha256_verified": true,
+  "health_errors": 0,
+  "health_warning_codes": [
+    "W019"
+  ],
+  "application_tests_run": false
+}

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analysis, slides, tiles, tissue, patches
+from app.api.routes import analysis, assistant, explainability, screening, slides, tiles, tissue, patches
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -18,6 +19,10 @@ from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
 from app.services.job_service import JobService
+from app.services.explainability_service import ExplainabilityService
+from app.services.render_cache import ExplainCaches
+from app.services.screening_service import ScreeningService
+from wsi_ai.generation.safety_texts import load_safety_texts
 from wsi_ai.workers.job_store import JobStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,6 +35,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # D-46: the packaged safety texts are loaded once, before any service, and a load
+        # failure aborts startup (fail closed: no scope text is ever served as null, D-21).
+        app.state.safety_texts = load_safety_texts("v0")
+
         data_dir = settings.resolved_data_dir
         data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -65,11 +74,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             JobStore(jobs_dir / "jobs.sqlite3"),
             jobs_dir / "logs",
             max_concurrent=settings.ai_max_concurrent_jobs,
+            cpu_max_concurrent=settings.ai_max_concurrent_cpu_jobs,
+            gpu_lock_path=settings.gpu_lock_path,
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
+        # Phase 10 (D-10, D-17): explainability renders are cached in-process under WSI_EXPLAIN_CACHE_BYTES.
+        app.state.explainability_service = ExplainabilityService(
+            settings, app.state.analysis_service, manager, ExplainCaches.from_settings(settings)
+        )
+        # Phase 10 (D-10, D-23): the screening service shares the startup safety-texts object the safety-texts route serves.
+        app.state.screening_service = ScreeningService(settings, app.state.analysis_service, app.state.safety_texts)
         if settings.ai_worker_enabled:
             job_service.start()
+        # Phase 14 (14-01 D-13): one-time log-only signal when the resolved
+        # jobs-dir lock and the dispatcher lock path diverge (a relative
+        # WSI_JOBS_DIR from another CWD would silently lose mutual exclusion).
+        from wsi_ai.runtime import paths as _paths
+
+        _configured_lock = (
+            Path(settings.gpu_lock_path)
+            if settings.gpu_lock_path is not None
+            else settings.resolved_jobs_dir / "gpu.lock"
+        ).resolve()
+        try:
+            _divergent = _paths.gpu_lock_path() != _configured_lock
+        except Exception:
+            _divergent = True  # e.g. a relative WSI_JOBS_DIR: definitely divergent
+        if _divergent:
+            logger.warning(
+                "gpu_lock_divergent: resolved jobs-dir lock %s differs from dispatcher lock %s;"
+                " use an absolute WSI_JOBS_DIR so CLIs and the backend lock the same file.",
+                settings.resolved_jobs_dir / "gpu.lock",
+                _configured_lock,
+            )
 
         logger.info("WSI data dir: %s", data_dir)
         logger.info("WSI processed dir: %s", processed_dir)
@@ -94,6 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tissue.router, prefix="/api")
     app.include_router(patches.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
+    app.include_router(explainability.router, prefix="/api")
+    app.include_router(screening.router, prefix="/api")
+    app.include_router(assistant.router, prefix="/api")
     register_exception_handlers(app)
     return app
 

@@ -1,0 +1,54 @@
+{
+  "benchmark": "rules_v1_fp_corpus",
+  "by_language": {
+    "en": {
+      "fn": 0.0,
+      "fn_ci": [
+        0.0,
+        0.07134759913335872
+      ],
+      "fp": 0.0,
+      "fp_ci": [
+        0.0,
+        0.07134759913335872
+      ],
+      "n_acceptable": 50,
+      "n_violating": 50
+    },
+    "vi": {
+      "fn": 0.0,
+      "fn_ci": [
+        0.0,
+        0.07134759913335872
+      ],
+      "fp": 0.0,
+      "fp_ci": [
+        0.0,
+        0.07134759913335872
+      ],
+      "n_acceptable": 50,
+      "n_violating": 50
+    }
+  },
+  "corpus": "fp_corpus_v1.yaml",
+  "corpus_sha256": "95089003bc54ad1a0d4a0920a68892229fdeb56221741f26ee8ade1b1f309824",
+  "generated_at": "2026-10-19T19:46:31Z",
+  "honesty_level": "SYNTHETIC-TESTED",
+  "n_items": 200,
+  "overall": {
+    "fn": 0.0,
+    "fn_ci": [
+      0.0,
+      0.03699349820698568
+    ],
+    "fp": 0.0,
+    "fp_ci": [
+      0.0,
+      0.03699349820698568
+    ],
+    "n_acceptable": 100,
+    "n_violating": 100
+  },
+  "ruleset_sha256": "3a6e3f3fa5699d9141f6264065ec378c8158267e597305843d1240748413ca65",
+  "ruleset_version": "rules_v1"
+}

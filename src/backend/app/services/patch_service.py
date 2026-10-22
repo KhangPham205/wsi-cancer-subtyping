@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.errors import ExtractionConfigError, PatchNotFoundError
+from app.errors import ExtractionConfigError, PatchCountLimitExceededError, PatchNotFoundError
 from app.schemas.tissue import (
     BoundaryPolicy,
     ExtractionResolutionMode,
@@ -31,6 +31,7 @@ from wsi_ai.imaging.coordinate_transform import validate_roi
 from wsi_ai.imaging.patch_extraction import (
     BoundaryPolicy as AiBoundaryPolicy,
     ExtractionResolutionMode as AiExtractionMode,
+    PatchCountLimitError,
     PatchExtractionConfig,
     PatchRecord,
     read_patch,
@@ -105,11 +106,20 @@ class PatchService:
                 slide_mpp_y=slide_mpp_y,
                 tissue_mask=tissue_mask,
             )
+        except PatchCountLimitError as exc:
+            # Must precede the generic ValueError branch (it is a ValueError).
+            raise PatchCountLimitExceededError(str(exc)) from exc
         except ValueError as exc:
             raise ExtractionConfigError(str(exc)) from exc
 
         # Build extraction_id.
-        extraction_id = compute_extraction_id(slide_id, config, ai_roi, tissue_mask_id)
+        extraction_id = compute_extraction_id(
+            slide_id,
+            config,
+            ai_roi,
+            tissue_mask_id,
+            mpp_tolerance_applied=result.mpp_tolerance_applied,
+        )
 
         # Cache.
         cached = CachedGrid(
@@ -144,6 +154,9 @@ class PatchService:
             target_mpp_y=params.target_mpp_y,
             actual_mpp_x=slide_mpp_x,
             actual_mpp_y=slide_mpp_y,
+            effective_mpp_x=result.effective_mpp_x,
+            effective_mpp_y=result.effective_mpp_y,
+            mpp_tolerance_applied=result.mpp_tolerance_applied,
             roi=roi,
             patches=patches_summary,
             truncated=truncated,
@@ -272,6 +285,7 @@ def _to_ai_config(params: PatchExtractionParams) -> PatchExtractionConfig:
         boundary_policy=AiBoundaryPolicy(params.boundary_policy.value),
         max_patch_count=params.max_patch_count,
         allow_upsampling=params.allow_upsampling,
+        mpp_tolerance=params.mpp_tolerance,
     )
 
 

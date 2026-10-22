@@ -1,0 +1,162 @@
+{
+  "conditions": {
+    "gpu_used_mib_before": 415,
+    "mem_available_bytes_before": 10689548288,
+    "notes": [
+      "synthetic fixture; runtime measurement only",
+      "cold means not resident in Ollama (after a keep_alive 0 unload); the OS page cache is not dropped because that needs sudo",
+      "the truncate:false overflow outcome is recorded as observed, not assumed (RESEARCH A1)"
+    ],
+    "percentile_method": "spikelib.percentiles: linear interpolation (numpy percentile)",
+    "swap_used_bytes_before": 3847376896
+  },
+  "decision": {
+    "adr": "ADR-30",
+    "reasons": [
+      "embedder_runtime_measured"
+    ],
+    "recommended": {
+      "digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+      "keep_alive": "5m",
+      "num_gpu": 0
+    },
+    "verdict": "go"
+  },
+  "git": {
+    "commit": "612010416bcb370fb8270c5797ee0eac966dde88",
+    "dirty": true
+  },
+  "honesty_level": "REAL-VERIFIED",
+  "host": {
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_total_mib": 4096,
+    "logical_cpus": 16,
+    "nvidia_driver": "595.91.07",
+    "platform": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
+    "ram_total_bytes": 16365973504
+  },
+  "measured_at": "2026-10-11T14:19:34Z",
+  "name": "embedder_runtime",
+  "notes": [],
+  "results": {
+    "batch": {
+      "approx_tokens_per_text": 320,
+      "batch_ms": 14782.528373005334,
+      "n_texts": 16,
+      "per_item_ms": 923.9080233128334,
+      "runs_ms": [
+        14772.932283987757,
+        14782.528373005334,
+        14828.743833990302
+      ]
+    },
+    "co_residency": {
+      "bge_size_vram": 0,
+      "honesty_level": "REAL-VERIFIED",
+      "keep_alive": "5m",
+      "mem_available_min_bytes": 9097125888,
+      "num_gpu0_honoured": true,
+      "qwen_evicted": false,
+      "qwen_size_vram_after": 2242012773,
+      "qwen_size_vram_before": 2242012773,
+      "swap_out_pages_delta": 52229
+    },
+    "cold_cpu": {
+      "cold_ms_median": 1783.9037589728832,
+      "method": "unload, then one embed with keep_alive 0 on the CPU",
+      "runs": [
+        {
+          "cold_ms": 1783.9037589728832,
+          "load_ms": 1678.495642
+        },
+        {
+          "cold_ms": 1765.6796989613213,
+          "load_ms": 1670.922216
+        },
+        {
+          "cold_ms": 1788.2547759800218,
+          "load_ms": 1696.618902
+        }
+      ]
+    },
+    "cosine": {
+      "batched_vs_single": {
+        "mean": 0.9999999999999994,
+        "meets_min_0999": true,
+        "min": 0.9999999999999989,
+        "n": 16,
+        "p01": 0.9999999999999989
+      },
+      "cpu_vs_gpu": {
+        "gpu_batch_ms": 15497.187108034268,
+        "gpu_run_size_vram": 664000265,
+        "mean": 0.9999946203536978,
+        "meets_min_0999": true,
+        "min": 0.9999874149202157,
+        "n": 16,
+        "p01": 0.9999879822833586
+      },
+      "target_min": 0.999
+    },
+    "digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+    "dim": 1024,
+    "fixture": {
+      "content": "synthetic fixture; runtime measurement only",
+      "name": "embed_texts",
+      "passages": 16,
+      "queries": 20,
+      "synthetic": true
+    },
+    "l2_norm": {
+      "max": 1.0000002707880409,
+      "min": 0.9999993530996385
+    },
+    "overflow": {
+      "embeddings_returned": 0,
+      "error_head": "{\"error\":\"the input length exceeds the context length\"}",
+      "http_status": 400,
+      "input_chars": 44704,
+      "outcome": "error",
+      "prompt_eval_count": null
+    },
+    "preflight": {
+      "baseline": {
+        "gpu_used_mib": 415,
+        "limits": {
+          "gpu_used_mib_max": 1024,
+          "mem_available_bytes_min": 3758096384,
+          "mem_available_bytes_warn_below": 4831838208
+        },
+        "mem_available_bytes": 10686054400,
+        "swap_used_bytes": 3847372800
+      },
+      "digest_prefix_expected": "790764642607",
+      "digest_prefix_match": true,
+      "digest_tags": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+      "model_present": true,
+      "ollama_version": "0.32.4",
+      "reachable": true
+    },
+    "warm_cpu": {
+      "method": "spikelib.percentiles (linear interpolation, numpy percentile) over single-query calls",
+      "n": 20,
+      "p50_ms": 205.64919197931886,
+      "p95_ms": 221.85538848279975,
+      "warmup_ms": 2712.8845420083962
+    }
+  },
+  "schema": "spike-result/1.0",
+  "software": {
+    "ollama_version": "0.32.4",
+    "packages": {
+      "httpx": "0.28.1",
+      "numpy": "2.5.3"
+    },
+    "python": "3.12.3"
+  },
+  "spike_id": "SPK-02",
+  "unverified": [
+    "the tags-endpoint digest equals the registry manifest digest"
+  ]
+}

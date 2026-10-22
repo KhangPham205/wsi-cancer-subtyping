@@ -19,7 +19,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +31,13 @@ STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
 ACTIVE_STATUSES = (STATUS_QUEUED, STATUS_RUNNING)
 JOB_ID_PATTERN = re.compile(r"^job_[0-9a-f]{16}$")
+
+#: The ``PRAGMA user_version`` this code reads and writes (D-05 migration v1).
+JOBS_USER_VERSION = 1
+
+
+class JobStoreVersionError(RuntimeError):
+    """The jobs DB is newer than this code (refuse loudly, never misread)."""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -83,6 +90,7 @@ class JobRecord:
     started_at: str | None
     finished_at: str | None
     updated_at: str
+    priority: int = 0  # D-05 migration v1; v0 rows default 0.
 
     @property
     def is_active(self) -> bool:
@@ -106,10 +114,12 @@ class JobRecord:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "updated_at": self.updated_at,
+            "priority": self.priority,
         }
 
 
 def _row_to_record(row: sqlite3.Row) -> JobRecord:
+    keys = set(row.keys())
     return JobRecord(
         job_id=row["job_id"],
         job_type=row["job_type"],
@@ -129,6 +139,7 @@ def _row_to_record(row: sqlite3.Row) -> JobRecord:
         started_at=row["started_at"],
         finished_at=row["finished_at"],
         updated_at=row["updated_at"],
+        priority=int(row["priority"]) if "priority" in keys and row["priority"] is not None else 0,
     )
 
 
@@ -138,13 +149,51 @@ class JobStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Idempotent v0 -> v1 migration inside ``BEGIN IMMEDIATE`` (D-05).
+
+        Adds the ``priority`` column (default 0, rows intact), the claim
+        index, and stamps ``user_version = 1``.  Concurrent first-opens
+        serialize on the write lock; a version above 1 raises
+        :class:`JobStoreVersionError`.  There is no ``lane`` column: the lane
+        derives from ``job_type`` via the registry.
+        """
+        with self._transaction() as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version > JOBS_USER_VERSION:
+                raise JobStoreVersionError(
+                    f"jobs DB {self.db_path} is version {version}, "
+                    f"this code reads v{JOBS_USER_VERSION} (newer-DB refusal)."
+                )
+            if version < JOBS_USER_VERSION:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+                if "priority" not in columns:
+                    conn.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_jobs_claim"
+                    " ON jobs (status, priority DESC, created_at)"
+                )
+                conn.execute(f"PRAGMA user_version = {JOBS_USER_VERSION}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
+            # The journal-mode transition needs momentary exclusive access and
+            # does not honour busy_timeout, so concurrent first-opens retry it
+            # briefly instead of crashing (14-01 concurrent-migration test).
+            deadline = time.monotonic() + 10.0
+            while True:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
             conn.execute("PRAGMA busy_timeout=30000")
             yield conn
         finally:
@@ -163,7 +212,7 @@ class JobStore:
 
     # -- creation -------------------------------------------------------------
     def submit(
-        self, job_type: str, slide_id: str, dedup_key: str, spec: dict[str, Any]
+        self, job_type: str, slide_id: str, dedup_key: str, spec: dict[str, Any], *, priority: int = 0
     ) -> tuple[JobRecord, bool]:
         """Create a queued job, or return the active job with the same dedup key."""
         with self._transaction() as conn:
@@ -177,8 +226,11 @@ class JobStore:
             now = _now()
             conn.execute(
                 "INSERT INTO jobs (job_id, job_type, slide_id, dedup_key, status, stage, spec_json,"
-                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, job_type, slide_id, dedup_key, STATUS_QUEUED, "queued", json.dumps(spec), now, now),
+                " priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job_id, job_type, slide_id, dedup_key, STATUS_QUEUED, "queued",
+                    json.dumps(spec), int(priority), now, now,
+                ),
             )
             row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             return _row_to_record(row), True
@@ -205,6 +257,23 @@ class JobStore:
             ).fetchone()
         return _row_to_record(row) if row else None
 
+    def latest_containing(self, token: str, *, job_type: str) -> JobRecord | None:
+        """Newest job of ``job_type`` whose ``+``-delimited dedup key contains ``token`` exactly.
+
+        Matches the whole token only (never a prefix of a longer id); every value is a bound
+        SQL parameter. Callers validate the token against ``FEATURE_ID_PATTERN`` first.
+        """
+        if "+" in token or "%" in token:
+            raise ValueError("token must not contain '+' or '%'")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE job_type = ? AND (dedup_key = ? OR "
+                "instr('+' || dedup_key || '+', '+' || ? || '+') > 0) "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (job_type, token, token),
+            ).fetchone()
+        return _row_to_record(row) if row else None
+
     def list_jobs(self, slide_id: str | None = None, limit: int = 50) -> list[JobRecord]:
         with self._connect() as conn:
             if slide_id is None:
@@ -223,13 +292,86 @@ class JobStore:
             rows = conn.execute("SELECT * FROM jobs WHERE status = ?", (STATUS_RUNNING,)).fetchall()
         return [_row_to_record(r) for r in rows]
 
+    def active_jobs(
+        self,
+        job_types: Sequence[str] | None = None,
+        *,
+        min_priority: int = 0,
+        statuses: Sequence[str] = ACTIVE_STATUSES,
+    ) -> list[JobRecord]:
+        """Active jobs, optionally filtered by kind and minimum priority (D-06).
+
+        The store knows nothing about lanes; callers pass
+        ``kinds_for_lane(lane)``.  Ordered priority-first, then FIFO.
+        """
+        query = "SELECT * FROM jobs WHERE status IN ({}) AND priority >= ?".format(
+            ", ".join("?" for _ in statuses)
+        )
+        params: list[Any] = [*statuses, int(min_priority)]
+        if job_types is not None:
+            job_types = tuple(job_types)
+            if not job_types:
+                return []
+            query += " AND job_type IN ({})".format(", ".join("?" for _ in job_types))
+            params.extend(job_types)
+        query += " ORDER BY priority DESC, created_at, rowid"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [_row_to_record(r) for r in rows]
+
+    def count_by_status(self, job_types: Sequence[str] | None = None) -> dict[str, int]:
+        """``{"queued": n, "running": n}`` over all or the given kinds (D-06)."""
+        query = "SELECT status, COUNT(*) FROM jobs WHERE status IN (?, ?)"
+        params: list[Any] = [STATUS_QUEUED, STATUS_RUNNING]
+        if job_types is not None:
+            job_types = tuple(job_types)
+            if not job_types:
+                return {"queued": 0, "running": 0}
+            query += " AND job_type IN ({})".format(", ".join("?" for _ in job_types))
+            params.extend(job_types)
+        query += " GROUP BY status"
+        counts = {"queued": 0, "running": 0}
+        with self._connect() as conn:
+            for status, count in conn.execute(query, params).fetchall():
+                counts[status] = int(count)
+        return counts
+
+    def requeue(self, job_id: str, message: str) -> bool:
+        """Move a ``running`` job back to ``queued`` (D-06, D-13 deferral).
+
+        ``created_at`` is kept so the job keeps its FIFO position;
+        ``worker_pid`` and ``started_at`` are cleared.  Returns True when a
+        row was requeued.
+        """
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE jobs SET status = ?, stage = ?, message = ?, worker_pid = NULL,"
+                " started_at = NULL, updated_at = ? WHERE job_id = ? AND status = ?",
+                (STATUS_QUEUED, STATUS_QUEUED, message, _now(), job_id, STATUS_RUNNING),
+            )
+            return cursor.rowcount > 0
+
     # -- state transitions ------------------------------------------------------
-    def claim_next(self) -> JobRecord | None:
-        """Atomically move the oldest queued job to ``running``."""
+    def claim_next(
+        self, job_types: Sequence[str] | None = None, *, min_priority: int = 0
+    ) -> JobRecord | None:
+        """Atomically move the oldest queued job to ``running`` (D-06).
+
+        Optional kind filter plus minimum priority; ties break FIFO
+        (``priority DESC, created_at, rowid``), so equal priorities keep the
+        legacy claim order.
+        """
         with self._transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM jobs WHERE status = ? ORDER BY created_at, rowid LIMIT 1", (STATUS_QUEUED,)
-            ).fetchone()
+            query = "SELECT * FROM jobs WHERE status = ? AND priority >= ?"
+            params: list[Any] = [STATUS_QUEUED, int(min_priority)]
+            if job_types is not None:
+                job_types = tuple(job_types)
+                if not job_types:
+                    return None
+                query += " AND job_type IN ({})".format(", ".join("?" for _ in job_types))
+                params.extend(job_types)
+            query += " ORDER BY priority DESC, created_at, rowid LIMIT 1"
+            row = conn.execute(query, params).fetchone()
             if row is None:
                 return None
             now = _now()

@@ -23,11 +23,13 @@ class PatchExtractionResponse(BaseModel):
 
     extraction_id: str
     slide_id: str
-    output_dir: str
     patch_count: int
     total_candidates: int
     accepted_count: int
     rejected_count: int
+    effective_mpp_x: float | None = None
+    effective_mpp_y: float | None = None
+    mpp_tolerance_applied: bool = False
 
 
 @router.post(
@@ -73,7 +75,9 @@ def extract_patches(
         request.tissue_mask_id,
     )
 
-    out_dir = patch_service.persist_extraction(
+    # Artifacts are published under processed_dir/<slide_id>/<extraction_id>;
+    # the response carries IDs and counts only, never a filesystem path (D-14).
+    patch_service.persist_extraction(
         manager,
         slide_id,
         preview.extraction_id,
@@ -83,11 +87,13 @@ def extract_patches(
     return PatchExtractionResponse(
         extraction_id=preview.extraction_id,
         slide_id=slide_id,
-        output_dir=str(out_dir),
         patch_count=preview.accepted_count,
         total_candidates=preview.total_candidates,
         accepted_count=preview.accepted_count,
         rejected_count=preview.rejected_count,
+        effective_mpp_x=preview.effective_mpp_x,
+        effective_mpp_y=preview.effective_mpp_y,
+        mpp_tolerance_applied=preview.mpp_tolerance_applied,
     )
 
 

@@ -40,6 +40,7 @@ from wsi_ai.imaging.patch_extraction import (
     ALGORITHM_VERSION as EXTRACTION_ALGORITHM_VERSION,
 )
 from wsi_ai.imaging.patch_extraction import (
+    DEFAULT_MPP_TOLERANCE,
     BoundaryPolicy,
     ExtractionResolutionMode,
     PatchExtractionConfig,
@@ -65,9 +66,17 @@ def compute_extraction_id(
     config: PatchExtractionConfig,
     roi: ROI | None,
     tissue_mask_id: str | None,
+    *,
+    mpp_tolerance_applied: bool = False,
 ) -> str:
-    """Deterministic extraction ID (same formula as the Phase 2 backend)."""
-    raw = f"{slide_id}|{config.cache_key()}|{roi}|{tissue_mask_id}"
+    """Deterministic extraction ID (same formula as the Phase 2 backend).
+
+    ``mpp_tolerance_applied`` is True only when the MPP tolerance changed the
+    footprint (``PatchGridResult.mpp_tolerance_applied``); the ID of every
+    extraction that did not need the tolerance is unchanged.
+    """
+    key = config.cache_key(mpp_tolerance_applied=mpp_tolerance_applied)
+    raw = f"{slide_id}|{key}|{roi}|{tissue_mask_id}"
     return "ext_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -118,7 +127,10 @@ def write_patch_manifest(
             "extraction_id": extraction_id,
             "original_dimensions": {"width": int(slide_width), "height": int(slide_height)},
             "tissue_mask_id": tissue_mask_id,
-            "extraction_config": _config_to_dict(config),
+            "extraction_config": _config_to_dict(
+                config, mpp_tolerance_applied=bool(result.mpp_tolerance_applied)
+            ),
+            "resolution": _resolution_block(config, result),
             "footprint": {"width": result.footprint_w, "height": result.footprint_h},
             "stride": {"x": result.stride_x, "y": result.stride_y},
             "native_level": result.native_level,
@@ -157,8 +169,15 @@ def atomic_publish_dir(tmp_dir: Path, final_dir: Path) -> None:
         os.replace(tmp_dir, final_dir)
 
 
-def _config_to_dict(config: PatchExtractionConfig) -> dict[str, Any]:
-    return {
+def _config_to_dict(
+    config: PatchExtractionConfig, *, mpp_tolerance_applied: bool = False
+) -> dict[str, Any]:
+    """Identity-relevant extraction config (feeds the manifest fingerprint).
+
+    The dict is byte-identical to the pre-tolerance form unless the tolerance
+    changed the geometry; only then does it gain ``mpp_tolerance``.
+    """
+    out = {
         "output_width": config.output_width,
         "output_height": config.output_height,
         "resolution_mode": config.resolution_mode.value,
@@ -170,6 +189,35 @@ def _config_to_dict(config: PatchExtractionConfig) -> dict[str, Any]:
         "min_tissue_fraction": config.min_tissue_fraction,
         "boundary_policy": config.boundary_policy.value,
         "max_patch_count": config.max_patch_count,
+    }
+    if mpp_tolerance_applied:
+        out["mpp_tolerance"] = config.mpp_tolerance
+    return out
+
+
+def _relative_error(effective: float | None, target: float | None) -> float | None:
+    if effective is None or target is None or target <= 0:
+        return None
+    return round((effective - target) / target, 6)
+
+
+def _resolution_block(config: PatchExtractionConfig, result) -> dict[str, Any]:
+    """Delivered-resolution record (D-10). Informational: not fingerprinted."""
+    target_mode = config.resolution_mode == ExtractionResolutionMode.TARGET_MPP
+    target_x = config.target_mpp_x if target_mode else None
+    target_y = config.target_mpp_y if target_mode else None
+    return {
+        "resolution_mode": config.resolution_mode.value,
+        "slide_mpp_x": result.slide_mpp_x,
+        "slide_mpp_y": result.slide_mpp_y,
+        "target_mpp_x": target_x,
+        "target_mpp_y": target_y,
+        "effective_mpp_x": result.effective_mpp_x,
+        "effective_mpp_y": result.effective_mpp_y,
+        "relative_mpp_error_x": _relative_error(result.effective_mpp_x, target_x),
+        "relative_mpp_error_y": _relative_error(result.effective_mpp_y, target_y),
+        "mpp_tolerance": result.mpp_tolerance if target_mode else None,
+        "mpp_tolerance_applied": bool(result.mpp_tolerance_applied),
     }
 
 
@@ -267,6 +315,7 @@ class PatchManifest:
             min_tissue_fraction=float(cfg.get("min_tissue_fraction", 0.0)),
             boundary_policy=BoundaryPolicy(cfg.get("boundary_policy", "skip")),
             max_patch_count=int(cfg.get("max_patch_count", 100_000)),
+            mpp_tolerance=float(cfg.get("mpp_tolerance", DEFAULT_MPP_TOLERANCE)),
         )
 
     def patch_record(self, index: int) -> PatchRecord:
@@ -383,6 +432,7 @@ def manifest_summary(metadata: dict[str, Any]) -> dict[str, Any]:
         "native_level": metadata.get("native_level"),
         "native_level_downsample": metadata.get("native_level_downsample"),
         "roi": metadata.get("roi"),
+        "resolution": metadata.get("resolution"),
         "created_at": metadata.get("created_at"),
     }
 

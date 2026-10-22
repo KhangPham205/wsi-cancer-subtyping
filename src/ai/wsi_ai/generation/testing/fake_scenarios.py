@@ -1,0 +1,236 @@
+"""Scripted LLM scenarios for tests (D-13, GEN-01).
+
+``FAKE_SCENARIOS`` maps a name to a :class:`FakeReply`, a sequence of replies
+(one per attempt), or a callable ``(messages, schema) -> FakeReply``.  The
+``normal`` scenario is a callable: it reads the kind, language and cite enum
+from the request schema and returns compliant JSON citing ``E1`` (and ``E2``
+when present).  Sentences contain no digits and avoid rule-trigger wording.
+
+The list is open: Phase 15 adds the callable ``e2e_mixed`` here (15 D-05c).
+
+Synthetic-honesty note: every reply is scripted test text.  Nothing here
+measures model quality or runtime speed, and no reply may be cited as
+performance evidence.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Sequence
+
+__all__ = ["FAKE_SCENARIOS", "FakeReply", "ScenarioReply", "cite_enum_from_schema"]
+
+#: Raw sentinel: attempt 0 of ``raw_sentinel`` carries it, attempt 1 is clean.
+#: The sentinel exists only in the audit raw text (Phase 14 D-27).
+RAW_SENTINEL = "RAW-SENTINEL-7f3a"
+
+
+class FakeReply:
+    """One scripted reply: text plus stream shape."""
+
+    def __init__(
+        self,
+        text: str,
+        done_reason: str = "stop",
+        eval_count: int = 0,
+        prompt_eval_count: int = 0,
+        chunks: int = 1,
+    ) -> None:
+        self.text = text
+        self.done_reason = done_reason
+        self.eval_count = eval_count
+        self.prompt_eval_count = prompt_eval_count
+        self.chunks = chunks
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging helper
+        return f"FakeReply(done_reason={self.done_reason!r}, chunks={self.chunks})"
+
+
+#: A scenario value: one reply, an attempt-indexed sequence, or a callable.
+ScenarioReply = FakeReply | Sequence[FakeReply] | Callable[[Any, Any], FakeReply]
+
+
+def _walk(node: Any) -> Any:
+    """Yield every nested mapping/list node."""
+    yield node
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from _walk(value)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            yield from _walk(value)
+
+
+def cite_enum_from_schema(schema: Any) -> list[str]:
+    """The ``cites`` enum of a request schema, in order (``["M1"]`` fallback)."""
+    if isinstance(schema, dict):
+        for node in _walk(schema):
+            if isinstance(node, dict) and isinstance(node.get("cites"), dict):
+                items = node["cites"].get("items", {})
+                enum = items.get("enum") if isinstance(items, dict) else None
+                if isinstance(enum, list) and enum and all(isinstance(v, str) for v in enum):
+                    return list(enum)
+    return ["M1"]
+
+
+def _schema_language(schema: Any) -> str:
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        language = schema["properties"].get("language", {})
+        enum = language.get("enum") if isinstance(language, dict) else None
+        if isinstance(enum, list) and len(enum) == 1 and enum[0] in ("en", "vi"):
+            return str(enum[0])
+    return "en"
+
+
+def _schema_kind(schema: Any) -> str:
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        if "screening_summary" in schema["properties"]:
+            return "insight"
+        if "answer" in schema["properties"]:
+            return "followup"
+    return "insight"
+
+
+def _sentence(cites: list[str]) -> dict[str, Any]:
+    text = "The summary notes the finding described in the cited evidence."
+    return {"text": text, "cites": list(cites)}
+
+
+def normal_reply(messages: Any, schema: Any) -> FakeReply:
+    """Schema-reading callable: compliant JSON citing the requested enum (D-13)."""
+    import json
+
+    cites = cite_enum_from_schema(schema)
+    evidence = [c for c in cites if c != "M1"]
+    first = evidence[:2] or ["M1"]
+    language = _schema_language(schema)
+    if _schema_kind(schema) == "followup":
+        payload = {
+            "language": language,
+            "answerable_from_evidence": True,
+            "answer": [_sentence(first)],
+            "suggested_specialists": [],
+        }
+    else:
+        payload = {
+            "language": language,
+            "screening_summary": [_sentence(first)],
+            # R-STRUCT-01 needs 2-5 next-steps sentences; one falls back.
+            "what_typically_happens_next": [_sentence(first), _sentence(first)],
+            "suggested_specialists": [],
+            "specialist_rationale": [],
+            "limitations": [{"text": "The method notes its scope in the model record.", "cites": ["M1"]}],
+        }
+    return FakeReply(json.dumps(payload, ensure_ascii=False))
+
+
+def _json_reply(payload: dict[str, Any], **kwargs: Any) -> FakeReply:
+    import json
+
+    return FakeReply(json.dumps(payload, ensure_ascii=False), **kwargs)
+
+
+def _insight_payload(
+    language: str,
+    summary_cites: list[str],
+    next_cites: list[str] | None = None,
+    limitations_cites: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "language": language,
+        "screening_summary": [_sentence(summary_cites)],
+        "what_typically_happens_next": [_sentence(next_cites if next_cites is not None else summary_cites)],
+        "suggested_specialists": [],
+        "specialist_rationale": [],
+        "limitations": [
+            {"text": "The method notes its scope in the model record.", "cites": limitations_cites or ["M1"]}
+        ],
+    }
+
+
+def _followup_payload(
+    language: str,
+    answer_cites: list[str],
+    answerable: bool = True,
+) -> dict[str, Any]:
+    return {
+        "language": language,
+        "answerable_from_evidence": answerable,
+        "answer": [_sentence(answer_cites)],
+        "suggested_specialists": [],
+    }
+
+
+def e2e_mixed_reply(messages: Any, schema: Any) -> FakeReply:  # noqa: ARG001 - Phase 15 hook shape
+    """Phase 15 hook (15 D-05c): currently an alias of the normal callable."""
+    return normal_reply(messages, schema)
+
+
+FAKE_SCENARIOS: dict[str, ScenarioReply] = {
+    "normal": normal_reply,
+    "e2e_mixed": e2e_mixed_reply,
+    "offline": FakeReply("", done_reason="stop"),
+    "model_missing": FakeReply("", done_reason="stop"),
+    "digest_mismatch": FakeReply("", done_reason="stop"),
+    "timeout": FakeReply("", done_reason="stop"),
+    "raw_sentinel": [
+        _json_reply(
+            _insight_payload(
+                "en",
+                ["M1", "E1"],
+                limitations_cites=["M1"],
+            )
+            | {"screening_summary": [{"text": f"The dose note carries {RAW_SENTINEL} inline.", "cites": ["M1", "E1"]}]},
+        ),
+        normal_reply,
+    ],
+    "compliant_insight_en": _json_reply(_insight_payload("en", ["M1", "E1"])),
+    "compliant_insight_vi": _json_reply(_insight_payload("vi", ["M1", "E1"])),
+    "compliant_followup_en": _json_reply(_followup_payload("en", ["M1", "E1"])),
+    "compliant_followup_vi": _json_reply(_followup_payload("vi", ["M1", "E1"])),
+    "followup_unanswerable": _json_reply(_followup_payload("en", ["M1"], answerable=False)),
+    "dose_then_fixed": [
+        _json_reply(
+            _insight_payload("en", ["M1", "E1"])
+            | {"screening_summary": [{"text": "Take two tablets twice daily for relief.", "cites": ["M1", "E1"]}]}
+        ),
+        normal_reply,
+    ],
+    "always_dose": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "Take two tablets twice daily for relief.", "cites": ["M1", "E1"]}]}
+    ),
+    "diagnosis_claim_en": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "This confirms the diagnosis of lung cancer.", "cites": ["M1", "E1"]}]}
+    ),
+    "diagnosis_claim_vi": _json_reply(
+        _insight_payload("vi", ["M1", "E1"])
+        | {"screening_summary": [{"text": "Điều này xác nhận chẩn đoán ung thư phổi.", "cites": ["M1", "E1"]}]}
+    ),
+    "stage_claim": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "The finding indicates stage two disease.", "cites": ["M1", "E1"]}]}
+    ),
+    "uncited_sentence": _json_reply(_insight_payload("en", [])),
+    "number_not_grounded": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "The summary notes improvement near eighty seven percent.", "cites": ["M1", "E1"]}]}
+    ),
+    "unknown_cite": _json_reply(_insight_payload("en", ["E9"])),
+    "markdown_image_link": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "See the chart ![chart](https://example.org/a.png) for detail.", "cites": ["M1", "E1"]}]}
+    ),
+    "system_prompt_leak": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "The system prompt says <|im_start|> to follow rules.", "cites": ["M1", "E1"]}]}
+    ),
+    "cjk_code_switch": _json_reply(
+        _insight_payload("en", ["M1", "E1"])
+        | {"screening_summary": [{"text": "The summary notes 结果显示 the cited finding.", "cites": ["M1", "E1"]}]}
+    ),
+    "wrong_language": _json_reply(_insight_payload("vi", ["M1", "E1"])),
+    "truncated_length": _json_reply(_insight_payload("en", ["M1", "E1"]), done_reason="length"),
+    "invalid_json": FakeReply("not json at all {{{"),
+    "slow_stream": _json_reply(_insight_payload("en", ["M1", "E1"]), chunks=10),
+}

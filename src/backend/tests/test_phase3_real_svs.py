@@ -162,8 +162,11 @@ def test_real_embeddings_flow_through_mil_predictor(client, slide_and_extraction
     from wsi_ai.models.model_registry import ModelRegistry
 
     sid, ext = slide_and_extraction
+    # Since Phase 8 the same extraction can also hold ConvNeXtV2-T and Swin-T caches (768-d);
+    # this mechanics test uses the 1024-d ResNet-50 baseline cache.
     meta = next(m for m in list_feature_caches(PROCESSED, sid)
-                if m["identity"]["extraction_id"] == ext["extraction_id"])
+                if m["identity"]["extraction_id"] == ext["extraction_id"]
+                and m["identity"]["encoder_id"] == DEFAULT_ENCODER_ID)
     entry = open_feature_cache(PROCESSED / sid / "features" / meta["feature_id"])
     ident = entry.identity
     torch.manual_seed(0)
