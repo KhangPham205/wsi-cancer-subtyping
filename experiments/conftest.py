@@ -26,6 +26,13 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (a test run must never become evidence or overwrite a registered model, R-40).
     ``WSI_EXPERIMENTS_RUNS_DIR`` is ``tmp_path`` itself so a relative
     ``output_dir: runs`` inside a test's own tmp tree stays an allowed run dir.
+    15-02 pins ``WSI_ASSISTANT_DIR`` (plus ``WSI_AUDIT_DB``) under tmp: the
+    benchmark scripts serve the full backend app
+    (``TestClient(create_app(settings))``), whose lifespan migrates the
+    assistant store at ``settings.assistant_db_path``; without this pin the
+    unset ``assistant_dir`` falls back to the non-overridable
+    ``data_root()`` — the real repo ``data/`` — and a run materialises a
+    transient real ``data/assistant/assistant.sqlite3`` (R-40).
     """
     monkeypatch.setenv("WSI_OLLAMA_HOST", "http://127.0.0.1:9")
     monkeypatch.setenv("WSI_JOBS_DIR", str(tmp_path / "jobs"))
@@ -34,3 +41,5 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(tmp_path))
     monkeypatch.setenv("WSI_PROCESSED_DIR", str(tmp_path / "processed"))
     monkeypatch.setenv("WSI_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("WSI_ASSISTANT_DIR", str(tmp_path / "assistant"))
+    monkeypatch.setenv("WSI_AUDIT_DB", str(tmp_path / "assistant" / "audit.sqlite3"))
