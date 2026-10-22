@@ -353,6 +353,9 @@ def _real_assistant_state_unchanged():
 # --------------------------------------------- 14-01 D-17 real-state guard (R-40)
 _REAL_JOBS_STATE_EXCLUDED_NAMES = frozenset({"dispatcher.json", "gpu.lock", "gpu.lock.json"})
 _REAL_JOBS_STATE_EXCLUDED_DIRS = frozenset({"logs"})
+# SQLite sidecars: a read-only open of a WAL-mode DB (this snapshot's own) rewrites -shm,
+# so their mtimes are noise; real writes still show in the owning DB's #rows fingerprint.
+_REAL_JOBS_STATE_SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
 def _assistant_jobs_state_snapshot() -> dict[str, tuple[int, int] | str]:
@@ -375,6 +378,8 @@ def _assistant_jobs_state_snapshot() -> dict[str, tuple[int, int] | str]:
             if any(part in _REAL_JOBS_STATE_EXCLUDED_DIRS for part in path.relative_to(base).parts):
                 continue
             if path.name in _REAL_JOBS_STATE_EXCLUDED_NAMES:
+                continue
+            if path.name.endswith(_REAL_JOBS_STATE_SQLITE_SIDECARS):
                 continue
             if not (path.is_file() or path.is_symlink()):
                 continue

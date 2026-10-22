@@ -126,6 +126,9 @@ def _isolate_wsi_env(
 _REAL_STATE_ROOTS = ("data/assistant", "data/jobs")
 _REAL_STATE_EXCLUDED_NAMES = frozenset({"dispatcher.json", "gpu.lock", "gpu.lock.json"})
 _REAL_STATE_EXCLUDED_DIRS = frozenset({"logs"})
+# SQLite sidecars: a read-only open of a WAL-mode DB (this snapshot's own) rewrites -shm,
+# so their mtimes are noise; real writes still show in the owning DB's #rows fingerprint.
+_REAL_STATE_SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
 def _real_state_snapshot() -> dict[str, tuple[int, int] | str]:
@@ -148,6 +151,8 @@ def _real_state_snapshot() -> dict[str, tuple[int, int] | str]:
             if any(part in _REAL_STATE_EXCLUDED_DIRS for part in path.relative_to(base).parts):
                 continue
             if path.name in _REAL_STATE_EXCLUDED_NAMES:
+                continue
+            if path.name.endswith(_REAL_STATE_SQLITE_SIDECARS):
                 continue
             if not (path.is_file() or path.is_symlink()):
                 continue
