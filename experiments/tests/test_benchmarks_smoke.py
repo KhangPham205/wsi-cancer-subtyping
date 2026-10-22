@@ -329,3 +329,92 @@ def test_systems_record_schema_fields(rs, ll, fake_proc: Path, fake_smi: Path, t
         rs.validate_systems_record(item)
         assert D44_RECORD_KEYS <= set(item) and item["honesty_level"] == "SYNTHETIC-TESTED" and item["scenario"] == scenario
         assert item["summary"]["n"] > 0 and "status" not in item
+
+
+# ------------------------------------------------------------------------------------------------ P1, P3, P9 (D-45)
+def _records(ll, tmp_path: Path, fake_proc: Path, fake_smi: Path, scenario: str, *extra: str) -> dict:
+    code, systems = _dry_run(ll, tmp_path, fake_proc, fake_smi, "--scenario", scenario, *extra)
+    assert code == 0
+    return json.loads((systems / "llm_latency.json").read_text(encoding="utf-8"))["scenarios"][scenario]
+
+
+def test_p1_unloads_and_checks_cold_before_every_repeat(ll, fake_proc: Path, fake_smi: Path, tmp_path: Path, monkeypatch) -> None:
+    unloads: list[int] = []
+    original = ll.build_dry_rig
+
+    def counting(systems_dir):
+        rig = original(systems_dir)
+        rig.unload = lambda: unloads.append(1)
+        rig.assert_cold = lambda provider: unloads.append(2)
+        return rig
+
+    monkeypatch.setattr(ll, "build_dry_rig", counting)
+    record = _records(ll, tmp_path, fake_proc, fake_smi, "p1")
+    assert unloads == [1, 2, 1, 2, 1, 2]  # 3 repeats, each: unload, then the empty /api/ps check
+    assert record["summary"]["n"] == 3 and all(item["cold_start"] for item in record["repeats"])
+    assert [item["repeat"] for item in record["repeats"]] == [0, 1, 2]  # measurement order kept
+
+
+def test_p3_follow_ups_cover_suggested_keys_and_dev_gold_only(ll, fake_proc: Path, fake_smi: Path, tmp_path: Path) -> None:
+    record = _records(ll, tmp_path, fake_proc, fake_smi, "p3")
+    suggested = [item for item in record["repeats"] if item["source"] == "suggested"]
+    gold = [item for item in record["repeats"] if item["source"] == "gold_dev"]
+    keys = ["next_steps", "tests", "subtype_meaning", "heatmap_meaning", "reliability", "specialist"]
+    assert [item["suggested_key"] for item in suggested if item["language"] == "en"] == keys
+    assert len(suggested) == 12 and len(gold) == 8 and record["summary"]["n"] == 20  # (6 + 4) x 2 languages
+    assert record["options"]["gold_source"] == "dry_run_builtin"
+    assert all(item["kind"] == "followup" for item in record["repeats"])
+    assert "question" not in json.dumps(record["repeats"])  # no question text is stored, only keys and qids
+
+
+def test_dev_gold_questions_never_pick_a_test_or_unassigned_item(ll) -> None:
+    from types import SimpleNamespace
+
+    def item(qid: str, split, lang: str = "en", intents=("follow_up",)):
+        return SimpleNamespace(qid=qid, split=split, lang=lang, retrieval_intents=intents, question=f"text {qid}")
+
+    items = [item("q-c", "dev"), item("q-a", "dev"), item("q-t", "test"), item("q-u", None), item("q-v", "dev", "vi"), item("q-r", "dev", intents=("summary",))]
+    assert ll.dev_gold_questions(items, "en", 2) == [("q-a", "text q-a"), ("q-c", "text q-c")]
+    with pytest.raises(ValueError):
+        ll.dev_gold_questions(items, "en", 3)  # the test and unassigned items are not eligible, so only 2 exist
+
+
+def test_p3_reads_the_dev_split_of_a_gold_dir(ll, fake_proc: Path, fake_smi: Path, tmp_path: Path) -> None:
+    gold_src = BENCHMARKS.parents[1] / "src" / "ai" / "tests" / "fixtures" / "gold"
+    gold_dir = tmp_path / "gold"
+    gold_dir.mkdir()
+    for name in ("mini_groups.jsonl", "mini_questions.jsonl", "mini_report_items.jsonl"):
+        (gold_dir / name.replace("mini_", "")).write_text((gold_src / name).read_text(encoding="utf-8"), encoding="utf-8")
+    record = _records(ll, tmp_path, fake_proc, fake_smi, "p3", "--gold-dir", str(gold_dir), "--gold-count", "1")
+    assert record["options"]["gold_source"] == "gold_dir_dev_split"
+    assert sorted(item["qid"] for item in record["repeats"] if item["source"] == "gold_dev") == [
+        "q-luad-terminology-01-en",
+        "q-luad-terminology-01-vi",
+    ]
+    # the same group turned into a test group leaves no eligible question: refused before any request
+    groups = (gold_dir / "groups.jsonl").read_text(encoding="utf-8").replace('"split": "dev"', '"split": "test"')
+    (gold_dir / "groups.jsonl").write_text(groups, encoding="utf-8")
+    code = ll.main(["--scenario", "p3", "--dry-run-fake", "--systems-dir", str(tmp_path / "refused"), "--gold-dir", str(gold_dir), "--gold-count", "1"])
+    assert code == 2 and not (tmp_path / "refused" / "llm_latency.json").exists()
+
+
+def test_p9_reloads_the_model_for_every_thread_count(ll, fake_proc: Path, fake_smi: Path, tmp_path: Path, monkeypatch) -> None:
+    unloads: list[int] = []
+    original = ll.build_dry_rig
+
+    def counting(systems_dir):
+        rig = original(systems_dir)
+        rig.unload = lambda: unloads.append(1)
+        return rig
+
+    monkeypatch.setattr(ll, "build_dry_rig", counting)
+    record = _records(ll, tmp_path, fake_proc, fake_smi, "p9", "--num-threads", "4", "8", "12")
+    assert [item["num_thread"] for item in record["repeats"]] == [4, 8, 12] and len(unloads) == 3
+    assert record["options"]["reload_each_value"] is True
+
+
+def test_dry_run_exit_codes_refuse_a_missing_real_input(ll, tmp_path: Path, capsys) -> None:
+    code = ll.main(["--scenario", "p2", "--run", "--systems-dir", str(tmp_path / "x")])
+    assert code == 2  # a real run without --inference-result is refused before the model is touched
+    out = capsys.readouterr().out
+    assert '"usage"' in out or "invalid_output_dir" in out
