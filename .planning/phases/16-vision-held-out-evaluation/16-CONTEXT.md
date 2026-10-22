@@ -89,6 +89,7 @@
   - Phase 16 never edits or deletes the lock; only `TestLock` writes it.
   - Record: `test/test_access.json` is written by Phase 5 `write_test_access_record(run_dir, grant)`: `{access_index, test_access_count, subject_sha256, is_new, acquired_at, reason, lock_file_rel: "data/eval_locks/tcga_nsclc_luad_lusc/<test_set_sha256>.json", lock_file_sha256_after}` plus **`task_id` and `test_set_sha256`**, so every access record carries the same key as the lock. If the Phase 5 writer lacks those two keys, 16-01 adds them there as optional keyword arguments (additive, in the owner module; never a second writer). Rerun and attention records (`test/rerun_<n>/test_access.json`, `test/attention_access.json`) use the same writer and carry the same key. No record holds an absolute path.
   - **Decided 2026-10-19 (user, at plan-phase; RESEARCH A2/C5):** the rerun and attention records get one additive optional keyword on Phase 5's `write_test_access_record`: `relpath: str = "test/test_access.json"`. The default output is unchanged. The value must stay under `<run_dir>/test/`, with no `..` and no absolute path, and a test in `test_test_lock.py` pins it. There is still only one writer.
+  - 2026-10-22, pointer by gap plan 16-38: the count-0 check of the three preparation stages is lifted for a reasoned new access after access 1, per the STATE.md user decision of 2026-10-21 ("gap plan later", OPEN 16-20) and the ADR-49 amendment (gap closure 16-35 and 16-36) in docs/DECISIONS.md.
 - **D-08 Seed refits:** (`--stage seed-refits`, before the freeze, dev-only).
   - Trains V4 with seeds **3337 and 3338** on `split.refit` of the split loaded by `load_cv_split` (same config, shared lr, the frozen inner split, `test_policy: locked` → `TestAccessRefused` guard). The seeds lie outside the fold unit seeds `1337+100·r+k` (1337–1541, 07 D-16), the refit seed 1337 and the patient-grouped sensitivity split, which reuses seed 1337 (repeat seeds 1337–1339, unit seeds 1337–1541; 09 D-39 after R-41). Only init and subsampling vary, never the partition (EVALUATION §3.7).
   - Uses Phase 7's `runner.run_refit(ctx, split, *, model_id, learning_rate, seed=1337, calibration)` (07 D-28), which the Phase 9 refit reuses (09 D-35). `seed` already exists there; `experiments/refit_model.py` gains `--seed` only if it is absent. The default behaviour is unchanged and pinned by a test.
@@ -345,6 +346,7 @@
   - Both are filled in `AnalysisService.list_models()` (`analysis_service.py:119-137`) from `load_model_card`, and `held_out_test_status` becomes `"evaluated"`.
   - Phase 10's `ModelCardView` (`app/schemas/explainability.py`, 10 D-20) gains a typed, additive `HeldOutTestView` for `metrics.held_out_test` (hash prefixes only). The screening summary's existing `held_out_test_text` (10 D-21) carries `block.text`; no new field is added.
   - API responses pass `scan_public_payload` (tested). The import guard (`test_analysis_api.py:178-196`) stays green.
+  - 2026-10-22, pointer by gap plan 16-38: the dict typing of `held_out_roc_auc` is superseded by the typed five-key `HeldOutRocAuc` model (IN-06b, 16-31); see the ADR-50 amendment (gap closure 16-30 to 16-33) in docs/DECISIONS.md.
 - **D-36 Frontend:**
   - `services/api.ts` `ModelInfo` and the card-view type mirror the new fields.
   - The `AnalysisPanel` line `analysis-held-out-status` (Phase 7) shows "Held-out ROC-AUC {v} (95 % CI {lo}–{hi}) · {n} patients, site-disjoint · test accessed {N} time(s)" when evaluated, and is unchanged otherwise.
@@ -743,6 +745,7 @@ Line numbers were verified at commit `8b2dd35`; the code in the working tree is 
 - Confidence-band design and thresholds (only reported here if Phase 7/10 defined them on OOF) → Phase 10 / v2.
 - More seed refits (beyond 2) or seed stability for every variant → v2, optional.
 - Any second test access → never planned; it would be reported as #2.
+  - 2026-10-22, pointer by gap plan 16-38: the capability to prepare one now exists (16-35), proven on synthetic worlds only; no second access of the real test is made or planned, so the idea stays deferred (STATE.md user decision of 2026-10-21, "gap plan later"; ADR-49 amendment in docs/DECISIONS.md).
 - RAG gold-set and safety test unlocks → **Phase 17**. Final Vietnamese report, demo and reproducible setup → **Phase 18** (it consumes `docs/vision-heldout-report.md` and the updated cards).
 </deferred>
 

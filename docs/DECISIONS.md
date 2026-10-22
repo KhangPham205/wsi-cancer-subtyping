@@ -2341,7 +2341,7 @@ exit-code table is shared; R-49: one held-out attention path).
 
 - The test is spent after access 1. A fresh checkout, a re-folded split or a new checkpoint set against the same test ids meets
   the same lock and needs a reason.
-- **Known limit (decided with the user 2026-10-21, "gap plan later").** A reasoned second access cannot be prepared after access
+- **Known limit (decided with the user 2026-10-21, "gap plan later"; superseded by the amendment below, gap closure 16-35 and 16-36).** A reasoned second access cannot be prepared after access
   1: preflight, seed-refits and freeze exit 4 `test_lock_count_nonzero` on a spent lock (D-07's count-0 check is unconditional),
   so `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1. This is stricter than the
   intended flow (a model change after the unlock is a new, reasoned, counted access in a new run directory) and has no workaround:
@@ -2369,6 +2369,43 @@ exit-code table is shared; R-49: one held-out attention path).
 **Revisit if:** the gap plan lands (the preparation of a second access changes), the test membership changes (a new test set is
 a new lock key, not a reset), a model is to be changed after the unlock, Phase 17 needs the same lock for its own test, or the
 real unlock finds that a member cannot be scored (exit 6 goes back to Phase 8, never to a skipped slide).
+
+**Amendment (gap closure 16-35 and 16-36, 2026-10): a reasoned second access can be prepared after access 1.**
+
+- **Why.** The Consequences above recorded a known limit: after access 1, preflight, seed-refits and freeze exited 4
+  `test_lock_count_nonzero` on a spent lock, so a model change could not be prepared as a new counted access. The user decided on
+  2026-10-21 "gap plan later" (the code stayed unchanged through the real unlock), and 16-35 is that gap plan. This supersedes the
+  Consequences "Known limit" bullet (its text is kept) and the "count 0" clause of the "idempotent lock" bullet for exactly the
+  three preparation stages; the rest of D-07 stands.
+- **What changed.** Preflight, seed-refits and freeze accept a lock count of at least 1 only with `--new-test-access` and
+  `--reason` (at least 10 non-space characters, scanned with the privacy profile before use). The preparation is recorded as
+  `new_test_access` in `preflight.json` and in the run manifest, including the lock count it was prepared at. Every later stage of
+  that run directory (seed-refits, freeze, run) needs the same reason and the same lock count; a reason that differs, or a count
+  that has moved since the preparation, exits 2 and the operator prepares a new run directory. The flag at count 0, or without
+  a reason, exits 2. The run stage then makes the one counted access with the same flags, so the lock count becomes N + 1, the
+  reason sits in the lock and in `test_access.json`, and every label of that run reads "test accessed N + 1 time(s)". The no-flag
+  behaviour is unchanged: a spent lock still exits 4 `test_lock_count_nonzero`, and a run preflighted at count 0 and run later with
+  the flag still works as before. To read a spent lock, the seed refits pass a default-off `allow_spent_lock` keyword through
+  `experiments/run_ablation.py` and `experiments/refit_model.py` (`cv_common.lock_status` `require_unaccessed`), and only with
+  `--new-test-access`; their behaviour without it is unchanged.
+- **Invariants kept.** The three preparation stages stay read-only for the lock (they never call `acquire` and leave its bytes
+  unchanged); there is still one production caller of `lock.acquire(`, in the run stage; a run directory that already holds access
+  outputs is never reopened (exit 2); `TestLock` stays the only writer and the lock is never edited, reset, moved or repointed.
+  The access-1 files of the first run directory stay byte-identical.
+- **New refusal.** `subject_already_accessed` (exit 4, raised through `_fail` like `test_lock_busy`, so the D-40 exit table and its
+  test are unchanged and no exit code is added): a frozen set whose subject the lock already records as an access is not a second
+  access. It is refused at freeze and at run from another run directory; a repeat of the same subject is a `--rerun` of that
+  access (D-02), not a new one. The restart of a run's own incomplete publish is not a drift or a second access.
+- **Help text and hardening (16-36).** The argparse help of `--new-test-access`, `--rerun` and `--reason` is derived from
+  `STAGE_FLAGS`, so it names the stages that take each flag. Three small hardening items ride along with no effect on any
+  published number: IN-02 (a plan whose `positive_class_for_auc` is not the task's last class exits 2 at preflight, before any lock
+  access; the real plan names LUSC and is unaffected), IN-03 (the deletion-AUC bootstrap uses the protocol bootstrap seed, and
+  `attention_checks.json` records `bootstrap_seed` next to the deletion `seed` in future runs only; the published run is not
+  recomputed) and IN-04 (`_branch_roles` tolerates a contract without `model_config`).
+- **Status.** The capability is proven on synthetic worlds only. No second access of the real test exists and none is planned; the
+  real lock still reads 1. The README runbook ("Model change, new access") and the DEV_GUIDE describe the prepared path.
+- **Revisit if** condition met. The first condition above ("the gap plan lands") is now met by this amendment; the other conditions
+  stand.
 
 ---
 
@@ -2439,6 +2476,34 @@ output has to be pseudonymous by construction.
 **Revisit if:** a larger or external cohort is tested (V2-02, V2-03), the card format gains thresholds, the published report is to
 carry per-slide rows (a privacy decision, not an edit), or the descriptive comparisons are to become confirmatory (a new
 pre-registration).
+
+**Amendment (gap closure 16-30 to 16-33, 2026-10): the card's attention block names its randomisation level and carries the attention_uv rho.**
+
+- **Why.** The user's gap items at 16-02 and 16-29 (approve with a gap item): the card's single `randomisation_median_rho` did
+  not say at which randomisation level it was measured, and the head-only level (`attention_uv`) that the run file already holds
+  was not on the card. The pre-registration makes `encoder_and_head` the flag level (D-10, D-23) and `attention_head` a descriptive
+  one, so a reader of the card must be able to tell them apart.
+- **What changed.** Four keys are added inside `held_out_test.attention_checks`: `randomisation_stage`, `randomisation_level`,
+  `attention_uv_median_rho` (`{value, ci95, reason}`) and `attention_uv_level`. They are additive inside `model-card/1.2` and
+  optional, so there is no `model-card/1.3` bump (16-30 decision record): every consumer (the validator, the backend projection,
+  the UI type) reads the block by named keys and tolerates absence, a 1.3 would need new schema gates and a change on all six cards
+  for no extra guarantee, and cards written before the change keep loading, so the API never hides a card between the code change
+  and the re-apply. `randomisation_median_rho`, `deletion_d_q10`, `fold_stability_median_rho` and `caveat` keep their meaning
+  (the first is still the flag stage `instance_encoder`, level `encoder_and_head`). The values are copied unchanged from
+  `attention_checks.json`; a level or stage outside the pre-registered pairs exits 7 `model_card_invalid` in
+  `update_model_card.py`. The validator checks the attention leaves (a two-number `ci95` for every valued leaf), a non-empty
+  caveat, a reason for a null `attention_checks`, and the four new keys all-or-none with the pre-registered stage and level
+  pairs. The backend projection serves the new keys through an allowlist: a level token outside `HELD_OUT_RANDOMISATION_LEVELS`
+  projects as null. The UI labels the bracket after a median rho as the 95 % CI of the per-slide mean (the interval is of the
+  mean, not of the median), names the pre-registered flag only on the `encoder_and_head` line, and states a direction sentence
+  without a flag or threshold on the `attention_head` line; the deletion line is unchanged.
+- **Real cards.** The six registered cards were re-applied with the fixed builder after the user's explicit approval (16-33):
+  V0 and V4 now carry the new keys, V1, V2, V3 and V5 are byte-identical, the previous after-copies are kept as rollback copies,
+  and the lock still reads 1 with an unchanged sha256. No number changed and no access was made. The user approved the
+  re-captured screenshots of the Model card block (16-34), and EVV-02 and EVV-03 are back to Complete (L).
+- **Backend typing (IN-06b, 16-31).** D-35's `held_out_roc_auc: dict[str, Any] | None` is superseded by the typed `HeldOutRocAuc`
+  model (`extra="forbid"`) over the same closed five-key set `value`, `ci95`, `n_patients`, `n_institutions` and `label`. The
+  field name, the keys and the `GET /api/models` JSON are unchanged. D-35 in `16-CONTEXT.md` carries a dated pointer here.
 
 ---
 
