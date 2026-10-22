@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
-current_phase: 10
-current_phase_name: Explainability & screening output UI
+current_phase: 17
+current_phase_name: RAG, safety & systems evaluation
 status: executing
-stopped_at: "Merged 14-01 (scheduling/arbitration) from planning/phase13-clinicgraphrag into Phase 16 branch"
-last_updated: "2026-10-22T00:00:00Z"
+stopped_at: "Phase 17 Wave 1 started (17-05 first; sequential, tracer stops on)"
+last_updated: "2026-10-22T09:15:57.320Z"
 last_activity: 2026-10-22
-last_activity_desc: Merged planning/phase13-clinicgraphrag (14-01 scheduling/arbitration complete) into planning/v1-clinicgraphrag
-state_head: 8c9bb7a
+last_activity_desc: Phase 17 execution started
+state_head: 21177c30b89ec532521cadd51a530bfb579ae563
 progress:
   total_phases: 15
   completed_phases: 7
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-10-22)
 
 **Core value:** Everything the user sees is honest: real-data-trained predictions under a
 leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain "unavailable".
-**Current focus:** Phase 16 complete — next work to pick among the open phases (see Current Position)
+**Current focus:** Phase 17 — RAG, safety & systems evaluation
 
 ## Current Position
 
-Phase: 10 (Explainability & screening output UI) — the lowest incomplete phase: 39/39 plans executed, reopened, XAI-03 deferred
-Plan: Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phases 17 (48) and 18 (34) planned
-Status: Phase 16 complete. The gap closure 16-30..16-39 closed truth 8 (card and UI attention labelling) and KNOWN-LIMIT-A (prepared second access, synthetic worlds only); the lock count stays 1. Open follow-ups for Phase 16: `/gsd-secure-phase 16` (the gap plans' threats T-16-104..T-16-137 are not yet audited; 16-SECURITY.md predates them), the gap-round code review 16-REVIEW.md (0 critical, WR-01 reason scan profile, WR-02 attention_uv null reason; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned), Phase 17 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14, 15 and 17; the Phase 16 gap closure is done.
-Last activity: 2026-10-22 — merged `planning/phase13-clinicgraphrag` again (14-01 scheduling/arbitration: registry, lanes, central lease, yield, isolation; SVC-02 R open)
+Phase: 17 (RAG, safety & systems evaluation) — EXECUTING Wave 1 (`/gsd-execute-phase 17 --wave 1`: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27, 17-35, sequential on the main tree); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
+Plan: 1 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 (34) planned
+Status: Executing Phase 17 Wave 1 (8 plans; every Wave 1 dependency is complete). Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 stays planned (34 plans, 24 waves; plan check passed on iteration 3) and waits on its upstream: Phases 14, 15 and 17.
+Last activity: 2026-10-22 — Phase 17 execution started (Wave 1)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
