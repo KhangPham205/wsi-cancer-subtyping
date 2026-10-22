@@ -53,9 +53,13 @@ export interface UseConversation {
   submitting: boolean;
   /** The last submit/poll failure (409 `inference_pipeline_stale` included). */
   submitError: SubmitError | null;
-  submit: (question: string, suggestedKey?: string | null) => Promise<void>;
+  /**
+   * Ask one question. Resolves with the failure on error, or null when the
+   * turn was accepted (200 rendered at once, 202 polling).
+   */
+  submit: (question: string, suggestedKey?: string | null) => Promise<SubmitError | null>;
   /** Resubmit a failed turn's question as a new turn. */
-  retry: (qaId: string) => Promise<void>;
+  retry: (qaId: string) => Promise<SubmitError | null>;
   deleteArmed: boolean;
   deleteError: SubmitError | null;
   requestDelete: () => void;
@@ -182,9 +186,9 @@ export function useConversation(
   );
 
   const submit = useCallback(
-    async (question: string, suggestedKey?: string | null) => {
+    async (question: string, suggestedKey?: string | null): Promise<SubmitError | null> => {
       if (inferenceId === null || submitting || pollQaIdRef.current !== null) {
-        return;
+        return null;
       }
       setSubmitting(true);
       setSubmitError(null);
@@ -198,8 +202,11 @@ export function useConversation(
         if (!isTerminalTurn(row)) {
           pollQaIdRef.current = row.qa_id;
         }
+        return null;
       } catch (error: unknown) {
-        setSubmitError(errorOf(error, "The question could not be asked."));
+        const failure = errorOf(error, "The question could not be asked.");
+        setSubmitError(failure);
+        return failure;
       } finally {
         setSubmitting(false);
       }
@@ -208,14 +215,14 @@ export function useConversation(
   );
 
   const retry = useCallback(
-    async (qaId: string) => {
+    async (qaId: string): Promise<SubmitError | null> => {
       const failed = conversation?.turns.find(
         (turn) => turn.qa_id === qaId && turn.status === "failed",
       );
       if (failed === undefined) {
-        return;
+        return null;
       }
-      await submit(failed.question, failed.suggested_key);
+      return submit(failed.question, failed.suggested_key);
     },
     [conversation, submit],
   );

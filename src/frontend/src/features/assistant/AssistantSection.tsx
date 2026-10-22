@@ -4,6 +4,7 @@ import { useLang } from "../../i18n";
 import { AboutLicences } from "./AboutLicences";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { InsightPanel } from "./InsightPanel";
+import { QAChat } from "./QAChat";
 import { useAssistantStatus } from "./useAssistantStatus";
 
 /**
@@ -14,8 +15,9 @@ import { useAssistantStatus } from "./useAssistantStatus";
  * and the per-`inference_id` 409 flags (reset on selection change) that
  * feed the D-31 availability matrix.
  *
- * `qaSlot`/`reportSlot` mount the 15-02 chat and the 15-03 report panel;
- * until those plans merge the section renders status, insight and licences.
+ * `qaSlot`/`reportSlot` mount the 15-03 report panel override; the 15-02
+ * chat renders by default between InsightPanel and ReportPanel, and the
+ * 15-03 report panel will take the reportSlot position.
  */
 export interface AssistantSectionProps {
   inferenceId: string | null;
@@ -56,7 +58,19 @@ export function AssistantSection({
         onPipelineConflict={() => setFlags((prev) => ({ ...prev, pipeline: true }))}
         onStaleConflict={() => setFlags((prev) => ({ ...prev, stale: true }))}
       />
-      {qaSlot}
+      {qaSlot ?? (
+        <QAChat
+          inferenceId={inferenceId}
+          screening={screening}
+          modelAvailable={modelAvailable}
+          status={status}
+          statusError={error !== null}
+          pipelineStale={flags.inferenceId === inferenceId && flags.pipeline}
+          inferenceStale={flags.inferenceId === inferenceId && flags.stale}
+          onPipelineConflict={() => setFlags((prev) => ({ ...prev, pipeline: true }))}
+          onStaleConflict={() => setFlags((prev) => ({ ...prev, stale: true }))}
+        />
+      )}
       {reportSlot}
       <AboutLicences />
     </div>
