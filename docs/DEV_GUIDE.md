@@ -163,6 +163,10 @@ training/checkpoint required."
 | `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
 | `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
 | `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
+| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Phase 15: Q&A pairs per report (an agent deny rule blocks `.env.example`, so the user adds these four lines by hand) |
+| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Phase 15: overview long edge (JPEG q85) |
+| `WSI_REPORT_TOP_K` | `8` | Phase 15: top-attended patches per report (256 px tiles) |
+| `WSI_REPORT_RENDERER` | `weasyprint` | Phase 15: only `weasyprint` is implemented (anything else fails closed at startup) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -547,7 +551,8 @@ its own model id), `stale` (the slide file is newer than the result), `noinfer` 
 matrix. Re-seeding is idempotent and touches only its own slides. A relative path resolves against the repository root, never
 the working directory. Every model is a synthetic checkpoint, visible only to an API started with
 `WSI_ALLOW_SYNTHETIC_MODELS=1` (it is hidden with 404 `model_unavailable` otherwise). Phase 15 extends this one file; it does
-not fork a second seeder.
+not fork a second seeder. Phase 15 adds `--only NAME` (seed one slide, used by the llm-offline/index-missing backends)
+and a `processed_dir` field in the fixture JSON (used by `tests/browser/helpers/pdf.ts` to locate a download's `report.json`).
 
 ### Browser (Playwright) harness: two backends, two projects
 
@@ -558,13 +563,50 @@ directory of each under its own temporary root, so a developer `.env` or the rea
 | Project | Backend | Preview (base URL) | Data | Specs |
 |---------|---------|--------------------|------|-------|
 | `clean` | A, port 8000 | 4173 | one plain synthetic slide, no patch data, no model (the honest empty states) | `viewer.spec.ts`, `screening-clean.spec.ts` |
-| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | `screening.spec.ts` and `heatmap-perf.spec.ts` (the frame-time measurement of 10-30; `experiments/benchmarks/record_frame_time.py` turns its output into `heatmap_frame_time.json`) |
+| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`, fake LLM + fixture retriever, `e2e_mixed`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | Phase 10 `screening.spec.ts` and `heatmap-perf.spec.ts` plus `assistant.spec.ts` (5), `report.spec.ts` (2) and `a11y.spec.ts` (4) |
+| `llm-offline` | C, port 8002 (ollama provider, dead-port host, fixture retriever) | 4175 | `--only sample` | `assistant-states.spec.ts` `@llm-offline` |
+| `index-missing` | D, port 8003 (graphrag retriever, empty indexes dir, fake LLM) | 4176 | `--only sample` | `assistant-states.spec.ts` `@index-missing` |
 
-Ports 8000, 8001, 4173 and 4174 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
+Every backend isolates every `WSI_*` data setting (including `WSI_ASSISTANT_DIR`, `WSI_AUDIT_DB`,
+`WSI_INDEXES_DIR` and a temp copy of `WSI_KNOWLEDGE_DIR`) under its own temp root; C and D seed
+`--only sample` with synthetic models plus fake LLM allowed, so reason 4 never masks the LLM/index
+reason under test. The E2E never seeds a TRAINED-ON-REAL model; pipeline-stale UI state is
+fault-injected with `page.route` while the backend path is covered by pytest.
+
+Ports 8000-8003 and 4173-4176 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
 `WSI_E2E_FIXTURE_JSON`, with `test-results/e2e-fixture-path.txt` as a fallback. `--project` takes a list, so a per-project run needs the equals form:
 `npx playwright test --project=seeded screening.spec.ts` (and `--project=clean` for the other two). Seeded specs open a slide
 through `openSeeded(page, name, {modelId})` and assert one specific message per state row, using `page.route` fault injection for
 the network-dependent rows.
+
+### Phase 15: the AI Screening Support Report
+
+Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-57
+(renderer, fonts, fetcher, identity), ADR-58 (text-node rendering, shared texts) and ADR-59 (VI review
+gate). The operator runbook (`docs/PDF-REPORT.md`) covers rendering, verification, the benchmark, the
+E2E and the VI packet. Notes for developers:
+
+- **Install.** `cd src/backend && .venv/bin/pip install -e "../ai[report]"` (`weasyprint>=70,<71`,
+  BSD-3 plus `jinja2>=3.1`; needs user approval like every install). No `sudo`/`apt`: Pango 1.52.1
+  and `fonts-noto-core` come from the OS image. `src/backend/pyproject.toml` depends on
+  `wsi-ai[ml,report]`.
+- **Fonts.** Five Noto TTFs are vendored under `src/ai/wsi_ai/reporting/fonts/` with `OFL.txt` plus
+  `fonts.sha256`; `verify_fonts()` fails closed (`FontIntegrityError`, no system fallback), so
+  `pdffonts` shows embedded Noto subsets only.
+- **Tests need poppler** (`pdftotext`, `pdffonts`, `pdfinfo`; poppler-utils 24.02 on the reference
+  host). Render tests skip with a reason when a binary is missing, never fail.
+- **Settings.** `WSI_REPORT_MAX_QA_PAIRS` (30), `WSI_REPORT_OVERVIEW_MAX_PX` (1600), `WSI_REPORT_TOP_K`
+  (8), `WSI_REPORT_RENDERER` (`weasyprint`, the only implementation) — an agent deny rule blocks
+  `src/backend/.env.example`, so the user adds these four lines by hand.
+- **Never compare pipeline versions in Phase 15 product code.** The R-47 gate is Phase 14's
+  `require_current_pipeline`, called from `ReportService` and the `report_pdf` runner and proven by
+  the 0-hit `INFERENCE_PIPELINE_VERSION` grep over `report_service.py` plus `wsi_ai/reporting/`.
+- **VI review procedure (UI-05, Q-F).** Name a native Vietnamese medical reviewer with a turnaround
+  date; send `packet.md` plus `packet.csv` from `experiments/i18n/build_vi_review_packet.py build`
+  (catalogue via `npx vite-node scripts/export-i18n.ts --out ...`); apply the returned CSV with
+  `build_vi_review_packet.py apply` (writes `knowledge/reviews/language/vi_wording_v1.yaml`,
+  flips the scoped YAMLs, bumps versions under the Phase 13 pin rule). Without the record UI-05 is
+  BLOCKED and Phase 15 stays open.
 
 ### i18n rules
 

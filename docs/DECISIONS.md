@@ -2628,6 +2628,108 @@ plan).
 
 ---
 
+## ADR-57: AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`
+
+**Status:** Accepted (Phase 15, 15-03; implements RPT-01/RPT-02/RPT-03 at I+S; R rows wait for the real-data gate).
+
+**Context:** The report must render identically on any machine with no network, no system fonts and no GPU
+torch context, from a frozen snapshot whose id anyone can recompute. SPK-05 (ADR-31) measured WeasyPrint 70
+go with Pango 1.52.1; the C1 probe (15-03 Task 3) confirmed `HTML(string, base_url=None, url_fetcher)`,
+`write_pdf()` and `data:` handling on the installed 70.0, but `string-set` with `attr()` in a margin box
+does not reach the extracted text, so the documented running-element fallback carries the footer and the
+watermark instead (verified per-page with live counters on a 3-page probe).
+
+**Decision:**
+
+- **One renderer behind a protocol.** `ReportRenderer` (`renderer_id` plus `render(doc, assets, meta)`) is
+  implemented only by `WeasyPrintRenderer` (R-20; ReportLab stays a documented fallback). WeasyPrint and
+  Jinja2 import lazily inside `render()`; the API process never holds either (import-guard tested).
+- **Vendored Noto, fail-closed.** The five TTFs come from the system `fonts-noto-core 20201225-2` package
+  (OFL-1.1, `OFL.txt` vendored, `fonts.sha256` manifest); `verify_fonts()` raises `FontIntegrityError` on any
+  mismatch and there is no system-font fallback, so `pdffonts` shows embedded Noto subsets only.
+- **`data:`-only fetcher.** `make_url_fetcher()` delegates `data:` URLs to WeasyPrint's default handling and
+  raises `ReportAssetRefusedError` (query-free message) for `file:`, `http(s):` and relative URLs; the
+  renderer additionally pre-scans the HTML for non-`data:` `src`/`href` and refuses before rendering.
+- **Content-addressed identity.** `report-snapshot/1.0` (frozen, extra-forbid, no own timestamps/paths/raw
+  output) hashes over NFC canonical JSON to `content_sha256`; `rep_` derives from `report/1.0|` plus the
+  hash. The row's `created_at` (the PDF's "generated at") is never hashed.
+- **Cpu lane.** `run_report_pdf_job` (the five D-53 stages with re-hash, the R-47 re-check, freshness,
+  header/pages/sha verify and atomic publish) runs on the Phase 14 `report_pdf` cpu kind (priority 10,
+  `dedup_key = report_id`); Phase 14's `sys.modules`-guarded CUDA release owns the `torch_loaded=False`
+  line, proven by the worker-subprocess test.
+
+**Consequences:** Renders are reproducible byte-for-byte from the snapshot plus assets; a tampered snapshot,
+a stale slide or a stale pipeline fails the job with a stable code and publishes nothing.
+
+**Revisit if:** Pango becomes unavailable (the ReportLab fallback, v2), PDF/UA is required (v2), or the
+template gains keys (the snapshot `resolved` set and `TEMPLATE_TEXT_KEYS` move together).
+
+---
+
+## ADR-58: Answers render as text nodes plus registry-derived citation chips; web/PDF shared texts come from backend YAML
+
+**Status:** Accepted (Phase 15, 15-01..15-03; R-16, R-21, R-34).
+
+**Context:** Model and evidence text must never execute, and a citation must never be composed by the UI:
+both caused the paper's governance gap (P8). The web renders `answer/1.0` through a whitelist `parseAnswer`
+plus text-node-only components (`noUnsafeHtml` CI gate); the PDF renders the same contract through Jinja
+autoescape plus `StrictUndefined`. Both read one shared text source: Phase 13 text sets plus the Phase 15
+`report_ui.v1` set served by the backend, with `TEXT_SETS` disjointness enforced at startup.
+
+**Decision:**
+
+- **Text nodes plus chips.** `AnswerRenderer` prints `text` segments as React text nodes and `cite` segments
+  as `CitationChip` buttons; `SourcesList` and the evidence drawer print `attribution.citation` verbatim
+  from the contract (built from registry metadata), never a composed string — Phase 17's C4 check by
+  construction. `fallback`/`refused` answers render no chips.
+- **One confidence contract (R-44).** The PDF `format_percent` is a pure delegate to Phase 7's
+  `format_confidence_percent` (proven by the shared-fixture test, the single-return AST test and the
+  no-second-fixture-file test); the web uses Phase 10's `formatPercent` over the same shared cases, so
+  Screening tab, PDF and insight text print identical strings.
+- **One render order (R-34).** `hoistEmergencyFirst` (web) and `apply_render_order` (PDF) share the
+  `render_order_cases.json` cases: the emergency callout sits after the optional synthetic callout, the
+  insight's in-body urgent block is never hoisted.
+- **One parity rule.** `flattenAnswerText` (TS) and `flatten_answer_text` (Python) share one definition;
+  every D-06 fixture block's flattened text occurs in the normalised PDF text.
+
+**Consequences:** XSS is impossible by construction on both surfaces; confidence and ordering cannot drift
+between web and PDF; model text is never rendered as HTML anywhere in the codebase.
+
+**Revisit if:** a surface needs richer answer rendering (it must pass the same gates), or per-sentence
+streaming is proposed (v2, gated on the Phase 17 zero-leak result).
+
+---
+
+## ADR-59: Vietnamese wording review gate with a hash-bound record (R-21, Q-F)
+
+**Status:** Accepted as a gate (Phase 15, 15-03 Task 7); the loop is open — UI-05 is BLOCKED until a native
+Vietnamese medical reviewer signs off.
+
+**Context:** VI strings ship as draft medical wording. Marking them reviewed by hand-edit would be
+unverifiable, so the flip must be bound to file hashes: any later VI edit fails CI until re-reviewed.
+
+**Decision:**
+
+- **Scope file.** `experiments/i18n/vi_review_scope.yaml` lists `vi.ts`, the four VI text YAMLs
+  (`safety_texts`, `report_ui`, `assistant_ui`, `suggested_questions`) and the glossary file.
+- **Packet.** `build_vi_review_packet.py build` plus the `vite-node` catalogue export write `packet.md`
+  plus `packet.csv` (`item_id,file,key,context,en,vi_current,verdict,vi_proposed,note`) under git-ignored
+  `data/reviews/` — one row per scoped string (554 in v1).
+- **Record.** `apply` writes `knowledge/reviews/language/vi_wording_v1.yaml` (schema `vi-review/1.0`:
+  reviewer display plus qualification, `reviewed_at`, `packet_sha256`, counts, scope path plus
+  `sha256_after`); the scoped YAMLs flip to `reviewed` with `review_record` pointers and versions bump
+  under the Phase 13 pin rule; `review.ts` `VI_REVIEW` derives from the record.
+- **Gate tests.** `test_vi_review_record.py` (absent means all-unverified, present means hashes match)
+  and `test_vi_review_packet.py` (the packet lists every scoped string).
+
+**Consequences:** Without the record UI-05 is BLOCKED and Phase 15 stays open (D-70); with it, any later
+VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
+
+**Revisit if:** the scope gains files (new packet version), or the review moves to a second reviewer
+(agreement plan, Phase 17).
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

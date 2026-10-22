@@ -93,3 +93,11 @@ The non-commercial restriction **propagates to every checkpoint trained on its
 features** (every dual-path model that uses this encoder), so such checkpoints
 and anything derived from them are for non-commercial research and course use
 only. The ResNet-50 baseline path does not carry this restriction.
+
+### Report and test-tool licences
+
+The AI Screening Support Report (Phase 15) embeds the Noto Sans families
+(OFL-1.1, vendored under `src/ai/wsi_ai/reporting/fonts/` with `OFL.txt`) and
+renders through WeasyPrint 70 (BSD-3-Clause, installed via the `wsi-ai[report]`
+extra with user approval). The accessibility gates use `axe-core` plus
+`@axe-core/playwright` 4.13.0 (MPL-2.0, dev-only test dependencies).
