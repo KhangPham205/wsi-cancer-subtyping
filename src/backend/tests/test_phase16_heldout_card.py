@@ -34,6 +34,7 @@ from tests.test_phase7_real_tcga import (
     real_test_lock_access_count,
 )
 from wsi_ai.models.model_card import MODEL_CARD_FILE
+from wsi_ai.privacy import scan_public_payload
 from wsi_ai.runtime.paths import data_root
 
 V4_MODEL_ID = "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1"
@@ -95,6 +96,19 @@ def _skip_reason() -> str | None:
     return None
 
 
+def _copied_registry_settings(tmp_path: Path) -> Settings:
+    """Settings over a COPY of the registered V4 and V0 model directories, so no real file is touched (R-40)."""
+    models = tmp_path / "models"
+    for model_id in (V4_MODEL_ID, V0_MODEL_ID):
+        shutil.copytree(data_root() / "models" / "checkpoints" / model_id, models / model_id)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    return Settings(
+        data_dir=raw, processed_dir=tmp_path / "processed", models_dir=models, encoder_weights_dir=tmp_path / "encoders",
+        jobs_dir=tmp_path / "jobs", ai_worker_enabled=False, max_open_slides=2, openslide_cache_bytes=0,
+    )
+
+
 def test_registered_deployed_card_evaluated_access_count_1(tmp_path: Path) -> None:
     reason = _skip_reason()
     if reason is not None:
@@ -102,15 +116,7 @@ def test_registered_deployed_card_evaluated_access_count_1(tmp_path: Path) -> No
 
     lock_count = real_test_lock_access_count()
     assert lock_count >= 1
-    models = tmp_path / "models"
-    for model_id in (V4_MODEL_ID, V0_MODEL_ID):
-        shutil.copytree(data_root() / "models" / "checkpoints" / model_id, models / model_id)
-    raw = tmp_path / "raw"
-    raw.mkdir()
-    settings = Settings(
-        data_dir=raw, processed_dir=tmp_path / "processed", models_dir=models, encoder_weights_dir=tmp_path / "encoders",
-        jobs_dir=tmp_path / "jobs", ai_worker_enabled=False, max_open_slides=2, openslide_cache_bytes=0,
-    )
+    settings = _copied_registry_settings(tmp_path)
     with TestClient(create_app(settings)) as client:
         response = client.get("/api/models")
         assert response.status_code == 200, response.text
@@ -127,3 +133,31 @@ def test_registered_deployed_card_evaluated_access_count_1(tmp_path: Path) -> No
         assert roc is not None and isinstance(roc["value"], float), model_id
         assert isinstance(roc["ci95"], list) and len(roc["ci95"]) == 2, model_id
         assert all(isinstance(bound, float) for bound in roc["ci95"]), model_id
+
+
+def test_registered_attention_cards_name_the_randomisation_level(tmp_path: Path) -> None:
+    """16-33: the re-applied V4 and V0 cards name the randomisation level and carry the attention_uv rho (gap truth 8).
+
+    ``GET /api/models/{id}/card`` serves ``randomisation_stage`` ``instance_encoder``, ``randomisation_level``
+    ``encoder_and_head`` and ``attention_uv_level`` ``attention_head`` with an ``attention_uv_median_rho`` that holds a
+    float value and a two-float 95 % interval. The registered directories are copied first; the lock is only read.
+    """
+    reason = _skip_reason()
+    if reason is not None:
+        pytest.skip(reason)
+
+    settings = _copied_registry_settings(tmp_path)
+    with TestClient(create_app(settings)) as client:
+        for model_id in (V4_MODEL_ID, V0_MODEL_ID):
+            response = client.get(f"/api/models/{model_id}/card")
+            assert response.status_code == 200, (model_id, response.text)
+            body = response.json()
+            checks = body["metrics"]["held_out_test"]["attention_checks"]
+            assert checks["randomisation_stage"] == "instance_encoder", model_id
+            assert checks["randomisation_level"] == "encoder_and_head", model_id
+            assert checks["attention_uv_level"] == "attention_head", model_id
+            rho = checks["attention_uv_median_rho"]
+            assert isinstance(rho["value"], float), model_id
+            assert isinstance(rho["ci95"], list) and len(rho["ci95"]) == 2, model_id
+            assert all(isinstance(bound, float) for bound in rho["ci95"]), model_id
+            assert scan_public_payload(body, forbid_internal_ids=True) == [], model_id
