@@ -36,6 +36,8 @@ seeder = _load_seeder()
 
 def seeded_settings(root: Path, scratch: Path) -> Settings:
     """Settings over a seeded root; encoders and jobs in ``scratch`` (never the real weights)."""
+    from tests.settings_factory import assistant_tmp_kwargs
+
     return Settings(
         data_dir=root / "raw",
         processed_dir=root / "processed",
@@ -47,6 +49,7 @@ def seeded_settings(root: Path, scratch: Path) -> Settings:
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",
+        **assistant_tmp_kwargs(scratch),
     )
 
 

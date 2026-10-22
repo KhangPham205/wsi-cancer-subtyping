@@ -93,3 +93,20 @@ def settings_kwargs(tmp_path: Path, data_dir: Path, **overrides: Any) -> dict[st
 def make_test_settings(tmp_path: Path, data_dir: Path, **overrides: Any) -> Settings:
     """Build an isolated :class:`Settings` (every directory under ``tmp_path``)."""
     return Settings(**settings_kwargs(tmp_path, data_dir, **overrides))
+
+
+def assistant_tmp_kwargs(tmp_path: Path) -> dict[str, Any]:
+    """The four Phase 14 path settings under ``tmp_path`` (R-40).
+
+    For test sites that cannot use :func:`make_test_settings` (subprocess
+    scripts, seeded roots, real-data apps): spread this into the ``Settings``
+    kwargs so the lifespan assistant store never touches the real
+    ``data/assistant`` tree. The knowledge dir is the fixture copy.
+    """
+    extra = make_test_data_dirs(tmp_path)
+    return {
+        "assistant_dir": extra["assistant"],
+        "audit_db": extra["assistant"] / "audit.sqlite3",
+        "indexes_dir": extra["indexes"],
+        "knowledge_dir": extra["knowledge"],
+    }

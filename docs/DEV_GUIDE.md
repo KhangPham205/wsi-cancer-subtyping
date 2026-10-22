@@ -133,6 +133,36 @@ training/checkpoint required."
 | `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
 | `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
 | `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
+| `WSI_ASSISTANT_ENABLED` | `true` | Phase 14: serve insight, follow-up, conversation and evidence routes (`false` → 503 `assistant_disabled`) |
+| `WSI_ASSISTANT_DIR` | `<data>/assistant` | Phase 14: `assistant.sqlite3` home (absolute only; R-42) |
+| `WSI_AUDIT_DB` | `<assistant>/audit.sqlite3` | Phase 14: append-only generation audit (absolute only; R-42) |
+| `WSI_AUDIT_STORE_RAW` | `true` | Phase 13 name: keep raw LLM text in the gated audit row |
+| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11/13 name: git-tracked registry, glossary, query templates (absolute only; R-42) |
+| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 14: RAG index directory (absolute only; R-42) |
+| `WSI_RAG_INDEX_ID` | unset | Phase 12 name: pin overriding `active.json` |
+| `WSI_RETRIEVER` | `graphrag` | Phase 14: `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Phase 11/12 name: test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec (R-32/R-46) |
+| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | Phase 14: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
+| `WSI_LLM_PROVIDER` | `ollama` | Phase 13 name: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_LLM_FAKE_SCENARIO` | `normal` | Phase 13 name: `FakeProvider` scenario |
+| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Phase 13 name: must be a key of `LLM_SPECS` (digest pinned in code) |
+| `WSI_LLM_NUM_CTX` | `8192` | Phase 13 name |
+| `WSI_LLM_NUM_THREAD` | unset | Phase 13 name |
+| `WSI_LLM_KEEP_ALIVE` | `10m` | Phase 13 name |
+| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Phase 13 name (validator: ≤ 2) |
+| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Phase 13 name (validator: ≤ 1) |
+| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Phase 13 name |
+| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Phase 13 name |
+| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Phase 13 name |
+| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Phase 13 name |
+| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Phase 13 name |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Phase 13 name: loopback only, server-side |
+| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Phase 13 name, shared with the Phase 14 status probe |
+| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Phase 14: status snapshot cache TTL (seconds) |
+| `WSI_GPU_LEASE_WAIT_S` | `1800` | Phase 14: GPU lease wait for worker jobs (seconds) |
+| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
+| `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
+| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -761,6 +791,16 @@ cd src/backend
 | Job `failed` / `interrupted` | Backend restarted while the job ran | Submit again (cache/result reuse is automatic) |
 | Job `failed` / `gpu_busy`, CLI exit 5 | Another GPU consumer holds the lease, or too little VRAM is free | `gpu_lease status`; wait, or free the GPU and re-run |
 | Job `failed` / `path_config` | Relative `WSI_JOBS_DIR`, or the backend was started outside `src/backend` | Start from `src/backend` or export an absolute `WSI_JOBS_DIR` |
+| `gpu_lock_divergent` warning at startup | The resolved jobs-dir lock differs from the dispatcher lock path (a relative `WSI_JOBS_DIR` from another CWD) | Use an absolute `WSI_JOBS_DIR` so CLIs and the backend lock the same file |
+| R-40 guard failing (tests changed `data/assistant` or `data/jobs`) | A test submitted jobs in the dev app while tests ran, or a builder pointed at the real trees | Stop submitting jobs in the dev app while tests run; builders must resolve under tmp |
+| `assistant_disabled` (503) | `WSI_ASSISTANT_ENABLED=false` | Enable it, or use only status/texts routes |
+| `llm_unavailable` / `llm_unsupported_version` / `llm_model_missing` / `llm_digest_mismatch` (503) | Ollama unreachable or < 0.5.0, model tag absent, or digest differs from the `LLM_SPECS` pin | Start Ollama, `ollama pull <tag>`, check the digest pin |
+| `index_unavailable` / `index_incompatible` (503) | No active index, or a corrupt/incompatible one (including the embedder) | Build/activate a compatible index; check the embedder digest |
+| `synthetic_model_refused` (409) | A synthetic test-fixture result outside test mode | Enable `WSI_ALLOW_SYNTHETIC_MODELS` (tests only) or use a trained result |
+| `conversation_limit_reached` / `turn_in_progress` (409) | Turn cap reached, or a turn still running | Wait for the turn, or start a new conversation |
+| `inference_pipeline_stale` (409) | A trained-provenance result from an older inference pipeline | Re-run the analysis, then request the insight again |
+| `question_too_long` / `question_empty` (422) | Question over `WSI_QA_MAX_QUESTION_CHARS` NFC code points, or empty after sanitising | Shorten the question |
+| `insight_not_found` / `qa_not_found` / `conversation_not_found` / `evidence_not_found` (404) | Unknown or malformed opaque id, or a fixture-mode evidence read | Check the id; evidence needs a real index |
 | `train_mil.py` exit 4 | Held-out test access refused | See `experiments/README.md` (`--new-test-access --reason`) |
 | Worker details | — | `data/jobs/logs/<job_id>.log` |
 | `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package |

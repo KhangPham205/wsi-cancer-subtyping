@@ -1,0 +1,19 @@
+schema: texts/1.0
+set: assistant_ui
+version: assistant_ui.v1
+language: en
+review_status: unverified
+review_record: null
+texts:
+  assistant:
+    status:
+      server_unreachable: "AI Insight unavailable — the local language model service is not running. The model prediction above is unaffected."
+      unsupported_version: "AI Insight unavailable — the language model service version is not supported. The model prediction above is unaffected."
+      model_missing: "AI Insight unavailable — the required language model is not installed. The model prediction above is unaffected."
+      digest_mismatch: "AI Insight unavailable — the installed language model does not match the approved build. The model prediction above is unaffected."
+      busy_gpu: "Queued — waiting for the GPU. Your request will run automatically."
+      ready_cold: "Ready. The language model will load on first use, which may take a moment."
+      ready_warm: "Ready."
+      index_missing: "AI Insight unavailable — no knowledge index is active. The model prediction above is unaffected."
+      index_incompatible: "AI Insight unavailable — the active knowledge index is not compatible with this software. The model prediction above is unaffected."
+      assistant_disabled: "AI Insight is disabled on this server."

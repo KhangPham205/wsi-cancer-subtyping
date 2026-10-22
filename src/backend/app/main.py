@@ -23,6 +23,7 @@ from app.services.explainability_service import ExplainabilityService
 from app.services.render_cache import ExplainCaches
 from app.services.screening_service import ScreeningService
 from wsi_ai.generation.safety_texts import load_safety_texts
+from wsi_ai.workers.job_kinds import YIELD_MIN_PRIORITY
 from wsi_ai.workers.job_store import JobStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -79,10 +80,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_concurrent=settings.ai_max_concurrent_jobs,
             cpu_max_concurrent=settings.ai_max_concurrent_cpu_jobs,
             gpu_lock_path=settings.gpu_lock_path,
+            yield_min_priority=YIELD_MIN_PRIORITY,
             worker_env=worker_env,
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
+        # Phase 14 (14-02 D-35): assistant store (migrations run here, at
+        # startup) plus the text-set conflict check. The status service
+        # arrives in 14-03; the seam attribute stays None until then.
+        from wsi_ai.generation.safety_texts import check_text_sets_disjoint
+        from wsi_ai.workers.assistant_store import AssistantStore
+
+        from app.services.assistant_service import AssistantService
+
+        assistant_store = AssistantStore(settings.assistant_db_path)
+        check_text_sets_disjoint("safety_texts", "assistant_ui")
+        app.state.assistant_store = assistant_store
+        app.state.assistant_status = None
+        app.state.assistant_service = AssistantService(
+            settings, app.state.analysis_service, job_service, assistant_store, status=None
+        )
         # Phase 10 (D-10, D-17): explainability renders are cached in-process under WSI_EXPLAIN_CACHE_BYTES.
         app.state.explainability_service = ExplainabilityService(
             settings, app.state.analysis_service, manager, ExplainCaches.from_settings(settings)
@@ -91,6 +108,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.screening_service = ScreeningService(settings, app.state.analysis_service, app.state.safety_texts)
         if settings.ai_worker_enabled:
             job_service.start()
+        # Phase 14 (14-02 D-26): reconcile every queued/running assistant row
+        # once, after the dispatcher (deduplicated by ins_/ans_ keys).
+        app.state.assistant_service.reconcile_all()
         # Phase 14 (14-01 D-13): one-time log-only signal when the resolved
         # jobs-dir lock and the dispatcher lock path diverge (a relative
         # WSI_JOBS_DIR from another CWD would silently lose mutual exclusion).
@@ -128,7 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
-        allow_methods=["GET", "HEAD", "OPTIONS", "POST"],
+        allow_methods=["GET", "HEAD", "OPTIONS", "POST", "DELETE"],
         allow_headers=["*"],
     )
     app.include_router(slides.router, prefix="/api")

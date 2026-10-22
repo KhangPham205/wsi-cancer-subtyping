@@ -175,6 +175,7 @@ def test_turn_monotonicity_and_limit_shape(tmp_path):
         honesty_level="SYNTHETIC-TESTED", answer_sha256="b" * 64,
     ) == 1
     assert store.get_turn("qa_aaaaaaaaaaaaaaaa")["status"] == "completed"
+    assert store.get_turn("qa_aaaaaaaaaaaaaaaa")["finished_at"]
     assert store.active_turn(conv["conversation_id"])["qa_id"] == "qa_bbbbbbbbbbbbbbbb"
     assert store.fail_turns_for_answer("ans_bbbbbbbbbbbbbbbb", "llm_timeout", "timed out") == 1
     assert store.get_turn("qa_bbbbbbbbbbbbbbbb")["error_code"] == "llm_timeout"

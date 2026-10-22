@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 from app.core.config import Settings
 from app.main import create_app
+from tests.settings_factory import assistant_tmp_kwargs
 from fastapi.testclient import TestClient
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID, encoder_availability, get_encoder_spec
 
@@ -41,6 +42,7 @@ def client(tmp_path_factory):
         data_dir=RAW, processed_dir=PROCESSED, encoder_weights_dir=WEIGHTS,
         models_dir=tmp_path_factory.mktemp("empty_models"), jobs_dir=tmp_path_factory.mktemp("jobs"),
         ai_worker_enabled=True, max_open_slides=2, openslide_cache_bytes=0,
+        **assistant_tmp_kwargs(tmp_path_factory.mktemp("assistant")),
     )
     with TestClient(create_app(settings)) as c:
         yield c

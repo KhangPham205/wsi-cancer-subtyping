@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 from app.core.config import Settings
 from app.main import create_app
+from tests.settings_factory import assistant_tmp_kwargs
 from fastapi.testclient import TestClient
 from wsi_ai import privacy
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID, encoder_availability, get_encoder_spec
@@ -132,6 +133,7 @@ def test_real_v0_prediction_on_dev_slide(tmp_path: Path) -> None:
         ai_worker_enabled=True,
         max_open_slides=2,
         openslide_cache_bytes=0,
+        **assistant_tmp_kwargs(tmp_path),
     )
     with TestClient(create_app(settings)) as client:
         slides = client.get("/api/slides")

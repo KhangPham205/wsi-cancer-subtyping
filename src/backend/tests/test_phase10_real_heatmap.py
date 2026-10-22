@@ -47,6 +47,7 @@ from wsi_ai.visualization.heatmap import cell_indices, grid_from_manifest, load_
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.settings_factory import assistant_tmp_kwargs
 
 V0_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
 V4_MODEL_ID = "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1"
@@ -179,6 +180,7 @@ def test_real_v0_dev_slide_renders_aligned_through_every_backend_route(tmp_path:
         ai_worker_enabled=False,
         max_open_slides=2,
         openslide_cache_bytes=0,
+        **assistant_tmp_kwargs(tmp_path),
     )
     base = f"/api/inference/{inference_id}"
     with TestClient(create_app(settings)) as client:

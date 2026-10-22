@@ -365,21 +365,23 @@ class AssistantStore:
                 (conversation_id,),
             ).fetchone()
             turn_index = int(row["top"]) + 1
+            finished_at = now if status == "completed" else None
             conn.execute(
                 "INSERT INTO qa_turns (qa_id, conversation_id, turn_index, question_text,"
                 " question_id_text, question_sha256, redactions, truncated, sanitized_json,"
                 " suggested_key, answer_id, route_category, route_urgent, router_version,"
                 " injection_flags_json, index_id, status, job_id, request_id, outcome,"
-                " synthetic, honesty_level, answer_sha256, created_at, updated_at)"
+                " synthetic, honesty_level, answer_sha256, created_at, updated_at,"
+                " finished_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                " ?, ?, ?, ?, ?)",
+                " ?, ?, ?, ?, ?, ?)",
                 (
                     qa_id, conversation_id, turn_index, question_text, question_id_text,
                     question_sha256, int(redactions), int(bool(truncated)), sanitized_json,
                     suggested_key, answer_id, route_category, int(bool(route_urgent)),
                     router_version, injection_flags_json, index_id, status, job_id,
                     request_id, outcome, int(bool(synthetic)), honesty_level,
-                    answer_sha256, now, now,
+                    answer_sha256, now, now, finished_at,
                 ),
             )
             row = conn.execute("SELECT * FROM qa_turns WHERE qa_id = ?", (qa_id,)).fetchone()

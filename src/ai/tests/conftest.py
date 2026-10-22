@@ -376,6 +376,8 @@ def _assistant_jobs_state_snapshot() -> dict[str, tuple[int, int] | str]:
                 continue
             if path.name in _REAL_JOBS_STATE_EXCLUDED_NAMES:
                 continue
+            if path.name.endswith("-shm") or path.name.endswith("-wal"):
+                continue  # ephemeral WAL artifacts (a mode=ro fingerprint open can materialize them)
             if not (path.is_file() or path.is_symlink()):
                 continue
             key = path.relative_to(REPO_ROOT).as_posix()

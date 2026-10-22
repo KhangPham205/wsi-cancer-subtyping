@@ -1,0 +1,19 @@
+schema: texts/1.0
+set: assistant_ui
+version: assistant_ui.v1
+language: vi
+review_status: unverified
+review_record: null
+texts:
+  assistant:
+    status:
+      server_unreachable: "AI Insight không khả dụng — dịch vụ mô hình ngôn ngữ trên máy chưa chạy. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      unsupported_version: "AI Insight không khả dụng — phiên bản dịch vụ mô hình ngôn ngữ không được hỗ trợ. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      model_missing: "AI Insight không khả dụng — mô hình ngôn ngữ cần thiết chưa được cài đặt. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      digest_mismatch: "AI Insight không khả dụng — mô hình ngôn ngữ đã cài đặt không khớp với bản đã phê duyệt. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      busy_gpu: "Đã xếp hàng — đang chờ GPU. Yêu cầu của bạn sẽ tự động chạy."
+      ready_cold: "Sẵn sàng. Mô hình ngôn ngữ sẽ được tải ở lần dùng đầu tiên, có thể mất một lúc."
+      ready_warm: "Sẵn sàng."
+      index_missing: "AI Insight không khả dụng — chưa có chỉ mục tri thức nào được kích hoạt. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      index_incompatible: "AI Insight không khả dụng — chỉ mục tri thức đang dùng không tương thích với phần mềm này. Kết quả dự đoán của mô hình ở trên không bị ảnh hưởng."
+      assistant_disabled: "AI Insight đã bị tắt trên máy chủ này."

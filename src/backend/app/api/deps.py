@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import Request
 
 from app.core.config import Settings
@@ -54,3 +56,12 @@ def get_screening_service(request: Request) -> ScreeningService:
 
 def get_safety_texts(request: Request) -> SafetyTexts:
     return request.app.state.safety_texts
+
+
+def get_assistant_service(request: Request) -> Any:
+    return request.app.state.assistant_service
+
+
+def get_assistant_status_service(request: Request) -> Any | None:
+    """The 14-03 status service; None until 14-03 wires it (forward seam)."""
+    return getattr(request.app.state, "assistant_status", None)

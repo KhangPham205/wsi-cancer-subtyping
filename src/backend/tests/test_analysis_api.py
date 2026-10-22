@@ -816,7 +816,9 @@ def test_api_process_does_not_import_torch(tmp_path, data_dir, wsi_path):
             processed_dir=Path(r"{tmp_path / 'p'}"), models_dir=Path(r"{tmp_path / 'm'}"))
         s = Settings(data_dir=r"{data_dir}", processed_dir=r"{tmp_path / 'p'}", models_dir=r"{tmp_path / 'm'}",
                      encoder_weights_dir=r"{tmp_path / 'e'}", jobs_dir=r"{tmp_path / 'j'}", ai_worker_enabled=False,
-                     allow_synthetic_models=True)
+                     allow_synthetic_models=True,
+                     assistant_dir=r"{tmp_path / 'a'}", audit_db=r"{tmp_path / 'a' / 'audit.sqlite3'}",
+                     indexes_dir=r"{tmp_path / 'x'}", knowledge_dir=r"{tmp_path / 'k'}")
         with TestClient(create_app(s)) as c:
             sid = c.get("/api/slides").json()[0]["slide_id"]
             assert sid == fixture.slide_id

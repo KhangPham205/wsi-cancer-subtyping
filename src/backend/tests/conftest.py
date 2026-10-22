@@ -149,6 +149,8 @@ def _real_state_snapshot() -> dict[str, tuple[int, int] | str]:
                 continue
             if path.name in _REAL_STATE_EXCLUDED_NAMES:
                 continue
+            if path.name.endswith("-shm") or path.name.endswith("-wal"):
+                continue  # ephemeral WAL artifacts (a mode=ro fingerprint open can materialize them)
             if not (path.is_file() or path.is_symlink()):
                 continue
             key = path.relative_to(root).as_posix()

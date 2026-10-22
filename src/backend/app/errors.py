@@ -136,6 +136,97 @@ class JobNotFoundError(WsiError):
     status_code = 404
 
 
+# Phase 14 (14-02 D-34): assistant errors. The body stays {error:{code, detail}}.
+# 503 means an assistant dependency is not ready; 409 means a request-state
+# conflict. The Index*/InferencePipelineStale* names carry an HttpError suffix
+# to stay distinct from Phase 11's index exception classes and from
+# wsi_ai.workers.errors.InferencePipelineStaleError (XR-10: separate classes,
+# one code string). stale_inference (409) comes from Phase 10.
+class LlmUnavailableError(WsiError):
+    code = "llm_unavailable"
+    status_code = 503
+
+
+class LlmUnsupportedVersionError(WsiError):
+    code = "llm_unsupported_version"
+    status_code = 503
+
+
+class LlmModelMissingError(WsiError):
+    code = "llm_model_missing"
+    status_code = 503
+
+
+class LlmDigestMismatchError(WsiError):
+    code = "llm_digest_mismatch"
+    status_code = 503
+
+
+class IndexUnavailableHttpError(WsiError):
+    code = "index_unavailable"
+    status_code = 503
+
+
+class IndexIncompatibleHttpError(WsiError):
+    code = "index_incompatible"
+    status_code = 503
+
+
+class AssistantDisabledError(WsiError):
+    code = "assistant_disabled"
+    status_code = 503
+
+
+class SyntheticModelRefusedError(WsiError):
+    code = "synthetic_model_refused"
+    status_code = 409
+
+
+class ConversationLimitError(WsiError):
+    code = "conversation_limit_reached"
+    status_code = 409
+
+
+class TurnInProgressError(WsiError):
+    code = "turn_in_progress"
+    status_code = 409
+
+
+class InferencePipelineStaleHttpError(WsiError):
+    code = "inference_pipeline_stale"
+    status_code = 409
+
+
+class QuestionTooLongError(WsiError):
+    code = "question_too_long"
+    status_code = 422
+
+
+class QuestionEmptyError(WsiError):
+    code = "question_empty"
+    status_code = 422
+
+
+class InsightNotFoundError(WsiError):
+    code = "insight_not_found"
+    status_code = 404
+
+
+class QaTurnNotFoundError(WsiError):
+    code = "qa_not_found"
+    status_code = 404
+
+
+class ConversationNotFoundError(WsiError):
+    code = "conversation_not_found"
+    status_code = 404
+
+
+class EvidenceNotFoundError(WsiError):
+    code = "evidence_not_found"
+    status_code = 404
+
+
 # Phase 10 (D-09): explainability and screening-output errors. Details carry ids and reasons only, never paths.
 class StaleInferenceError(WsiError):
     code = "stale_inference"
