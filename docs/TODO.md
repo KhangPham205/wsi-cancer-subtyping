@@ -569,9 +569,9 @@ What shipped, per plan:
 - [x] RET-05 gold v1 authored, validated and frozen with the truthful ai_assisted label ("not
       clinician-validated" always) — I,S,R
 - [x] Suites green at 12-12: wsi_ai 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) ·
-      backend 327 passed, 21 skipped · experiments 628 passed, 39 skipped, 4 failed (3 pre-existing
-      spike-constraints version drift + 1 pre-existing `test_spike_results_have_valid_envelope` unknown-schema
-      for 12-11's committed `retrieval_real_smoke.json`; both pre-date 12-12, fix belongs to the hygiene owner)
+      backend 327 passed, 21 skipped · experiments 629 passed, 39 skipped, 3 pre-existing
+      failures (spike-constraints version drift; the 12-11 `retrieval-real-smoke/1.0` schema is registered in
+      `test_benchmark_json_hygiene.py`)
 
 Remaining limitations and hand-offs:
 

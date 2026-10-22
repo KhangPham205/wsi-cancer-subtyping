@@ -99,9 +99,9 @@ src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
 src/frontend/tests/browser/  Playwright: global.setup.ts starts two backends (clean :8000/:4173, seeded :8001/:4174); projects clean and seeded
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs); 628 passed, 39 skipped, 4 failed
-                        (3 pre-existing spike-constraints version drift + 1 pre-existing benchmark-hygiene
-                        unknown-schema for 12-11's committed retrieval_real_smoke.json; measured 2026-10-22 at the 12-12 close)
+                        datasets/tcga_nsclc/ (cohort CLIs); 629 passed, 39 skipped, 3 pre-existing failures
+                        (spike-constraints version drift; measured 2026-10-22 after registering the
+                        retrieval-real-smoke/1.0 schema in the benchmark hygiene test)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
@@ -209,7 +209,7 @@ cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
 cd src/backend && .venv/bin/python -m pytest              # 327 passed, 21 skipped — real-model/real-SVS tests skip without their prerequisites
 cd src/ai && ../backend/.venv/bin/python -m pytest        # 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 628 passed, 39 skipped, 4 failed (3 pre-existing spike-constraints version drift + 1 pre-existing benchmark-hygiene unknown-schema; measured 2026-10-22)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 629 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift; measured 2026-10-22)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)

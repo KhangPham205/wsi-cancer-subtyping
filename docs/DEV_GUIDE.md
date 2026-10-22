@@ -396,7 +396,7 @@ that is Phase 17.
 ```bash
 cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone
 cd src/backend && .venv/bin/python -m pytest                  # 327 passed, 21 skipped; real-model/real-SVS tests skip without their prerequisites
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 628 passed, 39 skipped, 4 failed (3 pre-existing spike-constraints version drift + 1 pre-existing benchmark-hygiene unknown-schema for 12-11's retrieval_real_smoke.json)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 629 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
 cd src/frontend && npx vitest run                             # 342 passed (21 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success

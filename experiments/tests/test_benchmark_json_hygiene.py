@@ -49,7 +49,7 @@ def test_benchmark_json_files_have_no_internal_ids():
             raise AssertionError(f"{path.name}: {err}") from None
 
 
-#: Committed measurement files of Phases 7-8 and 10 carry their own documented schema instead of the spike envelope.
+#: Committed measurement files of Phases 7-8, 10 and 12 carry their own documented schema instead of the spike envelope.
 #: The Phase 8 names are listed now so Phase 8 needs no further edit of this guard (C-03, XR-09).
 MEASUREMENT_SCHEMAS = {
     "bench-tcga-prepare/1.0",
@@ -58,6 +58,8 @@ MEASUREMENT_SCHEMAS = {
     # Phase 10 (10-26, D-53, D-54): registered before 10-30 writes the two JSON files.
     "heatmap-overhead/1.0",
     "heatmap-frame-time/1.0",
+    # Phase 12 (12-11, D-44): the hashes-only live retrieval smoke record.
+    "retrieval-real-smoke/1.0",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
