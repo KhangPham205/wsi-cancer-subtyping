@@ -690,7 +690,7 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion; R-gated on 11-31 real index + bge-m3)*:
 
-- [ ] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
+- [x] 12-11-PLAN.md — HUMAN ACTION: live R verification — smoke runs, -m ollama tests, SC-1 pair, hashes-only JSON (RET-03)
 
 **Wave 8** *(blocked on Wave 7 completion)*:
 

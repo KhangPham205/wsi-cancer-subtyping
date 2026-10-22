@@ -5,17 +5,17 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 13
 current_phase_name: grounded-generation-safety-engine
 status: executing
-stopped_at: "Merged the completed Phase 10 into Phases 11-13 (11 at 32/32, 12 at 9/12, 13 at 8/9)"
-last_updated: "2026-10-20T00:00:00Z"
+stopped_at: Completed 12-graphrag-retrieval-11-PLAN.md
+last_updated: "2026-10-22T03:27:15.261Z"
 last_activity: 2026-10-20
 last_activity_desc: Merged planning/v1-clinicgraphrag (Phase 10 complete) into planning/phase13-clinicgraphrag (Phases 11-13)
-state_head: 63a232b13ded069b9362ea722062f2d587fe97b7
+state_head: 986529ec96082567912d82552bce569851962001
 progress:
   total_phases: 15
-  completed_phases: 7
+  completed_phases: 10
   total_plans: 242
-  completed_plans: 209
-  percent: 47
+  completed_plans: 211
+  percent: 67
 ---
 
 # Project State
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 13 (grounded-generation-safety-engine) — EXECUTING (Phases 11 and 12 also open)
-Plan: Phase 11 28/32 · Phase 12 10/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
+Plan: Phase 11 28/32 · Phase 12 11/12 · Phase 13 8/9 (13-09 human-gated: live CLI, `-m ollama` suite, quiet-window SPK-01 re-measure)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
-Last activity: 2026-10-20 — merged Phases 11–13 into the branch with the completed Phase 10; Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
+Last activity: 2026-10-22 — 12-11 live R verification complete (REAL-VERIFIED mechanics, tau silent, SC-1 pair exit 0); Phase 13 ADRs renumbered 43–45 → 46–48 (Phase 10 holds ADR-43..45)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 206/242 plans (85%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (10/12), 13 (8/9); planned: 16 (0/29)
+Progress: [██████████████████░░] 206/242 plans ([███████░░░] 67%) — 7/15 v1.0 phases complete (04–10; Phase 10 closed by user override with XAI-03 deferred); in progress: 11 (28/32), 12 (10/12), 13 (8/9); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -282,6 +282,7 @@ Proceeding without reformatting the locked CONTEXT source. Requirements gate: 10
 | Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
 | Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
+| Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -698,9 +699,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Phase 11 complete at 11-32 (32/32); Phase 10 complete on planning/v1-clinicgraphrag; both merged into planning/phase13-clinicgraphrag 2026-10-20. Open: 12-10..12-12, 13-09
+**Stopped at:** Completed 12-graphrag-retrieval-11-PLAN.md
 
-Last session: 2026-10-20
+Last session: 2026-10-22T03:27:14.909Z
 
 Last session: 2026-10-20T04:20:14.508Z
 Resume file: None
