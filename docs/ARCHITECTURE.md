@@ -11,7 +11,7 @@
 > (ADR-40 to ADR-42). The Phase 10 explainability routes, the Screening tab, the safety texts and the typed i18n were added
 > on 2026-10-19 (section "Phase 10: explainability and the Screening tab"; ADR-43 to ADR-45). The Phase 16 held-out
 > evaluation (the single unlock, the frozen access set, the run layout and model-card 1.2) was added on 2026-10-21
-> (section "Phase 16: held-out evaluation" and the On-disk artifacts entries; ADR-49 and ADR-50); it is implemented and
+> (section "Phase 16: held-out evaluation" and the On-disk artifacts entries; ADR-57 and ADR-58); it is implemented and
 > tested on synthetic fixtures and contains no real result.
 > Roadmap/status: `docs/PLAN.md`.
 
@@ -245,8 +245,8 @@ generate_report / answer_followup (Phase 14 calls these; terminal routes delegat
 ### Phase 16: held-out evaluation
 
 Phase 16 scores the frozen Phase 9 members on the site-disjoint test set through ONE unlock of the Phase 5 test lock. It adds no
-route, no job kind, no `WSI_*` setting and no `INFERENCE_PIPELINE_VERSION` change (still `1.1.0`). Decisions: ADR-49 (single
-unlock, frozen access set, idempotent lock, versioned reruns, CPU evaluation through the app predictor) and ADR-50 (model card
+route, no job kind, no `WSI_*` setting and no `INFERENCE_PIPELINE_VERSION` change (still `1.1.0`). Decisions: ADR-57 (single
+unlock, frozen access set, idempotent lock, versioned reruns, CPU evaluation through the app predictor) and ADR-58 (model card
 1.2, descriptive-only comparisons, T never fitted on the test, pseudonymous patient keys). The commands in order, the flags and the
 exit table are the runbook in `experiments/README.md`; the rule after the unlock is in `docs/DEV_GUIDE.md`, "Held-out test lock".
 Everything here is implemented and synthetic-tested; no real held-out number exists.

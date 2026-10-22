@@ -507,7 +507,7 @@ Remaining limitations and hand-offs:
       prepared after access 1 (preflight, seed-refits and freeze exit 4 on a spent lock). 16-35 adds the spent-lock `--new-test-access --reason` path at preflight,
       seed-refits and freeze (count >= 1, reason recorded in `preflight.json` and the manifest, run labelled, the lock only read; one acquire at the run stage; a frozen set
       that is already an access is refused as `subject_already_accessed`), 16-36 derives the help of the lock flags from `STAGE_FLAGS` (closes the 16-25 help-text item), and
-      16-38 documents it in the runbook, the DEV_GUIDE and the ADR-49 amendment. Proven on synthetic worlds only: the real lock stays at count 1 and no real second access
+      16-38 documents it in the runbook, the DEV_GUIDE and the ADR-57 amendment. Proven on synthetic worlds only: the real lock stays at count 1 and no real second access
       exists or is planned. Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
 - [x] **Experiments suite, 2 failures (RESOLVED `66a0d1a`: 795 passed, 1 skipped).** `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real
       eval-locks directory does not exist and `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the

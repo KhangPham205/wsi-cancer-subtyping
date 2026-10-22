@@ -28,7 +28,7 @@ Out-of-scope discoveries logged by plan executors; none blocks the plan that fou
 - **RESOLVED by the Phase 16 gap plan (16-35, 16-36, 16-38).** Original limit: a run directory for a second test access could not be prepared after access 1, because preflight,
   seed-refits and freeze exit 4 on a spent lock; only the run stage took a reasoned second access. 16-35 (commits `9c45be2`, `d862adb`, `5072c13`) accepts a spent lock at those
   three stages only with `--new-test-access --reason` (read only, reason and lock count recorded and re-checked at every later stage, one acquire at the run stage, a frozen set that
-  is already an access refused as `subject_already_accessed`); 16-36 derives the flag help from `STAGE_FLAGS`; 16-38 documents the flow (runbook, DEV_GUIDE, ADR-49 amendment).
+  is already an access refused as `subject_already_accessed`); 16-36 derives the flag help from `STAGE_FLAGS`; 16-38 documents the flow (runbook, DEV_GUIDE, ADR-57 amendment).
   Proven on synthetic worlds only; the real lock stays at count 1 and no real second access exists or is planned.
 
 ## From 16-39 (closure, full suites on the main checkout)

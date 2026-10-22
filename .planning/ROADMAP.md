@@ -932,7 +932,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 - [x] 16-35-PLAN.md — spent-lock `--new-test-access --reason` path for preflight, seed-refits and freeze; `subject_already_accessed` (synthetic only) (wave 1)
 - [x] 16-36-PLAN.md — flag help derived from STAGE_FLAGS; IN-02, IN-03 (no number change), IN-04 (wave 2)
 - [x] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
-- [x] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-49/ADR-50 amendments (wave 5)
+- [x] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-57/ADR-58 amendments (wave 5)
 - [x] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
 
 - [x] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run

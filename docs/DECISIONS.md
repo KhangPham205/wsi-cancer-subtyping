@@ -2273,7 +2273,7 @@ columns, or Phase 14's recovery needs more than `finish_orphaned`.
 
 ---
 
-## ADR-49: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
+## ADR-57: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
 
 **Status:** Accepted (Phase 16; implements EVV-01, EVV-02 and the procedure of EVV-03; ADR-25 stays reserved for Phase 14). This
 record is the design and the runbook's rationale (`experiments/README.md`, "Phase 16 held-out evaluation"). Whether a real run
@@ -2409,7 +2409,7 @@ real unlock finds that a member cannot be scored (exit 6 goes back to Phase 8, n
 
 ---
 
-## ADR-50: Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys in every output
+## ADR-58: Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys in every output
 
 **Status:** Accepted (Phase 16; implements EVV-01 and EVV-03; ADR-25 stays reserved for Phase 14). This record is the design;
 the numbers of a real run live in its run directory, the registered cards and `docs/vision-heldout-report.md`, never here.

@@ -11,7 +11,7 @@ provides:
   - "experiments/README.md section 'Phase 16 held-out evaluation': the runbook the irreversible unlock follows (stage order, exact commands, per-stage flag table, exit table 2-8, after-the-unlock rules, the second-access limit, the opt-in rehearsal, the user approvals)"
   - "docs/DEV_GUIDE.md: how to read the lock read-only, the rule after the unlock, shared exit-table rows 7 and 8 extended to update_model_card.py"
   - "docs/ARCHITECTURE.md: Phase 16 data flow (lock, access set and subject, one prediction path, one attention path, model-card 1.2) and the held-out run layout"
-  - "docs/DECISIONS.md: ADR-49 (single held-out unlock) and ADR-50 (card 1.2, descriptive comparisons, T never fitted, patient keys)"
+  - "docs/DECISIONS.md: ADR-57 (single held-out unlock) and ADR-58 (card 1.2, descriptive comparisons, T never fitted, patient keys)"
 affects: [16-26, 16-27, 16-28, 16-29, phase-17, phase-18]
 
 actuals:
@@ -37,7 +37,7 @@ key-files:
 key-decisions:
   - "ADR numbers are 49 (single held-out unlock, frozen access set, idempotent lock, versioned reruns, CPU evaluation through the app predictor) and 50 (model card 1.2 held-out block, descriptive-only comparisons, T never fitted on the test, pseudonymous patient keys)"
   - "The second-access limit is documented plainly (user decision 2026-10-21, 'gap plan later'): preflight, seed-refits and freeze exit 4 test_lock_count_nonzero on a spent lock, --new-test-access is reachable only for a run dir frozen before access 1, no workaround, never edit or delete the lock; a gap plan after Phase 16 verification adds a spent-lock --new-test-access --reason path"
-  - "ADR-49 records the 2026-10-19 user decisions (the confined relpath keyword on the one access-record writer; keeping the Phase 10 attention RNG as the library has it) and the 2026-10-21 limit"
+  - "ADR-57 records the 2026-10-19 user decisions (the confined relpath keyword on the one access-record writer; keeping the Phase 10 attention RNG as the library has it) and the 2026-10-21 limit"
   - "The runbook documents the code, not the CONTEXT text, where they differ: stdout closing line 'Held-out test accessed N time(s)', the top-level held_out_test card block, and --rerun/--reason on --stage attention"
 
 patterns-established:
@@ -85,7 +85,7 @@ coverage:
     human_judgment: true
     rationale: "Architecture prose and the run-layout tree; the file names and schema strings were compared with evaluate_test.py constants by reading."
   - id: D5
-    description: "docs/DECISIONS.md gains ADR-49 and ADR-50 with consecutive numbers above every earlier ADR (highest before: 48; ADR-25 reserved), in the existing format, citing D-02, D-05..D-07, D-12, D-17, D-20, D-33, D-39 and R-27/R-29/R-41/R-49, ADR-49 recording the 2026-10-19 user decisions and the 2026-10-21 second-access limit"
+    description: "docs/DECISIONS.md gains ADR-57 and ADR-58 with consecutive numbers above every earlier ADR (highest before: 48; ADR-25 reserved), in the existing format, citing D-02, D-05..D-07, D-12, D-17, D-20, D-33, D-39 and R-27/R-29/R-41/R-49, ADR-57 recording the 2026-10-19 user decisions and the 2026-10-21 second-access limit"
     requirement: EVV-03
     verification:
       - kind: other
@@ -104,7 +104,7 @@ status: complete
 
 # Phase 16 Plan 25: Held-out runbook and ADRs Summary
 
-**The irreversible held-out unlock now follows a written runbook that matches the shipped CLIs flag for flag (stage order, per-stage flags, exit table 2-8, reruns, reasoned new access, the documented second-access limit), with architecture notes and ADR-49 and ADR-50 recording the single-unlock and card-1.2 decisions**
+**The irreversible held-out unlock now follows a written runbook that matches the shipped CLIs flag for flag (stage order, per-stage flags, exit table 2-8, reruns, reasoned new access, the documented second-access limit), with architecture notes and ADR-57 and ADR-58 recording the single-unlock and card-1.2 decisions**
 
 ## Performance
 
@@ -122,10 +122,10 @@ status: complete
   - The exit table 2 to 8 for the three CLIs, with 5 = `gpu_busy` (retryable, `--device cuda` only, never a CPU fallback) and 6 = missing or misaligned features (never retried as contention).
   - The undocumented items the earlier executors flagged: `refit_model.py --seed` (layout row and the seed-refits note), `--stage seed-refits` and `--stage freeze` including the budget rule and `evv02_partial`, the attention stage, `heldout_report.py`, `update_model_card.py` with its flags, exit codes, the `<run>/model_cards/<id>.before|after.json` copies and the before-copy rule, versioned reruns in `test/rerun_<n>/`, `--new-test-access --reason`, and the opt-in rehearsal command `cd experiments && HELDOUT_REAL_DEV_REHEARSAL=1 ../src/backend/.venv/bin/python -m pytest tests/test_heldout_real_dev_rehearsal.py -s -rs`.
   - The sentence "the test is spent after access 1" and the nine user approvals.
-- **The second-access limit, documented plainly (user decision 2026-10-21, "gap plan later").** After access 1, preflight, seed-refits and freeze exit 4 `test_lock_count_nonzero`, `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1, there is no workaround (never edit, move or delete the lock, never repoint `WSI_EVAL_LOCKS_DIR`), the intended flow is a new, reasoned, counted access in a new run directory (D-07), and a gap plan after Phase 16 verification adds a spent-lock `--new-test-access --reason` path to the three stages. The same text is in `docs/DEV_GUIDE.md` and in ADR-49.
+- **The second-access limit, documented plainly (user decision 2026-10-21, "gap plan later").** After access 1, preflight, seed-refits and freeze exit 4 `test_lock_count_nonzero`, `--new-test-access` on `--stage run` is reachable only for a run directory frozen before access 1, there is no workaround (never edit, move or delete the lock, never repoint `WSI_EVAL_LOCKS_DIR`), the intended flow is a new, reasoned, counted access in a new run directory (D-07), and a gap plan after Phase 16 verification adds a spent-lock `--new-test-access --reason` path to the three stages. The same text is in `docs/DEV_GUIDE.md` and in ADR-57.
 - **`docs/DEV_GUIDE.md`:** how to read the lock read-only (the `status` command, `<run>/test/test_access.json`, `run_manifest.json`), the rule after the unlock, a Phase 16 paragraph under "Experiments" and the shared exit-code table rows 7 and 8 extended to `update_model_card.py`.
 - **`docs/ARCHITECTURE.md`:** a "Phase 16: held-out evaluation" data-flow section (the lock keyed by `test_set_sha256` with `cv_split_sha256` as provenance, the access set and its subject, the one prediction path, the one attention path, model-card 1.2 with the top-level `held_out_test` block and the additive API fields) and the held-out run layout with schemas under On-disk artifacts.
-- **`docs/DECISIONS.md`:** ADR-49 and ADR-50 in the existing format (status, context, decision, consequences, alternatives, revisit). No held-out number appears anywhere.
+- **`docs/DECISIONS.md`:** ADR-57 and ADR-58 in the existing format (status, context, decision, consequences, alternatives, revisit). No held-out number appears anywhere.
 
 ## Task Commits
 
@@ -139,7 +139,7 @@ status: complete
 - `experiments/README.md` - layout rows for the three CLIs and the two configs, `refit_model.py --seed`, the Phase 16 section
 - `docs/DEV_GUIDE.md` - Held-out test lock additions, Experiments paragraph, exit table rows 7 and 8
 - `docs/ARCHITECTURE.md` - header note, "Phase 16: held-out evaluation" flow section, On-disk artifacts entries and run layout
-- `docs/DECISIONS.md` - ADR-49 and ADR-50 (ADR numbers: highest before this plan was 48; 49 and 50 are consecutive; ADR-25 stays reserved for Phase 14)
+- `docs/DECISIONS.md` - ADR-57 and ADR-58 (ADR numbers: highest before this plan was 48; 49 and 50 are consecutive; ADR-25 stays reserved for Phase 14)
 - `.planning/phases/16-vision-held-out-evaluation/deferred-items.md` - two doc and help-text discrepancies found while checking the CLIs
 
 ## Decisions Made
@@ -168,6 +168,11 @@ See `key-decisions`. The runbook follows the code where it differs from the CONT
 1. **Tracer gate.** Task 1 is a `tracer`; `.planning/config.json` has `auto_advance` false and `_auto_chain_active` false, which the executor rules read as an interactive run (a human-verify checkpoint after the tracer). I followed the precedent of every earlier Phase 16 plan under this orchestrator (autonomous sequential run, `autonomous: true`): the tracer's `<verify>` was re-run after its commit and passed before Task 2, and no checkpoint was returned. The verify is three greps on a document, so a human gate would add nothing the user cannot do when reading the runbook before 16-26.
 2. **Command check.** Beyond the plan's greps, every documented stage command was parsed with the real argparse parsers and `_check_stage_flags` (script in the session scratchpad); nothing was executed against a real directory.
 3. **Doc and code discrepancies logged, not fixed** (`deferred-items.md`): the stale `--reason`/`--rerun` help strings ("stage run only") although the attention stage accepts them, and the CONTEXT D-27 wording of the stdout line.
+
+**Renumbered 2026-10-22 (merge with the Phase 11-13 branch):** these ADRs were first recorded as ADR-49 and ADR-50.
+Phase 11 had already used ADR-49..53 on `planning/phase13-clinicgraphrag` (2026-10-20) and Phase 12 ADR-54..56, so the
+Phase 16 ADRs are ADR-57 (single held-out unlock) and ADR-58 (model card 1.2 held-out block). Content is unchanged;
+every reference was updated.
 
 ## Issues Encountered
 

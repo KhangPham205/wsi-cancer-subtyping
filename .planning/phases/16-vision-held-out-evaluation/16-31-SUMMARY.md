@@ -38,7 +38,7 @@ key-files:
     - "src/backend/tests/test_phase16_heldout_card.py"
 
 key-decisions:
-  - "16-31: D-35 amendment, recorded not silent. D-35 locks held_out_roc_auc as dict[str, Any] | None with the five keys {value, ci95, n_patients, n_institutions, label}. IN-06b supersedes only the dict typing with HeldOutRocAuc (extra=forbid) over the same closed five-key set; field name, keys, values and the GET /api/models JSON are unchanged. 16-38 records the amendment in the ADR-50 amendment block and in a dated pointer under D-35 in 16-CONTEXT.md."
+  - "16-31: D-35 amendment, recorded not silent. D-35 locks held_out_roc_auc as dict[str, Any] | None with the five keys {value, ci95, n_patients, n_institutions, label}. IN-06b supersedes only the dict typing with HeldOutRocAuc (extra=forbid) over the same closed five-key set; field name, keys, values and the GET /api/models JSON are unchanged. 16-38 records the amendment in the ADR-58 amendment block and in a dated pointer under D-35 in 16-CONTEXT.md."
   - "16-31: attention_uv_median_rho and the three token keys are emitted only when the card mapping contains them; the three 16-02 leaves keep their always-present behaviour (null when absent)."
   - "16-31: the real-state test keeps its name (the VALIDATION map and the 16-02 SUMMARY cite it); only the assertion follows the lock, so a card still carrying count 1 fails against lock count 2 until 16-33 re-applies the cards (T-16-109)."
 

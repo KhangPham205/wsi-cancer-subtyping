@@ -238,7 +238,7 @@ src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split da
 
 Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
 
-**One unlock, then a spent test (Phase 16, ADR-49).** The lock file holds `accesses[]` (each with its subject sha256, its
+**One unlock, then a spent test (Phase 16, ADR-57).** The lock file holds `accesses[]` (each with its subject sha256, its
 reason when it is not the first, and `evaluations[{run_id, at}]`) and `refusals[]`. It is advisory: it records and gates honest
 access, it is not a tamper-proof boundary, so its sha256 is also written into the run manifest, the model card block (as a 12-hex
 prefix) and the committed report, and a mismatch shows at the next run. Only `TestLock` writes it: never edit, move or delete the

@@ -8,7 +8,7 @@ requires:
   - phase: 16-vision-held-out-evaluation
     provides: "16-26 real preflight run directory experiments/runs/20261021-0558_heldout_74321782 (pass 19/19, TRAINED-ON-REAL) and the user's approval of the plan pins and the V4 seed refits"
   - phase: 16-vision-held-out-evaluation
-    provides: "16-25 runbook (experiments/README.md, Phase 16 held-out evaluation) and ADR-49/ADR-50"
+    provides: "16-25 runbook (experiments/README.md, Phase 16 held-out evaluation) and ADR-57/ADR-58"
 provides:
   - "Two auxiliary V4 seed refits (seeds 3337 and 3338) trained on the development set only, in the git-ignored run directory"
   - "Frozen real access set test/test_access_set.json (heldout-access-set/1.0): 38 members, 6 aliases, 20 derived recipes, subject_sha256 226dbafc..."

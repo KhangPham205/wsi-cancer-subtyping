@@ -8,7 +8,7 @@ requires:
   - phase: 16-vision-held-out-evaluation
     provides: "16-24 opt-in real development-slide rehearsal (experiments/tests/test_heldout_real_dev_rehearsal.py) and 16-11/16-13 preflight stage and items"
   - phase: 16-vision-held-out-evaluation
-    provides: "16-25 runbook (experiments/README.md, Phase 16 held-out evaluation) and ADR-49/ADR-50"
+    provides: "16-25 runbook (experiments/README.md, Phase 16 held-out evaluation) and ADR-57/ADR-58"
   - phase: 10-vision-product-integration
     provides: "10-03 closure (real development-slide parity reference results)"
 provides:

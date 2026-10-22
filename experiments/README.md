@@ -535,8 +535,8 @@ patient-split sha) is committed.
 ## Phase 16 held-out evaluation
 
 Phase 16 scores the registered Phase 9 members on the site-disjoint held-out test set (about 30 patients from 5 institutions)
-through ONE unlock of the Phase 5 test lock. Decisions: ADR-49 (single unlock, frozen access set, idempotent lock, versioned
-reruns, CPU evaluation through the app predictor) and ADR-50 (model card 1.2, descriptive-only test comparisons, T never fitted
+through ONE unlock of the Phase 5 test lock. Decisions: ADR-57 (single unlock, frozen access set, idempotent lock, versioned
+reruns, CPU evaluation through the app predictor) and ADR-58 (model card 1.2, descriptive-only test comparisons, T never fitted
 on the test, pseudonymous patient keys); the run layout and file schemas are in `docs/ARCHITECTURE.md`, section "Phase 16:
 held-out evaluation".
 
