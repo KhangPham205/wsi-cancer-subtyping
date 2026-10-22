@@ -319,4 +319,8 @@ export const vi = {
   "evidence.chip_aria": "Nguồn {n}: {title} ({year})",
   "evidence.model_ref_aria": "Câu kết quả của mô hình",
   "evidence.retrieved_not_cited": "Đã truy xuất nhưng không trích dẫn",
+  "evidence.drawer_title": "Nguồn",
+  "evidence.drawer_close": "Đóng ngăn nguồn",
+  "evidence.copy_ids": "Sao chép mã tài liệu và mã đoạn",
+  "evidence.original_language": "Ngôn ngữ gốc: {language}",
 } satisfies Record<MessageKey, string>;

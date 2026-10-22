@@ -12,6 +12,8 @@ import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
 import { ScreeningTab } from "./features/screening/ScreeningTab";
 import { AssistantStatusPanel } from "./features/assistant/AssistantStatusPanel";
+import { EvidenceDrawer } from "./features/assistant/EvidenceDrawer";
+import { EvidenceDrawerProvider } from "./features/assistant/EvidenceDrawerContext";
 import { safeStops } from "./features/screening/HeatmapControls";
 import type { AnalysisSelection } from "./features/screening/screeningState";
 import { useScreeningTabData } from "./features/screening/useScreeningTabData";
@@ -152,6 +154,7 @@ export function App() {
       <LanguageReviewNotice />
 
       <div className="app__body">
+        <EvidenceDrawerProvider>
         <SlideBrowser
           slides={slides}
           loading={loading}
@@ -177,6 +180,7 @@ export function App() {
             focusRegion={focusRegion}
             heatmapTooltip={heatmapController.tooltip}
           />
+          <EvidenceDrawer />
         </main>
         <div className="app__right">
           <Tabs
@@ -238,6 +242,7 @@ export function App() {
             ]}
           />
         </div>
+        </EvidenceDrawerProvider>
       </div>
 
       <StatusBar

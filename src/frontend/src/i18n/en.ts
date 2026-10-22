@@ -317,6 +317,10 @@ export const en = {
   "evidence.chip_aria": "Evidence {n}: {title} ({year})",
   "evidence.model_ref_aria": "Model result statement",
   "evidence.retrieved_not_cited": "Retrieved but not cited",
+  "evidence.drawer_title": "Evidence",
+  "evidence.drawer_close": "Close evidence drawer",
+  "evidence.copy_ids": "Copy document and chunk identifiers",
+  "evidence.original_language": "Original language: {language}",
 } as const;
 
 export type MessageKey = keyof typeof en;
