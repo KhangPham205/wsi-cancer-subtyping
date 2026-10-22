@@ -11,6 +11,7 @@ import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
 import { ScreeningTab } from "./features/screening/ScreeningTab";
+import { AssistantStatusPanel } from "./features/assistant/AssistantStatusPanel";
 import { safeStops } from "./features/screening/HeatmapControls";
 import type { AnalysisSelection } from "./features/screening/screeningState";
 import { useScreeningTabData } from "./features/screening/useScreeningTabData";
@@ -225,7 +226,14 @@ export function App() {
               {
                 id: "screening",
                 label: t("tabs.screening"),
-                panel: <ScreeningTab selection={selection} data={screeningData} onShowInViewer={handleShowInViewer} />,
+                panel: (
+                  <ScreeningTab
+                    selection={selection}
+                    data={screeningData}
+                    onShowInViewer={handleShowInViewer}
+                    assistantSlot={<AssistantStatusPanel />}
+                  />
+                ),
               },
             ]}
           />

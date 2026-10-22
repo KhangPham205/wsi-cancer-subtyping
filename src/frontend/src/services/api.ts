@@ -34,7 +34,7 @@ export interface HealthResponse {
   slides_count: number;
 }
 
-async function jsonOrThrow<T>(resp: Response): Promise<T> {
+export async function jsonOrThrow<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let code = "http_error";
     let detail = `Request failed (${resp.status})`;
@@ -460,7 +460,7 @@ export interface ExtractionOverrides {
   num_workers?: number;
 }
 
-function postJson(url: string, body: unknown): Promise<Response> {
+export function postJson(url: string, body: unknown): Promise<Response> {
   return fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

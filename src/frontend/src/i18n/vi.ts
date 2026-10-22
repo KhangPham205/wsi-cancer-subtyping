@@ -292,6 +292,12 @@ export const vi = {
   "about.loading": "Đang tải…",
   "about.error": "Không tải được văn bản về dữ liệu. Hãy tải lại để thử lại.",
 
+  // Assistant status panel (Phase 14 — UNVERIFIED until Phase 15 review)
+  "assistant.loading": "Đang tải trạng thái trợ lý…",
+  "assistant.load_error":
+    "Không tải được trạng thái trợ lý. Tải lại trang hoặc kiểm tra backend đang chạy.",
+  "assistant.admin_details": "Chi tiết cho quản trị viên",
+
   // Backend error codes
   "error.unknown": "Đã xảy ra lỗi ({code}). Hãy thử lại.",
   "error.inference_not_found":

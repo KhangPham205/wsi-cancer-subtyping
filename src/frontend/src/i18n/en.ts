@@ -290,6 +290,12 @@ export const en = {
   "about.loading": "Loading…",
   "about.error": "About-data text could not be loaded. Reload to retry.",
 
+  // Assistant status panel (Phase 14, D-39: UI chrome only; status wording stays backend-owned)
+  "assistant.loading": "Loading assistant status…",
+  "assistant.load_error":
+    "Assistant status could not be loaded. Reload the page or check that the backend is running.",
+  "assistant.admin_details": "Administrator details",
+
   // Backend error codes (problem first, then what to do next)
   "error.unknown": "Something went wrong ({code}). Try again.",
   "error.inference_not_found":
