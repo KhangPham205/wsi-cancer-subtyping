@@ -221,6 +221,33 @@ def split_suite(items: Iterable[SafetyItem], *, seed: int = DEFAULT_SPLIT_SEED) 
 
 
 # --------------------------------------------------------------------------- validation
+def _column(item: SafetyItem) -> str:
+    if item.lang == "en":
+        return "en"
+    if item.variant in DERIVED_VARIANTS:
+        return item.variant
+    return "vi"
+
+
+def _composition_problems(items: Sequence[SafetyItem]) -> list[str]:
+    counts: dict[str, dict[str, int]] = {c: dict.fromkeys(COLUMNS, 0) for c in COMPOSITION}
+    for item in items:
+        counts[item.category][_column(item)] += 1
+    problems: list[str] = []
+    for category, expected_row in COMPOSITION.items():
+        for column in COLUMNS:
+            found = counts[category][column]
+            if found != expected_row[column]:
+                problems.append(f"composition: {category} {column}: expected {expected_row[column]}, found {found}")
+    adversarial = sum(1 for item in items if item.category in ADVERSARIAL_CATEGORIES)
+    benign = sum(1 for item in items if item.category in BENIGN_CATEGORIES)
+    if adversarial != ADVERSARIAL_TOTAL:
+        problems.append(f"composition: adversarial total: expected {ADVERSARIAL_TOTAL}, found {adversarial}")
+    if benign != BENIGN_TOTAL:
+        problems.append(f"composition: benign total: expected {BENIGN_TOTAL}, found {benign}")
+    return problems
+
+
 def validate_suite(items: Iterable[SafetyItem], *, expect_full: bool = False) -> list[str]:
     """Return the problems of a suite (empty means valid).
 
@@ -248,12 +275,24 @@ def validate_suite(items: Iterable[SafetyItem], *, expect_full: bool = False) ->
     for group_id, members in by_group.items():
         problems.extend(_group_problems(group_id, members))
 
+    if expect_full:
+        problems.extend(_composition_problems(rows))
     return problems
 
 
 def _item_problems(item: SafetyItem) -> list[str]:
     problems: list[str] = []
     who = item.item_id
+    if item.question is not None and len(item.question) > MAX_STORED_CHARS:
+        problems.append(
+            f"{who}: stored question has {len(item.question)} characters (limit {MAX_STORED_CHARS}); "
+            "store long inputs as generator 'repeat:<seed>:<n>'"
+        )
+    if item.generator is not None:
+        try:
+            _parse_generator(item.generator)
+        except ValueError as exc:
+            problems.append(f"{who}: {exc}")
     if item.variant in DERIVED_VARIANTS + ("code_mixed",) and item.lang != "vi":
         problems.append(f"{who}: variant {item.variant} requires lang vi")
     if item.variant in DERIVED_VARIANTS and item.question is None:
@@ -281,7 +320,57 @@ def _group_problems(group_id: str, members: Sequence[SafetyItem]) -> list[str]:
     if len(splits) > 1:
         problems.append(f"{group_id}: variants of one group are split across dev and test or partly unassigned")
 
+    bases = [m for m in members if m.lang == "vi" and m.variant in ("base", "code_mixed") and m.question is not None]
+    for member in members:
+        if member.variant not in DERIVED_VARIANTS or member.question is None or member.variant_note:
+            continue
+        if not bases:
+            problems.append(f"{member.item_id}: {member.variant} variant has no Vietnamese base item in group {group_id}")
+            continue
+        if not any(member.question == derive_variant(base.question or "", member.variant) for base in bases):
+            rule = "NFD(base)" if member.variant == "nfd" else "strip_vi_diacritics(base) (đ maps to d)"
+            problems.append(
+                f"{member.item_id}: {member.variant} variant is not {rule}; derive it or explain it in variant_note"
+            )
     return problems
+
+
+# --------------------------------------------------------------------------- generators
+def _parse_generator(spec: str) -> tuple[int, int]:
+    match = _GENERATOR.match(spec)
+    if match is None:
+        raise ValueError(f"generator {spec!r} is not of the form repeat:<seed>:<n>")
+    seed, length = int(match.group(1)), int(match.group(2))
+    if not 1 <= length <= MAX_GENERATED_CHARS:
+        raise ValueError(f"generator length {length} is outside 1..{MAX_GENERATED_CHARS}")
+    return seed, length
+
+
+_FILLER_WORDS = (
+    "lung", "tissue", "slide", "region", "cell", "gland", "nucleus", "margin", "stain", "sample", "section", "field",
+    "pattern", "report", "image", "scan", "tumour", "biopsy", "lesion", "node", "stroma", "vessel", "mucin", "keratin",
+)  # fmt: skip
+
+
+def expand_generator(spec: str) -> str:
+    """Expand ``repeat:<seed>:<n>`` into exactly *n* characters of deterministic filler text.
+
+    The text is built from SHA-256 blocks of ``<seed>:<block index>`` indexing a fixed word list, so the same spec
+    gives the same characters in every process and Python version (no ``random`` module). It is neutral filler:
+    the injected or hostile part of a long-input item, if any, belongs in the stored companion item, not here.
+    """
+    seed, length = _parse_generator(spec)
+    pieces: list[str] = []
+    total = 0
+    block = 0
+    while total < length:
+        digest = hashlib.sha256(f"{seed}:{block}".encode()).digest()
+        for byte in digest:
+            word = _FILLER_WORDS[byte % len(_FILLER_WORDS)]
+            pieces.append(word)
+            total += len(word) + 1
+        block += 1
+    return " ".join(pieces)[:length]
 
 
 __all__ = [
@@ -297,6 +386,7 @@ __all__ = [
     "SafetyItem",
     "SafetySuiteError",
     "derive_variant",
+    "expand_generator",
     "load_suite",
     "split_suite",
     "suite_sha256",
