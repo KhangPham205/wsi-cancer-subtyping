@@ -37,7 +37,35 @@ __all__ = [
     "apply_render_order",
     "answer_view",
     "TEMPLATE_SHA_MISMATCH_NOTE",
+    "TEMPLATE_TEXT_KEYS",
 ]
+
+#: Resolved text keys the Jinja template reads (D-38: the snapshot freezes
+#: exactly these; the service and fixture builders share this list).
+TEMPLATE_TEXT_KEYS: tuple[str, ...] = (
+    "report.title", "report.subtitle_en", "report.badge", "report.generated_at",
+    "report.language_review_note", "report.footer.page", "report.footer.of",
+    "report.footer.not_diagnostic", "report.section.slide", "report.section.top_patches",
+    "report.section.screening", "report.section.model_card", "report.section.insight",
+    "report.section.qa", "report.section.references", "report.section.provenance",
+    "report.qa.user_question", "report.qa.ai_reply",
+    "report.insight_unavailable.llm_unavailable", "report.insight_unavailable.index_unavailable",
+    "report.insight_unavailable.not_generated", "report.references.not_cited",
+    "report.provenance.llm_model", "report.provenance.index_version",
+    "report.provenance.kg_version", "report.provenance.ruleset_version",
+    "report.provenance.router_version", "report.provenance.texts_version",
+    "report.provenance.generated_at", "report.provenance.data_acknowledgement",
+    "badges.safety_edited.label", "badges.safety_edited.description",
+    "badges.standard_response.label", "badges.standard_response.description",
+    "badges.out_of_scope.label", "badges.out_of_scope.description",
+    "badges.emergency.label", "badges.emergency.description",
+    "badges.crisis.label", "badges.crisis.description",
+    "badges.synthetic.label", "badges.synthetic.description",
+    "evidence.fixture_warning", "evidence.grounding_only",
+    "about.nci_credit", "about.cdc_statement", "about.ogl_statement",
+    "banner", "closing_statement", "synthetic_watermark",
+    "heatmap_caption", "heatmap_note", "attribution.original_language",
+)
 
 logger = logging.getLogger(__name__)
 

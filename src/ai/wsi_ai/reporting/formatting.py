@@ -2,9 +2,8 @@
 
 The template calls :func:`format_percent` as the Jinja ``percent`` filter for
 every percent in the PDF. It delegates to Phase 7's
-:func:`wsi_ai.inference.results.format_confidence_percent` — the exact-binary
-value with half-up to one decimal — so web, PDF and insight text can never
-drift. This module holds no second implementation.
+:func:`wsi_ai.inference.results.format_confidence_percent` — the exact-binary value
+with half-up to a tenth of a percent — so web, PDF and insight text can never drift. This module holds no second implementation.
 """
 
 from __future__ import annotations
@@ -17,5 +16,5 @@ __all__ = ["format_percent"]
 
 
 def format_percent(value: float, lang: Literal["en", "vi"]) -> str:
-    """Display string of a probability, one decimal always (D-36)."""
+    """Display string of a probability, a tenth of a percent always (D-36)."""
     return format_confidence_percent(value, lang)

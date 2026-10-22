@@ -255,6 +255,29 @@ class InvalidModelCardError(WsiError):
     status_code = 409
 
 
+# Phase 15 (15-03 D-58): report errors. The body stays {error:{code, detail}}.
+# Pipeline, synthetic, stale and inference/model errors are reused from
+# Phases 10/14; only genuinely new states get classes here.
+class ReportNotFoundError(WsiError):
+    code = "report_not_found"
+    status_code = 404
+
+
+class ReportNotReadyError(WsiError):
+    code = "report_not_ready"
+    status_code = 409
+
+
+class ReportBusyError(WsiError):
+    code = "report_busy"
+    status_code = 409
+
+
+class InvalidReportSelectionError(WsiError):
+    code = "invalid_report_selection"
+    status_code = 422
+
+
 # --------------------------------------------------------------------------- #
 # Handlers
 # --------------------------------------------------------------------------- #

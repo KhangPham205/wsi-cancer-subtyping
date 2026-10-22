@@ -131,6 +131,12 @@ class Settings(BaseSettings):
     qa_max_turns: int = 30
     qa_max_question_chars: int = 500
 
+    # --- Phase 15: report service (15-03 D-59 settings table) ------------------
+    report_max_qa_pairs: int = 30
+    report_overview_max_px: int = 1600
+    report_top_k: int = 8
+    report_renderer: str = "weasyprint"
+
     @field_validator("allow_synthetic_corpus", mode="before")
     @classmethod
     def _synthetic_corpus_strict(cls, value: Any) -> bool:

@@ -232,6 +232,13 @@ def test_guard_api_import_allowlist(tmp_path, data_dir):
             "wsi_ai.workers.job_kinds", "wsi_ai.workers.job_store", "wsi_ai.workers.errors",
             "wsi_ai.workers.assistant_store", "wsi_ai.workers.answer_cache",
             "wsi_ai.workers.pipeline_gate", "wsi_ai.workers",
+            # Phase 15 (15-03 D-45): the API-safe reporting modules the
+            # report service reads (snapshot/texts/paths/selection only).
+            # Worker-only reporting modules (fetcher/assets/job/renderers
+            # need Pillow/OpenSlide/WeasyPrint) stay non-allowlisted.
+            "wsi_ai.reporting.snapshot", "wsi_ai.reporting.references",
+            "wsi_ai.reporting.fonts", "wsi_ai.reporting.paths",
+            "wsi_ai.reporting.renderer", "wsi_ai.reporting.render_weasy",
         )
         violators = [
             name for name in sys.modules
@@ -290,3 +297,37 @@ def test_cors_delete_and_disabled_gate(tmp_path, data_dir, wsi_path, slide_id):
         )
         assert refused.status_code == 503, refused.text
         assert refused.json()["error"]["code"] == "assistant_disabled"
+
+
+def test_api_import_guard_report_endpoints(tmp_path, data_dir):
+    """15-03 D-56: exercising the report routes keeps the API process clean."""
+    overrides = {
+        "ai_worker_enabled": True,
+        "allow_synthetic_models": True,
+        "allow_fake_llm": True,
+        "allow_synthetic_corpus": True,
+        "llm_provider": "fake",
+        "retriever": "fixture",
+        "assistant_query_embedder": "fake",
+    }
+    body = textwrap.dedent("""
+        with TestClient(create_app(s)) as c:
+            got = c.get(f"/api/inference/{fixture.inference_id}/screening?lang=en")
+            assert got.status_code == 200, (got.status_code, got.text[:200])
+            first = c.post(
+                f"/api/inference/{fixture.inference_id}/reports", json={"language": "en"})
+            assert first.status_code == 202, first.text
+            assert first.json()["job"]["lane"] == "cpu", first.json()
+            report_id = first.json()["report_id"]
+            done = poll(f"/api/reports/{report_id}")
+            assert done["status"] == "completed", done
+            assert done["download_url"] == f"/api/reports/{report_id}/pdf"
+            pdf = c.get(f"/api/reports/{report_id}/pdf")
+            assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+            listed = c.get(f"/api/inference/{fixture.inference_id}/reports").json()
+            assert [entry["report_id"] for entry in listed] == [report_id], listed
+            assert c.delete(f"/api/reports/{report_id}").status_code == 204
+            assert c.get(f"/api/reports/{report_id}").status_code == 404
+    """)
+    script = _PREAMBLE.format(tmp=tmp_path, data=data_dir, overrides=overrides) + body + _GUARD_TAIL
+    _run_guarded(script)

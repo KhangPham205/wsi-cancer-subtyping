@@ -332,6 +332,19 @@ class AssistantStore:
             ).fetchone()
             return _row_to_dict(row)
 
+    def find_conversation(self, inference_id: str, language: str) -> dict[str, Any] | None:
+        """The single conversation for (inference, language), if one exists (D-30).
+
+        Unlike :meth:`get_or_create_conversation` this never creates a row,
+        so read paths (report selection, history) stay side-effect free.
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM conversations WHERE inference_id = ? AND language = ?",
+                (inference_id, language),
+            ).fetchone()
+        return _row_to_dict(row) if row is not None else None
+
     def get_conversation(self, conversation_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(

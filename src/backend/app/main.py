@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analysis, assistant, explainability, screening, slides, tiles, tissue, patches
+from app.api.routes import analysis, assistant, explainability, reports, screening, slides, tiles, tissue, patches
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -108,6 +108,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         # Phase 10 (D-10, D-23): the screening service shares the startup safety-texts object the safety-texts route serves.
         app.state.screening_service = ScreeningService(settings, app.state.analysis_service, app.state.safety_texts)
+        # Phase 15 (15-03 D-56): the report service runs after AnalysisService,
+        # the Phase 14 store/status and the screening projection it consumes.
+        from app.services.report_service import ReportService
+
+        app.state.report_service = ReportService(
+            settings, app.state.analysis_service, job_service, assistant_store,
+            screening=app.state.screening_service, status=app.state.assistant_status,
+        )
         if settings.ai_worker_enabled:
             job_service.start()
         # Phase 14 (14-02 D-26): reconcile every queued/running assistant row
@@ -162,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(explainability.router, prefix="/api")
     app.include_router(screening.router, prefix="/api")
     app.include_router(assistant.router, prefix="/api")
+    app.include_router(reports.router, prefix="/api")
     register_exception_handlers(app)
     return app
 

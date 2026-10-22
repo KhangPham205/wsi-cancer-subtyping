@@ -80,6 +80,8 @@ UNKNOWN_IDS = {
     "conversation_id": "conv_0000000000000000",
     "index_id": "idx_0000000000000000",
     "chunk_id": "chk_0000000000000000",
+    # Phase 15 (15-03): report opaque ids (well-formed, unknown).
+    "report_id": "rep_0000000000000000",
 }
 
 

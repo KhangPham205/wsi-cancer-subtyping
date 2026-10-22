@@ -14,6 +14,7 @@ from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
 from app.services.explainability_service import ExplainabilityService
+from app.services.report_service import ReportService
 from app.services.screening_service import ScreeningService
 from wsi_ai.generation.safety_texts import SafetyTexts
 
@@ -65,3 +66,7 @@ def get_assistant_service(request: Request) -> Any:
 def get_assistant_status_service(request: Request) -> Any | None:
     """The 14-03 status service; None until 14-03 wires it (forward seam)."""
     return getattr(request.app.state, "assistant_status", None)
+
+
+def get_report_service(request: Request) -> ReportService:
+    return request.app.state.report_service
