@@ -54,14 +54,16 @@ def make_client(settings: Settings):
 
 
 def ai_settings(tmp_path, data_dir, **kw) -> Settings:
+    # Delegates to the one test builder (14-01 D-17); the reviewed read-only
+    # REAL_WEIGHTS exception is passed explicitly (never the factory default).
+    from tests.settings_factory import make_test_settings
+
     base = dict(
-        data_dir=data_dir, processed_dir=tmp_path / "processed", models_dir=tmp_path / "models",
-        encoder_weights_dir=REAL_WEIGHTS, jobs_dir=tmp_path / "jobs", ai_worker_enabled=False,
-        ai_device="cpu", ai_num_workers=0, ai_batch_size=8, max_open_slides=2,
-        openslide_cache_bytes=0, cors_origins="*",
+        encoder_weights_dir=REAL_WEIGHTS,
+        ai_device="cpu", ai_num_workers=0, ai_batch_size=8,
     )
     base.update(kw)
-    return Settings(**base)
+    return make_test_settings(tmp_path, data_dir, **base)
 
 
 def write_synthetic_checkpoint(models_dir: Path, client, slide_id, extraction_id, *, model_id="synthetic_abmil",

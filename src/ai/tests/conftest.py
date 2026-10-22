@@ -263,7 +263,7 @@ def cmu1_manifest():
 
 # ------------------------------------------------------------ test isolation (D-04)
 @pytest.fixture(autouse=True)
-def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     """Keep every test away from the developer's real runtime state.
 
     No test may touch the real ``data/jobs/gpu.lock*``, ``data/eval_locks/``, split
@@ -279,6 +279,8 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store and the RAG indexes); ``WSI_KNOWLEDGE_DIR`` stays unset so tests read the
     committed ``knowledge/`` registry, which ``_real_knowledge_state_unchanged``
     guards.
+    14-01 (D-17) strips any inherited ``WSI_ALLOW_SYNTHETIC_CORPUS`` except for
+    ``ollama``-marked tests, which set it explicitly when they need it.
     """
     monkeypatch.setenv("WSI_OLLAMA_HOST", "http://127.0.0.1:9")
     monkeypatch.setenv("WSI_JOBS_DIR", str(tmp_path / "jobs"))
@@ -289,6 +291,8 @@ def _isolate_wsi_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WSI_INDEXES_DIR", str(tmp_path / "indexes_rag"))
     monkeypatch.setenv("WSI_PROCESSED_DIR", str(tmp_path / "processed"))
     monkeypatch.setenv("WSI_MODELS_DIR", str(tmp_path / "models"))
+    if request.node.get_closest_marker("ollama") is None:
+        monkeypatch.delenv("WSI_ALLOW_SYNTHETIC_CORPUS", raising=False)
 
 
 def _knowledge_state_snapshot() -> dict[str, tuple[int, int]]:
@@ -344,4 +348,76 @@ def _real_assistant_state_unchanged():
     changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
     if changed:
         raise AssertionError(f"tests changed the real assistant state: {', '.join(changed)}")
+
+
+# --------------------------------------------- 14-01 D-17 real-state guard (R-40)
+_REAL_JOBS_STATE_EXCLUDED_NAMES = frozenset({"dispatcher.json", "gpu.lock", "gpu.lock.json"})
+_REAL_JOBS_STATE_EXCLUDED_DIRS = frozenset({"logs"})
+
+
+def _assistant_jobs_state_snapshot() -> dict[str, tuple[int, int] | str]:
+    """Listing + mtimes plus read-only SQLite fingerprints of data/assistant and data/jobs.
+
+    Keys are repo-relative paths; values are ``(size, mtime_ns)`` or, for
+    ``*.sqlite3*`` files, a ``#rows`` fingerprint entry (row count and max
+    rowid per table, read through a ``mode=ro`` URI).  Runtime files of a
+    concurrently running dev backend are excluded by name.  Missing roots
+    snapshot as empty.
+    """
+    import sqlite3
+
+    snapshot: dict[str, tuple[int, int] | str] = {}
+    for rel in ("data/assistant", "data/jobs"):
+        base = REPO_ROOT / rel
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if any(part in _REAL_JOBS_STATE_EXCLUDED_DIRS for part in path.relative_to(base).parts):
+                continue
+            if path.name in _REAL_JOBS_STATE_EXCLUDED_NAMES:
+                continue
+            if not (path.is_file() or path.is_symlink()):
+                continue
+            key = path.relative_to(REPO_ROOT).as_posix()
+            stat = path.lstat()
+            snapshot[key] = (stat.st_size, stat.st_mtime_ns)
+            if path.suffixes and path.suffixes[0] == ".sqlite3" and path.is_file():
+                try:
+                    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                    try:
+                        tables = [
+                            row[0]
+                            for row in conn.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table'"
+                            ).fetchall()
+                        ]
+                        parts = []
+                        for table in sorted(tables):
+                            count = conn.execute(
+                                f'SELECT COUNT(*) FROM "{table}"'  # noqa: S608 - table names come from sqlite_master, never user input
+                            ).fetchone()[0]
+                            try:
+                                maximum = conn.execute(
+                                    f'SELECT MAX(rowid) FROM "{table}"'  # noqa: S608 - see above
+                                ).fetchone()[0]
+                            except Exception:
+                                maximum = None
+                            parts.append(f"{table}:{count}:{maximum}")
+                        snapshot[key + "#rows"] = ";".join(parts)
+                    finally:
+                        conn.close()
+                except Exception as exc:
+                    snapshot[key + "#rows"] = f"unreadable:{type(exc).__name__}"
+    return snapshot
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_assistant_jobs_state_unchanged():
+    """Fail the run if any test changed the real data/assistant or data/jobs (R-40, 14-01 D-17)."""
+    before = _assistant_jobs_state_snapshot()
+    yield
+    after = _assistant_jobs_state_snapshot()
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if changed:
+        raise AssertionError(f"tests changed the real assistant/jobs state: {', '.join(changed)}")
    
