@@ -1,4 +1,4 @@
-# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders, the Phase 9 dual-path model, inference 1.1 path and ablation, and the Phase 11 knowledge base, corpus, KG and RAG index
+# Architecture — Phases 1–3 (Viewer, Image Processing, AI Analysis) plus Phase 5 contracts, the Phase 7 baseline, the Phase 8 dual-path encoders, the Phase 9 dual-path model, inference 1.1 path and ablation, the Phase 11 knowledge base, corpus, KG and RAG index, and the Phase 12 GraphRAG retrieval
 
 > Verified against source as of 2026-09-23; the Phase 5 modules and on-disk
 > state were added on 2026-10-12, the Phase 7 modules, CLIs and artifacts on 2026-10-16
@@ -142,10 +142,21 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `knowledge/audits.py`, `report.py` | no | Phase 11: post-build audits (`dosage_chunks` 0, `instruction_like_chunks` 0, `registry_errors` 0, `coverage_gaps` 0, `kg_resolution.rate` 1.0, re-embed cosine ≥ 0.999); deterministic corpus report with `SYNTHETIC-TESTED` / `REAL-VERIFIED` honesty labels, rendered metadata-only to `docs/corpus/` |
 | `knowledge/index_refs.py` | no | Phase 11: `external_reference_ids(settings)` — empty until Phase 14 plugs in `AssistantStore.referenced_index_ids()` |
 | `knowledge/testing/*` | no | Phase 11: `synthetic` (synthetic corpus/index builder, `WSI_ALLOW_SYNTHETIC_CORPUS=1` only, refuses production dirs) and `index_corruptions` (the shared D-39 failure matrix for Phases 11/12/14) |
+| `retrieval/{request,templates,linking,forbidden_terms,query_formulation}` | no | Phase 12 (ADR-54): torch-free query foundation — `RetrievalRequest` (task/label/intent/question/confidence, no patient fields), `knowledge/queries/templates.yaml` (`query-templates/1.0`, `qf-1.0.0`), alias linking through Phase 11 `alias_key` only (longest-first, word boundaries, VI stripped fallback), forbidden-term screen (confidence-derived text, label strings, band strings), pure `formulate()` → `QueryPlan` with `plan_sha256` |
+| `retrieval/{embedding,vector_store,index,kg_runtime}` | no (httpx/numpy/qdrant-client/networkx lazy) | Phase 12 (ADR-54/55): one batched `/api/embed` call per request (`num_gpu: 0`, `truncate: false`); `QdrantMemoryStore` (`:memory:`, point id `uuid5(chunk_id)`, over-fetch + tie-safe cut) hydrated from the verified index files; `open_rag_index` wrapper (resolve → pinned query embedder → Phase 11 `open_verified_index` checks 1–12 → the one retrieval-owned templates check → hydrate); networkx `MultiDiGraph` over active edges, multi-source BFS expansion by intent |
+| `retrieval/{fusion,provenance,selection,evidence_pack,retriever}` | no | Phase 12 (ADR-54): weighted RRF (k=60, `w_question` 1.0 / `w_kg` 0.7, τ = 0.40 floor), 10 provenance checks with reason codes (revocation needs no rebuild), span/vector dedup, facet-first budget (`max_items` 6 / `max_tokens_est` 1800 / `per_source_cap` 3), backed KG facts (invariant-raised), `EvidencePack 1.0` (`status`, E-keys, signals, `content_sha256` over timings-free bytes), `GraphRAGRetriever` (one embed call, `retrieve_with_trace` for Phase 17); workers/CLI only — the FastAPI process never imports `wsi_ai.retrieval` |
+| `retrieval/{errors,config,canonical,knowledge_io,cli}` | CLI ★-light | Phase 12 (ADR-54): re-exported Phase 11 index exception classes (same objects, `error_code`/`.reason` mapping); strict `RetrievalSettings.from_env` (absolute-only `WSI_*`, unknown `WSI_RAG_*` rejected, synthetic only via `WSI_ALLOW_SYNTHETIC_CORPUS=1`); `knowledge_io` is the only module importing `wsi_ai.knowledge.*`; CLI `search|open|formulate|link|check-templates` (gold-freeze gate on non-synthetic `search`, GPU lease for Ollama embeds, `--out` under `experiments/runs/` only) |
+| `retrieval/testing/*` | no | Phase 12: `synthetic` (four `synthetic_*` sources, ~12-node KG, `FakeHashEmbedder`), `make_index` + `ScriptedQueryEmbedder` in-memory builder, `regen_golden` (four byte-identical golden packs, zeroed timings), `NumpyVectorStore` parity double |
+| `evidence_io.py` | no ★ | Phase 12 (ADR-54): the **only** `evidence.json` I/O — `canonical_json_bytes`, `pack_content_sha256` (timings-free), `evidence_json_bytes` (canonical intent order `summary`, `next_steps`, `follow_up`), atomic `write_evidence_json` / checked `read_evidence_json`. Stdlib only; Phases 13/14 import it without importing `wsi_ai.retrieval` |
+| `evaluation/gold.py` | CLI | Phase 12 (ADR-56): `gold-set/1.0` + `qrels/1.0` tooling — `find-quote` (NFC string search, no embeddings), `resolve` (exactly-once spans, `span_sha256`), `validate` (counts, parallels, 300-char caps, quotable gate, per-item `drafted_by` → derived authorship modes), `split` (seed 1337 `sample/sample/choice`), `freeze` (student sign-off + `no_system_outputs_viewed` attestation + real pins) |
 
 The Phase 11 rows above all live under `wsi_ai.knowledge` (plus `wsi_ai.text.normalize`); every module is
 torch-free at import (subprocess-tested), and the ★-marked API-safe set (stdlib, pydantic and PyYAML only)
-is what Phase 14 may import into FastAPI.
+is what Phase 14 may import into FastAPI. The Phase 12 rows live under `wsi_ai.retrieval` plus the
+top-level `wsi_ai.evidence_io` and `wsi_ai.evaluation.gold`; every retrieval, evidence-io and gold module is
+torch-free at import (subprocess-tested), `qdrant_client` is imported only inside `QdrantMemoryStore.__init__`
+and `networkx` only inside `kg_runtime.load_kg`, and the ★-marked `evidence_io` (stdlib only) is what
+Phases 13/14 import without importing `wsi_ai.retrieval`.
 
 ### Frontend (`src/frontend/src/`)
 
@@ -225,6 +236,44 @@ Worker: run_slide_inference
   "About these numbers" element. No `best` or `validated` wording is added.
 - **No new route, error code or `WSI_*` setting.** The API process still never imports PyTorch or timm (tested with a dual-path
   contract and a 1.1.0 result).
+
+### Phase 12 GraphRAG retrieval (mechanics REAL-VERIFIED; no quality claim)
+
+Deterministic retrieval over the Phase 11 verified index: `formulate()` builds a `QueryPlan` from
+`knowledge/queries/templates.yaml` (`qf-1.0.0`, relation priorities, per-intent facets, low-confidence
+differential facet); alias linking binds question spans to KG nodes; one batched Ollama embed call
+scores every planned query against the hydrated `:memory:` Qdrant store while KG expansion walks active
+edges by intent; weighted RRF (k=60) fuses the per-facet vector lists with the KG list; 10 provenance
+checks (source allowlist + live revocation, payload schema, snippet hash, snapshot consistency, section
+range, store drift, label, topic, dosage, KG-evidence validity) drop unproven chunks with reason codes;
+span/vector dedup and the facet-first budget select at most 6 items; backed KG facts cite only selected
+E-keys (invariant-raised); the result is an `EvidencePack 1.0` with `content_sha256`. Decisions: ADR-54
+(deterministic retrieval), ADR-55 (`:memory:` hydration amending ADR-53), ADR-56 (gold v1).
+
+```
+RetrievalRequest(task_id, predicted_label, intent, [question], [confidence via model_confidence], lang)
+ → formulate(req, kg, alias_index, templates, config) → QueryPlan (plan_sha256; seeds: label | question-linked | pathway roots)
+ → embed_queries(all plan texts, ONE /api/embed call) → per-facet vector lists (τ = 0.40 floor)
+ → kg.expand(seeds, relations) → kg list (weight 0.7; vector_only/ kg_only modes for Phase 17)
+ → weighted RRF → fused order → provenance checks → dedup → facet-first budget → backed facts
+ → EvidencePack 1.0 {status ok | insufficient_evidence, items E1..Ek, dropped[stage/reason], facts, content_sha256}
+```
+
+- **Retrieval runs in workers and the CLI only.** The FastAPI process never imports `wsi_ai.retrieval`
+  (tested); Phase 14 holds the GPU lease centrally, so the retriever never acquires it. The CLI holds the
+  lease itself for Ollama embeds; `--out` writes `evidence.json` (via `evidence_io` canonical intent order),
+  `trace.json` and `run.json` under `experiments/runs/` only.
+- **Honesty levels.** RET-01/RET-02/RET-04 are IMPLEMENTED + SYNTHETIC-TESTED; RET-03 adds R-mechanics:
+  `experiments/benchmarks/retrieval_real_smoke.json` records 114/114 `ok` packs over 3 fresh processes on
+  the real active index (684/684 offline provenance, backed facts true, plan+content hashes equal, SC-1 pair
+  exit 0) with IDs/counts/hashes only — never chunk text, quotes or question text. It makes **no
+  retrieval-quality claim** (Recall/nDCG belong to Phase 17). RET-05 is IMPLEMENTED: the gold set is frozen
+  with the tooling-generated authorship label below, "not clinician-validated" always.
+- **Gold authorship.** The manifest `authorship_label` (ai_assisted, reviewer HungPham-VNU) is cited from
+  `knowledge/eval/gold_v1/manifest.json`, never retyped; docs repeat only the pointer. Report-group
+  configurations are unblinded by construction (their inputs are routine label × band runs), so no decision
+  — including the τ rule — ever reads test report groups; τ stayed 0.40 (no `insufficient_evidence`
+  majority on dev), so no version bump and no τ ADR.
 
 ### Phase 13 grounded generation (I+S; live runs pending 13-09)
 
@@ -662,6 +711,12 @@ data/indexes/rag/idx_<16hex>/                              Phase 11 published RA
 data/indexes/rag/.tmp-idx_<16hex>-<8hex>/, .lock-idx_<16hex>, .lock-active   Phase 11 in-progress builds and flock files (git-ignored; no public reader ever opens a `.tmp-*` or `verifying` manifest)
 data/indexes/rag/active.json                               Phase 11 `rag-active/1.0`: the activated index id, written only by `index activate` (git-ignored)
 docs/corpus/corpus_report_<corpus_version>.md              Phase 11 committed REAL-VERIFIED corpus report: sources, chunk/token counts, EN/VI share, excluded blocks per reason — metadata and counts only, never chunk text
+knowledge/queries/templates.yaml                            Phase 12 query templates (`query-templates/1.0`, `qf-1.0.0`): relation priorities, per-intent topics/relations/facets, confidence low-band rule (git; sha pinned in `src/ai/tests/fixtures/retrieval/version_pins.json`)
+knowledge/eval/gold_v1/{groups,questions,report_items}.jsonl + manifest.json + PROTOCOL.md   Phase 12 frozen gold v1 (git): 20 groups (16 Q&A + 4 report), 96 questions (48 EN / 48 VI), 8 report items, 32 nuggets with exactly-once spans; manifest carries `frozen_at`, the tooling-generated `authorship_label` (always "not clinician-validated"), dev/test split (seed 1337), file shas and the `retrieval_signature_at_freeze`; `validate` fails on any sha mismatch after the freeze, `split`/`freeze` refuse
+data/eval/gold_v1_drafts/                                   Phase 12 git-ignored gold drafts (never committed; transcribed sha-verified into `knowledge/eval/gold_v1/`)
+experiments/benchmarks/retrieval_real_smoke.json            Phase 12 committed REAL-VERIFIED mechanics record (schema `retrieval-real-smoke/1.0`): qids, E-key → chunk/source maps, drops by stage/reason, 100% provenance re-check, plan/content-hash equality, SC-1 content shas, τ rule outcome — IDs/counts/hashes only, never chunk text, quotes or question text
+experiments/runs/retrieval_real_smoke_<ts>/{evidence.json,trace.json,run.json}   Phase 12 full R-run packs (git-ignored; `run.json` carries `honesty_level`, index identity, `retrieval_signature`, lease record, no paths)
+experiments/runs/<run>/{evidence.json,trace.json,run.json}  Phase 12 `retrieval search --out` outputs (git-ignored; `evidence.json` in canonical intent order via `wsi_ai.evidence_io`; Phase 14 persists the same bytes)
 ```
 
 Phase 9 inference artifacts (ADR-40). Both files are written atomically into one temporary directory that is renamed into

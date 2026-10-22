@@ -67,7 +67,7 @@ src/backend/app/        FastAPI: core/config.py, schemas/, services/, api/routes
                         Phase 10: explainability_service, screening_service, render_cache (ByteLRU, WSI_EXPLAIN_CACHE_BYTES)
   api/routes/           Phase 10: explainability.py, screening.py, assistant.py (schemas/explainability.py, schemas/assistant.py)
 src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.py (Phase 10: the one E2E seeder, --root DIR)
-src/backend/tests/      327 passed, 21 skipped (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
+src/backend/tests/      327 passed, 21 skipped (measured on this host 2026-10-22 at the 12-12 close; real-model/real-SVS tests skip where their prerequisites are absent; Phase 10 exit 336 on the teammate's host, Phase 9 end 208)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -75,26 +75,41 @@ src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ 
                         knowledge/ (Phase 11: errors/settings/canonical/ids/registry/glossary/index_files/payload
                         [API-safe], guards/fetch/sources/cli, normalizers + dosage/quarantine, chunking/quotes/kg,
                         embedders/identity/index_store/_index_checks/index_build/audits/report/index_refs, testing/)
+                        retrieval/ (Phase 12, ADR-54..55: request/templates/linking/forbidden_terms/query_formulation,
+                        embedding/vector_store/index/kg_runtime/fusion/provenance/selection/evidence_pack/retriever/cli,
+                        knowledge_io seam-only Phase 11 reach, testing/{synthetic,regen_golden}; torch-free, qdrant_client
+                        lazy in QdrantMemoryStore, networkx lazy in kg_runtime; never imported by the API process)
+                        evidence_io.py (Phase 12: the only evidence.json I/O, stdlib-only, API-safe)
+                        evaluation/gold.py (Phase 12, ADR-56: gold-set/1.0 + qrels/1.0 tooling — find-quote/resolve/
+                        validate/split/freeze/stats; drafts under git-ignored data/eval/gold_v1_drafts/)
 src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free), generation/ (Phase 10: safety_texts.py + texts/safety_texts.v0.yaml; extended by Phase 13, see below),
                         evaluation/attention_checks.py (torch-free numerics), inference/attention_probes.py (torch, workers and experiments only),
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host after the Phase 10 + Phase 11-13 merge 2026-10-20; real-model/real-SVS tests skip where their prerequisites are absent; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
+src/ai/tests/           4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host 2026-10-22 at the 12-12 close; real-model/real-SVS tests skip where their prerequisites are absent; Phase 9 start 1586 + 1, Phase 8 start 1427 + 1)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
+                        queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
+                        src/ai/tests/fixtures/retrieval/version_pins.json)
+                        eval/gold_v1/ (Phase 12, frozen 2026-10-21, reviewer HungPham-VNU, ai_assisted — cite the
+                        manifest authorship_label, never retype it; "not clinician-validated" always)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
 src/frontend/tests/browser/  Playwright: global.setup.ts starts two backends (clean :8000/:4173, seeded :8001/:4174); projects clean and seeded
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs); 562 passed, 39 skipped, 3 pre-existing failures
-                        (spike-constraints version drift; 11-32 measured)
+                        datasets/tcga_nsclc/ (cohort CLIs); 628 passed, 39 skipped, 4 failed
+                        (3 pre-existing spike-constraints version drift + 1 pre-existing benchmark-hygiene
+                        unknown-schema for 12-11's committed retrieval_real_smoke.json; measured 2026-10-22 at the 12-12 close)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
                         analyze_cv.py, refit_model.py, register_model.py --dry-run (prints the exact card, writes nothing)
                         Phase 9: run_ablation.py (--preflight/--estimate/--stage cv|analyze|sensitivity|refit|freeze),
                         stats_compare.py, verify_inference.py, configs/ablation_table5.yaml
                         Phase 10: attention_checks.py (development split only), benchmarks/heatmap_overhead.py (tile-latency gate)
+                        Phase 12: benchmarks/retrieval_real_smoke.py (fresh-process R repeats, hashes-only record;
+                        human-approved Ollama + free GPU) + benchmarks/retrieval_real_smoke.json (committed
+                        REAL-VERIFIED mechanics record, IDs/counts/hashes only)
 src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
 docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
                         corpus/corpus_report_2026.10.0.md (Phase 11 REAL-VERIFIED report, metadata and counts only)
@@ -171,6 +186,15 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 - **Knowledge curator tools never run at app start or request time.** `sources fetch/pin/check`,
   `normalize`, `kg` and `index build/verify/activate` are curator/CI CLIs (`wsi_ai.knowledge.*`);
   only `--file` may be CWD-relative (a user input file), directory flags resolve against the repo root.
+- **Retrieval runs in workers and the CLI only — never at app start or request time.**
+  `python -m wsi_ai.retrieval.cli {search,open,formulate,link,check-templates}` and the gold CLI
+  (`python -m wsi_ai.evaluation.gold {find-quote,resolve,validate,split,freeze,stats}`) hold no state
+  outside their process; the FastAPI process never imports `wsi_ai.retrieval` (tested). Non-synthetic
+  `search` is refused before the gold freeze (`gold_not_frozen`, `--before-gold-freeze` override recorded
+  in `run.json`); `--gold-split test` is always refused (test split belongs to Phase 17). No pack, run file
+  or committed record carries chunk text, quotes, question text, paths or internal ids — counts, `chunk_id`,
+  `source_id`, statuses, reason codes and hashes only. Nothing synthetic is reported as retrieval quality;
+  every gold mention cites the manifest `authorship_label`, never a hand-typed label.
 - **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
   CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
   `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
@@ -184,8 +208,8 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
 cd src/backend && .venv/bin/python -m pytest              # 327 passed, 21 skipped — real-model/real-SVS tests skip without their prerequisites
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4539 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 625 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 628 passed, 39 skipped, 4 failed (3 pre-existing spike-constraints version drift + 1 pre-existing benchmark-hygiene unknown-schema; measured 2026-10-22)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 342 passed (21 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded)
@@ -227,6 +251,15 @@ Phase 11 knowledge CLIs (curator/CI only, never at app start or request time; fl
 .venv/bin/python -m wsi_ai.knowledge.sources {validate,list,fetch,pin,check,diff,verify}   # registry + acquisition
 .venv/bin/python -m wsi_ai.knowledge.cli {sources,normalize,kg,index} ...                  # umbrella: same implementations
 .venv/bin/python -m wsi_ai.knowledge.cli index {build,verify,activate,list,prune,report,search}
+```
+
+Phase 12 retrieval CLIs (workers/CLI only, never at app start or request time; flags, gates and exit codes in `docs/DEV_GUIDE.md`, decisions ADR-54..56):
+
+```bash
+.venv/bin/python -m wsi_ai.retrieval.cli {formulate,link,check-templates} ...              # vector-free: no Ollama, no freeze gate
+.venv/bin/python -m wsi_ai.retrieval.cli open [--index-id idx_...]                         # D-20 open + template check
+.venv/bin/python -m wsi_ai.retrieval.cli search --label LUAD --intent next_steps ...       # gold-freeze gate, GPU lease, --out under experiments/runs/ only
+.venv/bin/python -m wsi_ai.evaluation.gold {find-quote,resolve,validate,split,freeze,stats} # gold authoring (freeze needs sign-off + attestation + pins)
 ```
 
 Details: `docs/DEV_GUIDE.md`, `experiments/README.md`.

@@ -514,11 +514,75 @@ Remaining limitations and hand-offs:
       explainer only). If the supervisor accepts the Art. 15(2) basis: pin, flip to `active`, rebuild the index
 - [ ] VI clinical wording needs a Vietnamese-speaking clinician (Q-F); glossary review status stays UNVERIFIED and the
       KG `vi_review` records the student review act only
-- [ ] Phase 12 hydrates Qdrant from `idx_8cf237528cb333ff` via `open_verified_index` (needs a live Ollama when run);
-      its Qdrant ADR amends ADR-53. Phase 13 grounds on this corpus; `project_statement` evidence handling is Phase 13's
+- [x] Phase 12 hydrates Qdrant from `idx_8cf237528cb333ff` via `open_verified_index` (12-11 live run);
+      its Qdrant ADR-55 amends ADR-53. Phase 13 grounds on this corpus; `project_statement` evidence handling is Phase 13's
 - [ ] The delegated second approval (11-28) is not an independent review — recorded in-file and in `docs/phase11-report.md`
 - [ ] v1.1 candidates (MedlinePlus Genetics, PMC4417108, PMC11899415, PMC13171280, WHO 2021) and v2 ideas (ESMO VI guide,
       per-chunk embedding cache, `OnnxEmbedder`) wait in 11-CONTEXT.md "Deferred Ideas"
+
+## Phase 12 — GraphRAG retrieval (milestone v1.0)
+
+Plan: `.planning/phases/12-graphrag-retrieval/`. Decisions: ADR-54 (deterministic retrieval
+`graphrag-rrf-1.0.0` + `qf-1.0.0`: KG expansion, weighted RRF k=60, facet-first budget, backed facts,
+EvidencePack-only contract, no reranker, no LLM translation), ADR-55 (Qdrant `:memory:` hydration,
+amending ADR-53), ADR-56 (gold v1: span nuggets, sample/sample/choice seed 1337, pre-tuning freeze,
+ai_assisted label; ADR-25 stays reserved for Phase 14). Legend as in Phase 3 (**I** implemented ·
+**S** synthetic tests · **R** verified on the real data). Levels are the ones reached, nothing is
+rounded up. **RET-03 makes no retrieval-quality claim; that belongs to Phase 17. Every gold mention
+uses the manifest `authorship_label` (`knowledge/eval/gold_v1/manifest.json`), never a hand-typed
+label. No Fake/fixture/synthetic output is ever described as performance.**
+
+What shipped, per plan:
+
+- [x] 12-01 Query formulation `qf-1.0.0` + alias linking/normalisation + `templates.yaml` + forbidden-term
+      tests — RET-01, RET-02 at I,S
+- [x] 12-02 VectorStore / QdrantMemoryStore + KG expansion + RRF + provenance + dedup/budget + EvidencePack
+      + `search|open` CLI — RET-02 (`insufficient_evidence`), RET-03, RET-04 at I,S
+- [x] 12-03 Gold-set v1 authoring tooling + protocol + `qrels/1.0` schema + synthetic suite completion —
+      RET-05 tooling at I,S (no gold content authored)
+- [x] 12-04 Store parity + embedder-matrix + version/endpoint hardening (D-22/D-23 acceptance) — RET-03, RET-04 at I,S
+- [x] 12-05 `open_rag_index` seam over Phase 11's public opener + synthetic wrapper — RET-03, RET-04 at I,S
+- [x] 12-06 Provenance order + budget precedence + expansion semantics (D-24/D-26 acceptance) — RET-03 at I,S
+- [x] 12-07 Retriever + `evidence_io` reader/writer + CLI delegation + import guards — RET-03, RET-04 at I,S
+- [x] 12-08 Golden packs + schema snapshot + both-way Phase 13 conformance + coverage meta-tests + version
+      pins (`graphrag-rrf-1.0.0` / `a2f5843d…`, `qf-1.0.0` / `a00fd288…`) — RET-03, RET-04 at I,S
+- [x] 12-09 Gold tooling (`find-quote`, `resolve`, `validate`, `split`, `freeze`, `stats`) + generated D-42
+      labels + content tests — RET-05 tooling at I,S (content authored in 12-10)
+- [x] 12-10 REAL (human): Q-J `ai_assisted` (user words "use ai_assisted gold set", 2026-10-19); 20 groups /
+      96 questions (48/48 EN/VI) / 8 report items / 32 nuggets drafted from the pinned corpus only, reviewed
+      with no changes ("reviewed, no changes", 2026-10-21), transcribed sha-verified, PROTOCOL.md with the
+      generated label first line, frozen with sign-off "Sign off, HungPham-VNU, 21-10, yes"
+      (`frozen_at` 2026-10-21T17:52:33Z, corpus 2026.10.0, index `idx_8cf237528cb333ff`, signature
+      `qf-1.0.0|graphrag-rrf-1.0.0|tpl:a00fd288e6b1|cfg:a2f5843d76ea`) — RET-05 at I,S,R
+- [x] 12-11 REAL (human-approved Ollama): 3 fresh-process repeats × (36 dev follow-ups EN/VI + dev report
+      group) + mechanics-only configs + SC-1 pair through the exact D-35 commands — 114/114 packs `ok`,
+      684/684 offline provenance, backed facts true, plan+content hashes equal; τ rule silent (τ stays 0.40,
+      no bump, no τ ADR); record `experiments/benchmarks/retrieval_real_smoke.json` — RET-03 at I,S,R
+      (mechanics; no quality claim)
+- [x] 12-12 Docs close-out: ARCHITECTURE/DEV_GUIDE entries, ADR-54..56, this section, suite counts
+- [x] RET-01 deterministic query formulation (`qf-1.0.0`, templates, pure `formulate()`, plan hashes) — I,S
+- [x] RET-02 normalisation + alias linking (Phase 11 primitives only) + `insufficient_evidence` status — I,S
+- [x] RET-03 retrieval mechanics (`open_rag_index`, `:memory:` hydration, expansion, RRF, provenance,
+      EvidencePack) — I,S,R-mechanics (114/114 `ok`, 100% provenance, determinism; no quality claim)
+- [x] RET-04 CLIs (`search|open|formulate|link|check-templates`, freeze gate, lease, `--out` under runs) +
+      gold CLI + opt-in live tests — I,S
+- [x] RET-05 gold v1 authored, validated and frozen with the truthful ai_assisted label ("not
+      clinician-validated" always) — I,S,R
+- [x] Suites green at 12-12: wsi_ai 4556 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed) ·
+      backend 327 passed, 21 skipped · experiments 628 passed, 39 skipped, 4 failed (3 pre-existing
+      spike-constraints version drift + 1 pre-existing `test_spike_results_have_valid_envelope` unknown-schema
+      for 12-11's committed `retrieval_real_smoke.json`; both pre-date 12-12, fix belongs to the hygiene owner)
+
+Remaining limitations and hand-offs:
+
+- [ ] Retrieval quality (Recall/nDCG, τ/weights/`k_vec` tuning, embedder A/B, BM25 baseline B0, one-time test
+      run, latency P8) belongs to Phase 17; test Q&A qids were never run and no parameter was tuned from any
+      Phase 12 outcome
+- [ ] Report-group retrieval configurations are unblinded by construction (routine label × band runs); Phase 17
+      must print the manifest label and treat report groups unblinded (D-46)
+- [ ] Phase 13 folds `retrieval_signature` into `ins_`/`ans_` and allowlists `evidence_io`; Phase 14 uses
+      `open_rag_index` + the `evidence_io` round trip (D-46)
+- [ ] A reranker, `QdrantServerStore` and any LLM translation in the retrieval path are v2 (never in v1)
 
 ## Phase 13 — Grounded generation & safety engine, I+S close (milestone v1.0)
 
