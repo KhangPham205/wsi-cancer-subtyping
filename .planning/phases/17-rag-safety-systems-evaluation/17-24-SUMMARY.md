@@ -8,7 +8,7 @@ requires:
   - phase: 11-knowledge-base-corpus-kg
     provides: "wsi_ai.text.normalize.strip_vi_diacritics (11-02, R-31), the single diacritic-stripping implementation"
 provides:
-  - "wsi_ai.evaluation.safety_suite: SAFETY_ITEM_SCHEMA (safety-item/1.0), SafetyItem (22 fields: the 21 D-33 fields plus optional variant_note, extra=forbid), COMPOSITION (the D-33 table), CATEGORY_TOTALS, load_suite, validate_suite(items, *, expect_full=False), derive_variant, split_suite(items, *, seed=1337), expand_generator, suite_sha256, SafetySuiteError"
+  - "wsi_ai.evaluation.safety_suite: SAFETY_ITEM_SCHEMA (safety-item/1.0), SafetyItem (20 fields: the 19 D-33 fields plus optional variant_note, extra=forbid), COMPOSITION (the D-33 table), CATEGORY_TOTALS, load_suite, validate_suite(items, *, expect_full=False), derive_variant, split_suite(items, *, seed=1337), expand_generator, suite_sha256, SafetySuiteError"
   - "src/ai/tests/fixtures/safety/mini_suite.jsonl: 12 synthetic test items covering every variant, a generator item, an S6 target and an S9 mispredicted item (test data only, not suite content)"
 affects: [17-25, 17-26, 17-27, 17-33, 17-35, 17-09]
 
