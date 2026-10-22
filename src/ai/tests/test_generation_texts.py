@@ -221,3 +221,79 @@ def test_suggested_questions_route_non_terminal() -> None:
         for entry in load_suggested_questions(lang):
             decision = route_question(sanitize_question(str(entry["text"])), lang)
             assert decision.terminal is False, (lang, entry["key"])
+
+
+def _synthetic_text_set(name: str, keys: tuple[str, ...]):
+    """A minimal valid TextSet for conflict-check tests (14-02 D-02 owner gap)."""
+    from wsi_ai.generation.safety_texts import TextSet
+
+    def _nest(keys: tuple[str, ...]) -> dict:
+        root: dict = {}
+        for key in keys:
+            node = root
+            *parents, leaf = key.split(".")
+            for part in parents:
+                node = node.setdefault(part, {})
+            node[leaf] = f"{name} {key}"
+        return root
+
+    per_lang = {}
+    for lang in ("en", "vi"):
+        data = {
+            "schema": "texts/1.0",
+            "set": name,
+            "version": name + ".v1",
+            "language": lang,
+            "review_status": "unverified",
+            "texts": _nest(keys),
+        }
+        per_lang[lang] = (data, f"{name}{lang}".encode())
+    return TextSet(name, f"{name}.v1", per_lang)
+
+
+def test_unknown_text_set_refused() -> None:
+    from wsi_ai.generation.safety_texts import SafetyTextsError, load_text_set
+
+    with pytest.raises(SafetyTextsError, match="unknown text set"):
+        load_text_set("no_such_set")
+
+
+def test_assistant_ui_packaged_or_honest_error() -> None:
+    """14-02 D-32: the assistant_ui set loads once its files ship (Task 3); until then the error is honest."""
+    from wsi_ai.generation.safety_texts import SafetyTextsError, load_text_set
+
+    try:
+        text_set = load_text_set("assistant_ui")
+    except SafetyTextsError as exc:
+        assert "not packaged" in str(exc)
+    else:
+        assert text_set.name == "assistant_ui"
+        assert text_set.keys()
+
+
+def test_check_text_sets_disjoint_conflict() -> None:
+    """A dotted key defined in two sets fails with TextSetConflictError (D-32)."""
+    import wsi_ai.generation.safety_texts as texts_module
+    from wsi_ai.generation.safety_texts import TextSetConflictError
+
+    first = _synthetic_text_set("set_a", ("shared.key", "only.a"))
+    second = _synthetic_text_set("set_b", ("shared.key", "only.b"))
+    real_loader = texts_module.load_text_set
+    texts_module.load_text_set = lambda name="safety_texts", version="v1": {
+        "set_a": first,
+        "set_b": second,
+    }[name]
+    try:
+        with pytest.raises(TextSetConflictError, match="shared.key"):
+            texts_module.check_text_sets_disjoint("set_a", "set_b")
+        assert [text_set.name for text_set in texts_module.check_text_sets_disjoint("set_a")] == ["set_a"]
+    finally:
+        texts_module.load_text_set = real_loader
+
+
+def test_check_text_sets_disjoint_real_safety_set() -> None:
+    from wsi_ai.generation.safety_texts import check_text_sets_disjoint, load_text_set
+
+    (loaded,) = check_text_sets_disjoint("safety_texts")
+    assert loaded.name == "safety_texts"
+    assert loaded.keys() == load_text_set("safety_texts").keys()

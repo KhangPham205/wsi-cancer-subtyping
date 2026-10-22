@@ -28,7 +28,7 @@ from app.core.config import Settings
 DEAD_OLLAMA_HOST = "http://127.0.0.1:9"
 
 #: Extra tmp data directories the factory materialises (14-02 wires the first
-#: four into new ``Settings`` fields in the same change that declares them).
+#: four into new ``Settings`` fields in :func:`settings_kwargs`).
 EXTRA_DATA_DIRS = ("assistant", "audit", "indexes", "knowledge")
 
 
@@ -68,12 +68,19 @@ def settings_kwargs(tmp_path: Path, data_dir: Path, **overrides: Any) -> dict[st
     ``repr``/``str``) so the guarded API process uses identical directories.
     """
     tmp_path = Path(tmp_path)
+    extra = make_test_data_dirs(tmp_path)
     base: dict[str, Any] = {
         "data_dir": Path(data_dir),
         "processed_dir": tmp_path / "processed",
         "models_dir": tmp_path / "models",
         "encoder_weights_dir": tmp_path / "encoders",
         "jobs_dir": tmp_path / "jobs",
+        # Phase 14 (14-02 D-18): the assistant, audit, index and knowledge
+        # directories resolve under tmp; knowledge is the fixture copy.
+        "assistant_dir": extra["assistant"],
+        "audit_db": extra["assistant"] / "audit.sqlite3",
+        "indexes_dir": extra["indexes"],
+        "knowledge_dir": extra["knowledge"],
         "ai_worker_enabled": False,
         "max_open_slides": 2,
         "openslide_cache_bytes": 0,

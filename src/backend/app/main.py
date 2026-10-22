@@ -70,12 +70,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Phase 3: AI jobs run in separate worker processes; the API only
         # validates, enqueues, and reports status.
         jobs_dir = settings.resolved_jobs_dir
+        # Phase 14 (14-02 D-18): the synthetic-corpus switch reaches workers
+        # only through the child process environment, never through a job spec.
+        worker_env = {"WSI_ALLOW_SYNTHETIC_CORPUS": "1"} if settings.allow_synthetic_corpus else {}
         job_service = JobService(
             JobStore(jobs_dir / "jobs.sqlite3"),
             jobs_dir / "logs",
             max_concurrent=settings.ai_max_concurrent_jobs,
             cpu_max_concurrent=settings.ai_max_concurrent_cpu_jobs,
             gpu_lock_path=settings.gpu_lock_path,
+            worker_env=worker_env,
         )
         app.state.job_service = job_service
         app.state.analysis_service = AnalysisService(settings, registry, job_service)
