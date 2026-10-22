@@ -94,7 +94,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         inference/synthetic_fixture.py (seeded synthetic inference writer)
                         generation/ (Phase 13: torch-free grounded generation — pipeline, providers, grounding, prompts,
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
-src/ai/tests/           4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host
+src/ai/tests/           4738 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after installing the `[rag-build]` extra)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -215,7 +215,7 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
 cd src/backend && .venv/bin/python -m pytest              # 373 passed, 0 skipped (incl. the real V0 and V4 tests and the evaluated-card tests; each skips when its model is not registered)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone (load-sensitive timing tests)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 4738 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after installing the `[rag-build]` extra); run it alone (load-sensitive timing tests)
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 421 passed (22 files)
 cd src/frontend && npx playwright test                    # 20 passed (2 clean + 18 seeded) (build first: the previews serve dist/)

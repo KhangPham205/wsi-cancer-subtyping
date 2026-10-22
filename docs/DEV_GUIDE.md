@@ -423,7 +423,7 @@ that is Phase 17.
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4520 passed, 2 skipped, 221 failed or errored — all host-environment: 218 Phase 11 knowledge tests need the uninstalled `[rag-build]` extra (beautifulsoup4, lxml, pypdf) and 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4738 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after installing the `[rag-build]` extra); run it alone
 cd src/backend && .venv/bin/python -m pytest                  # 373 passed, 0 skipped; real-model/real-SVS tests skip without their prerequisites
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
 cd src/frontend && npx vitest run                             # 421 passed (22 files)
