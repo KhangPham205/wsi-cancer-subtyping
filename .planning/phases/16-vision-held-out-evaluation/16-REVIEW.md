@@ -1,334 +1,141 @@
 ---
 phase: 16-vision-held-out-evaluation
-reviewed: 2026-10-21T00:00:00Z
+reviewed: 2026-10-22T04:30:00Z
 depth: standard
-files_reviewed: 55
+files_reviewed: 28
 files_reviewed_list:
-  - experiments/configs/heldout_eval.yaml
-  - experiments/configs/paper_reference_values.yaml
   - experiments/evaluate_test.py
-  - experiments/heldout_report.py
   - experiments/refit_model.py
   - experiments/run_ablation.py
-  - experiments/stats_compare.py
-  - experiments/tests/conftest.py
-  - experiments/tests/heldout_world.py
-  - experiments/tests/test_ablation.py
   - experiments/tests/test_evaluate_test.py
-  - experiments/tests/test_heldout_real_dev_rehearsal.py
-  - experiments/tests/test_heldout_report.py
-  - experiments/tests/test_heldout_world.py
-  - experiments/tests/test_paper_reference_values.py
-  - experiments/tests/test_refit_register.py
   - experiments/tests/test_update_model_card.py
   - experiments/update_model_card.py
-  - src/ai/tests/test_attention_checks.py
   - src/ai/tests/test_evaluation_wording.py
-  - src/ai/tests/test_heldout_attention.py
   - src/ai/tests/test_heldout_eval.py
-  - src/ai/tests/test_inference.py
   - src/ai/tests/test_model_card.py
   - src/ai/tests/test_test_lock.py
-  - src/ai/wsi_ai/evaluation/attention_checks.py
+  - src/ai/wsi_ai/evaluation/cv_analysis.py
   - src/ai/wsi_ai/evaluation/heldout.py
   - src/ai/wsi_ai/evaluation/test_lock.py
-  - src/ai/wsi_ai/evaluation/wording.py
-  - src/ai/wsi_ai/inference/attention_probes.py
-  - src/ai/wsi_ai/inference/batch_predict.py
   - src/ai/wsi_ai/models/model_card.py
   - src/backend/app/schemas/analysis.py
-  - src/backend/app/schemas/explainability.py
-  - src/backend/app/services/analysis_service.py
   - src/backend/app/services/screening_service.py
   - src/backend/tests/test_analysis_api.py
-  - src/backend/tests/test_phase10_real_heatmap.py
   - src/backend/tests/test_phase16_heldout_card.py
-  - src/backend/tests/test_phase7_real_tcga.py
   - src/backend/tests/test_screening_api.py
-  - src/frontend/src/features/analysis/AnalysisPanel.test.tsx
-  - src/frontend/src/features/analysis/AnalysisPanel.tsx
   - src/frontend/src/features/screening/HeldOutBlock.tsx
+  - src/frontend/src/features/screening/ModelCard.test.tsx
   - src/frontend/src/features/screening/heldOut.test.ts
   - src/frontend/src/features/screening/heldOut.ts
-  - src/frontend/src/features/screening/ModelCard.test.tsx
-  - src/frontend/src/features/screening/ModelCard.tsx
   - src/frontend/src/i18n/en.ts
   - src/frontend/src/i18n/i18n.test.tsx
   - src/frontend/src/i18n/vi.ts
   - src/frontend/src/services/api.test.ts
   - src/frontend/src/services/api.ts
-  - src/frontend/src/styles/screening.css
-  - src/frontend/tests/browser/screening.spec.ts
 findings:
-  critical: 2
-  warning: 6
+  critical: 0
+  warning: 2
   info: 6
-  total: 14
+  total: 8
 status: issues_found
 ---
 
-# Phase 16: Code Review Report
+# Phase 16: Code Review Report (gap-closure round 16-30..16-39)
 
-**Reviewed:** 2026-10-21
+_The previous round's review is in git at a1fe3f0 (`git show a1fe3f0:.planning/phases/16-vision-held-out-evaluation/16-REVIEW.md`); its CR/WR findings were fixed in 16-REVIEW-FIX.md and its IN findings were folded into the gap plans reviewed here._
+
+**Reviewed:** 2026-10-22T04:30:00Z
 **Depth:** standard
-**Files Reviewed:** 55
+**Files Reviewed:** 28
 **Status:** issues_found
 
 ## Summary
 
-The phase-16 source (the held-out CLI, the lock, the aggregation library, the report and card writers, the backend
-projection and the UI) was read in full. The test files were read for reliability only (the real-state guards, the
-opt-in rehearsal, the real-state backend test), not line by line.
+Scope was the diff `3df5069..HEAD` of the 28 listed files: the card attention-block validator (16-30), the backend projection and typed `HeldOutRocAuc` (16-31), the UI attention lines and guard rule 5 (16-32), the spent-lock `--new-test-access --reason` preparation path with the default-off `allow_spent_lock` keyword (16-35), the STAGE_FLAGS-derived help and IN-02/03/04 (16-36) and `LOCK_TIMEOUT_S` plus the shared banner (16-37). The unit suites touching the changed Python (`test_model_card`, `test_heldout_eval`, `test_test_lock`, `test_evaluation_wording`, `test_update_model_card`) pass (no stage of `evaluate_test.py`, no `update_model_card.py` run, no `data/` access).
 
-The core invariants hold in the code as written:
+Safety invariants checked and holding:
 
-- `TestLock.acquire` has exactly one production caller family (`_acquire_access` in `evaluate_test.py`). Every route into
-  it is preceded by a read-only check. The attention stage and the rerun stage pass `new_access=False` and
-  `confirm_first_access=False`. The same subject can never become a second access, because rule 1 in `acquire` runs before
-  the count rules.
-- `preflight`, `seed-refits` and `freeze` only read the lock (`access_count()`). The lock file is created only inside
-  `acquire`.
-- `heldout.py`, `wording.py`, `test_lock.py`, `update_model_card.py` and `heldout_report.py` import no torch. I checked
-  this in a subprocess. The synthetic-fixture path is also fenced by `is_real_cohort`, so a synthetic flag cannot reach a
-  real cohort.
-- The API projection builds the held-out view by named keys, cuts digests to prefixes and carries no slide, patient or
-  inference identifiers.
+- **One production acquire.** `lock.acquire(` occurs once in `experiments/evaluate_test.py` (line 3012, `_acquire_access`, reached only from `_unlock` and `_rerun`). Preflight, `seed-refits` and `freeze` read the lock through `check_lock_state`, `TestLock.access_count()` and `accesses()` only; the new `_refuse_accessed_subject` and `_check_prepared_reason` are read-only.
+- **Spent-lock bypass is opt-in.** `allow_spent_lock` (refit_model.py, run_ablation.py) defaults to False and is passed only as `{"allow_spent_lock": True} if args.new_test_access` after `_check_prepared_reason` has demanded a recorded, matching preparation; the refit core still refuses when the count moves during the refit (`lock_changed`).
+- **Prepared-run drift and duplicate subject.** The same frozen set can no longer become a second access from another run directory (freeze and run both refuse); the CR-02 restart of a run's own incomplete publish is kept through `first_run_id`.
+- **IN-03 is behaviour-neutral on the real plan** (`attention.deletion.seed` and `metrics.bootstrap.seed` are both 1337 in `experiments/configs/heldout_eval.yaml`), so published deletion CIs do not change on a re-run.
+- **No raw level token reaches the DOM.** The backend nulls tokens outside the allowlist and `attentionLines` only selects a catalogue key from them.
+- A failed repeat of a preparation preflight never replaces a passing `preflight.json` (CR-01 protection in `_record_failure` holds for the new path).
 
-Two defects break the single-access and honesty goals and should be fixed before the evaluation is relied on (CR-01,
-CR-02). The warnings are mostly stale-state and partial-state readers (report and card) and one privacy-intent mismatch
-in the published report. They are not reachable through the CLI today, because the known gap (preflight refuses a spent
-lock) blocks the second-access flow. They become reachable once that gap plan lands, so they should be fixed together
-with it.
-
-Nothing below repeats the two items already recorded for the gap plan.
-
-## Critical Issues
-
-### CR-01: A repeated `--stage preflight --run-dir <spent run>` overwrites the passing `preflight.json` and permanently blocks `attention` and `--rerun`
-
-**File:** `experiments/evaluate_test.py:1679-1681, 1738-1740, 1776-1789` (also `1518-1534`, `1550-1574`, `1808-1820`)
-
-**Issue:** `run_preflight_stage` accepts an existing run directory. `_check_reusable` only checks that the directory is a
-held-out run made from the same plan, so a run directory that already holds the unlock outputs passes it. The stage then
-runs `check_lock_state(inputs)` with `allow_spent=False`. On a spent lock this raises `test_lock_count_nonzero`, and the
-`except CliError` handler calls `_record_failure`. That function calls `_write_preflight(status="fail", gates=None, ...)`,
-which atomically replaces the existing `preflight.json` of the run. It also writes `last_failure` into `run_manifest.json`.
-
-`_open_stage`, which every later stage uses (`run --rerun`, `attention`), calls `_read_passing_preflight`. That function
-raises `config_invalid` ("The preflight of this run did not pass") for any `status != "pass"`. Re-creating a passing
-preflight is impossible, because preflight refuses a spent lock. This is the known-gap behaviour, but here its effect is
-to destroy evidence of a passing preflight in a run that has already spent its one access, and to lock out the attention
-stage and the code-only rerun for that run directory for good. One mistyped or repeated command is enough. The tests only
-cover a failing preflight in a fresh directory (`test_lock_nonzero_before_first_unlock_exit_4`, `test_evaluate_test.py:403`).
-
-**Fix:** Refuse to touch a run directory that has a lock-affecting history, and never downgrade an existing pass record:
-
-```python
-def _check_reusable(run_dir: Path, plan_bytes: bytes) -> None:
-    ...
-    if (run_dir / "test" / "test_access_set.json").exists() or (run_dir / "test" / "metrics.json").exists():
-        raise _config_error("--run-dir already holds a frozen access set or unlock outputs; a preflight is not repeated in it.")
-
-def _record_failure(...):
-    target = run_dir / PREFLIGHT_FILE
-    if target.exists():  # keep the last passing record; write the failure beside it
-        target = run_dir / f"preflight.failed.{_now_iso().replace(':', '')}.json"
-    ...
-```
-
-Add a test that runs preflight in a run directory after `plant_lock` and asserts `preflight.json` is byte-identical
-afterwards.
-
-### CR-02: A failure between `acquire` and publish spends the single access and discards every score
-
-**File:** `experiments/evaluate_test.py:2979-2998, 2578-2580, 2617, 3803-3820` (and `2813-2815`)
-
-**Issue:** `_unlock` acquires the lock, scores all members (`score_members`) and only then calls `_publish_scored`. That
-function runs `compute_artifacts`, `write_test_access_record` and `publish_outputs`. Nothing is persisted between scoring
-and the artifact computation. Several inputs are first read inside `compute_artifacts`, after the access is spent, and
-the preflight never validates them:
-
-- `bias.load_acquisition_metadata(inputs.dataset, inputs.qc_csv_path)` at line 2580 opens the QC CSV with `open(...)`.
-  A missing file or a renamed column raises `FileNotFoundError` or an error from `strata_metrics`.
-- `load_model_card(models_dir() / deployed model_id)` at line 2617.
-- The `ValueError`s of `heldout.*` (for example `_require_pseudonymous`, `_prepare`, `strata_metrics`: "level sizes
-  disagree").
-
-None of these are `CliError`. `main()` (lines 3803-3820) only catches `CliError`, `RunDirError`, `PathConfigError` and
-`RunManifestError`. The result is a bare traceback, no `_record_stage_failure`, no `test accessed N time(s)` line, and a
-manifest stuck at `status: running`. The lock says the access is spent and no result file exists. `predictions.jsonl`
-is also gone, because it is only written at publish.
-
-The documented restart (same command, same subject, `is_new` false) then re-scores the test after whatever code or data
-fix was needed. That is a re-evaluation of the test that is not disclosed: no `reruns[]` entry, no reason, no code commit.
-It also undermines "access counted and disclosed". The same applies to a `sanitisation_failed` raised by
-`publish_outputs`. `LockBusyError` from `FileLock.acquire(timeout_s=30)` inside `acquire` is likewise uncaught
-(`_acquire_access` only catches `TestAccessRefused`).
-
-**Fix:** Two parts.
-
-1. Validate every post-unlock input before `acquire`. At minimum read the QC CSV and call `load_acquisition_metadata` for
-   the test slides, load the deployed card, and dry-run `compute_artifacts` on synthetic rows or on the development rehearsal.
-   The preflight already has a "sanitisation dry run", and this extends it.
-2. Persist the raw rows immediately after scoring, and make a restart visible. For example:
-
-```python
-scored = score_members(members, inputs.test_ids, inputs, resolved)
-_write_jsonl_strict_atomic(run_dir / TEST_DIR / ".scored.jsonl", scored.rows)   # raw rows, before anything can fail
-...
-# on restart with an existing access of this subject and no metrics.json:
-reruns.append({"n": 0, "stage": "run", "reason": "restart after incomplete publish", "code_commit": git_state()["commit"], ...})
-```
-
-Also add a catch-all in `main()` for `Exception` after the lock is acquired: print one JSON line with the reason, print
-`access_count_line(session["count"])`, and call `_record_stage_failure`.
+Two warnings remain: the free-text `--reason` is privacy-scanned with a weaker profile than the one the published report applies, and the attention-head line can show an interpretive sentence next to a null number with its reason dropped. Six info items are drift and hardening notes.
 
 ## Warnings
 
-### WR-01: The card and the report take the access count from the run manifest, never from the lock, and nothing stops a card regressing to a lower count
+### WR-01: `--new-test-access` reason is scanned with a weaker privacy profile than the report that publishes it
 
-**File:** `experiments/update_model_card.py:193-195, 422-429`; `experiments/heldout_report.py:224-225, 432`; `src/ai/wsi_ai/models/model_card.py:939-958`
-
-**Issue:** `access_count` comes from `manifest["test_access_count"]` of the one run directory being read. That value is
-written when a stage of that run last ran. After a counted second access in another run directory (`--new-test-access`)
-the manifest of run A still says 1. `update_model_card.py --run-dir A` then writes `test accessed 1 time(s)` into a card
-and `heldout_report.py --run-dir A --publish` writes the same line into `docs/vision-heldout-report.md`, although the lock
-says 2. `apply_held_out_results` replaces `held_out_test` unconditionally, so a card that already says "accessed 2" is
-silently rewritten with a lower count and an older run id. The label is the honesty guarantee of this phase, and it
-should not depend on which run directory happens to be named.
-
-**Fix:** Read the lock read-only in both tools (`TestLock.from_cv_split_dict(split).access_count()`, using the split pinned
-in the manifest) and refuse when it differs from the manifest value, or use `max()` and say so. In `build_card`, refuse
-to replace an existing evaluated block whose `test_access_count` or `evaluated_at` is newer than the run being applied.
-
-### WR-02: The report and the card readers mix files of different reruns, because they ignore the "metrics.json last" completeness marker
-
-**File:** `experiments/heldout_report.py:283-300`; `experiments/update_model_card.py:240-259`; compare `experiments/evaluate_test.py:2852-2863`
-
-**Issue:** `publish_outputs` moves `metrics.json` last on purpose, so that a directory without it is an unfinished
-publish, and `_completed_reruns` uses exactly that marker. Both readers instead pick, per file, the highest-numbered
-`rerun_<n>/<name>` that exists. After a crash in the middle of a rerun publish, `rerun_2/` can hold `calibration.json`,
-`strata.json` and others but no `metrics.json`. The report and the card then combine `metrics.json` of rerun 1 (or
-access 1) with `calibration.json` of the unfinished rerun 2. That gives a card block whose ROC-AUC and Brier come from
-two different evaluations, and a "latest recompute" claim that is not true.
-
-**Fix:** Build the candidate list from completed reruns only (those with `metrics.json`; attention reruns with
-`attention_checks.json` for that single file) and pick one rerun number for all six result files:
-
+**File:** `experiments/evaluate_test.py:1601-1612` (`_scan_reason`), `:3262`; same class at `:3366` and `:3924`
+**Issue:** `_scan_reason` calls `privacy.scan_public_payload({"reason": text})` with the default profile. The reason of every access after the first is published verbatim by `experiments/heldout_report.py:1149` ("the reason recorded for it: ...") and the rerun reasons by `:1161`, and the published copy is scanned with `scan_public_payload(..., forbid_internal_ids=True)` (`heldout_report.py:1367`). `INTERNAL_ID` (`slide_|inf_|job_|ext_|feat_` plus 16 hex) is reported only under that flag. Verified: `scan_public_payload({'reason': 'retrained after look at ext_0123456789abcdef run'})` returns `[]`, while the same text under `forbid_internal_ids=True` returns `INTERNAL_ID`. A reason with such an id therefore passes the pre-acquire gate, is written irreversibly into the lock file and `test_access.json` by `TestLock.acquire`, and then makes the report publish step fail with `sanitisation_failed` for a spent access that cannot be edited. The T-16-124 intent ("scanned before the acquire") is met only for the weaker profile. Separately, `--rerun --reason` (`:3366`) and the attention rerun reason (`:3924`) get only the length check before they are recorded; identifiers there are caught only by the post-publish `scan_run_dir`, after the manifest has been written.
+**Fix:** Scan with the profile the publisher uses, and apply the same helper to the rerun reasons:
 ```python
-done = [n for n in reruns if (test_dir / f"rerun_{n}" / "metrics.json").is_file()]
-number = max(done, default=0)
-payload = _read_json(test_dir / (f"rerun_{number}" if number else "") / name, ...)
+def _scan_reason(text: str) -> None:
+    findings = privacy.scan_public_payload({"reason": text}, forbid_internal_ids=True)
+    ...
+# in _check_reason's callers (rerun at 3366 and attention rerun at 3924): call _scan_reason(reason) right after _check_reason
 ```
+Add a test with an `ext_<16 hex>` reason expecting exit 3 `sanitisation_failed` and an unchanged lock.
 
-### WR-03: The published copy suppresses small strata levels but still prints their class counts
+### WR-02: attention-head line renders a direction sentence next to a null number; the leaf's `reason` is dropped by the backend
 
-**File:** `experiments/heldout_report.py:722-740`; test `experiments/tests/test_heldout_report.py:503`
-
-**Issue:** In `published` mode a level with fewer than 5 slides gets "suppressed" in the accuracy, Brier and AUC cells,
-and the report states that "a smaller level would be a per-slide row". The row still prints `n` and `counts`
-(`LUAD a, LUSC b`). For a level of one slide the class counts are that slide's label, and for 2 to 4 slides they bound
-it tightly. Strata include `site_id` and `scanner_id`, so a level is a single institution or scanner. The test asserts
-`J2K | 4 |` is still present. That contradicts the stated intent that the published file holds no per-slide row.
-
-**Fix:** In published mode, replace `n` and `counts` for small levels as well (`"< 5"`, `"suppressed"`), or drop the
-level from the published table and keep only a count of suppressed levels. Update `test_heldout_report.py:503` to assert
-the counts are absent.
-
-### WR-04: After the unlock, `_frozen_members` re-enumerates the whole registry and refuses any model registered later, which blocks `attention` and `--rerun`
-
-**File:** `experiments/evaluate_test.py:1081-1095, 2411-2425`
-
-**Issue:** `enumerate_members` raises `frozen_set_mismatch` for every available registry model whose weights are not a
-frozen member ("The registered model ... is not a frozen member"). It does not filter by task. `_frozen_members` runs
-this before every `--rerun` and every `attention` stage, so registering any unrelated model (another task, a Phase 17
-model, an experiment) after the unlock makes the attention stage and any code-only rerun of this already-spent access
-fail with exit 3. The check protects the first unlock (a model registered after the freeze), but for a re-evaluation of
-the already-recorded subject it only creates a failure mode. The error blocks work on a spent access without any
-correctness benefit, because the subject on disk is what is used.
-
-**Fix:** When the lock already holds the subject (rerun and attention), compare only the frozen members' aliases and
-checkpoints, and ignore registry models of other tasks. Or restrict the alias scan to models whose contract `task_id`
-equals the plan's.
-
-### WR-05: The access record is overwritten on a restart, and written non-atomically
-
-**File:** `experiments/evaluate_test.py:2938-2940`; `src/ai/wsi_ai/evaluation/test_lock.py:260-280`; `experiments/update_model_card.py:425`
-
-**Issue:** `write_test_access_record` is called from `_publish_scored` with a fresh grant on every run of the stage. After
-a restart (see CR-02) the grant has `is_new: false` and a new `acquired_at` and `lock_file_sha256_after`.
-`test/test_access.json`, the evidence of the first access, is silently replaced, and the card's `evaluated_at` is taken
-from it. It is written with `write_text`, not through a temp file and `os.replace` like every other record, so a crash
-mid-write leaves a truncated file that `update_model_card` and `heldout_report` then read (exit 2).
-
-**Fix:** In `write_test_access_record`, if the target exists and its `access_index` and `subject_sha256` match, keep the
-original record and append an `evaluations` list (or write a `restart_n` sibling). Write through a temp file plus
-`os.replace`.
-
-### WR-06: `shortcut_review_trigger` is a required plan key that nothing reads, and the 0.95 threshold is hard-coded
-
-**File:** `experiments/evaluate_test.py:256, 313-353`; `src/ai/wsi_ai/evaluation/heldout.py:83`; `experiments/configs/heldout_eval.yaml:79`
-
-**Issue:** The pre-registered plan pins `shortcut_review_trigger: {test_roc_auc_gt: 0.95}` and `_validate_plan` demands the
-key, but no code reads its value. `heldout.SHORTCUT_ROC_AUC_THRESHOLD = 0.95` is the only threshold in effect. Editing the
-plan (committed and hashed) would change nothing, and a disagreement between plan and code would never be detected.
-That undermines "the plan is the pre-registration".
-
-**Fix:** In `plan_protocol_problems` (or `_validate_plan`) assert `plan["shortcut_review_trigger"]["test_roc_auc_gt"] ==
-heldout.SHORTCUT_ROC_AUC_THRESHOLD`, or pass the plan value into `cv_vs_test` and `update_model_card`.
+**File:** `src/backend/app/services/screening_service.py:248-256` (`_attention_leaf`), `src/frontend/src/features/screening/HeldOutBlock.tsx:216-246`, `experiments/update_model_card.py:405-411`
+**Issue:** `update_model_card._attention_summary` builds `attention_uv_median_rho` as `{value: None, ci95: None, reason: "the attention_uv stage was not run for <V>"}` when the stage is absent, and the card validator accepts it. `_attention_leaf` projects a mapping as `{value, ci95}` only, so the reason is lost, and `attentionLines` renders the line whenever the key is present. The user then reads "Model randomisation, attention head re-initialised ...: median rho = n/a. A rho near 0 means attention changes when the head is randomised ..." with no statement that the check did not run. The UI test `a null attention_uv rho renders n/a and keeps the direction sentence` pins this behaviour rather than questioning it. The same projection already drops `reason` for the three older leaves; the new line makes it visible because its null case is produced by design.
+**Fix:** Either omit the `attention_uv_median_rho` key when its value is null (so `attentionLines` drops the line), or carry `reason` through the projection and render it in place of the direction sentence:
+```python
+def _attention_leaf(item):
+    if isinstance(item, dict):
+        leaf = {"value": _finite(item.get("value")), "ci95": _interval(item.get("ci95"))}
+        reason = item.get("reason")
+        if leaf["value"] is None and isinstance(reason, str):
+            leaf["reason"] = _text(reason)
+        return leaf
+    return _finite(item)
+```
+(then extend `HeldOutAttentionNumber` in `api.ts` and show the reason when the value is null).
 
 ## Info
 
-### IN-01: Dead constant and a magic number in the lock
+### IN-01: Docstrings still describe the pre-16-35 behaviour
 
-**File:** `src/ai/wsi_ai/evaluation/test_lock.py:41, 181`
-**Issue:** `LOCK_TIMEOUT_S = 30` is defined and never used, while `acquire` hard-codes `timeout_s=30`.
-**Fix:** `lock.acquire(timeout_s=LOCK_TIMEOUT_S)`.
+**File:** `experiments/evaluate_test.py:1953` and `:56`
+**Issue:** `_open_stage` says "the lock count must still be 0 ... the run stage passes allow_spent", but `seed-refits` and `freeze` now pass `allow_spent=args.new_test_access` too. The module docstring says "every later stage of that run needs the flag with the same reason and the same lock count"; `_check_prepared_reason` is called only at `seed-refits`, `freeze` and `run` (`_unlock`), not in `_rerun` or the attention stage (which cannot take `--new-test-access`).
+**Fix:** Reword both: "the preparation stages pass `allow_spent` with a recorded `--new-test-access --reason`" and "every later stage that takes the flag (seed-refits, freeze, run)".
 
-### IN-02: `positive_class_for_auc` is honoured in some artifacts and ignored in others
+### IN-02: `LOCK_TIMEOUT_S` is applied to the test lock only
 
-**File:** `experiments/evaluate_test.py:2562, 2600-2602, 2619`; `src/ai/wsi_ai/evaluation/heldout.py:502, 915`
-**Issue:** `compute_artifacts` passes the plan's `positive_class_for_auc` to `heldout_metrics`, `strata_metrics`,
-`build_comparisons` and `aux_metrics`. `calibration_on_test` and `selective_prediction` use `names[-1]`. They agree for the
-shipped plan (`LUSC` is last). Changing the plan key would make the artifacts disagree silently.
-**Fix:** Take `positive_class` as a parameter in those two functions, or validate in `_validate_plan` that it equals the last
-class.
+**File:** `src/ai/wsi_ai/evaluation/run_manifest.py:403` (not in the review list, noted for the 16-37 change)
+**Issue:** `FileLock(...).acquire(timeout_s=30)` keeps the same literal that 16-37 named in `test_lock.py:41`. The two values are independent today and nothing ties them together.
+**Fix:** Name a module constant in `run_manifest.py` (or import `LOCK_TIMEOUT_S` if the same timeout is intended).
 
-### IN-03: The attention bootstrap seed for deletion is the deletion RNG seed
+### IN-03: `"attention_head"` is a bare literal in four places and the level map is a mutable module global
 
-**File:** `experiments/evaluate_test.py:3339-3341`
-**Issue:** `summarize_deletion(..., seed=settings.deletion_seed)` uses the plan's `deletion.seed` (the random-removal RNG)
-as the bootstrap seed, while randomisation and stability use `boot_seed`. Both are 1337 today, so there is no numeric
-effect, but the two are different pre-registered quantities.
-**Fix:** `seed=settings.boot_seed`.
+**File:** `src/ai/wsi_ai/models/model_card.py:63,980`, `src/ai/wsi_ai/evaluation/heldout.py:1030,1036`, `experiments/update_model_card.py:405,426`
+**Issue:** The second level name is repeated as a literal while the flag level has `HELD_OUT_RANDOMISATION_FLAG_LEVEL`. `HELD_OUT_RANDOMISATION_LEVELS` is a plain `dict` that three modules import; one accidental mutation would change the validator, the projection allowlist (`frozenset(...)` is built at import) and the card writer differently.
+**Fix:** Add `HELD_OUT_RANDOMISATION_UV_LEVEL = "attention_head"` next to the flag-level constant and expose the map as `types.MappingProxyType`.
 
-### IN-04: `model_config` is dereferenced without a guard in the channel-gate summary
+### IN-04: `HeldOutRocAuc.ci95` does not constrain the interval length
 
-**File:** `experiments/evaluate_test.py:3461`
-**Issue:** `read_contract(...).model_config.get("branch_roles")` raises `AttributeError` when `model_config` is `None`.
-`batch_predict.py:227` uses `(contract.model_config or {})`.
-**Fix:** `(read_contract(...).model_config or {}).get("branch_roles")`.
+**File:** `src/backend/app/schemas/analysis.py:80`
+**Issue:** The docstring promises a two-number interval; the type is `list[float] | None`. The producer (`_held_out_public_fields`) only emits two elements or `None`, so this is a hardening gap, not a live bug.
+**Fix:** `ci95: Annotated[list[float], Field(min_length=2, max_length=2)] | None = None`.
 
-### IN-05: The client guard is looser than the card validator, and one real-state test hard-codes the count
+### IN-05: The token allowlist is not per key
 
-**File:** `src/frontend/src/features/screening/heldOut.ts:72-78`; `src/backend/tests/test_phase16_heldout_card.py:119`
-**Issue:** The server rule (`model_card._evaluated_block_errors`) requires `member_weights_sha256_prefix` to equal the card
-prefix. The client twin skips rule 5 when either prefix is missing, so a block without the prefix passes the guard. This
-is not exploitable through the validated card path, but the "client twin" comment overstates it. The backend real-state
-test asserts `held_out_test_access_count == 1`, which fails for a legitimate second counted access.
-**Fix:** Fail rule 5 when the block has no prefix and a card prefix exists. Compare the test against
-`real_test_lock_access_count()`.
+**File:** `src/backend/app/services/screening_service.py:149`, `:244-247`
+**Issue:** `_HELD_OUT_LEVEL_TOKENS` is the union of level names and stage names, applied to all three token keys, so `randomisation_level: "attention_uv"` or `attention_uv_level: "instance_encoder"` projects unchanged. The UI is safe (it requires the exact pair), but the allowlist is looser than the card validator.
+**Fix:** Allow exactly `{"encoder_and_head"}` for `randomisation_level`, `{"instance_encoder"}` for `randomisation_stage` and `{"attention_head"}` for `attention_uv_level`.
 
-### IN-06: The synthetic banner is duplicated, and `held_out_roc_auc` is loosely typed
+### IN-06: The prepared-count drift check is advisory, not atomic with the acquire
 
-**File:** `src/ai/wsi_ai/evaluation/cv_analysis.py:66`; `src/backend/app/schemas/analysis.py:92`
-**Issue:** `wording.SYNTHETIC_FIXTURE_BANNER` is now the single source for `stats_compare.py` and the held-out code, but
-`cv_analysis.py` keeps its own copy of the same string. `ModelInfo.held_out_roc_auc` is `dict[str, Any]` although its
-shape is fixed (`value`, `ci95`, `n_patients`, `n_institutions`, `label`).
-**Fix:** Import the banner in `cv_analysis`, and type the field with a small `_Strict` model.
+**File:** `experiments/evaluate_test.py:2012-2043` (`_check_prepared_reason`), `:3260`
+**Issue:** The count is read, then `TestLock.acquire` takes the file lock separately. Two prepared run directories started concurrently can both pass the check; the lock itself stays correct (the second becomes access 3), but the run's recorded `prepared_access_index` would then be stale. The docstring reasons about sequential runs only.
+**Fix:** State in the docstring that `prepared_access_index` is informational and the lock's `access_index` is authoritative, or compare the grant's `access_index` with `prepared_access_index` after the acquire and record a deviation on mismatch.
 
 ---
 
-_Reviewed: 2026-10-21_
+_Reviewed: 2026-10-22T04:30:00Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
