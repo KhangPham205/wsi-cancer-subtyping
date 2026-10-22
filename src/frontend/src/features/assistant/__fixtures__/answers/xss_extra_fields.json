@@ -1,0 +1,121 @@
+{
+  "schema_version": "answer/1.0",
+  "answer_id": "ans_aaaaaaaaaaaaaaaa",
+  "kind": "followup",
+  "language": "en",
+  "language_review": null,
+  "outcome": "generated",
+  "outcome_detail": "clean",
+  "synthetic": false,
+  "question": {
+    "text": "What does this markup do?",
+    "category": "other",
+    "redactions": 0,
+    "truncated": false
+  },
+  "blocks": [
+    {
+      "block_id": "b00-answer",
+      "type": "paragraph",
+      "role": "answer",
+      "owner": "llm",
+      "variant": null,
+      "title": null,
+      "segments": [
+        {
+          "text": "An image tag <img src=x onerror=alert(1)> renders as text, never as HTML."
+        },
+        {
+          "cite": [
+            1
+          ]
+        }
+      ],
+      "items": null,
+      "extra_block_field": "dropped"
+    }
+  ],
+  "evidence": [
+    {
+      "n": 1,
+      "cite_key": "E1",
+      "cited": true,
+      "chunk_id": "chk_aaaaaaaaaaaaaaaa",
+      "doc_id": "doc_test_1",
+      "source_id": "synthetic_fixture_nci",
+      "source_version": "2026-10-22",
+      "title": "Non-Small Cell Lung Cancer Treatment",
+      "publisher": "National Cancer Institute",
+      "year": 2026,
+      "section": "Treatment",
+      "guideline_context": "NSCLC overview",
+      "url": "javascript:alert(1)",
+      "language": "en",
+      "snippet": "A snippet with <b>markup</b> that stays literal.",
+      "snippet_withheld": null,
+      "retrieved_at": "2026-10-22T00:00:00Z",
+      "licence": {
+        "id": "LicenseRef-NCI-free-of-copyright",
+        "label": "NCI (free of copyright)",
+        "url": "javascript:alert(2)"
+      },
+      "display_allowed": true,
+      "display_translation": false,
+      "attribution": {
+        "citation": "National Cancer Institute. Non-Small Cell Lung Cancer Treatment. 2026.",
+        "credit_line": "Source: National Cancer Institute.",
+        "translation_notice": null,
+        "no_endorsement": null,
+        "as_at": null
+      },
+      "retrieval": {
+        "rank": 0,
+        "score": 0.91,
+        "method": "dense",
+        "facet_id": "next_steps"
+      },
+      "kg_path": [
+        "nsclc",
+        "treated_by",
+        "surgery"
+      ],
+      "fixture": true
+    }
+  ],
+  "safety": {
+    "filter_version": "rules_v1",
+    "router_version": "router_v1",
+    "route": null,
+    "rules_applied": [],
+    "fallback_reason": null,
+    "attempts": 1,
+    "repairs": 0,
+    "input_flags": []
+  },
+  "grounding": {
+    "sentences_total": 3,
+    "sentences_cited": 2,
+    "sentences_dropped": 0,
+    "citation_validation": "passed",
+    "numbers_checked": 0,
+    "numbers_grounded": 0,
+    "glossary_terms_checked": 0,
+    "glossary_terms_grounded": 0
+  },
+  "provenance": {
+    "inference_id": "inf_0123456789abcdef",
+    "model_provenance": "trained",
+    "honesty_level": "TRAINED-ON-REAL",
+    "llm_provider": "test",
+    "llm_model": "test-model",
+    "index_version": "idx_0123456789abcdef",
+    "kg_version": "kg_test",
+    "ruleset_version": "rules_v1",
+    "router_version": "router_v1",
+    "texts_version": "safety_texts.v1",
+    "generated_at": "2026-10-22T00:00:00Z",
+    "tokens_out": 42
+  },
+  "raw_output_text": "NEVER REACH COMPONENTS <img src=x onerror=alert(9)>",
+  "matched_excerpt": "NEVER REACH COMPONENTS"
+}
