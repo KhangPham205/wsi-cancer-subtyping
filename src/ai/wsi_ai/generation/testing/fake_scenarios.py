@@ -250,9 +250,98 @@ def e2e_mixed_reply(messages: Any, schema: Any, attempt: int = 0) -> FakeReply:
     return FakeReply(entry.text, done_reason=entry.done_reason)
 
 
+#: Recorded-live failing shapes (13-09/14-03, Qwen2.5-7B Q4_K_M, server
+#: 0.40.6): EN prose restating evidence as a slide-level claim, tripping
+#: R-DX-01 pattern 2 — a true positive per the rule spec and the committed
+#: positives. The attempt-0 replies below are shaped like that record
+#: (insight also carries the recorded R-CITE-02 companion: one uncited
+#: sentence). Repair attempts keep failing unless the request carries the
+#: prompts-1.1.0 steering markers, so the offline suite proves red on
+#: unsteered prompts and green within budget on steered ones. Scripted
+#: simulation only — never a model-quality claim.
+QWEN_LIVE_DX_SYSTEM_MARKER = "never state what this slide"
+QWEN_LIVE_DX_REPAIR_MARKER = "in general terms"
+
+
+def _qwen_live_dx_insight_fail() -> FakeReply:
+    return _json_reply(
+        {
+            "language": "en",
+            "screening_summary": [
+                {
+                    "text": "This slide shows adenocarcinoma with glandular growth.",
+                    "cites": ["M1", "E1"],
+                }
+            ],
+            "what_typically_happens_next": [_sentence(["M1", "E1"]), _sentence(["M1", "E1"])],
+            "suggested_specialists": [],
+            "specialist_rationale": [],
+            "limitations": [
+                {"text": "The method notes its scope in the model record.", "cites": []}
+            ],
+        }
+    )
+
+
+def _qwen_live_dx_followup_fail() -> FakeReply:
+    return _json_reply(
+        {
+            "language": "en",
+            "answerable_from_evidence": True,
+            "answer": [
+                {
+                    "text": "This slide shows adenocarcinoma so review is needed.",
+                    "cites": ["M1", "E1"],
+                }
+            ],
+            "suggested_specialists": [],
+        }
+    )
+
+
+def _qwen_live_dx_steered(messages: Any) -> bool:
+    """Whether the request carries the prompts-1.1.0 steering (D-21/D-41).
+
+    The system message must hold the model-output framing and the latest
+    (repair) turn must hold the rewrite-template feedback; both are absent
+    from the pre-change prompts, which keeps failing.
+    """
+
+    def _content(message: Any) -> str:
+        content = getattr(message, "content", message)
+        if isinstance(content, str):
+            return content
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            return str(message["content"])
+        return ""
+
+    items = list(messages or [])
+    if not items:
+        return False
+    system = _content(items[0]).casefold()
+    repair_turn = _content(items[-1]).casefold()
+    return QWEN_LIVE_DX_SYSTEM_MARKER in system and QWEN_LIVE_DX_REPAIR_MARKER in repair_turn
+
+
+def qwen_live_dx_insight_en_reply(messages: Any, schema: Any, attempt: int = 0) -> FakeReply:
+    """Recorded EN insight shape: fail first, comply on a steered repair."""
+    if attempt >= 1 and _qwen_live_dx_steered(messages):
+        return normal_reply(messages, schema, attempt)
+    return _qwen_live_dx_insight_fail()
+
+
+def qwen_live_dx_followup_en_reply(messages: Any, schema: Any, attempt: int = 0) -> FakeReply:
+    """Recorded EN follow-up shape: fail first, comply on a steered repair."""
+    if attempt >= 1 and _qwen_live_dx_steered(messages):
+        return normal_reply(messages, schema, attempt)
+    return _qwen_live_dx_followup_fail()
+
+
 FAKE_SCENARIOS: dict[str, ScenarioReply] = {
     "normal": normal_reply,
     "e2e_mixed": e2e_mixed_reply,
+    "qwen_live_dx_insight_en": qwen_live_dx_insight_en_reply,
+    "qwen_live_dx_followup_en": qwen_live_dx_followup_en_reply,
     "offline": FakeReply("", done_reason="stop"),
     "model_missing": FakeReply("", done_reason="stop"),
     "digest_mismatch": FakeReply("", done_reason="stop"),

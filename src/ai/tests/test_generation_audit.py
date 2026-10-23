@@ -46,7 +46,7 @@ from wsi_ai.generation.contracts import (
 )
 from wsi_ai.generation.glossary import load_glossary
 from wsi_ai.generation.identity import components_for
-from wsi_ai.generation.prompt_builder import PROMPT_SET_SHA256
+from wsi_ai.generation.prompt_builder import PROMPT_SET_SHA256, PROMPT_SET_VERSION
 from wsi_ai.generation.replay import AttemptReplay, ReplayError, replay_request
 from wsi_ai.generation.safety.engine import SafetyEngine
 from wsi_ai.generation.safety.repair import decide
@@ -616,7 +616,7 @@ def _write_replayable(
     request_id = store.begin_request(
         **_begin_fields(
             ruleset_sha256=RULESET_SHA256,
-            prompt_set_version="prompts-1.0.0",
+            prompt_set_version=PROMPT_SET_VERSION,
             prompt_set_sha256=PROMPT_SET_SHA256,
             glossary_version="gloss_v1",
             glossary_sha256=load_glossary(KNOWLEDGE_DIR).sha256,

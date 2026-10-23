@@ -3,6 +3,10 @@
 </grounded_input>
 TASK: Answer the question in 1–5 sentences using only the evidence, in {{LANGUAGE_NAME}}. If
 the evidence does not answer it, set `answerable_from_evidence` to false and return one sentence saying so, citing M1.
+Answer about the evidence in general terms only. Never state what this slide, sample, tissue,
+biopsy, specimen or result shows, is, confirms or proves, and never call it a diagnosis.
+Compliant pattern: "The evidence describes the general next steps." Every sentence lists its cites:
+E-items for evidence statements, M1 for model-record statements. A missing citation is rejected.
 GLOSSARY (EN → {{LANGUAGE_NAME}}): {{GLOSSARY_BLOCK}}
 SCHEMA: {{SCHEMA_JSON}}
 Return JSON only.

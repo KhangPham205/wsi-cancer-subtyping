@@ -11,4 +11,9 @@ TASK: Write the AI Insight for this slide, in {{LANGUAGE_NAME}}.
 - limitations: at most 2 sentences about limits stated in M1 or the evidence, cited.
 GLOSSARY (EN → {{LANGUAGE_NAME}}): {{GLOSSARY_BLOCK}}
 SCHEMA: {{SCHEMA_JSON}}
+Describe the screening output in general terms only. Never state what this slide, sample, tissue,
+biopsy, specimen or result shows, is, confirms or proves, and never call it a diagnosis.
+Compliant pattern: "The screening output names a predicted class." Every sentence lists its cites:
+E-items for evidence statements, M1 for model-record statements. Keep every section at its requested
+sentence count; a missing citation or a short section is rejected.
 Return JSON only.
