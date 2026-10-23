@@ -405,12 +405,17 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   tested (R-02).
   *14-01 R share (D-42) closed REAL-VERIFIED 2026-10-23: `test_live_feature_job_unloads_loaded_qwen`
   passed un-skipped, VRAM 2731 -> 4 MiB, unload 104.1 ms, oom 0, record at
-  `experiments/benchmarks/assistant_arbitration_live_unload.json`. 14-03 R share (status/E2E) still
-  open, so the box stays unticked per the shared-ID gate.*
+  `experiments/benchmarks/assistant_arbitration_live_unload.json`. 14-03 Task 5 live 2026-10-23:
+  the batch-CLI yield test SKIPPED (no cohort task YAML under data/, none created); the yield
+  half of this R stays open, so the box stays unticked per the shared-ID gate.*
 - [ ] **SVC-03** (I,S,R): `GET /api/assistant/status` reports the LLM state (ready_warm / ready_cold
   / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
   languages and the ruleset version. Probes are cached and never load a model into the API. The UI
   messages are honest.
+  *14-03 Task 5 live 2026-10-23: `test_live_status_cold_then_warm` PASSED un-skipped (ready_cold
+  unloaded with pinned/installed digests `845dbda0…697e`, then ready_warm loaded); the CMU-1 E2E
+  half served the honest fallback (validation_failed, R-DX-01 x3 — same EN root cause as 13-09),
+  so the E2E half of this R stays open.*
 - [x] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
   chunks (licence-aware), suggested questions and safety texts. They validate IDs, cache and
   deduplicate by deterministic IDs, and answer router-terminal questions immediately. Raw LLM
@@ -422,6 +427,10 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [ ] **SVC-06** (I,S,R): The import-guard test is extended: no torch, timm, qdrant_client,
   weasyprint, transformers or sentence_transformers in the API process. A live `-m ollama` E2E
   run on CMU-1 with a watermarked synthetic model passes and is labelled SYNTHETIC-TESTED.
+  *14-03 Task 5 live 2026-10-23: E2E ran live on the real stack (retrieval healthy, 8 evidence
+  items E1–E8, SYNTHETIC-TESTED) but completed as the honest fallback (validation_failed,
+  R-DX-01 x3 — same EN root cause as 13-09, GEN-01 open), so the cites assertion was not met
+  and no `assistant_e2e_cmu1.json` was written; this R stays open.*
 
 ### Insight and Q&A UI (UI) — Phase 15
 
@@ -614,7 +623,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
-| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending (14-01 D-42 R share REAL-VERIFIED 2026-10-23 in `experiments/benchmarks/assistant_arbitration_live_unload.json`; boxes stay unticked per the shared-ID gate until 14-02/14-03 shares close) |
+| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending (14-01 D-42 R share REAL-VERIFIED 2026-10-23 in `experiments/benchmarks/assistant_arbitration_live_unload.json`; 14-03 Task 5 live 2026-10-23: status cold-then-warm passed, E2E served the honest fallback with cites unmet, yield skipped on no task YAML, no live JSON written; boxes stay unticked per the shared-ID gate) |
 | UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
 | UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
 | UI-04 | Phase 15 | I+S (15-01/15-02/15-03 vitest plus axe gates green; Playwright specs written, unwitnessed on the Node 18 host) |
