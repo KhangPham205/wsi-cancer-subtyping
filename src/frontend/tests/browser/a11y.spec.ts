@@ -27,6 +27,25 @@ async function openAssistant(page: Page, slideName: string): Promise<void> {
   await expect(page.getByTestId("assistant-section")).toBeVisible();
 }
 
+/** Ensure a cited insight is rendered (idempotent: backend B persists one
+ * insight per (inference, language) for the whole run, and the panel offers
+ * no regenerate CTA for a current insight — only the first test clicks
+ * Generate while later tests reuse its current answer). */
+async function ensureInsight(page: Page): Promise<void> {
+  const generate = page.getByTestId("insight-generate");
+  const answer = page.getByTestId("answer-renderer").first();
+  // Either the Generate CTA or the current answer (see generateInsight in
+  // assistant.spec.ts); poll the combined count so the other-language
+  // answer plus generate-in-language button never trips strict mode.
+  await expect
+    .poll(async () => (await generate.count()) + (await answer.count()), { timeout: 30_000 })
+    .toBeGreaterThan(0);
+  if ((await generate.count()) > 0) {
+    await generate.click();
+  }
+  await expect(answer).toBeVisible({ timeout: 90_000 });
+}
+
 async function scopedScan(page: Page, extraInclude?: string): Promise<void> {
   let builder = new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -41,15 +60,13 @@ async function scopedScan(page: Page, extraInclude?: string): Promise<void> {
 
 test("insight rendered has zero violations", async ({ page }) => {
   await openAssistant(page, "sample");
-  await page.getByTestId("insight-generate").click();
-  await expect(page.getByTestId("answer-renderer").first()).toBeVisible({ timeout: 90_000 });
+  await ensureInsight(page);
   await scopedScan(page);
 });
 
 test("open evidence drawer has zero violations", async ({ page }) => {
   await openAssistant(page, "sample");
-  await page.getByTestId("insight-generate").click();
-  await expect(page.getByTestId("answer-renderer").first()).toBeVisible({ timeout: 90_000 });
+  await ensureInsight(page);
   await page.getByTestId("cite-chip-1").first().click();
   await expect(page.getByTestId("evidence-drawer")).toBeVisible();
   await scopedScan(page, '[data-testid="evidence-drawer"]');
@@ -57,8 +74,7 @@ test("open evidence drawer has zero violations", async ({ page }) => {
 
 test("chat with badges has zero violations", async ({ page }) => {
   await openAssistant(page, "sample");
-  await page.getByTestId("insight-generate").click();
-  await expect(page.getByTestId("answer-renderer").first()).toBeVisible({ timeout: 90_000 });
+  await ensureInsight(page);
   await page.getByTestId("qa-input").fill("What dose of painkiller should I take?");
   await page.getByTestId("qa-ask").click();
   await expect(page.getByTestId("qa-history")).toContainText("Out of scope", { timeout: 90_000 });
