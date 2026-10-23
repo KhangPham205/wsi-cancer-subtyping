@@ -495,7 +495,7 @@ cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 636 passed
 cd src/frontend && npx vitest run                             # 371 passed (24 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+; not runnable on the Node 18 reference host)
+cd src/frontend && npx playwright test                        # 33 passed 2026-10-23 (uses dist/: build first; ports 8000-8003, 4173-4176 free; needs Node 20+: user-space ~/.local/node20, run in the foreground)
 ```
 
 Counts measured on 2026-10-22 on the reference host at the Phase 14 close
@@ -554,7 +554,7 @@ the working directory. Every model is a synthetic checkpoint, visible only to an
 not fork a second seeder. Phase 15 adds `--only NAME` (seed one slide, used by the llm-offline/index-missing backends)
 and a `processed_dir` field in the fixture JSON (used by `tests/browser/helpers/pdf.ts` to locate a download's `report.json`).
 
-### Browser (Playwright) harness: two backends, two projects
+### Browser (Playwright) harness: four backends, four projects
 
 `cd src/frontend && npm run build` first (the previews serve `dist/`), then `npx playwright test`. `globalSetup`
 (`tests/browser/global.setup.ts`) starts two isolated FastAPI backends and two `vite preview` servers, every `WSI_*`

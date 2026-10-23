@@ -104,7 +104,7 @@ src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/
                         scripts/export-i18n.ts (VI packet catalogue export)
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
-src/frontend/tests/browser/  Playwright: global.setup.ts starts four backends (clean :8000/:4173, seeded :8001/:4174, llm-offline :8002/:4175, index-missing :8003/:4176); projects clean, seeded, llm-offline and index-missing (needs Node 20+; not runnable on the Node 18 reference host)
+src/frontend/tests/browser/  Playwright: global.setup.ts starts four backends (clean :8000/:4173, seeded :8001/:4174, llm-offline :8002/:4175, index-missing :8003/:4176); projects clean, seeded, llm-offline and index-missing (needs Node 20+: user-space at ~/.local/node20, `export PATH=~/.local/node20/bin:$PATH`; 33 passed on this host 2026-10-23, foreground run ~2 min)
 experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
                         datasets/tcga_nsclc/ (cohort CLIs); 640 passed, 38 skipped, 3 pre-existing failures
                         (spike-constraints version drift; measured 2026-10-23 at the 15-03 close)
@@ -227,7 +227,7 @@ cd src/backend && .venv/bin/python -m pytest              # 473 passed, 21 skipp
 cd src/ai && ../backend/.venv/bin/python -m pytest        # 4704 passed, 30 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 640 passed, 38 skipped, 3 pre-existing failures (spike-constraints version drift; measured 2026-10-23)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 523 passed (43 files)
-cd src/frontend && npx playwright test                    # needs Node 20+ (not runnable on the Node 18 reference host); build first: the previews serve dist/
+cd src/frontend && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; measured 2026-10-23) — needs Node 20+ (user-space ~/.local/node20); build first: the previews serve dist/; run in the foreground
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
