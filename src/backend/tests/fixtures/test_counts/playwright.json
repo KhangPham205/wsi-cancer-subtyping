@@ -1,0 +1,52 @@
+{
+  "config": {
+    "projects": [
+      { "name": "clean" },
+      { "name": "seeded" }
+    ]
+  },
+  "suites": [
+    {
+      "title": "screening.spec.ts",
+      "file": "screening.spec.ts",
+      "specs": [
+        {
+          "title": "shows the scope statement",
+          "ok": true,
+          "tests": [
+            { "projectName": "seeded", "status": "expected", "annotations": [], "results": [{ "status": "passed" }] }
+          ]
+        },
+        {
+          "title": "needs the seeded model",
+          "ok": true,
+          "tests": [
+            {
+              "projectName": "seeded",
+              "status": "skipped",
+              "annotations": [{ "type": "skip", "description": "the seeded model is not registered" }],
+              "results": [{ "status": "skipped" }]
+            }
+          ]
+        },
+        {
+          "title": "skipped without a recorded reason",
+          "ok": true,
+          "tests": [
+            { "projectName": "seeded", "status": "skipped", "annotations": [], "results": [{ "status": "skipped" }] }
+          ]
+        }
+      ],
+      "suites": []
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-01-01T00:00:00.000Z",
+    "duration": 1234.5,
+    "expected": 17,
+    "skipped": 2,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}
