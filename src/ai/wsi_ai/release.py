@@ -1,8 +1,10 @@
 """D-02/D-03 release freeze: the frozen-tree hash, the release manifest model and the check CLI.
 
 Torch-free: the standard library plus PyYAML and the ``wsi_ai`` helpers :mod:`wsi_ai.privacy` and
-:mod:`wsi_ai.runtime.paths`.  Nothing here reads a model, an index or an LLM; every external fact a later
-check needs arrives through an injectable seam (Task 2), so the module is testable on a fixture repository.
+:mod:`wsi_ai.runtime.paths`.  Nothing here reads a model, an index or an LLM at import time; every external fact
+the checks need (the Phase 17 fingerprints, the pipeline version, the active index, the weights digests) arrives
+through the injectable :class:`ReleaseProbes` seam, so the module is testable on a fixture repository.  The default
+probes import the owning code lazily and report an unavailable artefact as an issue, never a guessed value (D-01).
 
 The frozen tree (D-03, ``sha256-tree/1``) is the sha256 over the lines
 ``"<posix relpath>\\0<sha256 hex of the file bytes>\\n"`` sorted by relpath (UTF-8).  The candidate set is
@@ -19,6 +21,7 @@ Error messages never echo an absolute path; a repo-relative path may be named.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -28,14 +31,21 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
-from wsi_ai.runtime.paths import PathConfigError, repo_root
+from wsi_ai.runtime.paths import (
+    RUN_ID_PATTERN,
+    PathConfigError,
+    experiments_runs_dir,
+    models_dir,
+    rag_indexes_dir,
+    repo_root,
+)
 
 RELEASE_SCHEMA = "release/1"
 FROZEN_TREE_ALGORITHM = "sha256-tree/1"
@@ -76,7 +86,70 @@ RELEASE_KEYS: tuple[str, ...] = (
 )
 _OPTIONAL_KEYS = frozenset({"demo"})
 _FROZEN_TREE_KEYS = ("algorithm", "sha256", "patterns", "files", "history")
-_DEMO_KEYS = frozenset({"roles", "slide_ids_sha256", "languages"})
+
+_AI = "src/ai/wsi_ai"
+_CONFIGS = "experiments/configs"
+
+#: The frozen-tree patterns of D-03 (repo-relative globs, no absolute path).  Every file whose content feeds an
+#: identity (``feature_id``, ``inference_id``, ``idx_``, ``rcfg_``/``gcfg_``) or an evaluated protocol is listed,
+#: so a post-freeze edit to any of them needs a ``freeze --reason`` entry.  A pattern that matches no tracked file
+#: (a Phase 17 artefact not written yet) is harmless: the candidate set is ``git ls-files``.
+DEFAULT_FROZEN_PATTERNS: tuple[str, ...] = (
+    # D-03 minimum list
+    "knowledge/**",
+    f"{_AI}/generation/prompts/**",
+    f"{_AI}/generation/texts/**",
+    f"{_AI}/inference/results.py",
+    f"{_AI}/features/encoder_specs.py",
+    f"{_CONFIGS}/eval_protocol.yaml",
+    f"{_CONFIGS}/eval_rag_v1.yaml",
+    f"{_CONFIGS}/tcga_nsclc_luad_lusc.yaml",
+    f"{_CONFIGS}/ablation_table5.yaml",
+    f"{_CONFIGS}/tcga_nsclc_shared_hparams.yaml",
+    # evaluated protocols: the Phase 16 held-out protocol and the Phase 17 RAG protocol with its research ledger
+    f"{_CONFIGS}/heldout_eval.yaml",
+    f"{_CONFIGS}/eval_protocol_rag.yaml",
+    f"{_CONFIGS}/eval_protocol_rag.frozen.json",
+    # Phase 13: the generation modules and every file hashed by RULESET_SHA256 / the router (RULESET_FILES, ROUTER_FILES)
+    f"{_AI}/generation/__init__.py",
+    f"{_AI}/generation/llm_specs.py",
+    f"{_AI}/generation/versions.py",
+    f"{_AI}/generation/router.py",
+    f"{_AI}/generation/router_patterns.py",
+    f"{_AI}/generation/sanitize.py",
+    f"{_AI}/generation/safety/__init__.py",
+    f"{_AI}/generation/safety/normalize.py",
+    f"{_AI}/generation/safety/rules_common.py",
+    f"{_AI}/generation/safety/rules_en.py",
+    f"{_AI}/generation/safety/rules_vi.py",
+    f"{_AI}/generation/safety/ruleset.py",
+    f"{_AI}/generation/safety/citations.py",
+    f"{_AI}/generation/safety/engine.py",
+    f"{_AI}/generation/safety/evidence_checks.py",
+    f"{_AI}/generation/safety/repair.py",
+    f"{_AI}/text/normalize.py",
+    f"{_AI}/privacy.py",
+    # identity-bearing modules (feature_id, patch manifest, inference_id, knowledge ids, retriever identity)
+    f"{_AI}/features/feature_store.py",
+    f"{_AI}/imaging/patch_manifest.py",
+    f"{_AI}/knowledge/identity.py",
+    f"{_AI}/retrieval/__init__.py",
+    f"{_AI}/retrieval/config.py",
+    f"{_AI}/retrieval/evidence_pack.py",
+    # identity-adjacent knowledge/retrieval modules: every source pinned by tests/fixtures/knowledge/version_pins.json
+    # (bytes pinned against CHUNKER_VERSION, KG_COMPILER_VERSION, NORMALIZER_VERSION, ...) plus the index builder,
+    # the embedders, the JATS reader, the chunk payload schema and the selection rule
+    f"{_AI}/knowledge/chunking.py",
+    f"{_AI}/knowledge/kg.py",
+    f"{_AI}/knowledge/dosage.py",
+    f"{_AI}/knowledge/quarantine.py",
+    f"{_AI}/knowledge/normalizers/*.py",
+    f"{_AI}/knowledge/payload.py",
+    f"{_AI}/knowledge/index_build.py",
+    f"{_AI}/knowledge/embedders.py",
+    f"{_AI}/knowledge/_jats.py",
+    f"{_AI}/retrieval/selection.py",
+)
 
 #: A tracked-file lister: ``repo_root -> posix relative paths`` (the seam tests inject).
 Lister = Callable[[Path], Sequence[str]]
@@ -113,6 +186,16 @@ class FrozenTreeRecord:
     files: tuple[tuple[str, str], ...]
     history: tuple[HistoryEntry, ...] = ()
 
+    def to_mapping(self) -> dict[str, Any]:
+        """The block as plain data in the D-02 order (what a freeze writes)."""
+        return {
+            "algorithm": self.algorithm,
+            "sha256": self.sha256,
+            "patterns": list(self.patterns),
+            "files": [{"path": path, "sha256": digest} for path, digest in self.files],
+            "history": [{"at": entry.at, "reason": entry.reason} for entry in self.history],
+        }
+
 
 @dataclass(frozen=True)
 class Release:
@@ -137,7 +220,6 @@ class Release:
 
     def to_mapping(self) -> dict[str, Any]:
         """The manifest as plain data in D-02 key order (what :func:`dump_release` writes)."""
-        tree = self.frozen_tree
         return {
             "schema_version": self.schema_version,
             "release": self.release,
@@ -153,13 +235,7 @@ class Release:
             "gcfg_id": self.gcfg_id,
             "cohort": dict(self.cohort),
             "test_access_count": self.test_access_count,
-            "frozen_tree": {
-                "algorithm": tree.algorithm,
-                "sha256": tree.sha256,
-                "patterns": list(tree.patterns),
-                "files": [{"path": path, "sha256": digest} for path, digest in tree.files],
-                "history": [{"at": entry.at, "reason": entry.reason} for entry in tree.history],
-            },
+            "frozen_tree": self.frozen_tree.to_mapping(),
             "demo": _plain(self.demo),
         }
 
@@ -367,13 +443,37 @@ def _parse_frozen_tree(raw: Any) -> FrozenTreeRecord:
     )
 
 
+_ROLE_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
+_LANGUAGE = re.compile(r"^[a-z]{2,3}$")
+DEMO_KEY_ORDER: tuple[str, ...] = ("roles", "slide_ids_sha256", "languages")
+
+
+def _label_list(raw: Any, pattern: re.Pattern[str], name: str) -> list[str]:
+    _require(isinstance(raw, (list, tuple)) and bool(raw), f"demo.{name} must be a non-empty list")
+    items = list(raw)
+    for item in items:
+        _matching(item, pattern, f"demo.{name} entry")
+    _require(len(set(items)) == len(items), f"demo.{name} lists an entry twice")
+    return items
+
+
+def _validated_demo(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """A complete demo block (D-44, user decision 6): role labels, the slide-id digest and languages only."""
+    _require(set(raw) == set(DEMO_KEY_ORDER), f"demo must have exactly the keys {list(DEMO_KEY_ORDER)}")
+    return {
+        "roles": _label_list(raw["roles"], _ROLE_LABEL, "roles"),
+        "slide_ids_sha256": _matching(raw["slide_ids_sha256"], _HEX64, "demo.slide_ids_sha256"),
+        "languages": _label_list(raw["languages"], _LANGUAGE, "languages"),
+    }
+
+
 def _parse_demo(raw: Any) -> dict[str, Any]:
     _require(isinstance(raw, Mapping), "demo must be a mapping")
     _require(
-        set(raw) <= _DEMO_KEYS,
+        set(raw) <= set(DEMO_KEY_ORDER),
         "demo may hold only roles, slide_ids_sha256 and languages (never a slide id, user decision 6)",
     )
-    return _plain(raw)
+    return _validated_demo(raw) if raw else {}
 
 
 def parse_release(data: Any) -> Release:
@@ -457,8 +557,15 @@ def dump_release(path: str | Path, release: Release) -> Path:
         assert_committed_json_clean(mapping)
     except PrivacyLeakError as exc:
         raise ReleaseError(f"refusing to write a release file that is not clean for a committed file: {exc}") from None
-    text = yaml.safe_dump(mapping, sort_keys=False, allow_unicode=True, default_flow_style=False, width=1000)
-    target = Path(path)
+    return _atomic_write_text(Path(path), _dump_yaml(mapping))
+
+
+def _dump_yaml(mapping: Mapping[str, Any]) -> str:
+    return yaml.safe_dump(mapping, sort_keys=False, allow_unicode=True, default_flow_style=False, width=1000)
+
+
+def _atomic_write_text(target: Path, text: str) -> Path:
+    """Write *text* to *target* through a temporary file in the same directory and ``os.replace``."""
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
@@ -474,6 +581,163 @@ def dump_release(path: str | Path, release: Release) -> Path:
             pass
         raise
     return target
+
+
+
+# ---------------------------------------------------------------------------------- probes (checks 2 and 3)
+class ProbeUnavailable(Exception):
+    """An external fact a check needs does not exist (yet): *owner* names the plan that produces it."""
+
+    def __init__(self, owner: str, detail: str) -> None:
+        super().__init__(f"unavailable (owner {owner}): {detail}")
+        self.owner = owner
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class ReleaseProbes:
+    """The external facts checks 2 and 3 compare against the release (the injectable seam, D-01/D-03).
+
+    A probe either returns the fact or raises :class:`ProbeUnavailable`; it never returns a default.
+    """
+
+    #: ``{"rcfg_id": ..., "gcfg_id": ...}`` recomputed through Phase 17's own functions.
+    fingerprints: Callable[[], Mapping[str, str]]
+    #: ``INFERENCE_PIPELINE_VERSION`` of the code.
+    inference_pipeline_version: Callable[[], str]
+    #: the index id ``active.json`` points at.
+    active_index_id: Callable[[], str | None]
+    #: ``model_id -> weights sha256`` as recorded by the model registry.
+    registry_weights_sha256: Callable[[str], str]
+    #: ``model_id -> weights sha256`` of the model Phase 16 evaluated.
+    evaluated_weights_sha256: Callable[[str], str]
+
+
+#: The Phase 17 entry point the default fingerprint probe calls: a no-argument function of
+#: ``wsi_ai.evaluation.rag_run`` returning ``{"rcfg": ..., "gcfg": ...}`` (or ``rcfg_id``/``gcfg_id``) computed
+#: with ``records.config_fingerprint`` over the current configuration.  17-08 has not shipped it on this branch;
+#: 18-21 confirms the name against 17-08-SUMMARY before the real freeze.  Absent, the probe reports "unavailable".
+RAG_RUN_LIVE_FINGERPRINTS = "live_fingerprints"
+
+_FINGERPRINT_OWNER = "17-05/17-08"
+_INDEX_OWNER = "11-31"
+_REGISTRY_OWNER = "09-02"
+_EVALUATED_OWNER = "16-02"
+_PIPELINE_OWNER = "09-02"
+
+
+def _read_json_object(path: Path, owner: str, what: str) -> Mapping[str, Any]:
+    try:
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        raise ProbeUnavailable(owner, f"{what} is missing or not valid JSON") from None
+    if not isinstance(data, Mapping):
+        raise ProbeUnavailable(owner, f"{what} is not a JSON object")
+    return data
+
+
+def _hex_or_unavailable(value: Any, owner: str, what: str) -> str:
+    if not (isinstance(value, str) and _HEX64.fullmatch(value)):
+        raise ProbeUnavailable(owner, f"{what} holds no 64-hex weights sha256")
+    return value
+
+
+def _checked_model_id(model_id: str, owner: str) -> str:
+    if not (isinstance(model_id, str) and _MODEL_ID.fullmatch(model_id)):
+        raise ProbeUnavailable(owner, "the model id is malformed")
+    return model_id
+
+
+def default_probes(
+    repo_root: Path | None = None,
+    *,
+    models_dir_path: Path | None = None,
+    indexes_dir_path: Path | None = None,
+    runs_dir_path: Path | None = None,
+) -> ReleaseProbes:
+    """The probes over the real artefacts; each reports ``unavailable (owner <plan>)`` instead of guessing.
+
+    The data directories resolve through :mod:`wsi_ai.runtime.paths` (R-25) unless a keyword overrides them;
+    *repo_root* is accepted for symmetry with :func:`check_release` and is not consulted.  Phase 17 and the
+    inference/knowledge code are imported lazily inside each probe, so importing this module stays torch-free.
+    """
+    del repo_root
+
+    def fingerprints() -> Mapping[str, str]:
+        try:
+            from wsi_ai.evaluation import rag_run  # Phase 17 (17-08), absent on a branch that has not executed it
+        except ImportError:
+            raise ProbeUnavailable(_FINGERPRINT_OWNER, "wsi_ai.evaluation.rag_run is not importable") from None
+        live = getattr(rag_run, RAG_RUN_LIVE_FINGERPRINTS, None)
+        if not callable(live):
+            raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run exposes no {RAG_RUN_LIVE_FINGERPRINTS}()")
+        result = live()
+        if not isinstance(result, Mapping):
+            raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run.{RAG_RUN_LIVE_FINGERPRINTS}() returned no mapping")
+        rcfg = result.get("rcfg_id", result.get("rcfg"))
+        gcfg = result.get("gcfg_id", result.get("gcfg"))
+        if not (isinstance(rcfg, str) and isinstance(gcfg, str)):
+            raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run.{RAG_RUN_LIVE_FINGERPRINTS}() returned no rcfg/gcfg")
+        return {"rcfg_id": rcfg, "gcfg_id": gcfg}
+
+    def pipeline_version() -> str:
+        try:
+            from wsi_ai.inference.results import INFERENCE_PIPELINE_VERSION
+        except ImportError:
+            raise ProbeUnavailable(_PIPELINE_OWNER, "wsi_ai.inference.results is not importable") from None
+        return INFERENCE_PIPELINE_VERSION
+
+    def active_index() -> str | None:
+        try:
+            from wsi_ai.knowledge.index_files import read_active_index
+        except ImportError:
+            raise ProbeUnavailable(_INDEX_OWNER, "wsi_ai.knowledge.index_files is not importable") from None
+        try:
+            index_id = read_active_index(indexes_dir_path or rag_indexes_dir())
+        except Exception as exc:
+            reason = getattr(exc, "reason", type(exc).__name__)
+            raise ProbeUnavailable(_INDEX_OWNER, f"the activation pointer is unreadable ({reason})") from None
+        if index_id is None:
+            raise ProbeUnavailable(_INDEX_OWNER, "no index is activated (active.json absent)")
+        return index_id
+
+    def registry_sha(model_id: str) -> str:
+        _checked_model_id(model_id, _REGISTRY_OWNER)
+        contract = _read_json_object(
+            (models_dir_path or models_dir()) / model_id / "checkpoint.json", _REGISTRY_OWNER, f"the checkpoint of {model_id}"
+        )
+        return _hex_or_unavailable(contract.get("weights_sha256"), _REGISTRY_OWNER, f"the checkpoint of {model_id}")
+
+    def evaluated_sha(model_id: str) -> str:
+        _checked_model_id(model_id, _EVALUATED_OWNER)
+        registered = _read_json_object(
+            (models_dir_path or models_dir()) / model_id / "model_card.json", _EVALUATED_OWNER, f"the model card of {model_id}"
+        )
+        held_out = registered.get("held_out_test")
+        if not (isinstance(held_out, Mapping) and held_out.get("status") == "evaluated"):
+            raise ProbeUnavailable(_EVALUATED_OWNER, f"the model card of {model_id} is not evaluated")
+        run_id = held_out.get("test_run_id")
+        if not (isinstance(run_id, str) and RUN_ID_PATTERN.fullmatch(run_id)):
+            raise ProbeUnavailable(_EVALUATED_OWNER, f"the model card of {model_id} names no held-out run")
+        after = _read_json_object(
+            (runs_dir_path or experiments_runs_dir()) / run_id / "model_cards" / f"{model_id}.after.json",
+            _EVALUATED_OWNER,
+            f"the evaluated card of {model_id}",
+        )
+        model = after.get("model")
+        return _hex_or_unavailable(
+            model.get("weights_sha256") if isinstance(model, Mapping) else None,
+            _EVALUATED_OWNER,
+            f"the evaluated card of {model_id}",
+        )
+
+    return ReleaseProbes(
+        fingerprints=fingerprints,
+        inference_pipeline_version=pipeline_version,
+        active_index_id=active_index,
+        registry_weights_sha256=registry_sha,
+        evaluated_weights_sha256=evaluated_sha,
+    )
 
 
 # ---------------------------------------------------------------------------------- the checks
@@ -493,29 +757,207 @@ def _check_frozen_tree(release: Release, tree: FrozenTree) -> list[str]:
     return issues
 
 
+def _ask(label: str, probe: Callable[..., Any], *args: Any) -> tuple[Any, str | None]:
+    """Run one probe: ``(value, None)`` or ``(None, issue)``; an unavailable fact is an issue, never a default."""
+    try:
+        return probe(*args), None
+    except ProbeUnavailable as exc:
+        return None, f"{label}: {exc}"
+    except Exception as exc:  # a broken probe is reported, never swallowed into a pass
+        return None, f"{label}: probe failed ({type(exc).__name__})"
+
+
+def _short(digest: object) -> str:
+    return str(digest)[:12]
+
+
+def _check_fingerprints(release: Release, probes: ReleaseProbes) -> list[str]:
+    """Check 2 (D-03): rcfg_/gcfg_ recomputed through Phase 17 equal the release values."""
+    live, issue = _ask("rcfg/gcfg", probes.fingerprints)
+    if issue:
+        return [issue]
+    issues: list[str] = []
+    for key, expected in (("rcfg_id", release.rcfg_id), ("gcfg_id", release.gcfg_id)):
+        actual = live.get(key) if isinstance(live, Mapping) else None
+        if actual != expected:
+            issues.append(f"{key}: release {expected} != recomputed {actual}")
+    return issues
+
+
+def _check_identities(release: Release, probes: ReleaseProbes) -> list[str]:
+    """Check 3 (D-03, R-29): pipeline version, active index and, per model, registry == Phase 16 evaluated == release."""
+    issues: list[str] = []
+    version, issue = _ask("inference_pipeline_version", probes.inference_pipeline_version)
+    if issue:
+        issues.append(issue)
+    elif version != release.inference_pipeline_version:
+        issues.append(f"inference_pipeline_version: release {release.inference_pipeline_version} != code {version}")
+
+    index_id, issue = _ask("index_id", probes.active_index_id)
+    if issue:
+        issues.append(issue)
+    elif index_id != release.index_id:
+        issues.append(f"index_id: release {release.index_id} != active {index_id}")
+
+    for model_id in sorted(release.model_weights_sha256):
+        recorded = release.model_weights_sha256[model_id]
+        for label, probe in (
+            ("registry", probes.registry_weights_sha256),
+            ("Phase 16 evaluated", probes.evaluated_weights_sha256),
+        ):
+            digest, issue = _ask(f"weights {model_id}", probe, model_id)
+            if issue:
+                issues.append(issue)
+            elif digest != recorded:
+                issues.append(
+                    f"weights {model_id}: {label} sha256 {_short(digest)} != release {_short(recorded)}"
+                )
+    return issues
+
+
 def _collect(
     repo_root_path: Path,
     release: Release,
-    probes: object | None,
+    probes: ReleaseProbes | None,
     lister: Lister | None,
 ) -> tuple[list[str], FrozenTree]:
-    del probes  # checks 2 and 3 arrive with the probe seam (Task 2)
     tree = compute_frozen_tree(repo_root_path, release.frozen_tree.patterns, lister=lister)
-    return _check_frozen_tree(release, tree), tree
+    live = probes if probes is not None else default_probes(repo_root_path)
+    issues = _check_frozen_tree(release, tree)
+    issues += _check_fingerprints(release, live)
+    issues += _check_identities(release, live)
+    return issues, tree
 
 
 def check_release(
     repo_root: Path,
     release: Release,
-    probes: object | None = None,
+    probes: ReleaseProbes | None = None,
     *,
     lister: Lister | None = None,
 ) -> list[str]:
-    """Run the D-03 checks; an empty list means the release holds.
+    """Run the three D-03 checks; an empty list means the release holds.
 
-    Item 1, the frozen-tree hash, names every added, removed or changed file.
+    1. the frozen-tree hash, naming every added, removed or changed file;
+    2. ``rcfg_``/``gcfg_`` recomputed through Phase 17 equal the release values;
+    3. ``INFERENCE_PIPELINE_VERSION``, the active ``index_id`` and, per model, registry weights sha256 ==
+       Phase 16 evaluated sha256 == the release value (R-29).
+
+    *probes* supplies the external facts of checks 2 and 3 (default: :func:`default_probes`, whose unavailable
+    artefacts are issues, never guesses).
     """
     return _collect(Path(repo_root), release, probes, lister)[0]
+
+
+# ---------------------------------------------------------------------------------- freeze and demo block
+_TOP_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*\s*:")
+
+
+def _read_text(path: str | Path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise ReleaseError("the release file could not be read") from None
+
+
+def _load_text(text: str) -> Release:
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ReleaseError("the release file is not valid YAML") from None
+    return parse_release(data)
+
+
+def _replace_top_level_block(text: str, key: str, block: str) -> str:
+    """Replace the top-level *key* block of *text* with *block* (or append it), leaving every other byte alone.
+
+    The block runs from the ``key:`` line to the line before the next top-level key; blank and comment lines
+    that trail it stay with what follows.
+    """
+    lines = text.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if _TOP_KEY.match(line)]
+    start = next((index for index in starts if lines[index].split(":", 1)[0].strip() == key), None)
+    if start is None:
+        head = text if (not text or text.endswith("\n")) else text + "\n"
+        return head + block
+    end = next((index for index in starts if index > start), len(lines))
+    while end - 1 > start and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#")):
+        end -= 1
+    return "".join(lines[:start]) + block + "".join(lines[end:])
+
+
+def _utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def freeze_release(
+    path: str | Path,
+    repo_root: Path,
+    reason: str,
+    *,
+    lister: Lister | None = None,
+    now: Callable[[], str] | None = None,
+) -> FrozenTreeRecord:
+    """Re-freeze: recompute the frozen tree and append ``{at, reason}`` to ``frozen_tree.history`` (D-03).
+
+    Only the ``frozen_tree`` block of the file is rewritten (``sha256``, ``files``, ``history``; the patterns
+    stay); every other byte of ``release_v1.yaml`` is unchanged.  *reason* must be non-empty.  The new file is
+    validated (schema, privacy scan) before the atomic replace.
+    """
+    why = reason.strip() if isinstance(reason, str) else ""
+    if not why:
+        raise ReleaseError("freeze needs a non-empty reason")
+    text = _read_text(path)
+    release = _load_text(text)
+    tree = compute_frozen_tree(Path(repo_root), release.frozen_tree.patterns, lister=lister)
+    entry = HistoryEntry(at=(now or _utc_now)(), reason=why)
+    record = replace(
+        release.frozen_tree,
+        sha256=tree.sha256,
+        files=tree.files,
+        history=(*release.frozen_tree.history, entry),
+    )
+    new_text = _replace_top_level_block(text, "frozen_tree", _dump_yaml({"frozen_tree": record.to_mapping()}))
+    if _load_text(new_text) != replace(release, frozen_tree=record):
+        raise ReleaseError("the re-frozen release file would not round-trip; nothing was written")
+    _atomic_write_text(Path(path), new_text)
+    return record
+
+
+def slide_ids_sha256(ids: Iterable[str]) -> str:
+    """sha256 of the sorted slide ids joined by newlines (user decision 6): the demo block never lists an id."""
+    values = list(ids)
+    if not values or not all(isinstance(value, str) and value for value in values):
+        raise ReleaseError("slide_ids_sha256 needs a non-empty collection of non-empty ids")
+    if len(set(values)) != len(values):
+        raise ReleaseError("slide_ids_sha256 was given a slide id twice")
+    return hashlib.sha256("\n".join(sorted(values)).encode("utf-8")).hexdigest()
+
+
+def write_demo_block(
+    path: str | Path,
+    roles: Sequence[str],
+    slide_ids_sha256: str,
+    languages: Sequence[str] = ("en", "vi"),
+) -> Path:
+    """Write the ``demo`` block: role labels, the slide-id digest and languages only (D-02, D-44, user decision 6).
+
+    Only the ``demo`` block of the file changes (appended when absent).  A slide id, a barcode or an absolute
+    path in a role label is refused by the committed-file privacy scan.
+    """
+    if isinstance(roles, str) or isinstance(languages, str):
+        raise ReleaseError("roles and languages must be lists, not strings")
+    demo = _validated_demo({"roles": list(roles), "slide_ids_sha256": slide_ids_sha256, "languages": list(languages)})
+    try:
+        assert_committed_json_clean(demo)
+    except PrivacyLeakError as exc:
+        raise ReleaseError(f"refusing a demo block that is not clean for a committed file: {exc}") from None
+    text = _read_text(path)
+    release = _load_text(text)
+    new_text = _replace_top_level_block(text, "demo", _dump_yaml({"demo": demo}))
+    if _load_text(new_text) != replace(release, demo=demo):
+        raise ReleaseError("the release file with the new demo block would not round-trip; nothing was written")
+    return _atomic_write_text(Path(path), new_text)
 
 
 # ---------------------------------------------------------------------------------- CLI
@@ -529,11 +971,15 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog="python -m wsi_ai.release", description="Check the D-02/D-03 release manifest.")
+    parser = _Parser(prog="python -m wsi_ai.release", description="Check or re-freeze the D-02/D-03 release manifest.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
-    check = sub.add_parser("check", help="recompute the frozen tree and report every difference (exit 0 ok, 1 issues)")
+    check = sub.add_parser("check", help="run the three D-03 checks and report every difference (exit 0 ok, 1 issues)")
     check.add_argument("--release", required=True, help="path to release_v1.yaml")
     check.add_argument("--repo-root", default=None, help="repository root (default: the wsi_ai repository root)")
+    freeze = sub.add_parser("freeze", help="recompute the frozen tree and append a history entry (rewrites frozen_tree only)")
+    freeze.add_argument("--release", required=True, help="path to release_v1.yaml")
+    freeze.add_argument("--reason", required=True, help="why the frozen files changed (recorded in frozen_tree.history)")
+    freeze.add_argument("--repo-root", default=None, help="repository root (default: the wsi_ai repository root)")
     return parser
 
 
@@ -544,28 +990,57 @@ def _emit_usage_error(command: str | None, code: str, message: str) -> int:
     return EXIT_USAGE
 
 
-def _run_check(args: argparse.Namespace) -> int:
-    release = load_release(args.release)
-    root = Path(args.repo_root) if args.repo_root else repo_root()
-    issues, tree = _collect(root, release, None, None)
-    payload = {"ok": not issues, "command": "check", "issues": issues, "frozen_tree_sha256": tree.sha256}
+def _emit(payload: Mapping[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def _root_of(args: argparse.Namespace) -> Path:
+    return Path(args.repo_root) if args.repo_root else repo_root()
+
+
+def _run_check(args: argparse.Namespace, probes: ReleaseProbes | None, lister: Lister | None) -> int:
+    release = load_release(args.release)
+    issues, tree = _collect(_root_of(args), release, probes, lister)
+    _emit({"ok": not issues, "command": "check", "issues": issues, "frozen_tree_sha256": tree.sha256})
     return EXIT_OK if not issues else EXIT_ISSUES
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """``python -m wsi_ai.release check --release PATH``: one JSON object on stdout, exit 0 ok, 1 issues, 2 usage.
+def _run_freeze(args: argparse.Namespace, lister: Lister | None) -> int:
+    record = freeze_release(args.release, _root_of(args), args.reason, lister=lister)
+    _emit(
+        {
+            "ok": True,
+            "command": "freeze",
+            "frozen_tree_sha256": record.sha256,
+            "files": len(record.files),
+            "history_entries": len(record.history),
+        }
+    )
+    return EXIT_OK
 
-    A usage error, an unreadable or invalid release file and a repository that is not a git work tree all
-    exit 2 with one JSON object on stderr.
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    probes: ReleaseProbes | None = None,
+    lister: Lister | None = None,
+) -> int:
+    """``python -m wsi_ai.release {check,freeze} --release PATH``: one JSON object on stdout.
+
+    ``check`` exits 0 when every check holds and 1 when it ran and found issues; ``freeze`` exits 0 after
+    rewriting ``frozen_tree``.  A usage error, an unreadable or invalid release file, an empty ``--reason`` and a
+    repository that is not a git work tree all exit 2 with one JSON object on stderr.  *probes* and *lister* are
+    the test seams (default: the real artefacts and ``git ls-files``).
     """
     try:
         args = _build_parser().parse_args(argv)
     except _UsageError as exc:
         return _emit_usage_error(None, "usage", str(exc))
     try:
-        return _run_check(args)
+        if args.command == "freeze":
+            return _run_freeze(args, lister)
+        return _run_check(args, probes, lister)
     except (ReleaseError, PathConfigError) as exc:
         return _emit_usage_error(args.command, "release_error", str(exc))
 
