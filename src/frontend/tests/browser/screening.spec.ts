@@ -202,7 +202,7 @@ test("synthetic ready row: banner, class list, scope text, confidence label, car
   const synthetic = tab.getByTestId("screening-synthetic-banner");
   const output = tab.getByTestId("screening-output");
   await expect(banner).toContainText("not a diagnosis");
-  await expect(synthetic).toContainText("SYNTHETIC TEST FIXTURE");
+  await expect(synthetic).toContainText("SYNTHETIC MODEL — NOT A REAL PREDICTION");
   const order = await tab.evaluate((root) => {
     const ids = ["screening-banner", "screening-synthetic-banner", "screening-output"];
     const nodes = ids.map((id) => root.querySelector(`[data-testid="${id}"]`));
