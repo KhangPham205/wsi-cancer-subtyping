@@ -11,7 +11,7 @@ requires:
   - phase: 14-03
     provides: CMU-1 live E2E harness whose cross-check this plan re-runs
 provides:
-  - prompts-1.1.0 plus fingerprint-only ruleset revision with refreshed pins (ADR-60)
+  - prompts-1.1.0 plus fingerprint-only ruleset revision with refreshed pins (ADR-62)
   - qwen_live_dx offline red-to-green proof on the recorded shapes
   - repeat-3 EN live records closing GEN-01 R (REAL-VERIFIED mechanics)
   - 14-03-SUMMARY cross-check addendum (R-DX-01 gone, R-CITE-02 residual)
@@ -93,7 +93,7 @@ coverage:
     human_judgment: true
     rationale: "Live-model outcomes vary run to run (server non-deterministic); the MET verdict on the recorded distribution needs human sign-off per the standing instruction"
   - id: D4
-    description: "ADR-60 plus architecture/dev-guide refresh"
+    description: "ADR-62 plus architecture/dev-guide refresh"
     verification: []
     human_judgment: true
     rationale: "Prose decision record needs human sign-off"
@@ -202,7 +202,7 @@ model; not clinical quality)`, privacy scan clean (no raw text, hosts, or paths)
   byte-identical by empty-diff gate); pins refreshed; new `ins_`/`ans_` by construction.
 - Live: the distribution above; two committed repeat-3 JSONs with placement, hashes,
   digest, lease and honesty labels.
-- Close-out: ADR-60, refreshed generation sections in ARCHITECTURE.md / DEV_GUIDE.md,
+- Close-out: ADR-62, refreshed generation sections in ARCHITECTURE.md / DEV_GUIDE.md,
   GEN-01 checked complete in REQUIREMENTS.md, ROADMAP Phase 13 at 10/10, STATE.md updated.
 - Cross-check: Phase 14 CMU-1 E2E re-run and recorded in the 14-03-SUMMARY addendum —
   status PASS, yield SKIP (no cohort YAML), E2E honest `fallback/validation_failed`
@@ -215,7 +215,7 @@ Each task was committed atomically:
 
 1. **Task 1: Offline reproduction plus bounded prompt/repair iteration** - `c73bbb3` (feat)
 2. **Task 2: Live re-run plus EN repeat-3 smokes** - `f77ed33` (feat, 2 JSONs)
-3. **Task 3: ADR-60, docs, state updates, Phase 14 cross-check** - `2002954` (docs)
+3. **Task 3: ADR-62, docs, state updates, Phase 14 cross-check** - `2002954` (docs)
 
 **Plan metadata:** pending (this SUMMARY commit, then STATE/ROADMAP/REQUIREMENTS are already
 in the working tree and join the same commit per the metadata step)
@@ -229,7 +229,7 @@ in the working tree and join the same commit per the metadata step)
 - `src/ai/wsi_ai/generation/prompt_builder.py` - version bump; `safety/ruleset.py` - fingerprint-revision comment
 - `src/ai/wsi_ai/generation/testing/fake_scenarios.py` - the two recorded-shape scenarios
 - `src/ai/tests/fixtures/generation/version_pins.json` + 3 version-pinning tests - refreshed pins
-- `docs/DECISIONS.md` (ADR-60), `docs/ARCHITECTURE.md`, `docs/DEV_GUIDE.md` - close-out docs
+- `docs/DECISIONS.md` (ADR-62), `docs/ARCHITECTURE.md`, `docs/DEV_GUIDE.md` - close-out docs
 - `.planning/REQUIREMENTS.md` (GEN-01 checked), `.planning/ROADMAP.md` (13 at 10/10), `.planning/STATE.md`
 - `.planning/phases/14-assistant-service-integration/14-03-SUMMARY.md` - cross-check addendum
 
@@ -255,7 +255,7 @@ None - plan executed exactly as written, except the documented version-string re
   with a byte-identical gate; a string bump breaks `answer/1.0`, audit fixtures and the
   fp-corpus benchmark name.
 - **Fix:** Kept the string, bumped the fingerprint (automatic via prompt inputs) plus an
-  explanatory comment in `ruleset.py`; recorded the reading in ADR-60.
+  explanatory comment in `ruleset.py`; recorded the reading in ADR-62.
 - **Files modified:** `src/ai/wsi_ai/generation/safety/ruleset.py` (comment only — outside the empty-diff gate's file list)
 - **Verification:** pin tests green; `test_ruleset_version_is_rules_v1` green; empty-diff gate passes
 - **Committed in:** `c73bbb3` (Task 1 commit)
@@ -315,6 +315,6 @@ last E2E worker left the server as it found it; GPU back to idle.)
   outcomes, verdict counts, vram size, digest, server version, hashes and the
   runtime-mechanics label MET; full 6-repeat EN distribution plus VI recorded MET; GEN-01 R
   MET at 3/3 per config over the 2-of-3 threshold (no NOT MET branch needed); E2E outcome
-  appended to 14-03-SUMMARY and mirrored here MET; ADR-60 with scope, fingerprint note,
+  appended to 14-03-SUMMARY and mirrored here MET; ADR-62 with scope, fingerprint note,
   byte-identical proof and live reference MET; REQUIREMENTS/ROADMAP/STATE match the MET
   verdict MET.

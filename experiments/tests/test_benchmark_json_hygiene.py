@@ -66,6 +66,9 @@ MEASUREMENT_SCHEMAS = {
     # Phase 15 (15-03, D-63): role-labelled report render aggregates (refuses
     # to write unless scan_public_payload with forbid_internal_ids is empty).
     "report-render/1.0",
+    # Phase 14 (14-01 Task 4, live 2026-10-23): REAL-VERIFIED GPU-arbitration
+    # unload shares (role labels and aggregates only, no chunk text/paths).
+    "assistant-arbitration-live-unload/1",
     # Phase 18 (18-03): registered before any Phase 18 writer runs (F-1).
     "bottlenecks/1",
     "api-latency/1",
