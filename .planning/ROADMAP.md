@@ -1096,7 +1096,7 @@ Plans:
 
   3. `docs/v1-report.md` (Vietnamese) contains the paper-vs-ours table, honesty levels, deviations
      P1–P11, limitations and the demo script.
-**Plans**: 1/34 plans executed
+**Plans**: 8/34 plans executed
 
 Plans:
 **Wave 1**
@@ -1105,13 +1105,13 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 18-04-PLAN.md — Release-freeze library (git-tracked frozen tree, identity-adjacent patterns, check/freeze CLI)
-- [ ] 18-05-PLAN.md — wsi_ai.maintenance du and prune-tmp
-- [ ] 18-06-PLAN.md — /api/health app_version and data_dir_ok, tree-signature slide discovery
-- [ ] 18-07-PLAN.md — Version 1.0.0 and the identity-invariance test
-- [ ] 18-10-PLAN.md — perf_triage, API latency profiler, inference e2e benchmark (test-double refusal)
-- [ ] 18-11-PLAN.md — report_sources library and check_report_sources CLI
-- [ ] 18-12-PLAN.md — collect_test_counts (ruff gate argv, skip-reason normalisation)
+- [x] 18-04-PLAN.md — Release-freeze library (git-tracked frozen tree, identity-adjacent patterns, check/freeze CLI)
+- [x] 18-05-PLAN.md — wsi_ai.maintenance du and prune-tmp
+- [x] 18-06-PLAN.md — /api/health app_version and data_dir_ok, tree-signature slide discovery
+- [x] 18-07-PLAN.md — Version 1.0.0 and the identity-invariance test
+- [x] 18-10-PLAN.md — perf_triage, API latency profiler, inference e2e benchmark (test-double refusal)
+- [x] 18-11-PLAN.md — report_sources library and check_report_sources CLI
+- [x] 18-12-PLAN.md — collect_test_counts (ruff gate argv, skip-reason normalisation)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -1229,4 +1229,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
-| 18. Hardening, packaging & final docs | v1.0 | 1/34 | In Progress|  |
+| 18. Hardening, packaging & final docs | v1.0 | 8/34 | In Progress|  |

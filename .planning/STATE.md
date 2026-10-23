@@ -6,15 +6,15 @@ current_phase: 17
 current_phase_name: RAG, safety & systems evaluation
 status: executing
 stopped_at: "Phase 17 Wave 1 complete (8/8, post-wave gate green); Wave 2 next: 17-08 and 17-38 runnable, 17-36 waits on 14-02, 14-03, 15-03"
-last_updated: "2026-10-22T14:43:49.062Z"
-last_activity: 2026-10-22
+last_updated: "2026-10-23T11:51:18.000Z"
+last_activity: 2026-10-23
 last_activity_desc: Phase 17 execution started
-state_head: 6ffe8780362a813c76dab0ba222a03e5446881d8
+state_head: 8138cb64fc4bbf9d1bdc8e5e2a26f04e6132e961
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 340
-  completed_plans: 261
+  completed_plans: 268
   percent: 47
 ---
 
@@ -31,9 +31,9 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 ## Current Position
 
 Phase: 17 (RAG, safety & systems evaluation) — IN PROGRESS: Wave 1 complete 2026-10-22 (8/8, post-wave gate green against 17-BASELINE.json: src/ai 4904 passed with the same 3 baseline failures, backend 384 passed, Wave 1 experiments tests 33 passed); Wave 2 next — 17-08 and 17-38 are runnable, 17-36 waits on 14-02, 14-03 and 15-03 (run Wave 2 plan by plan, not with `--wave 2`); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
-Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 1/34 (Wave 1 done 2026-10-22: 18-03, run alongside Phase 17; Wave 2 next: 18-04..18-07, 18-10..18-12, all dependencies met)
-Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 Wave 1 is done (1/34: 18-03, the committed-JSON helper and 18-BASELINE.json at ee1452b, run alongside the idle Phase 17 session with path-limited commits); Wave 2 (18-04..18-07, 18-10..18-12) has every dependency met, while later waves still reach plans that wait on Phases 14, 15 and 17.
-Last activity: 2026-10-22 — Phase 18 Wave 1 executed (18-03, alongside Phase 17); Phase 17 Wave 1 complete
+Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 8/34 (Wave 1 done 2026-10-22: 18-03, run alongside Phase 17; Wave 2 done 2026-10-23: 18-04..18-07, 18-10..18-12, post-wave gate green; Wave 3 next: 18-08, 18-09, 18-13, all dependencies met)
+Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 Waves 1-2 are done (8/34): 18-03 on 2026-10-22 (the committed-JSON helper and 18-BASELINE.json at ee1452b); 18-04..18-07 and 18-10..18-12 on 2026-10-23, run one at a time on the main tree with path-limited commits, post-wave gate green against 18-BASELINE.json at 8138cb6 (backend 442 passed; src/ai 5035 passed with the same 3 baseline failures; experiments 874 passed with the same 1 baseline failure; vitest 421, tsc clean, vite build ok; Playwright 20). Versions are now 1.0.0 (18-07) and the shared venv's editable metadata reads 1.0.0. Wave 3 (18-08, 18-09, 18-13) has every dependency met, while later waves still reach plans that wait on Phases 14, 15 and 17; the Wave 2 contract assumptions to confirm are under Blockers/Concerns.
+Last activity: 2026-10-23 — Phase 18 Wave 2 executed (18-04..18-07, 18-10..18-12; gate green); Phase 17 Wave 1 complete
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████████████░░░░░] 261/340 plans (77%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3); Phase 18 in progress (1/34, 18-03 done 2026-10-22; Wave 1 complete); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
+Progress: [████████████████░░░░] 268/340 plans (79%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3); Phase 18 in progress (8/34; Waves 1-2 complete: 18-03 on 2026-10-22, 18-04..18-07 and 18-10..18-12 on 2026-10-23); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -341,6 +341,13 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 17 P26 | 7 min | 2 tasks | 9 files |
 | Phase 17 P27 | 8 min | 3 tasks | 4 files |
 | Phase 17 P35 | 20 min | 3 tasks | 4 files |
+| Phase 18 P04 | 24 min (15 + 9, tracer stop) | 2 tasks | 2 files |
+| Phase 18 P05 | 28 min (incl. tracer stop) | 2 tasks | 2 files |
+| Phase 18 P06 | 14 min | 2 tasks | 6 files |
+| Phase 18 P07 | 3 min | 2 tasks | 7 files |
+| Phase 18 P10 | 17 min | 3 tasks | 6 files |
+| Phase 18 P11 | 31 min | 2 tasks | 8 files |
+| Phase 18 P12 | 10 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -759,6 +766,12 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 17]: 17-35: systems benchmarks keep the stage-based TTFT of D-44 next to first_chunk_ms with a 250 ms cross-check, because the current pipeline emits generating after chat() returns — A real run is expected to flag mismatch; first_chunk_ms is then the provider-side time to the first chunk. No Phase 13 code was edited.
 - [Phase 18]: 18-03: 18-BASELINE.json (five suites, failing ids in junit classname::name form, ruff F/B 80 findings) was taken at ee1452b while a Phase 17 session was open in the same checkout; later Phase 18 plans compare against its failing_ids — User approved running 18-03 alongside Phase 17 (departure from the Task 3 precondition); the tracked tree stayed clean and HEAD fixed during the run, and the 4 failing ids are the known host-data failures
 - [Phase 18]: 18-03: wsi_ai.committed_json imports wsi_ai.evaluation.run_manifest lazily inside the honesty helpers, so the module keeps its stdlib + privacy + runtime.paths import set — Matches the plan must-have on the dependency set and keeps test_committed_json_imports_no_torch meaningful (user approved at the tracer checkpoint)
+- [Phase 18]: 18-04: wsi_ai.release hashes the git-tracked frozen tree with its own segment-aware glob matcher (Path.glob("x/**") yields only directories), loads release/1 strictly, exits 2 for an unreadable or malformed release and 1 only for found issues, and reaches Phase 17 rag_run lazily through ReleaseProbes, reporting "unavailable (owner 17-05/17-08)" while 17-08 is unexecuted — Task 1 decisions user-approved at the tracer checkpoint; the rag_run entry point is an assumption (see Blockers/Concerns)
+- [Phase 18]: 18-05: prune-tmp ages a candidate by the newest mtime of it and its direct entries, probes only an existing sibling .lock-<id> (a missing lock is free, a probe error is held), and re-checks name, parent-chain containment, type, age and lock before every --apply removal; a failed removal exits 1 — A writer appending inside a staging dir does not touch the dir mtime, and probing a missing lock would create it (user approved at the tracer checkpoint)
+- [Phase 18]: 18-06: /api/health app_version comes from importlib.metadata.version("wsi-backend") (tests compare with metadata, never a literal) and the slide registry cache key is a sha256 over (relpath, st_mtime_ns) of every directory, without following symlinks — Nested cohort dirs appear without a restart; the 5 s TTL fallback stays with 18-22/18-23
+- [Phase 18]: 18-07: the stale git-ignored src/ai/wsi_ai.egg-info (0.2.0) and src/backend/wsi_backend.egg-info (0.3.0) were moved out of the source tree (to the session scratchpad) because they shadowed the 1.0.0 dist-info under `cd src/ai && pytest` — The venv uses PEP 660 editable installs; a legacy setup.py egg_info/develop run would bring the shadowing back (user acknowledged)
+- [Phase 18]: 18-10/18-11: JSON pointers in committed rows and snapshots are stored as `#/...` fragments (18-10) or token lists (18-11), and Appendix A pointer cells are masked before the forbidden-content scan — A bare multi-segment `/a/b` string is PATH_LIKE under the committed-JSON privacy guard
+- [Phase 18]: 18-12: collect_test_counts labels a suite SYNTHETIC-TESTED on any skip or active test double, BLOCKED on an unreadable count and REAL-VERIFIED only when clean; --check compares collected and passed per suite — The script cannot tell a missing-real-artefact skip from a platform skip, so it never over-claims
 
 ### Pending Todos
 
@@ -819,6 +832,12 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - RESOLVED 2026-10-22 (16-02 gap item and its 16-29 extension): the card builder names the randomisation level and carries the attention_uv rho (16-30), the backend serves them (16-31), the UI labels the bracket as the 95 % CI of the per-slide mean (16-32), the six cards were re-applied with the user's approval and no test access (16-33), and the eight re-captured screenshots were approved (16-34).
 - [Phase 16] OPEN (gap-round code review, 16-REVIEW.md 009756f, 0 critical): WR-01 the `--new-test-access` reason is scanned before the lock with the default privacy profile while the report scans with `forbid_internal_ids=True`, so an internal-id-like reason could spend an access whose report cannot publish (fix before any real second access; `--rerun` reasons get only a length check); WR-02 a null attention_uv leaf loses its reason in the backend projection and the UI shows "n/a" without a not-run statement (not reachable on the current real cards). Fix with `/gsd-code-review 16 --fix`.
 - [Phase 16] OPEN (security): 16-SECURITY.md (threats_open 0) predates the gap round; the gap plans' threats T-16-104..T-16-137 are not yet audited. Run `/gsd-secure-phase 16`.
+- [Phase 18] OPEN (Wave 2 contract assumptions, user-acknowledged 2026-10-23; confirm before the real runs):
+  - 18-21: the default fingerprint probe in wsi_ai.release calls a no-argument `rag_run.live_fingerprints()`; 17-08 defines no signature. Confirm the entry point against 17-08-SUMMARY before the real freeze. Until 17-08 runs, check 2 reports "unavailable (owner 17-05/17-08)".
+  - 18-22: perf_triage's pointers into systems_v1.json (`/scenarios/P4|P5|P6|P6a/...`, 17-44/17-47) and report_render.json (`/summary/render_ms_max`, 15-03) are assumed; a wrong name yields not_measured, never a wrong number. Only 2 of 6 B5 routes exist; extend profile_api `discover_ids` and pass `assistant_dir`/`audit_db` once 14-02 lands.
+  - 18-29/18-34: `wsi_ai.evaluation.report.scan_published` (17-38) is absent, so a full `check_report_sources check` exits 1 with scan_published_unavailable; its return contract is assumed (empty = pass). Pass chunk texts, LLM outputs and questions to it, and register ORIGIN_ARTIFACTS (ships empty).
+  - 18-30: Playwright JSON stats field names (assumption A2) are unexercised; ruff_gate fails until 18-17/18-18/18-19/18-21/18-33 land (about 74 findings).
+  - 18-05: `du` and dry-run `prune-tmp` were never run on the real data/ tree (data-safety rule); the class split follows ARCHITECTURE.md.
 
 ## Deferred Items
 
