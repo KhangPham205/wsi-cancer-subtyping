@@ -12,6 +12,7 @@ nothing about model quality or runtime speed.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
@@ -40,6 +41,29 @@ class FakeCall:
     runner: RunnerOptions | None
     sampling: SamplingOptions
     keep_alive: str | int
+
+
+def _call_scenario(
+    scenario: Callable[..., fake_scenarios.FakeReply],
+    messages: list[ChatMessage],
+    schema: dict[str, Any] | None,
+    attempt: int,
+) -> fake_scenarios.FakeReply:
+    """Call a scenario callable with the attempt index when it accepts one.
+
+    Table callables take ``(messages, schema, attempt=0)``; two-argument
+    custom callables (tests, hooks) keep working unchanged.
+    """
+    try:
+        parameters = inspect.signature(scenario).parameters.values()
+        takes_attempt = any(
+            parameter.kind == inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+        ) or len(list(parameters)) >= 3
+    except (TypeError, ValueError):
+        takes_attempt = False
+    if takes_attempt:
+        return scenario(messages, schema, attempt)
+    return scenario(messages, schema)
 
 
 @dataclass
@@ -157,20 +181,20 @@ class FakeProvider:
     ) -> fake_scenarios.FakeReply:
         scenario = self.scenario
         if callable(scenario):
-            return scenario(list(messages), schema)
+            return _call_scenario(scenario, list(messages), schema, attempt)
         if isinstance(scenario, str):
             entry = fake_scenarios.FAKE_SCENARIOS[scenario]
             if callable(entry):
-                return entry(list(messages), schema)
+                return _call_scenario(entry, list(messages), schema, attempt)
             if isinstance(entry, Sequence) and not isinstance(entry, fake_scenarios.FakeReply):
                 element = entry[min(attempt, len(entry) - 1)]
                 if callable(element):
-                    return element(list(messages), schema)
+                    return _call_scenario(element, list(messages), schema, attempt)
                 return element
             return entry
         element = scenario[min(attempt, len(scenario) - 1)]
         if callable(element):
-            return element(list(messages), schema)
+            return _call_scenario(element, list(messages), schema, attempt)
         return element
 
     def placement(self) -> dict[str, Any]:

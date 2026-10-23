@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai.privacy import scan_public_payload
-from wsi_ai.reporting.formatting import format_percent
+from wsi_ai.reporting.formatting import format_percent, to_noto_covered
 from wsi_ai.reporting.text_parity import normalize_for_parity
 
 __all__ = [
@@ -244,6 +244,15 @@ def check_report_pdf(
         [normalize_for_parity(h) for h in headings],
         normalize_for_parity(resolved["report.section.screening"]),
     )
+    # The model-card architecture line is validated card metadata (dropout is
+    # a training hyperparameter, not a model-output probability), so its
+    # exact rendered text is exempt from the two-decimal scan; any other
+    # two-decimal number in screening still fails (R-44).
+    arch = (content.get("model_card") or {}).get("architecture_description")
+    if isinstance(arch, str) and arch:
+        screening_slice = screening_slice.replace(
+            normalize_for_parity(to_noto_covered(arch)), ""
+        )
     results["no_two_decimal_probabilities"] = _TWO_DECIMAL.search(screening_slice) is None
     results["extra_expected"] = all(
         normalize_for_parity(expected) in body for expected in extra_expected

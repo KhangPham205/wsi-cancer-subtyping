@@ -68,7 +68,7 @@
   <h3>{{ t['report.section.model_card'] }}</h3>
   <ul>
     {% if doc.model_card.model_version %}<li>Version: {{ doc.model_card.model_version }}</li>{% endif %}
-    {% if doc.model_card.architecture_description %}<li>{{ doc.model_card.architecture_description }}</li>{% endif %}
+    {% if doc.model_card.architecture_description %}<li>{{ doc.model_card.architecture_description | noto }}</li>{% endif %}
     {% if doc.model_card.encoders %}<li>Encoders: {{ doc.model_card.encoders | join(', ') }}</li>{% endif %}
     {% if doc.model_card.calibration_method %}<li>Calibration: {{ doc.model_card.calibration_method }}</li>{% endif %}
     {% if doc.model_card.held_out_test_text %}<li>Held-out test: {{ doc.model_card.held_out_test_text }}</li>{% endif %}

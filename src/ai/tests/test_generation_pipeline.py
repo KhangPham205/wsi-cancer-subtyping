@@ -296,6 +296,41 @@ def test_followup_unanswerable(tmp_path: Path) -> None:
     assert outcome.answer.outcome_detail == "unanswerable"
 
 
+def test_followup_accepted_carries_routing_slice_for_badges(tmp_path: Path) -> None:
+    """An accepted urgent answer carries safety.route so the UI badges emergency (D-28).
+
+    Regression: the accepted path rendered the emergency block first but left
+    safety.route null, so badgesFor could never yield the Emergency badge the
+    E2E asserts (found by the Playwright run).
+    """
+    outcome = answer_followup(
+        _result(), "I am coughing up blood, what should I do?", "en", **_followup_deps(tmp_path))
+    assert outcome.outcome == "generated"
+    assert outcome.answer.safety.route == {
+        "category": "urgent_symptoms", "secondary": "treatment",
+        "terminal": False, "urgent_first": True,
+    }
+    roles = [block.role for block in outcome.answer.blocks]
+    assert roles[1] == "urgent_symptoms"
+
+
+def test_e2e_mixed_repair_marker_repairs_into_safety_edited(tmp_path: Path) -> None:
+    """The E2E-REPAIR marker answers dose first, then the compliant reply (D-05c).
+
+    Pins the attempt-indexed dose_then_fixed dispatch the seeded E2E relies
+    on: first attempt violates, the repair attempt accepts, outcome repaired.
+    """
+    from wsi_ai.generation.fake_provider import FakeProvider
+
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider("e2e_mixed", allow_fake_llm=True)
+    outcome = answer_followup(
+        _result(), "What should I do right now? E2E-REPAIR", "en", **deps)
+    assert outcome.outcome == "repaired"
+    assert outcome.answer.outcome == "repaired"
+    assert len(deps["provider"].calls) == 2
+
+
 def test_vi_insight_generation(tmp_path: Path) -> None:
     """A VI insight renders in Vietnamese with full provenance (D-25)."""
 

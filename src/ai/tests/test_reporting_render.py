@@ -81,6 +81,65 @@ def test_render_synthetic_passes_every_check(tmp_path: Path) -> None:
     _check("snapshot_synthetic.json", tmp_path)
 
 
+def test_render_with_real_card_architecture_passes_every_check(tmp_path: Path) -> None:
+    """A real card architecture line (→ plus a dropout decimal) renders Noto-only and check-clean.
+
+    The committed snapshots carry ``architecture_description: null``; the E2E
+    seeded card carries the pinned wording with the ``→`` arrow (uncovered by
+    the vendored Noto set) and ``dropout 0.25`` (a hyperparameter, not a
+    model-output probability). The renderer transliterates the arrow and the
+    two-decimal scan exempts exactly that card-owned string.
+    """
+    raw = json.loads((FIXTURES / "snapshot_en.json").read_bytes().decode("utf-8"))
+    raw["content"]["model_card"]["architecture_description"] = (
+        "resnet50_trunc_imagenet (frozen) → gated ABMIL (16/8, dropout 0.25) → linear head"
+    )
+    snapshot = ReportSnapshot.model_validate(raw["content"])
+    assets = ReportAssets(
+        overview_original=_tiny("red"),
+        overview_heatmap=_tiny("blue"),
+        top_patches=tuple(_tiny("green") for _ in snapshot.top_patches),
+        image_ms=1,
+    )
+    rendered = WeasyPrintRenderer().render(
+        snapshot, assets,
+        ReportMeta(report_id=raw["report_id"], created_at_utc="2026-10-22T00:00:00Z"),
+    )
+    pdf = tmp_path / "snapshot_real_card.pdf"
+    pdf.write_bytes(rendered.pdf_bytes)
+    text = normalize_for_parity(pdf_text(pdf))
+    assert "→" not in text
+    assert "›" in text
+    results = check_report_pdf(pdf, raw)
+    assert results == {key: True for key in results}, {key: value for key, value in results.items() if not value}
+
+
+def test_two_decimal_scan_still_catches_non_card_numbers(tmp_path: Path) -> None:
+    """The card-architecture exemption is narrow: a two-decimal number anywhere
+    else in screening still fails ``no_two_decimal_probabilities``."""
+    raw = json.loads((FIXTURES / "snapshot_en.json").read_bytes().decode("utf-8"))
+    raw["content"]["model_card"]["architecture_description"] = (
+        "resnet50_trunc_imagenet (frozen) → gated ABMIL (16/8, dropout 0.25) → linear head"
+    )
+    raw["content"]["screening"]["scope_text"] = "Screening support scope with raw score 0.86."
+    snapshot = ReportSnapshot.model_validate(raw["content"])
+    assets = ReportAssets(
+        overview_original=_tiny("red"),
+        overview_heatmap=_tiny("blue"),
+        top_patches=tuple(_tiny("green") for _ in snapshot.top_patches),
+        image_ms=1,
+    )
+    rendered = WeasyPrintRenderer().render(
+        snapshot, assets,
+        ReportMeta(report_id=raw["report_id"], created_at_utc="2026-10-22T00:00:00Z"),
+    )
+    pdf = tmp_path / "snapshot_raw_decimal.pdf"
+    pdf.write_bytes(rendered.pdf_bytes)
+    results = check_report_pdf(pdf, raw)
+    assert results["no_two_decimal_probabilities"] is False
+    assert results["fonts_embedded_noto_only"] is True
+
+
 def test_vi_pdf_carries_subtitle_and_review_note(tmp_path: Path) -> None:
     raw = json.loads((FIXTURES / "snapshot_vi.json").read_bytes().decode("utf-8"))
     text = normalize_for_parity(pdf_text(_render("snapshot_vi.json", tmp_path)))

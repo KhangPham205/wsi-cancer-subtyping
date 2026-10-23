@@ -1037,6 +1037,14 @@ def run_generation(
             urgent_first=bool(route is not None and route.urgent_first),
             question_category=(route.category if route is not None else None),
             router_version=(route.router_version if route is not None else None),
+            # Accepted answers carry the routing slice so the UI urgency
+            # badges (D-28 crisis/emergency precedence) can render; the
+            # refused path already serves the identical shape.
+            route_dict=(
+                {"category": route.category, "secondary": route.secondary,
+                 "terminal": route.terminal, "urgent_first": route.urgent_first}
+                if route is not None else None
+            ),
         )
         if is_followup:
             assert isinstance(fixed, FollowupOutput) and sanitized is not None and route is not None
@@ -1162,6 +1170,7 @@ def _render_context(
     urgent_first: bool = False,
     question_category: str | None = None,
     router_version: str | None = None,
+    route_dict: Mapping[str, Any] | None = None,
 ) -> RenderContext:
     return RenderContext(
         kind=req.kind,  # type: ignore[arg-type]
@@ -1186,7 +1195,7 @@ def _render_context(
         repairs=repairs,
         sentences_dropped=dropped,
         router_version=router_version,
-        route=None,
+        route=dict(route_dict) if route_dict is not None else None,
         fallback_reason=fallback_reason,
         provenance=_provenance_from(provenance_base),
         engine=engine,

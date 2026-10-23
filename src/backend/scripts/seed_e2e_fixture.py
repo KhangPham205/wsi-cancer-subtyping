@@ -70,6 +70,15 @@ DENSE_MODEL_ID = "synthetic_fixture_dense"
 NOCARD_MODEL_ID = "synthetic_fixture_nocard"
 BADCARD_MODEL_ID = "synthetic_fixture_badcard"
 
+#: The task id every seeded inference carries. This is the Phase 13 fixture
+#: task (the same ``FIXTURE_TASK_ID`` the backend assistant API tests seed
+#: with): the D-08 grounded-input gate only serves tasks with a
+#: ``tasks.<id>.scope`` entry in the served texts, and the
+#: ``write_synthetic_inference`` default (``synthetic_fixture_task``) has
+#: none, so seeded insight/follow-up jobs would refuse with
+#: ``task_unsupported`` (surfaced as ``grounding_failed``).
+FIXTURE_TASK_ID = "tcga_nsclc_luad_lusc"
+
 #: How far the stale slide's mtime is moved forward (seconds), so its recorded slide version no longer matches.
 STALE_MTIME_BUMP_SECONDS = 3600
 
@@ -136,6 +145,7 @@ def _seed_one(
         models_dir=models_dir,
         output_size=output_size,
         stride=stride,
+        task_id=FIXTURE_TASK_ID,
         **fixture_kwargs,
     )
     return path, fixture

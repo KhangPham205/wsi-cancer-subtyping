@@ -782,7 +782,13 @@ class AssistantService:
             fresh.result["inference_id"],
             language, fresh.result, sq.id_text, router_terminal=True)
         answer_id = terminal.answer_id
-        cache.put(answer_id, components, terminal.answer, [], evidence_sha256="")
+        # Terminal answers share one content-derived answer id per question
+        # (D-29 dedup): reuse the published file when it is already there so
+        # a repeated question cannot clobber an earlier turn's bytes with a
+        # new request id and stale its recorded sha (report reads break).
+        # Mirrors the non-terminal cache.get reuse above.
+        if cache.get(answer_id, components) is None:
+            cache.put(answer_id, components, terminal.answer, [], evidence_sha256="")
         identity = cache.read_identity(answer_id) or {}
         turn = self.store.add_turn(
             qa_id="qa_" + uuid.uuid4().hex[:16],
