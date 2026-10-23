@@ -152,7 +152,8 @@ def test_concurrent_gpu_and_cpu_lanes(tmp_path):
         cpu, _ = svc.submit("report_pdf", "s", "k-cpu", {"behavior": "complete", "duration": 0.5})
         assert wait_for(lambda: svc.get(gpu.job_id).status == "running", timeout=10)
         assert wait_for(lambda: svc.get(cpu.job_id).status == "running", timeout=10)
-        assert svc.active_count("gpu") == 1 and svc.active_count("cpu") == 1
+        # claim_next marks a job running before _launch registers its process, so wait for the counts.
+        assert wait_for(lambda: svc.active_count("gpu") == 1 and svc.active_count("cpu") == 1, timeout=10)
         assert svc.active_worker_count == 2
         assert wait_for(lambda: svc.get(gpu.job_id).status == "completed", timeout=20)
         assert wait_for(lambda: svc.get(cpu.job_id).status == "completed", timeout=20)

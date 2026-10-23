@@ -121,8 +121,8 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
   router, EN/VI rule engine, repair/fallback, renderer, audit
 
-- [ ] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
-  Ollama, status and insight/Q&A APIs, assistant store
+- [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
+  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S, live R deferred)
 
 - [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
   chat, "AI Screening Support Report", E2E and a11y, VI review
@@ -782,16 +782,16 @@ Plans:
 
   4. The extended import-guard test passes. The live `-m ollama` E2E on CMU-1 with a watermarked
      synthetic model completes a report and a follow-up.
-**Plans**: 3 plans
+**Plans**: 3/3 plans executed
 
 Plans:
 - [x] 14-01: Job kinds + lanes + priority migration + lease holding + Ollama unload in CUDA jobs +
   cooperative yield (done 2026-10-22; I+S, SVC-02 R deferred by user "defer live")
 
-- [ ] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
-  safety-text endpoints + error codes + settings
+- [x] 14-02: Assistant store (migrations) + insight/follow-up/conversation/evidence/suggested/
+  safety-text endpoints + error codes + settings (done 2026-10-22; I+S, SVC-01/04 done, SVC-05 open on .env confirmation)
 
-- [ ] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + live E2E + ADR-25
+- [x] 14-03: `LLMStatusService` + `/api/assistant/status` + extended import guard + status panel + ADR-25 (done 2026-10-22; I+S, SVC-02/03/06 R deferred by user "defer live"; panel screenshots open — Playwright unrunnable on Node 18 host)
 
 ### Phase 15: AI Insight, follow-up Q&A & PDF report UI
 
@@ -818,18 +818,20 @@ user-initiated)
 
   4. Playwright E2E (fake provider) and the axe WCAG 2.1 AA scans pass. The VI strings and safety
      texts are signed off, or explicitly still marked UNVERIFIED with the phase not closed.
-**Plans**: 3 plans
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX
+- [x] 15-01: AnswerRenderer + CitationChip + EvidenceDrawer + Insight generation UX (done 2026-10-22; I+S, axe vitest gate green, Playwright not runnable on Node 18 host)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
+- [x] 15-02: QAChat (polling, suggested questions, badges, disabled matrix, history/delete)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
-  endpoints/history + PDF tests + E2E/a11y + VI review
+- [x] 15-03: `wsi_ai.reporting` (WeasyPrint, fonts, templates) + `report_pdf` job + report
+  endpoints/history + PDF tests + E2E/a11y + VI review (done 2026-10-22; I+S, 11 commits; Playwright
+  not runnable on Node 18 host; real-data UAT BLOCKED — no trained model, no TCGA slides, Qwen not
+  pulled, Ollama stopped; VI review BLOCKED — no reviewer arranged yet; UI-05 holds the phase open)
 
 ### Phase 16: Vision held-out evaluation
 
@@ -1225,8 +1227,8 @@ Plans:
 | 11. Knowledge base, corpus & KG | v1.0 | 32/32 | Executed (verification pending) | - |
 | 12. GraphRAG retrieval | v1.0 | 12/12 | Executed (verification pending) | - |
 | 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
-| 14. Assistant service integration | v1.0 | 1/3 | In Progress | - |
-| 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
+| 14. Assistant service integration | v1.0 | 3/3 | In Progress | - |
+| 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
 | 18. Hardening, packaging & final docs | v1.0 | 1/34 | In Progress|  |

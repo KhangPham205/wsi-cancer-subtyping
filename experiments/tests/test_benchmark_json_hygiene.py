@@ -72,6 +72,9 @@ MEASUREMENT_SCHEMAS = {
     "demo-smoke/1",
     "report-sources/1",
     "test-counts/1",
+    # Phase 15 (15-03, D-63): role-labelled report render aggregates (refuses
+    # to write unless scan_public_payload with forbid_internal_ids is empty).
+    "report-render/1.0",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})

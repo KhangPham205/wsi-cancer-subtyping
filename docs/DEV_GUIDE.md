@@ -133,6 +133,40 @@ training/checkpoint required."
 | `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
 | `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
 | `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
+| `WSI_ASSISTANT_ENABLED` | `true` | Phase 14: serve insight, follow-up, conversation and evidence routes (`false` → 503 `assistant_disabled`) |
+| `WSI_ASSISTANT_DIR` | `<data>/assistant` | Phase 14: `assistant.sqlite3` home (absolute only; R-42) |
+| `WSI_AUDIT_DB` | `<assistant>/audit.sqlite3` | Phase 14: append-only generation audit (absolute only; R-42) |
+| `WSI_AUDIT_STORE_RAW` | `true` | Phase 13 name: keep raw LLM text in the gated audit row |
+| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11/13 name: git-tracked registry, glossary, query templates (absolute only; R-42) |
+| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 14: RAG index directory (absolute only; R-42) |
+| `WSI_RAG_INDEX_ID` | unset | Phase 12 name: pin overriding `active.json` |
+| `WSI_RETRIEVER` | `graphrag` | Phase 14: `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Phase 11/12 name: test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec (R-32/R-46) |
+| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | Phase 14: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
+| `WSI_LLM_PROVIDER` | `ollama` | Phase 13 name: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_LLM_FAKE_SCENARIO` | `normal` | Phase 13 name: `FakeProvider` scenario |
+| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Phase 13 name: must be a key of `LLM_SPECS` (digest pinned in code) |
+| `WSI_LLM_NUM_CTX` | `8192` | Phase 13 name |
+| `WSI_LLM_NUM_THREAD` | unset | Phase 13 name |
+| `WSI_LLM_KEEP_ALIVE` | `10m` | Phase 13 name |
+| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Phase 13 name (validator: ≤ 2) |
+| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Phase 13 name (validator: ≤ 1) |
+| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Phase 13 name |
+| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Phase 13 name |
+| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Phase 13 name |
+| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Phase 13 name |
+| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Phase 13 name |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Phase 13 name: loopback only, server-side |
+| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Phase 13 name, shared with the Phase 14 status probe |
+| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Phase 14: status snapshot cache TTL (seconds) |
+| `WSI_GPU_LEASE_WAIT_S` | `1800` | Phase 14: GPU lease wait for worker jobs (seconds) |
+| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
+| `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
+| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
+| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Phase 15: Q&A pairs per report (an agent deny rule blocks `.env.example`, so the user adds these four lines by hand) |
+| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Phase 15: overview long edge (JPEG q85) |
+| `WSI_REPORT_TOP_K` | `8` | Phase 15: top-attended patches per report (256 px tiles) |
+| `WSI_REPORT_RENDERER` | `weasyprint` | Phase 15: only `weasyprint` is implemented (anything else fails closed at startup) |
 | `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
 Relative paths resolve against the backend working directory (`src/backend`).
@@ -420,20 +454,86 @@ plan+content hashes equal, τ rule silent (τ stays 0.40, no version bump). Reco
 the real index; no quality claim)`). Decisions: ADR-54..56. No retrieval-quality claim belongs here;
 that is Phase 17.
 
+## Assistant service integration (Phase 14)
+
+Assistant work runs **only in worker jobs**; the FastAPI process stays free of
+torch, timm, qdrant-client, weasyprint, transformers, sentence-transformers,
+safetensors.torch, `wsi_ai.workers.analysis_worker`,
+`wsi_ai.workers.assistant_jobs`, `wsi_ai.retrieval` and `wsi_ai.testing`
+(`src/backend/tests/test_import_guard.py`, subprocess-tested in two
+configurations: fake components with a real worker running the full
+insight-poll-followup-conversation-delete cycle, and the real provider against
+the dead-port host asserting the status plus preflight 503s). No new CLI ships
+in Phase 14, so no exit-code row is added: worker jobs report codes in their
+rows, and the per-family tables above (Phase 5 CLIs, knowledge/retrieval CLIs)
+are unchanged.
+
+Lanes and scheduling: `gpu`/`cpu` lanes (max 1 each), priorities
+followup 20 > report 10 > batch 0; every gpu-lane job holds the central lease,
+CUDA kinds unload Ollama first, and `prepare_features.py` yields at slide
+boundaries to queued jobs with priority ≥ 10
+(`--yield-to-jobs/--no-yield-to-jobs`, `--jobs-db`, `--yield-min-priority`;
+the jobs DB is never created by the yielder). Q&A is job plus polling with no
+token streaming; router-terminal answers are served by the API with no job.
+
+Status and preflight: `GET /api/assistant/status?lang=en|vi` always answers
+200 (`assistant-status/1`: LLM/embedder/index/GPU/queue snapshot,
+`can_generate`, D-38 `reasons`, backend-owned message with an `ollama pull`
+admin hint only for `model_missing`; no host, port, path or PID). One probe
+set (`GET /api/version`, `/api/tags`, `/api/ps`, each bounded by
+`WSI_OLLAMA_PROBE_TIMEOUT_S`) per `WSI_ASSISTANT_STATUS_TTL_S` window behind a
+single-flight lock. Preflight maps the cached snapshot to the locked table
+(disabled/unreachable/unsupported/missing/mismatch/index states to their 503
+codes; busy or cold to 202 queued), creates no job on failure, and runs only
+when a job must be submitted (router-terminal answers and valid cached
+artifacts skip it). The Screening tab mounts `AssistantStatusPanel` through
+its `assistantSlot` (5 s polling while mounted and visible).
+
+Live runs (all human-gated; user reply "defer live", 2026-10-22 — run together
+later). Prerequisites: the pinned `qwen2.5:7b-instruct-q4_K_M` pull (about
+4.7 GB, user approval, digest must match the `LLM_SPECS` pin), `bge-m3:567m`,
+a running Ollama, the activated real index, `data/raw/CMU-1.svs` plus one more
+slide, the resnet weights, the cohort task YAML under `data/`, CUDA, and an
+otherwise idle machine. The machine must stay idle: a yield run that breaks a
+bound is recorded FAIL with numbers, never passed.
+
+```bash
+cd src/backend && .venv/bin/python -m pytest -m ollama tests/test_assistant_live_ollama.py   # status cold-then-warm, CMU-1 E2E, batch-CLI yield (all skip naming the gap until "run live")
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_gpu_arbitration_live.py   # unload proof (14-01, same gate)
+WSI_E2E_REPORT=../../experiments/benchmarks/assistant_e2e_cmu1.json .venv/bin/python -m pytest -m ollama tests/test_assistant_live_ollama.py  # default E2E record path
+```
+
+The E2E uses a 16-patch ROI with resnet features plus a synthetic checkpoint
+with the real task id and LUAD/LUSC labels (`allow_synthetic_models`,
+watermarked, R-47-exempt), so generated content stays SYNTHETIC-TESTED and
+only the runtime mechanics are REAL-VERIFIED
+(`assistant_e2e_cmu1.json` honesty field). The yield run asserts the D-42
+bounds (CLI `memory_reserved()` ≤ 64 MiB after release, process VRAM ≤ 600
+MiB, SwapFree drop ≤ 256 MiB) into `assistant_arbitration_live_yield.json`
+with `honesty_level`. Live tests read the real index/knowledge/slides but
+write only to tmp assistant, audit and jobs directories (R-40); `$WSI_E2E_REPORT`
+must stay under `experiments/` (committed records carry pointers and hashes
+only — never chunk text, question text, paths or PIDs).
+
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4783 passed, 2 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 without the real corpus), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured 2026-10-22 after the 14-01 merge, `[rag-build]` extra installed); run it alone
-cd src/backend && .venv/bin/python -m pytest                  # 384 passed, 0 skipped; real-model/real-SVS tests skip without their prerequisites
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 821 passed, 1 skipped (the opt-in rehearsal), 1 failed — `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`, absent on this host (about 80 min)
-cd src/frontend && npx vitest run                             # 421 passed (22 files)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone
+cd src/backend && .venv/bin/python -m pytest                  # 517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`); real-model/real-SVS tests skip without their prerequisites
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # not re-measured in full after the 2026-10-23 merge (last full run 821 passed / 1 skipped / 1 failed before Phases 14-15 landed; the 14 test files touched by either branch: 333 passed, 1 skipped); about 80 min; `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`
+cd src/frontend && npx vitest run                             # 602 passed (44 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+)
+cd src/frontend && npx playwright test                        # 20 passed (2 clean + 18 seeded) (uses dist/: build first; ports 8000, 8001, 4173, 4174 free; needs Node 20+; not runnable on the Node 18 reference host)
 ```
 
-Counts measured on 2026-10-22 on the reference host after merging Phase 16 (`planning/v1-clinicgraphrag`) with the
-Phase 11-12 closes and the Phase 14-15 plans (`planning/phase13-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. Run the `src/ai` suite
+Counts measured on 2026-10-23 on the reference host after merging Phases 14-15 (`planning/phase13-clinicgraphrag`)
+into the Phase 16-18 branch (`planning/v1-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. The plan's
+`-k "not ollama"` form additionally deselects unmarked tests whose names
+contain "ollama" (49 in `src/ai`, all green individually; 2 in
+`src/backend/tests/test_assistant_settings.py`, both green): the canonical
+non-live suite is the marker filter (`addopts -m 'not ollama'`), which is what
+the counts above use. Run the `src/ai` suite
 alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
 `tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
 parallel load; if one fails, re-run it alone before treating it as a regression.
@@ -480,7 +580,8 @@ its own model id), `stale` (the slide file is newer than the result), `noinfer` 
 matrix. Re-seeding is idempotent and touches only its own slides. A relative path resolves against the repository root, never
 the working directory. Every model is a synthetic checkpoint, visible only to an API started with
 `WSI_ALLOW_SYNTHETIC_MODELS=1` (it is hidden with 404 `model_unavailable` otherwise). Phase 15 extends this one file; it does
-not fork a second seeder.
+not fork a second seeder. Phase 15 adds `--only NAME` (seed one slide, used by the llm-offline/index-missing backends)
+and a `processed_dir` field in the fixture JSON (used by `tests/browser/helpers/pdf.ts` to locate a download's `report.json`).
 
 ### Browser (Playwright) harness: two backends, two projects
 
@@ -491,13 +592,50 @@ directory of each under its own temporary root, so a developer `.env` or the rea
 | Project | Backend | Preview (base URL) | Data | Specs |
 |---------|---------|--------------------|------|-------|
 | `clean` | A, port 8000 | 4173 | one plain synthetic slide, no patch data, no model (the honest empty states) | `viewer.spec.ts`, `screening-clean.spec.ts` |
-| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | `screening.spec.ts` and `heatmap-perf.spec.ts` (the frame-time measurement of 10-30; `experiments/benchmarks/record_frame_time.py` turns its output into `heatmap_frame_time.json`) |
+| `seeded` | B, port 8001 (`WSI_ALLOW_SYNTHETIC_MODELS=1`, fake LLM + fixture retriever, `e2e_mixed`) | 4174 (`WSI_API_PROXY_TARGET=http://localhost:8001`) | the seven `seed_e2e_fixture.py` slides | Phase 10 `screening.spec.ts` and `heatmap-perf.spec.ts` plus `assistant.spec.ts` (5), `report.spec.ts` (2) and `a11y.spec.ts` (4) |
+| `llm-offline` | C, port 8002 (ollama provider, dead-port host, fixture retriever) | 4175 | `--only sample` | `assistant-states.spec.ts` `@llm-offline` |
+| `index-missing` | D, port 8003 (graphrag retriever, empty indexes dir, fake LLM) | 4176 | `--only sample` | `assistant-states.spec.ts` `@index-missing` |
 
-Ports 8000, 8001, 4173 and 4174 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
+Every backend isolates every `WSI_*` data setting (including `WSI_ASSISTANT_DIR`, `WSI_AUDIT_DB`,
+`WSI_INDEXES_DIR` and a temp copy of `WSI_KNOWLEDGE_DIR`) under its own temp root; C and D seed
+`--only sample` with synthetic models plus fake LLM allowed, so reason 4 never masks the LLM/index
+reason under test. The E2E never seeds a TRAINED-ON-REAL model; pipeline-stale UI state is
+fault-injected with `page.route` while the backend path is covered by pytest.
+
+Ports 8000-8003 and 4173-4176 must be free (`--strictPort`). `workers` stays 1. Seeded specs read the fixture JSON path from
 `WSI_E2E_FIXTURE_JSON`, with `test-results/e2e-fixture-path.txt` as a fallback. `--project` takes a list, so a per-project run needs the equals form:
 `npx playwright test --project=seeded screening.spec.ts` (and `--project=clean` for the other two). Seeded specs open a slide
 through `openSeeded(page, name, {modelId})` and assert one specific message per state row, using `page.route` fault injection for
 the network-dependent rows.
+
+### Phase 15: the AI Screening Support Report
+
+Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-59
+(renderer, fonts, fetcher, identity), ADR-60 (text-node rendering, shared texts) and ADR-61 (VI review
+gate). The operator runbook (`docs/PDF-REPORT.md`) covers rendering, verification, the benchmark, the
+E2E and the VI packet. Notes for developers:
+
+- **Install.** `cd src/backend && .venv/bin/pip install -e "../ai[report]"` (`weasyprint>=70,<71`,
+  BSD-3 plus `jinja2>=3.1`; needs user approval like every install). No `sudo`/`apt`: Pango 1.52.1
+  and `fonts-noto-core` come from the OS image. `src/backend/pyproject.toml` depends on
+  `wsi-ai[ml,report]`.
+- **Fonts.** Five Noto TTFs are vendored under `src/ai/wsi_ai/reporting/fonts/` with `OFL.txt` plus
+  `fonts.sha256`; `verify_fonts()` fails closed (`FontIntegrityError`, no system fallback), so
+  `pdffonts` shows embedded Noto subsets only.
+- **Tests need poppler** (`pdftotext`, `pdffonts`, `pdfinfo`; poppler-utils 24.02 on the reference
+  host). Render tests skip with a reason when a binary is missing, never fail.
+- **Settings.** `WSI_REPORT_MAX_QA_PAIRS` (30), `WSI_REPORT_OVERVIEW_MAX_PX` (1600), `WSI_REPORT_TOP_K`
+  (8), `WSI_REPORT_RENDERER` (`weasyprint`, the only implementation) — an agent deny rule blocks
+  `src/backend/.env.example`, so the user adds these four lines by hand.
+- **Never compare pipeline versions in Phase 15 product code.** The R-47 gate is Phase 14's
+  `require_current_pipeline`, called from `ReportService` and the `report_pdf` runner and proven by
+  the 0-hit `INFERENCE_PIPELINE_VERSION` grep over `report_service.py` plus `wsi_ai/reporting/`.
+- **VI review procedure (UI-05, Q-F).** Name a native Vietnamese medical reviewer with a turnaround
+  date; send `packet.md` plus `packet.csv` from `experiments/i18n/build_vi_review_packet.py build`
+  (catalogue via `npx vite-node scripts/export-i18n.ts --out ...`); apply the returned CSV with
+  `build_vi_review_packet.py apply` (writes `knowledge/reviews/language/vi_wording_v1.yaml`,
+  flips the scoped YAMLs, bumps versions under the Phase 13 pin rule). Without the record UI-05 is
+  BLOCKED and Phase 15 stays open.
 
 ### i18n rules
 
@@ -815,6 +953,16 @@ cd src/backend
 | Job `failed` / `interrupted` | Backend restarted while the job ran | Submit again (cache/result reuse is automatic) |
 | Job `failed` / `gpu_busy`, CLI exit 5 | Another GPU consumer holds the lease, or too little VRAM is free | `gpu_lease status`; wait, or free the GPU and re-run |
 | Job `failed` / `path_config` | Relative `WSI_JOBS_DIR`, or the backend was started outside `src/backend` | Start from `src/backend` or export an absolute `WSI_JOBS_DIR` |
+| `gpu_lock_divergent` warning at startup | The resolved jobs-dir lock differs from the dispatcher lock path (a relative `WSI_JOBS_DIR` from another CWD) | Use an absolute `WSI_JOBS_DIR` so CLIs and the backend lock the same file |
+| R-40 guard failing (tests changed `data/assistant` or `data/jobs`) | A test submitted jobs in the dev app while tests ran, or a builder pointed at the real trees | Stop submitting jobs in the dev app while tests run; builders must resolve under tmp |
+| `assistant_disabled` (503) | `WSI_ASSISTANT_ENABLED=false` | Enable it, or use only status/texts routes |
+| `llm_unavailable` / `llm_unsupported_version` / `llm_model_missing` / `llm_digest_mismatch` (503) | Ollama unreachable or < 0.5.0, model tag absent, or digest differs from the `LLM_SPECS` pin | Start Ollama, `ollama pull <tag>`, check the digest pin |
+| `index_unavailable` / `index_incompatible` (503) | No active index, or a corrupt/incompatible one (including the embedder) | Build/activate a compatible index; check the embedder digest |
+| `synthetic_model_refused` (409) | A synthetic test-fixture result outside test mode | Enable `WSI_ALLOW_SYNTHETIC_MODELS` (tests only) or use a trained result |
+| `conversation_limit_reached` / `turn_in_progress` (409) | Turn cap reached, or a turn still running | Wait for the turn, or start a new conversation |
+| `inference_pipeline_stale` (409) | A trained-provenance result from an older inference pipeline | Re-run the analysis, then request the insight again |
+| `question_too_long` / `question_empty` (422) | Question over `WSI_QA_MAX_QUESTION_CHARS` NFC code points, or empty after sanitising | Shorten the question |
+| `insight_not_found` / `qa_not_found` / `conversation_not_found` / `evidence_not_found` (404) | Unknown or malformed opaque id, or a fixture-mode evidence read | Check the id; evidence needs a real index |
 | `train_mil.py` exit 4 | Held-out test access refused | See `experiments/README.md` (`--new-test-access --reason`) |
 | Worker details | — | `data/jobs/logs/<job_id>.log` |
 | `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package |

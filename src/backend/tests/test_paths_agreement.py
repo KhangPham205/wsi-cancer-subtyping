@@ -34,6 +34,11 @@ def test_settings_builders_isolate_all_data_dirs(tmp_path):
         resolved = Path(kwargs[key]).resolve()
         assert resolved.is_relative_to(tmp_path.resolve()), f"{key}={resolved} escapes tmp"
         _assert_outside_repo_trees(resolved)
+    # Phase 14 (14-02 D-18): the four new path settings resolve under tmp too.
+    for key in ("assistant_dir", "audit_db", "indexes_dir", "knowledge_dir"):
+        resolved = Path(kwargs[key]).resolve()
+        assert resolved.is_relative_to(tmp_path.resolve()), f"{key}={resolved} escapes tmp"
+        _assert_outside_repo_trees(resolved)
     # The factory default never uses the reviewed read-only exception.
     assert Path(kwargs["encoder_weights_dir"]).resolve() != REAL_WEIGHTS.resolve()
     # The extra tmp data dirs (assistant, audit, indexes, fixture knowledge copy).
@@ -113,3 +118,54 @@ def test_backend_settings_and_paths_helper_agree_on_gpu_lock(tmp_path):
     second = run(str(jobs), {"WSI_JOBS_DIR": str(jobs)})
     assert second["settings_lock"] == second["worker_lock"] == second["helper_lock"]
     assert Path(second["settings_lock"]).resolve() == jobs.resolve() / "gpu.lock"
+
+
+def test_assistant_defaults_and_refusal_from_two_cwds(tmp_path):
+    """R-42: path defaults come from the helpers (never the CWD); relative values refuse (D-18).
+
+    Runs the same probe with CWD ``src/backend`` and the repo root: the four
+    resolved defaults must be identical, and a relative WSI_ASSISTANT_DIR
+    must fail from both directories.
+    """
+    import json
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    backend_dir = REPO_ROOT / "src" / "backend"
+    probe = textwrap.dedent(
+        """
+        import json
+        from app.core.config import Settings
+        settings = Settings(_env_file=None, ai_worker_enabled=False)
+        print(json.dumps({
+            "assistant": str(settings.resolved_assistant_dir),
+            "audit": str(settings.resolved_audit_db),
+            "knowledge": str(settings.resolved_knowledge_dir),
+            "indexes": str(settings.resolved_indexes_dir),
+        }))
+        """
+    )
+
+    def run(cwd: Path, env_extra: dict[str, str]) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("WSI_")}
+        env.update(env_extra)
+        return subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True,
+            cwd=str(cwd), timeout=120, env=env,
+        )
+
+    first = run(backend_dir, {})
+    assert first.returncode == 0, first.stderr[-2000:]
+    second = run(REPO_ROOT, {})
+    assert second.returncode == 0, second.stderr[-2000:]
+    assert json.loads(first.stdout) == json.loads(second.stdout)
+    resolved = json.loads(first.stdout)
+    for _key, value in resolved.items():
+        assert Path(value).is_absolute(), value
+
+    refused_backend = run(backend_dir, {"WSI_ASSISTANT_DIR": "relative/assistant"})
+    assert refused_backend.returncode != 0, refused_backend.stdout[-1000:]
+    refused_root = run(REPO_ROOT, {"WSI_ASSISTANT_DIR": "relative/assistant"})
+    assert refused_root.returncode != 0, refused_root.stdout[-1000:]

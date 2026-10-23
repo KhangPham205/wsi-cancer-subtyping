@@ -4,6 +4,7 @@ import { App } from "./App";
 import { I18nProvider } from "./i18n";
 import "./styles/global.css";
 import "./styles/screening.css";
+import "./styles/assistant.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

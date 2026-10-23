@@ -386,7 +386,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Assistant service integration (SVC) — Phase 14
 
-- [ ] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
+- [x] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
   optionally `kb_index_build`) have lazy imports, a `sys.modules`-guarded torch release, new error
   codes (`llm_unavailable`, `llm_model_missing`, `llm_timeout`, `index_unavailable`,
   `index_incompatible`, `grounding_failed`, `gpu_busy`, `synthetic_model_refused`), and a sentinel
@@ -399,7 +399,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
   languages and the ruleset version. Probes are cached and never load a model into the API. The UI
   messages are honest.
-- [ ] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
+- [x] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
   chunks (licence-aware), suggested questions and safety texts. They validate IDs, cache and
   deduplicate by deterministic IDs, and answer router-terminal questions immediately. Raw LLM
   output never appears in any response (schema test).
@@ -413,14 +413,19 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Insight and Q&A UI (UI) — Phase 15
 
-- [ ] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
+- [x] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
   progress and a provenance footer. The `AnswerRenderer` outputs text nodes and cite chips only;
   there is no HTML or markdown rendering, and an XSS test covers this.
-- [ ] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
+  (15-01, 2026-10-22: parseAnswer whitelist plus contractKeys pin, text-node renderer plus
+  noUnsafeHtml gate, user-initiated InsightPanel with stage-plus-tokens polling, report_ui texts;
+  synthetic fixtures only, held-out test pending Phase 16.)
+- [x] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
   attribute, the citation, section, licence badge, credit line, retrieval signals and the KG path.
   It follows the attribution rules (NCI translation notice in VI, CDC no-endorsement, NHS "as at")
   and focus management (Esc returns to the chip).
-- [ ] **UI-03** (I,S): The follow-up chat polls, and includes:
+  (15-01, 2026-10-22: non-modal aside, verbatim snippets, lazy revoked check, heading focus plus
+  Esc focus return; synthetic fixtures only.)
+- [x] **UI-03** (I,S): The follow-up chat polls, and includes:
   - suggested questions, starting with the paper's two examples;
   - a 500-character limit and a stateless-answer notice;
   - badges for repaired, fallback, refused and emergency answers, and removed text is never shown;
@@ -449,9 +454,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - closing statement.
 
   Every page has a "Page X of Y · report_id · Not for diagnostic use" footer.
-- [ ] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
+- [x] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
   deterministic `rep_` ID from `content_sha256` and atomic files. The UI provides history and
-  download.
+  download. (15-03)
 - [ ] **RPT-03** (I,S,R): PDF tests check:
   - `pdftotext` finds the banner, closing statement, report_id, the data acknowledgement and a VI
     probe string;
@@ -605,8 +610,12 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
 | SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
-| UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
-| RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
+| UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
+| UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
+| UI-04 | Phase 15 | I+S (15-01/15-02/15-03 vitest plus axe gates green; Playwright specs written, unwitnessed on the Node 18 host) |
+| UI-05 | Phase 15 | BLOCKED (no native Vietnamese medical reviewer arranged yet; packet toolchain ready, markers UNVERIFIED) |
+| RPT-01, RPT-03 | Phase 15 | I+S (fixture PDFs pass every D-61 check; R rows BLOCKED on the real-data gate) |
+| RPT-02 | Phase 15 | Complete (I,S; 15-03: R-47-first service, five routes, reconciled history, ReportPanel) |
 | EVV-01 | Phase 16 | Complete (L) |
 | EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |

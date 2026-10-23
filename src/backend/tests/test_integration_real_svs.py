@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.settings_factory import assistant_tmp_kwargs
 
 JPEG_MAGIC = b"\xff\xd8\xff"
 
@@ -41,6 +42,7 @@ def real_client(tmp_path):
     settings = Settings(
         data_dir=REPO_DATA_RAW, max_open_slides=2, openslide_cache_bytes=0,
         processed_dir=tmp_path / "processed", jobs_dir=tmp_path / "jobs", ai_worker_enabled=False,
+        **assistant_tmp_kwargs(tmp_path),
     )
     with TestClient(create_app(settings)) as c:
         yield c

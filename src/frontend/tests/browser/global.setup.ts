@@ -10,7 +10,7 @@
  * value nor the repository's real data/ tree can leak in or be written (R-40). The fixture JSON path is exported as
  * WSI_E2E_FIXTURE_JSON and also written to test-results/e2e-fixture-path.txt as a fallback for workers. */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -49,6 +49,13 @@ function isolatedDirEnv(root: string, dataDir: string): Record<string, string> {
     WSI_EVAL_LOCKS_DIR: join(root, "eval-locks"),
     WSI_SPLITS_DIR: join(root, "splits"),
     WSI_EXPERIMENTS_RUNS_DIR: join(root, "experiments-runs"),
+    // Phase 15 (15-03 D-64): the assistant, audit, index and knowledge
+    // directories join the isolation set; knowledge starts as a temp copy of
+    // the repository tree (read side only, never written back).
+    WSI_ASSISTANT_DIR: join(root, "assistant"),
+    WSI_AUDIT_DB: join(root, "assistant", "audit.sqlite3"),
+    WSI_INDEXES_DIR: join(root, "indexes"),
+    WSI_KNOWLEDGE_DIR: join(root, "knowledge"),
   };
 }
 
@@ -59,9 +66,46 @@ function rssKb(pid: number | undefined): string {
   return value === "" ? "n/a" : value;
 }
 
+function seedSlides(
+  seedArgs: string[],
+  fixtureJson: string,
+  label: string,
+): Promise<void> {
+  const seed = spawn(VENV_PY, ["scripts/seed_e2e_fixture.py", ...seedArgs], {
+    cwd: BACKEND,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  return new Promise<void>((res, rej) => {
+    seed.on("close", (c) => (c === 0 ? res() : rej(new Error(`${label} seed exited ${c}`))));
+  });
+}
+
+function startBackend(port: number, env: Record<string, string>, procs: ChildProcess[]): void {
+  procs.push(
+    spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", String(port), "--no-access-log"], {
+      cwd: BACKEND,
+      env,
+      stdio: "ignore",
+    }),
+  );
+}
+
+function startPreview(port: number, proxyTarget: string, procs: ChildProcess[]): void {
+  // --port overrides preview.port from the config; WSI_API_PROXY_TARGET selects the proxy target (vite.config.ts).
+  procs.push(
+    spawn(VITE_BIN, ["preview", "--port", String(port), "--strictPort"], {
+      cwd: FRONTEND,
+      env: { ...process.env, WSI_API_PROXY_TARGET: proxyTarget },
+      stdio: "ignore",
+    }),
+  );
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const rootA = mkdtempSync(join(tmpdir(), "wsi-browser-"));
   const rootB = mkdtempSync(join(tmpdir(), "wsi-browser-seeded-"));
+  const rootC = mkdtempSync(join(tmpdir(), "wsi-browser-llm-offline-"));
+  const rootD = mkdtempSync(join(tmpdir(), "wsi-browser-index-missing-"));
   const procs: ChildProcess[] = [];
   const cleanup = (): void => {
     for (const p of procs) {
@@ -71,8 +115,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         /* already dead */
       }
     }
-    rmSync(rootA, { recursive: true, force: true });
-    rmSync(rootB, { recursive: true, force: true });
+    for (const root of [rootA, rootB, rootC, rootD]) {
+      rmSync(root, { recursive: true, force: true });
+    }
   };
 
   try {
@@ -118,11 +163,23 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     const fixtureJson = join(rootB, "fixture.json");
 
+    for (const root of [rootB, rootC, rootD]) {
+      cpSync(join(REPO, "knowledge"), join(root, "knowledge"), { recursive: true });
+    }
+
+    // Phase 15 (15-03 D-64): backend B serves the assistant E2E on the fake
+    // provider plus the fixture retriever with the e2e_mixed scenario.
     const envB = {
       ...process.env,
       ...isolatedDirEnv(rootB, join(rootB, "raw")),
       WSI_MAX_OPEN_SLIDES: "4",
       WSI_ALLOW_SYNTHETIC_MODELS: "1",
+      WSI_ALLOW_FAKE_LLM: "1",
+      WSI_ALLOW_SYNTHETIC_CORPUS: "1",
+      WSI_LLM_PROVIDER: "fake",
+      WSI_LLM_FAKE_SCENARIO: "e2e_mixed",
+      WSI_RETRIEVER: "fixture",
+      WSI_ASSISTANT_QUERY_EMBEDDER: "fake",
       WSI_OLLAMA_HOST: "http://127.0.0.1:9",
     };
     const uvB = spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", "8001", "--no-access-log"], {
@@ -139,10 +196,60 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     procs.push(viteB);
 
+    // ---- Backends C (llm-offline) and D (index-missing): sample only.
+    await seedSlides(["--root", rootC, "--only", "sample"], join(rootC, "fixture.json"), "C");
+    await seedSlides(["--root", rootD, "--only", "sample"], join(rootD, "fixture.json"), "D");
+
+    // Synthetic models are allowed on C and D, so reason 4 never masks the
+    // LLM/index reason under test (D-64).
+    const envC = {
+      ...process.env,
+      ...isolatedDirEnv(rootC, join(rootC, "raw")),
+      WSI_MAX_OPEN_SLIDES: "4",
+      WSI_ALLOW_SYNTHETIC_MODELS: "1",
+      WSI_ALLOW_FAKE_LLM: "1",
+      WSI_ALLOW_SYNTHETIC_CORPUS: "1",
+      WSI_LLM_PROVIDER: "ollama",
+      WSI_OLLAMA_HOST: "http://127.0.0.1:9",
+      WSI_RETRIEVER: "fixture",
+      WSI_ASSISTANT_QUERY_EMBEDDER: "fake",
+    };
+    const envD = {
+      ...process.env,
+      ...isolatedDirEnv(rootD, join(rootD, "raw")),
+      WSI_MAX_OPEN_SLIDES: "4",
+      WSI_ALLOW_SYNTHETIC_MODELS: "1",
+      WSI_ALLOW_FAKE_LLM: "1",
+      WSI_ALLOW_SYNTHETIC_CORPUS: "1",
+      WSI_LLM_PROVIDER: "fake",
+      WSI_LLM_FAKE_SCENARIO: "e2e_mixed",
+      WSI_RETRIEVER: "graphrag",
+      WSI_ASSISTANT_QUERY_EMBEDDER: "fake",
+      WSI_OLLAMA_HOST: "http://127.0.0.1:9",
+    };
+    const uvC = spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", "8002", "--no-access-log"], {
+      cwd: BACKEND,
+      env: envC,
+      stdio: "ignore",
+    });
+    procs.push(uvC);
+    const uvD = spawn(VENV_PY, ["-m", "uvicorn", "app.main:app", "--port", "8003", "--no-access-log"], {
+      cwd: BACKEND,
+      env: envD,
+      stdio: "ignore",
+    });
+    procs.push(uvD);
+    startPreview(4175, "http://localhost:8002", procs);
+    startPreview(4176, "http://localhost:8003", procs);
+
     await waitFor("http://localhost:8000/api/health");
     await waitFor("http://localhost:4173/");
     await waitFor("http://localhost:8001/api/health");
     await waitFor("http://localhost:4174/");
+    await waitFor("http://localhost:8002/api/health");
+    await waitFor("http://localhost:4175/");
+    await waitFor("http://localhost:8003/api/health");
+    await waitFor("http://localhost:4176/");
 
     // The seeded specs read the fixture JSON path from the environment; the file is the fallback if the variable
     // does not reach a Playwright worker.
@@ -151,9 +258,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     mkdirSync(resultsDir, { recursive: true });
     writeFileSync(join(resultsDir, "e2e-fixture-path.txt"), `${fixtureJson}\n`);
 
+    const previewPids = procs.slice(1).map((proc) => proc.pid);
     console.log(
       `[e2e] RSS kB: backend-A=${rssKb(uvA.pid)} preview-A=${rssKb(viteA.pid)} ` +
-        `backend-B=${rssKb(uvB.pid)} preview-B=${rssKb(viteB.pid)}`,
+        `backend-B=${rssKb(uvB.pid)} preview-B=${rssKb(viteB.pid)} ` +
+        `backend-C=${rssKb(uvC.pid)} backend-D=${rssKb(uvD.pid)} ` +
+        `previews=${previewPids.map((pid) => rssKb(pid)).join("/")}`,
     );
   } catch (e) {
     cleanup();

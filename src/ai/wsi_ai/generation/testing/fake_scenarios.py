@@ -15,6 +15,7 @@ performance evidence.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Sequence
 
 __all__ = ["FAKE_SCENARIOS", "FakeReply", "ScenarioReply", "cite_enum_from_schema"]
@@ -160,9 +161,44 @@ def _followup_payload(
     }
 
 
-def e2e_mixed_reply(messages: Any, schema: Any) -> FakeReply:  # noqa: ARG001 - Phase 15 hook shape
-    """Phase 15 hook (15 D-05c): currently an alias of the normal callable."""
-    return normal_reply(messages, schema)
+def _messages_text(messages: Any) -> str:
+    """Every message content joined (the E2E marker scan, 15 D-05c)."""
+    parts: list[str] = []
+    for message in messages or []:
+        content = getattr(message, "content", message)
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(message, dict) and isinstance(message.get("content"), str):
+            parts.append(message["content"])
+    return "\n".join(parts)
+
+
+def e2e_mixed_reply(messages: Any, schema: Any) -> FakeReply:
+    """Phase 15 mixed scenario (15 D-05c): kind-plus-language dispatch plus folded markers.
+
+    Insight maps to ``compliant_insight_{lang}`` and follow-up to
+    ``compliant_followup_{lang}``; a question whose folded form contains
+    ``e2erepair`` answers the ``dose_then_fixed`` first attempt (repaired)
+    and ``e2efallback`` answers ``always_dose`` (fallback). Folding makes
+    the marker survive the sanitiser and R-31 normalisation. Kind and
+    language are read from the schema, as ``normal`` does.
+    """
+    language = _schema_language(schema)
+    folded = re.sub(r"[^a-z0-9]", "", _messages_text(messages).casefold())
+    if "e2erepair" in folded:
+        first = FAKE_SCENARIOS["dose_then_fixed"]
+        dose = first[0] if isinstance(first, Sequence) else first
+        return FakeReply(dose.text, done_reason=dose.done_reason)
+    if "e2efallback" in folded:
+        dose = FAKE_SCENARIOS["always_dose"]
+        assert isinstance(dose, FakeReply)
+        return FakeReply(dose.text, done_reason=dose.done_reason)
+    if _schema_kind(schema) == "followup":
+        entry = FAKE_SCENARIOS[f"compliant_followup_{language}"]
+    else:
+        entry = FAKE_SCENARIOS[f"compliant_insight_{language}"]
+    assert isinstance(entry, FakeReply)
+    return FakeReply(entry.text, done_reason=entry.done_reason)
 
 
 FAKE_SCENARIOS: dict[str, ScenarioReply] = {

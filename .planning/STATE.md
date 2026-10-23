@@ -5,17 +5,17 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 17
 current_phase_name: RAG, safety & systems evaluation
 status: executing
-stopped_at: "Phase 17 Wave 1 complete (8/8, post-wave gate green); Wave 2 next: 17-08 and 17-38 runnable, 17-36 waits on 14-02, 14-03, 15-03"
-last_updated: "2026-10-22T14:43:49.062Z"
-last_activity: 2026-10-22
-last_activity_desc: Phase 17 execution started
-state_head: 6ffe8780362a813c76dab0ba222a03e5446881d8
+stopped_at: "Merged Phases 14 (3/3) and 15 (3/3, held open on UI-05 + R rows) from planning/phase13-clinicgraphrag; Phase 17 Wave 1 complete; Phase 18 Wave 1 complete"
+last_updated: "2026-10-23T00:00:00Z"
+last_activity: 2026-10-23
+last_activity_desc: Merged planning/phase13-clinicgraphrag (14-02, 14-03, 15-01..15-03; Phase 15 ADRs renumbered 57-59 to 59-61) into planning/v1-clinicgraphrag
+state_head: 202f3c7
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 340
-  completed_plans: 261
-  percent: 47
+  completed_plans: 266
+  percent: 78
 ---
 
 # Project State
@@ -30,10 +30,10 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 ## Current Position
 
-Phase: 17 (RAG, safety & systems evaluation) — IN PROGRESS: Wave 1 complete 2026-10-22 (8/8, post-wave gate green against 17-BASELINE.json: src/ai 4904 passed with the same 3 baseline failures, backend 384 passed, Wave 1 experiments tests 33 passed); Wave 2 next — 17-08 and 17-38 are runnable, 17-36 waits on 14-02, 14-03 and 15-03 (run Wave 2 plan by plan, not with `--wave 2`); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
-Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 1/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02..03 pending) · Phase 15 planned (3 plans) · Phase 16 complete 39/39 · Phase 18 1/34 (Wave 1 done 2026-10-22: 18-03, run alongside Phase 17; Wave 2 next: 18-04..18-07, 18-10..18-12, all dependencies met)
-Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. Waves 2-4 mix runnable plans with plans that wait on 14-02, 14-03, 15-01, 15-03 or 13-09; from Wave 5 on every plan waits on them. Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (1/3; 14-02..03 pending, SVC-02 R open), Phase 15 (planned). Phase 18 Wave 1 is done (1/34: 18-03, the committed-JSON helper and 18-BASELINE.json at ee1452b, run alongside the idle Phase 17 session with path-limited commits); Wave 2 (18-04..18-07, 18-10..18-12) has every dependency met, while later waves still reach plans that wait on Phases 14, 15 and 17.
-Last activity: 2026-10-22 — Phase 18 Wave 1 executed (18-03, alongside Phase 17); Phase 17 Wave 1 complete
+Phase: 17 (RAG, safety & systems evaluation) — IN PROGRESS: Wave 1 complete 2026-10-22 (8/8, post-wave gate green against 17-BASELINE.json: src/ai 4904 passed with the same 3 baseline failures, backend 384 passed, Wave 1 experiments tests 33 passed); Wave 2 next — after the 2026-10-23 merge of Phases 14 and 15 every Phase 17 plan has its cross-phase dependencies met except 17-02 (needs 13-09); the lowest incomplete phase is still 10 (39/39 plans executed, reopened, XAI-03 deferred)
+Plan: 9 of 48 (Phase 17 counter; Wave 1 starts at 17-05) · Phase 11 32/32 and Phase 12 12/12 executed (verification pending; Phase 12 verification deferred to another model per the teammate's choice) · Phase 13 8/9 (13-09 human-gated) · Phase 14 3/3 (14-01 done 2026-10-22: lanes/arbitration/yield at I+S, SVC-02 R deferred by user "defer live"; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open) · Phase 15 3/3 (15-01 insight UI, 15-02 follow-up Q&A chat, 15-03 PDF report and gates, all I+S; phase held open on UI-05 VI review and the R rows; Playwright not run on the teammate's Node 18 host) · Phase 16 complete 39/39 · Phase 18 1/34 (Wave 1 done 2026-10-22: 18-03, run alongside Phase 17; Wave 2 next: 18-04..18-07, 18-10..18-12, all dependencies met; 18-20 is now unblocked by 14-03 and 15-03; 18-21 onward waits on 17-04)
+Status: Phase 17 Wave 1 is done (8/8: 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35); 40 of 48 plans remain, so the phase is not complete and not ready for verification. With Phases 14 and 15 merged (2026-10-23) only 17-02 still waits on a cross-phase plan (13-09, human-gated). Phase 16 complete; its open follow-ups: `/gsd-secure-phase 16` (gap threats T-16-104..T-16-137 not yet audited) and the gap-round code review 16-REVIEW.md (0 critical, WR-01, WR-02; `/gsd-code-review 16 --fix`). Other open work: Phase 10 (XAI-03 deferred), Phases 11 and 12 (verification pending), Phase 13 (8/9; 13-09 human-gated), Phase 14 (3/3 executed at I+S; SVC-02/03/06 R deferred by user "defer live", SVC-05 open on the .env confirmation), Phase 15 (3/3 executed at I+S; held open on UI-05 VI review and the R rows, real-data UAT BLOCKED). Phase 18 Wave 1 is done (1/34: 18-03, the committed-JSON helper and 18-BASELINE.json at ee1452b, run alongside the idle Phase 17 session with path-limited commits); Wave 2 (18-04..18-07, 18-10..18-12) has every dependency met, while later waves still reach plans that wait on Phase 17 (17-04).
+Last activity: 2026-10-23 — merged `planning/phase13-clinicgraphrag` (14-02, 14-03, 15-01..15-03); Phase 15 ADRs renumbered 57–59 → 59–61 (Phase 16 holds ADR-57/58)
 
 Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 4, 5: 17, 6: 22, 7: 32, 8: 18, 9: 28). Phase 7 V0 is registered, and its held-out test is not yet evaluated. Real-data plans must run in the main checkout (`data/raw` is git-ignored), not an executor worktree. Long real-data stages run detached with setsid/nohup so they survive Claude session restarts.
 
@@ -46,7 +46,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████████████░░░░░] 261/340 plans (77%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 14 (1/3); planned: 15 (0/3); Phase 18 in progress (1/34, 18-03 done 2026-10-22; Wave 1 complete); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
+Progress: [████████████████░░░░] 266/340 plans (78%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 14 (3/3); in progress: 10 (39/39 executed, reopened, XAI-03 deferred), 13 (8/9), 15 (3/3 executed, held open on UI-05 + R rows); Phase 18 in progress (1/34, 18-03 done 2026-10-22; Wave 1 complete); Phase 17 in progress (8/48, 17-05, 17-06, 17-07, 17-15, 17-24, 17-26, 17-27 and 17-35 done 2026-10-22; Wave 1 complete)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -333,6 +333,9 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |
 | Phase 11-knowledge-base-corpus-kg P32 | ~50min wall | 3 tasks | 6 files |
 | Phase 12-graphrag-retrieval P11 | 47min | 2 tasks | 6 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P01 | 59 min | 6 tasks | 45 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P02 | 49min | 4 tasks | 15 files |
+| Phase 15-ai-insight-follow-up-q-a-pdf-report-ui P03 | 79min | 8 tasks | 84 files |
 | Phase 17 P05 | 1h 50m (Tasks 2-3) | 3 tasks | 6 files |
 | Phase 17 P06 | 10 min | 2 tasks | 4 files |
 | Phase 17 P07 | 10 min | 3 tasks | 6 files |
@@ -747,6 +750,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 11-knowledge-base-corpus-kg]: 11-31: real index idx_8cf237528cb333ff active (270 chunks, bge-m3 digest-pinned); chunker rule-8 split + whitespace-tolerant coverage (CHUNKER_VERSION 1.1.0)
 - [Phase 11-knowledge-base-corpus-kg]: Phase 11 ADRs numbered ADR-49..53 (max of this branch ADR-45 and teammate-branch ADR-48 + 1); each Status line records the renumber — Avoids merge collisions with the teammate branch's ADR-43..48; ADR-25 stays reserved for Phase 14 on both
 - [Phase 11-knowledge-base-corpus-kg]: KB-01 and KB-06 marked complete via the shared-ID gate (ready-ids 2/2); Phase 11 ends 32/32 with all KB/KG requirements at evidenced levels, VI wording UNVERIFIED — 11-32-SUMMARY honesty levels: KB-01 I,S; KB-02/03/05 I,S,R; KB-04 I,S; KB-06 R; KG-01 I,S; KG-02 R
+- [Phase 15-ai-insight-follow-up-q-a-pdf-report-ui]: 15-01: screening/1 carries no stale field, so D-31 reason 3 fires from a per-inference inferenceStale 409 flag (adapters-only, no backend change); D-05f/D-05a/D-08 are verified no-ops; qa stays enabled under inference_pipeline_stale (R-47 exemption)
+- [Phase 15-ai-insight-follow-up-q-a-pdf-report-ui]: 15-01: axe-core plus @axe-core/playwright pinned exactly at 4.13.0 (dev-only) under the standing HungPham-VNU auto-approval; vitest axe gate green; Playwright unrunnable on the Node 18 host (recorded not run, never faked)
 - [Phase 17]: 17-05: experiments production-store guard excludes live runtime noise (gpu.lock*, dispatcher.json, logs/, SQLite sidecars) exactly as the src/ai guard — A running dev backend rewrites those files; a false trip would waste the 80-minute experiments run (14-01 found this)
 - [Phase 17]: 17-06: load_gold_for_eval raises GoldSpanStaleError only for 'spans:' validator problems; other validator problems keep Phase 12's GoldError — A stale corpus must be told apart from a malformed gold set
 - [Phase 17]: 17-06: judged@k divides by the ranked chunks returned (at most k); kg_only_ties flags every member of a run of equal adjacent scores — Honest denominators; ties reported, never ordered

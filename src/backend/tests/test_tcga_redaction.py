@@ -74,6 +74,14 @@ UNKNOWN_IDS = {
     "patch_index": "0",
     "level": "0",
     "tile": "0_0",
+    # Phase 14 (14-02): assistant opaque ids (well-formed, unknown).
+    "insight_id": "ins_0000000000000000",
+    "qa_id": "qa_0000000000000000",
+    "conversation_id": "conv_0000000000000000",
+    "index_id": "idx_0000000000000000",
+    "chunk_id": "chk_0000000000000000",
+    # Phase 15 (15-03): report opaque ids (well-formed, unknown).
+    "report_id": "rep_0000000000000000",
 }
 
 

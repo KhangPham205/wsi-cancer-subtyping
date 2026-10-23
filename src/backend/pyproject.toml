@@ -19,7 +19,7 @@ dependencies = [
     "pydantic-settings>=2.2",
     # [ml] installs PyTorch for the background worker processes; the API
     # process itself never imports it.
-    "wsi-ai[ml]>=0.2.0",
+    "wsi-ai[ml,report]>=0.2.0",
     "h5py>=3.10",
 ]
 

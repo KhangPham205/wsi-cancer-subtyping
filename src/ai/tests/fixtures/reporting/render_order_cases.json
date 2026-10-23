@@ -1,0 +1,25 @@
+{
+  "schema": "render-order-cases/1.0",
+  "description": "Shared render-order cases for web hoistEmergencyFirst and the 15-03 PDF path. Blocks carry role plus variant only; the web test rebuilds AnswerBlocks from them.",
+  "cases": [
+    {
+      "name": "synthetic-first-then-emergency",
+      "blocks": [
+        {"role": "synthetic", "variant": "synthetic"},
+        {"role": "result", "variant": null},
+        {"role": "urgent", "variant": "emergency"}
+      ],
+      "expected_roles": ["synthetic", "urgent", "result"],
+      "moved": true
+    },
+    {
+      "name": "insight-urgent-block-untouched",
+      "blocks": [
+        {"role": "result", "variant": null},
+        {"role": "urgent-symptoms", "variant": "emergency"}
+      ],
+      "expected_roles": ["result", "urgent-symptoms"],
+      "moved": false
+    }
+  ]
+}

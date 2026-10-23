@@ -84,3 +84,8 @@ Quy trình thu thập và kiểm tra chất lượng: [TCGA-NSCLC runbook](docs/
 Mã nguồn: [MIT](LICENSE). Dữ liệu và weights tuân theo giấy phép của từng nguồn.
 Weights ConvNeXtV2-T mang giấy phép **CC-BY-NC-4.0**; giới hạn phi thương mại áp dụng
 cho các checkpoint được huấn luyện từ đặc trưng của encoder này.
+
+Báo cáo AI Screening Support Report (Phase 15) nhúng font Noto Sans (OFL-1.1, đặt trong
+`src/ai/wsi_ai/reporting/fonts/` kèm `OFL.txt`) và render bằng WeasyPrint 70 (BSD-3-Clause,
+cài qua extra `wsi-ai[report]`). Kiểm thử accessibility dùng `axe-core` và
+`@axe-core/playwright` 4.13.0 (MPL-2.0, chỉ dùng khi phát triển).

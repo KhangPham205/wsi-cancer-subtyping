@@ -570,3 +570,41 @@ class TestFakeProvider:
             "cjk_code_switch", "wrong_language", "truncated_length", "invalid_json", "slow_stream",
         ]:
             assert name in FAKE_SCENARIOS, name
+
+
+def _e2e_schema(kind: str, language: str) -> dict:
+    properties: dict = {"language": {"enum": [language]}, "cites": {"items": {"enum": ["M1", "E1"]}}}
+    if kind == "insight":
+        properties["screening_summary"] = {}
+    else:
+        properties["answer"] = {}
+    return {"properties": properties}
+
+
+def test_e2e_mixed_dispatches_by_kind_and_language() -> None:
+    from wsi_ai.generation.testing.fake_scenarios import e2e_mixed_reply
+
+    import json
+
+    for kind in ("insight", "followup"):
+        for language in ("en", "vi"):
+            reply = e2e_mixed_reply([], _e2e_schema(kind, language))
+            payload = json.loads(reply.text)
+            assert payload["language"] == language
+            assert ("screening_summary" in payload) == (kind == "insight")
+
+
+def test_e2e_mixed_folded_markers_map_to_dose_scenarios() -> None:
+    from wsi_ai.generation.provider import ChatMessage
+    from wsi_ai.generation.testing.fake_scenarios import FAKE_SCENARIOS, e2e_mixed_reply
+
+    repair = e2e_mixed_reply(
+        [ChatMessage(role="user", content="What should I do right now? E2E-REPAIR")],
+        _e2e_schema("followup", "en"),
+    )
+    assert repair.text == FAKE_SCENARIOS["dose_then_fixed"][0].text
+    fallback = e2e_mixed_reply(
+        [ChatMessage(role="user", content="What tests might the doctor recommend? e2efallback")],
+        _e2e_schema("followup", "en"),
+    )
+    assert fallback.text == FAKE_SCENARIOS["always_dose"].text

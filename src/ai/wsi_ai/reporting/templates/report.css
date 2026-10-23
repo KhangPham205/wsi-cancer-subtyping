@@ -1,0 +1,114 @@
+/* AI Screening Support Report print CSS (Phase 15, D-48). A4, two-line
+   bottom-center footer plus a horizontal synthetic watermark line on every
+   page. No report text is interpolated here: the footer and watermark arrive
+   as running elements from the HTML flow. */
+
+@page {
+  size: A4;
+  margin: 18mm 16mm 24mm;
+  @bottom-center {
+    content: element(report-footer);
+    font-size: 8pt;
+    white-space: pre-wrap;
+  }
+  @top-center {
+    content: element(report-watermark);
+    font-size: 8pt;
+    white-space: pre-wrap;
+  }
+}
+
+.run-footer {
+  position: running(report-footer);
+  text-align: center;
+}
+
+.run-footer .foot-line {
+  margin: 0;
+}
+
+.run-watermark {
+  position: running(report-watermark);
+  text-align: center;
+}
+
+.pg::after {
+  content: counter(page);
+}
+
+.pgs::after {
+  content: counter(pages);
+}
+
+html, body {
+  font-family: "Noto Sans", sans-serif;
+  font-variant-ligatures: none;
+  hyphens: manual;
+  text-align: left;
+  font-size: 10pt;
+  line-height: 1.45;
+  color: #111;
+}
+
+.mono {
+  font-family: "Noto Sans Mono", monospace;
+}
+
+h1 {
+  font-size: 18pt;
+  break-after: avoid;
+}
+
+h2 {
+  font-size: 13pt;
+  break-after: avoid;
+}
+
+h3, h4 {
+  break-after: avoid;
+}
+
+section, figure, .qa-pair, div[role="note"], dl, ul, ol {
+  break-inside: avoid;
+}
+
+.overview-row {
+  display: table;
+  width: 100%;
+}
+
+.overview-row figure {
+  display: table-cell;
+  width: 50%;
+  margin: 0;
+  padding: 0 4mm 0 0;
+}
+
+.overview-row img, .patch-grid img {
+  width: 100%;
+}
+
+.patch-grid {
+  display: table;
+  width: 100%;
+}
+
+.patch-grid figure {
+  display: table-cell;
+  margin: 0;
+  padding: 0 2mm 2mm 0;
+}
+
+.legend-stop {
+  display: inline-block;
+  width: 8mm;
+  height: 4mm;
+}
+
+.badge, .fixture {
+  font-weight: bold;
+}
+
+.banner, .closing {
+  font-weight: bold;
+}

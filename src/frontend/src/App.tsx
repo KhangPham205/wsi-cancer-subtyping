@@ -11,6 +11,9 @@ import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
 import { ScreeningTab } from "./features/screening/ScreeningTab";
+import { AssistantSection } from "./features/assistant/AssistantSection";
+import { EvidenceDrawer } from "./features/assistant/EvidenceDrawer";
+import { EvidenceDrawerProvider } from "./features/assistant/EvidenceDrawerContext";
 import { safeStops } from "./features/screening/HeatmapControls";
 import type { AnalysisSelection } from "./features/screening/screeningState";
 import { useScreeningTabData } from "./features/screening/useScreeningTabData";
@@ -151,6 +154,7 @@ export function App() {
       <LanguageReviewNotice />
 
       <div className="app__body">
+        <EvidenceDrawerProvider>
         <SlideBrowser
           slides={slides}
           loading={loading}
@@ -176,6 +180,7 @@ export function App() {
             focusRegion={focusRegion}
             heatmapTooltip={heatmapController.tooltip}
           />
+          <EvidenceDrawer />
         </main>
         <div className="app__right">
           <Tabs
@@ -225,11 +230,26 @@ export function App() {
               {
                 id: "screening",
                 label: t("tabs.screening"),
-                panel: <ScreeningTab selection={selection} data={screeningData} onShowInViewer={handleShowInViewer} />,
+                panel: (
+                  <ScreeningTab
+                    selection={selection}
+                    data={screeningData}
+                    onShowInViewer={handleShowInViewer}
+                    assistantSlot={
+                      <AssistantSection
+                        inferenceId={selection.result?.inference_id ?? null}
+                        slideId={selectedId}
+                        screening={screeningData.screening}
+                        modelAvailable={selection.model?.status === "available"}
+                      />
+                    }
+                  />
+                ),
               },
             ]}
           />
         </div>
+        </EvidenceDrawerProvider>
       </div>
 
       <StatusBar

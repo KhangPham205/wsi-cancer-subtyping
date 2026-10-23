@@ -222,12 +222,22 @@ _SEEDERS: dict[str, Callable[[Path, Path, Path], dict[str, Any]]] = {
 }
 
 
-def seed(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
-    """Seed every slide of :data:`SEEDED_SLIDES` and return the fixture document (ids only)."""
+def seed(
+    data_dir: Path, processed_dir: Path, models_dir: Path, only: str | None = None
+) -> dict[str, Any]:
+    """Seed every slide of :data:`SEEDED_SLIDES` and return the fixture document (ids only).
+
+    ``only`` seeds a single slide (Phase 15 D-05h/D-64: the llm-offline and
+    index-missing backends seed ``sample`` only). The one implementation is
+    reused; there is no fork.
+    """
+    if only is not None and only not in _SEEDERS:
+        raise ValueError(f"unknown seed slide {only!r} (expected one of {sorted(_SEEDERS)}).")
     data_dir, processed_dir, models_dir = Path(data_dir), Path(processed_dir), Path(models_dir)
     for directory in (data_dir, processed_dir, models_dir):
         directory.mkdir(parents=True, exist_ok=True)
-    slides = {name: _SEEDERS[name](data_dir, processed_dir, models_dir) for name in SEEDED_SLIDES}
+    names = (only,) if only is not None else SEEDED_SLIDES
+    slides = {name: _SEEDERS[name](data_dir, processed_dir, models_dir) for name in names}
     notes = {
         DENSE: {
             "output_size": DENSE_OUTPUT_SIZE,
@@ -236,7 +246,7 @@ def seed(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any
             f"{(DENSE_BASE_SIZE - DENSE_OUTPUT_SIZE) // DENSE_STRIDE + 1}",
         }
     }
-    return {"notes": notes, "slides": slides}
+    return {"notes": notes, "processed_dir": str(processed_dir), "slides": slides}
 
 
 # --------------------------------------------------------------------------------------
@@ -254,6 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--processed-dir", help="directory that receives manifests and inference results")
     parser.add_argument("--models-dir", help="directory that receives the synthetic model checkpoints")
     parser.add_argument("--out", help="path of the fixture JSON")
+    parser.add_argument("--only", choices=sorted(_SEEDERS), help="seed one slide only (Phase 15 D-05h)")
     return parser
 
 
@@ -286,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     data_dir, processed_dir, models_dir, out = resolve_targets(args, parser)
-    document = seed(data_dir, processed_dir, models_dir)
+    document = seed(data_dir, processed_dir, models_dir, only=args.only)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(
