@@ -53,6 +53,7 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from wsi_ai import privacy
 from wsi_ai.committed_json import PointerError, honesty_tokens, resolve_pointer, write_committed_json
 
 #: ``[S12]``; group 1 is the S-ID.
@@ -98,7 +99,7 @@ _SECTION_3 = re.compile(r"^##\s+3\.")
 _CLOSING = re.compile(r"^##\s+Lời cảm ơn", re.IGNORECASE)
 _H2 = re.compile(r"^##\s")
 _SID_CELL = re.compile(r"^S\d+$")
-_REQ_ID = re.compile(r"^[A-Z]{2,6}-\d{2,3}$")
+_REQ_ID = re.compile(r"^[A-Z][A-Z0-9]{1,6}-\d{1,3}$")
 _ORIGIN_NOTE = re.compile(r"origin=([a-z0-9]+(?:_[a-z0-9]+)*)#([^\s;|]*)")
 _SNAPSHOT_POINTER = re.compile(r"^/rows/(\d+)/")
 _RENDERING = re.compile(
@@ -583,3 +584,293 @@ def _check_snapshot_row(doc: Mapping[str, Any], row: AppendixRow, add: Callable[
     if normalised is None:
         add("artefact_honesty_invalid", row.sid, line=row.line)
     return normalised
+
+
+# --------------------------------------------------------------------------- requirements
+def parse_requirements(requirements_md: str) -> dict[str, str | None]:
+    """``{REQ-ID: target level letter}`` of the v1 requirement lines (v2 and later sections excluded)."""
+    targets: dict[str, str | None] = {}
+    in_v1 = False
+    for line in requirements_md.splitlines():
+        if line.startswith("## "):
+            in_v1 = line.strip().lower() == "## v1 requirements"
+            continue
+        if not in_v1:
+            continue
+        match = _REQ_LINE.match(line)
+        if match is None:
+            continue
+        letters = [letter for letter in re.findall(r"[ISRL]", match.group(2) or "")]
+        targets[match.group(1)] = max(letters, key=REQUIREMENT_LEVELS.index) if letters else None
+    return targets
+
+
+def check_requirements(parsed: ParsedReport, requirements_md: str | Path) -> list[Issue]:
+    """Appendix B lists every v1 REQ-ID exactly once with a valid level; a level below target needs a reason."""
+    text = Path(requirements_md).read_text(encoding="utf-8") if isinstance(requirements_md, Path) else requirements_md
+    targets = parse_requirements(text)
+    if not parsed.has_appendix_b:
+        return [Issue("appendix_b_missing")]
+    issues: list[Issue] = []
+    counts: dict[str, int] = {}
+    for row in parsed.requirement_rows:
+        counts[row.req] = counts.get(row.req, 0) + 1
+    for req in sorted(targets):
+        if counts.get(req, 0) == 0:
+            issues.append(Issue("requirement_missing", req=req))
+    for req in sorted(counts):
+        if counts[req] > 1:
+            issues.append(Issue("requirement_repeated", req=req))
+        if req not in targets:
+            issues.append(Issue("requirement_unknown", req=req))
+    for row in parsed.requirement_rows:
+        if not _LEVEL_LIST.fullmatch(row.level):
+            issues.append(Issue("level_invalid", req=row.req, line=row.line))
+            continue
+        target = targets.get(row.req)
+        achieved = max(re.findall(r"[ISRL]", row.level), key=REQUIREMENT_LEVELS.index)
+        if target is not None and REQUIREMENT_LEVELS.index(achieved) < REQUIREMENT_LEVELS.index(target):
+            if _is_dash(row.reason):
+                issues.append(Issue("level_below_target_without_reason", req=row.req, line=row.line))
+    return issues
+
+
+# --------------------------------------------------------------------------- forbidden content and acknowledgement
+ScanPublished = Callable[..., Any]
+
+
+def _load_scan_published() -> ScanPublished | None:
+    try:
+        from wsi_ai.evaluation.report import scan_published
+    except (ImportError, AttributeError):
+        return None
+    return scan_published
+
+
+def _masked_lines(parsed: ParsedReport) -> list[str]:
+    """Report lines with every Appendix A pointer cell masked (``/a/b`` looks like a path, but is not one)."""
+    lines = parsed.text.splitlines()
+    for row in parsed.rows:
+        if row.pointer and 0 < row.line <= len(lines):
+            lines[row.line - 1] = lines[row.line - 1].replace(row.pointer, "PTR")
+    return lines
+
+
+def check_forbidden_content(
+    text: str | ParsedReport,
+    *,
+    repo_root: str | Path | None = None,
+    chunk_texts: Sequence[str] = (),
+    raw_outputs: Sequence[str] = (),
+    questions: Sequence[str] = (),
+    scan_published: ScanPublished | None = None,
+) -> list[Issue]:
+    """Privacy patterns, D-27 user paths and the Phase 17 published-report guard; issues never carry the text.
+
+    URLs and DOIs are removed before the path scan (the acknowledgement legitimately carries the GDC citation and
+    the paper DOI), but a barcode inside a URL is still found.  *scan_published* defaults to
+    ``wsi_ai.evaluation.report.scan_published`` (17-38); when that is not importable the result holds the issue
+    ``scan_published_unavailable`` instead of passing.
+    """
+    parsed = text if isinstance(text, ParsedReport) else parse_report(text)
+    issues: list[Issue] = []
+    seen: set[tuple[int, str]] = set()
+
+    def add(line: int, kind: str) -> None:
+        if (line, kind) not in seen:
+            seen.add((line, kind))
+            issues.append(Issue("forbidden_content", kind=kind, line=line))
+
+    root_texts = []
+    if repo_root is not None:
+        root = Path(repo_root)
+        root_texts = sorted({root.as_posix().rstrip("/"), root.resolve().as_posix().rstrip("/")} - {""}, key=len)
+    for number, line in enumerate(_masked_lines(parsed), start=1):
+        if privacy.TCGA_BARCODE.search(line):
+            add(number, "TCGA_BARCODE")
+        if privacy.GDC_UUID.search(line):
+            add(number, "GDC_UUID")
+        stripped = privacy.URL_OR_DOI.sub(" ", line)
+        if privacy.PATH_LIKE.search(stripped):
+            add(number, "PATH_LIKE")
+        if privacy.INTERNAL_ID.search(stripped):
+            add(number, "INTERNAL_ID")
+        if _USER_PATH.search(stripped):
+            add(number, "USER_PATH")
+        if any(root_text in line for root_text in root_texts if len(root_text) > 1):
+            add(number, "REPO_ROOT")
+
+    scanner = scan_published or _load_scan_published()
+    if scanner is None:
+        issues.append(Issue("scan_published_unavailable", detail="scan_published unavailable (owner 17-38)"))
+        return issues
+    try:
+        outcome = scanner(
+            "\n".join(_masked_lines(parsed)),
+            chunk_texts=list(chunk_texts),
+            raw_outputs=list(raw_outputs),
+            questions=list(questions),
+        )
+    except Exception as err:  # noqa: BLE001 - the guard refuses by raising; only the exception type is reported
+        issues.append(Issue("published_scan_refused", kind=type(err).__name__))
+        return issues
+    if outcome:
+        count = len(outcome) if isinstance(outcome, (list, tuple, set, frozenset)) else 1
+        issues.append(Issue("published_scan_finding", detail=f"{count} finding(s)"))
+    return issues
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def check_acknowledgement(text: str | ParsedReport) -> list[Issue]:
+    """The closing section holds ``TCGA_ACKNOWLEDGEMENT`` and ``GDC_CITATION`` verbatim (R-28, R-39).
+
+    The constants are imported, never retyped; line breaks in the report are tolerated (whitespace is collapsed).
+    """
+    from wsi_ai.datasets.tcga_nsclc import GDC_CITATION, TCGA_ACKNOWLEDGEMENT
+
+    parsed = text if isinstance(text, ParsedReport) else parse_report(text)
+    if parsed.closing is None:
+        return [Issue("closing_section_missing")]
+    closing = _squash(parsed.closing)
+    issues: list[Issue] = []
+    if _squash(TCGA_ACKNOWLEDGEMENT) not in closing:
+        issues.append(Issue("tcga_acknowledgement_missing"))
+    if _squash(GDC_CITATION) not in closing:
+        issues.append(Issue("gdc_citation_missing"))
+    return issues
+
+
+# --------------------------------------------------------------------------- origins and snapshot
+def origin_candidates(name: str, origins: Mapping[str, Sequence[Path]] | None = None) -> list[Path]:
+    """Files a logical artefact *name* may be: explicit *origins*, else the :data:`ORIGIN_ARTIFACTS` glob."""
+    if origins is not None and name in origins:
+        return sorted(Path(candidate) for candidate in origins[name])
+    spec = ORIGIN_ARTIFACTS.get(name)
+    if spec is None:
+        return []
+    helper, pattern = spec
+    pure = PurePosixPath(pattern)
+    if helper not in ORIGIN_ROOT_HELPERS or pure.is_absolute() or ".." in pure.parts:
+        return []
+    from wsi_ai.runtime import paths
+
+    root = getattr(paths, helper)()
+    return sorted(candidate for candidate in root.glob(pattern) if candidate.is_file())
+
+
+def snapshot_document(
+    parsed: ParsedReport,
+    origins: Mapping[str, Sequence[Path]] | None = None,
+) -> dict[str, Any]:
+    """The ``report-sources/1`` document of the rows with an ``origin=`` note; raises :class:`SnapshotError`."""
+    rows: list[dict[str, Any]] = []
+    for row in parsed.rows:
+        origin = row.origin
+        if origin is None:
+            continue
+        name, pointer = origin
+        level = _level_of(row.honesty)
+        if level is None or level == "BLOCKED":
+            raise SnapshotError("honesty_invalid", row.sid)
+        matches: list[tuple[Path, object]] = []
+        pointer_resolved = value_seen = False
+        for candidate in origin_candidates(name, origins):
+            try:
+                doc = _load_document(candidate)
+                value = resolve_pointer(doc, pointer)
+            except (ValueError, PointerError):
+                continue
+            pointer_resolved = True
+            if not _cell_matches(value, row.value):
+                continue
+            value_seen = True
+            artefact_level, error = _artefact_level(doc)
+            if not error and artefact_level == level:
+                matches.append((candidate, value))
+        if len(matches) > 1:
+            raise SnapshotError("origin_ambiguous", row.sid)
+        if not matches:
+            code = "honesty_mismatch" if value_seen else "origin_value_mismatch" if pointer_resolved else "origin_unresolved"
+            raise SnapshotError(code, row.sid)
+        path, value = matches[0]
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise SnapshotError("value_not_scalar", row.sid)
+        rows.append(
+            {
+                "sid": row.sid,
+                "value": value,
+                "unit": row.unit,
+                "origin": privacy.artifact_ref(name, _sha256(path)),
+                "pointer": pointer_tokens(pointer),
+                "honesty_level": level,
+            }
+        )
+    return {"schema": SNAPSHOT_SCHEMA, "rows": rows}
+
+
+def snapshot(
+    parsed: ParsedReport,
+    repo_root: str | Path,
+    origins: Mapping[str, Sequence[Path]] | None = None,
+    *,
+    out: str | Path | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """Build the snapshot of git-ignored sources and write it through ``write_committed_json``.
+
+    The default target is ``<repo_root>/experiments/benchmarks/v1_report_sources.json``.  Returns the document
+    and the path; raises :class:`SnapshotError` (nothing is written) and ``wsi_ai.privacy.PrivacyLeakError``.
+    """
+    document = snapshot_document(parsed, origins)
+    target = Path(out) if out is not None else Path(repo_root) / SNAPSHOT_RELPATH
+    return document, write_committed_json(target, document)
+
+
+def verify_origins(
+    document: Mapping[str, Any],
+    origins: Mapping[str, Sequence[Path]] | None = None,
+) -> list[Issue]:
+    """Re-resolve every snapshot row against its origin: the one file with the recorded sha256 (F-9, T-18-11-04).
+
+    Zero or several files with that sha256 are issues, never a guess; the file's pointer must still resolve to the
+    recorded value and the file's honesty level must still equal the row's.
+    """
+    issues: list[Issue] = []
+    rows = document.get("rows")
+    if document.get("schema") != SNAPSHOT_SCHEMA or not isinstance(rows, list):
+        return [Issue("snapshot_invalid")]
+    for entry in rows:
+        sid = entry.get("sid") if isinstance(entry, Mapping) else None
+        sid = sid if isinstance(sid, str) else None
+        origin = entry.get("origin") if isinstance(entry, Mapping) else None
+        if not isinstance(origin, Mapping) or not isinstance(origin.get("artifact"), str) or not isinstance(origin.get("sha256"), str):
+            issues.append(Issue("snapshot_row_invalid", sid))
+            continue
+        known = origin["artifact"] in ORIGIN_ARTIFACTS or (origins is not None and origin["artifact"] in origins)
+        if not known:
+            issues.append(Issue("origin_unknown", sid))
+            continue
+        candidates = origin_candidates(origin["artifact"], origins)
+        matching = [candidate for candidate in candidates if _sha256(candidate) == origin["sha256"]]
+        if not matching:
+            issues.append(Issue("origin_not_found", sid))
+            continue
+        if len(matching) > 1:
+            issues.append(Issue("origin_ambiguous", sid))
+            continue
+        try:
+            doc = _load_document(matching[0])
+            tokens = entry.get("pointer")
+            value = resolve_pointer(doc, pointer_from_tokens(tokens if isinstance(tokens, list) else []))
+        except (ValueError, PointerError):
+            issues.append(Issue("origin_pointer_unresolved", sid))
+            continue
+        if value != entry.get("value") or isinstance(value, bool):
+            issues.append(Issue("origin_value_mismatch", sid))
+        artefact_level, _ = _artefact_level(doc)
+        recorded = entry.get("honesty_level")
+        if artefact_level is None or not isinstance(recorded, str) or artefact_level != _level_of(recorded):
+            issues.append(Issue("origin_honesty_mismatch", sid))
+    return issues
