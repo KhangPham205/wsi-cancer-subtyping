@@ -32,6 +32,8 @@ export interface HealthResponse {
   status: string;
   openslide_version: string | null;
   slides_count: number;
+  app_version: string;
+  data_dir_ok: boolean;
 }
 
 async function jsonOrThrow<T>(resp: Response): Promise<T> {

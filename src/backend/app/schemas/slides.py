@@ -26,6 +26,11 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     openslide_version: str | None = None
     slides_count: int
+    # Installed backend package version ("unknown" when the metadata is absent);
+    # data_dir_ok is a state flag only: the health body never carries a path
+    # (HYG-03 / 04 D-15, 18 D-12).
+    app_version: str
+    data_dir_ok: bool
 
 
 class SlideSummary(BaseModel):

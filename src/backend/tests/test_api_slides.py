@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib import metadata
 from pathlib import Path
 
 from tests.conftest import make_corrupt_svs
@@ -15,6 +16,22 @@ def test_health(client) -> None:
     assert body["openslide_version"] is not None
     assert isinstance(body["slides_count"], int)
     assert "data_dir" not in body  # HYG-03 / D-15: no host path in /api/health
+    assert isinstance(body["app_version"], str) and body["app_version"]
+    assert body["data_dir_ok"] is True
+    assert set(body) == {"status", "openslide_version", "slides_count", "app_version", "data_dir_ok"}
+
+
+def test_health_reports_app_version(client) -> None:
+    body = client.get("/api/health").json()
+    assert body["app_version"] == metadata.version("wsi-backend")
+
+
+def test_health_data_dir_ok_false_when_dir_missing(data_dir: Path, client) -> None:
+    data_dir.rmdir()
+    body = client.get("/api/health").json()
+    assert body["data_dir_ok"] is False
+    assert body["slides_count"] == 0
+    assert str(data_dir) not in str(body)
 
 
 def test_list_slides_empty(data_dir: Path, client) -> None:
