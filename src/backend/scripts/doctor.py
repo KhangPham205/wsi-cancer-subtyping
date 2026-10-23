@@ -39,7 +39,9 @@ Rules this module keeps:
 from __future__ import annotations
 
 import argparse
+import csv
 import ctypes.util
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -51,11 +53,13 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from wsi_ai.committed_json import git_state
+import httpx
+from wsi_ai.committed_json import TEST_DOUBLE_SWITCHES, active_test_doubles, git_state
+from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.runtime import paths as runtime_paths
 
 SCHEMA_VERSION = "doctor/1"
@@ -99,6 +103,17 @@ EXTRA_OWNERS: Mapping[str, str] = {
 #: Seconds an external probe may take.
 _EXTRAS_TIMEOUT_S = 180.0
 _TOOL_TIMEOUT_S = 10.0
+_GIT_TIMEOUT_S = 30.0
+_OLLAMA_TIMEOUT_S = 5.0
+
+#: The only Ollama endpoints the doctor requests (T-18-09-01): never pull, delete, create, generate, chat or embed.
+OLLAMA_READ_ONLY_PATHS = ("/api/version", "/api/tags", "/api/ps")
+
+#: ``disk.free`` warns below this many GiB (D-22).
+MIN_FREE_GIB = 20.0
+
+#: Tracked files allowed under ``data/`` (``git.data_ignored``; ``test_repo_hygiene.py`` holds the same rule).
+TRACKED_DATA_ALLOWED = frozenset({"data/raw/README.txt"})
 
 #: Child-process import probe: one JSON object ``{module: "ok" | <exception class name>}``.
 _IMPORT_PROBE = (
@@ -150,6 +165,8 @@ class Context:
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     release_path: Path = REPO_ROOT / DEFAULT_RELEASE_RELATIVE
     runner: Runner | None = None
+    #: The httpx transport of the Ollama probes (tests inject ``httpx.MockTransport``); ``None`` is the real network.
+    transport: httpx.BaseTransport | None = None
     cache: dict[str, Any] = field(default_factory=dict)
 
     def run(self, argv: Sequence[str], timeout: float, cwd: Path | None = None) -> subprocess.CompletedProcess[str] | None:
@@ -456,6 +473,622 @@ def check_paths_consistent(ctx: Context) -> Outcome:
     return _ok(observed, expected)
 
 
+# --------------------------------------------------------------------------- release manifest (shared by many checks)
+class ReleaseState(NamedTuple):
+    """The release manifest as loaded once per run: ``state`` is ``ok``, ``absent`` or ``invalid``."""
+
+    release: Any
+    state: str
+    reason: str | None
+
+
+def release_state(ctx: Context) -> ReleaseState:
+    if "release" not in ctx.cache:
+        if not ctx.release_path.is_file():
+            ctx.cache["release"] = ReleaseState(None, "absent", None)
+        else:
+            from wsi_ai.release import ReleaseError, load_release
+
+            try:
+                ctx.cache["release"] = ReleaseState(load_release(ctx.release_path), "ok", None)
+            except ReleaseError as exc:
+                ctx.cache["release"] = ReleaseState(None, "invalid", str(exc))
+    return ctx.cache["release"]
+
+
+def need_release(ctx: Context) -> tuple[Any, Outcome | None]:
+    """``(release, None)`` when the manifest loads, else ``(None, the outcome a release-dependent check returns)``."""
+    state = release_state(ctx)
+    if state.state == "absent":
+        return None, _skip(RELEASE_ABSENT_HINT)
+    if state.state == "invalid":
+        return None, _fail({"release": "invalid"}, {"release": "a valid release/1 manifest"}, f"the release file is invalid: {state.reason}")
+    return state.release, None
+
+
+# --------------------------------------------------------------------------- Ollama (read-only)
+@dataclass(frozen=True)
+class OllamaSnapshot:
+    """One read-only look at the server: three GETs at most, never a request that changes the model store."""
+
+    host: str | None
+    #: ``None`` when reachable, else ``config``, ``unreachable``, ``timeout`` or ``bad_response``.
+    error: str | None
+    version: str | None = None
+    #: ``/api/tags`` as ``{name or model: normalised sha256 digest}`` (both spellings are keys).
+    installed: Mapping[str, str | None] = field(default_factory=dict)
+    #: Number of models ``/api/ps`` reports as loaded; ``None`` when that endpoint did not answer.
+    loaded: int | None = None
+
+
+class _ProbeError(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _get_json(client: httpx.Client, host: str, path: str) -> Mapping[str, Any]:
+    if path not in OLLAMA_READ_ONLY_PATHS:  # belt and braces: the probe can only ever GET these three paths
+        raise ValueError("refusing a non-read-only Ollama endpoint")
+    response = client.get(host + path)
+    if response.status_code >= 400:
+        raise _ProbeError("bad_response")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise _ProbeError("bad_response") from None
+    return payload if isinstance(payload, dict) else {}
+
+
+def ollama_snapshot(ctx: Context) -> OllamaSnapshot:
+    """GET ``/api/version``, ``/api/tags`` and ``/api/ps`` once each through one client; cached per run.
+
+    The client is ``httpx.Client(transport=ctx.transport, timeout=5, trust_env=False)``: no proxy variable can
+    redirect the loopback traffic, and a test injects a recording ``MockTransport``.
+    """
+    if "ollama" in ctx.cache:
+        return ctx.cache["ollama"]
+    from wsi_ai.generation import llm_specs
+    from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError, resolve_ollama_host
+
+    try:
+        host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST") or None)
+    except GpuLeaseConfigError:
+        snapshot = OllamaSnapshot(None, "config")
+    else:
+        try:
+            with httpx.Client(transport=ctx.transport, timeout=httpx.Timeout(_OLLAMA_TIMEOUT_S), trust_env=False) as client:
+                version = _get_json(client, host, "/api/version").get("version")
+                installed: dict[str, str | None] = {}
+                for entry in _get_json(client, host, "/api/tags").get("models", []):
+                    if isinstance(entry, dict):
+                        digest = llm_specs.normalise_digest(entry.get("digest"))
+                        for key in ("name", "model"):
+                            if isinstance(entry.get(key), str):
+                                installed[entry[key]] = digest
+                loaded: int | None
+                try:
+                    models = _get_json(client, host, "/api/ps").get("models", [])
+                    loaded = len(models) if isinstance(models, list) else None
+                except (_ProbeError, httpx.HTTPError):
+                    loaded = None
+            snapshot = OllamaSnapshot(host, None, version if isinstance(version, str) else None, installed, loaded)
+        except httpx.TimeoutException:
+            snapshot = OllamaSnapshot(host, "timeout")
+        except httpx.HTTPError:
+            snapshot = OllamaSnapshot(host, "unreachable")
+        except _ProbeError as exc:
+            snapshot = OllamaSnapshot(host, exc.code)
+    ctx.cache["ollama"] = snapshot
+    return snapshot
+
+
+_OLLAMA_HINTS = {
+    "config": "WSI_OLLAMA_HOST must be an http(s) loopback URL (127.0.0.1, localhost or ::1)",
+    "unreachable": "start the Ollama server (ollama serve) or fix WSI_OLLAMA_HOST",
+    "timeout": "the Ollama server did not answer in 5 s",
+    "bad_response": "the Ollama server gave an unreadable answer",
+}
+
+
+def _ollama_unavailable(snapshot: OllamaSnapshot, expected: Any) -> Outcome:
+    return _fail({"reachable": False, "error": snapshot.error}, expected, _OLLAMA_HINTS.get(str(snapshot.error)))
+
+
+def _llm_floor(release: Any) -> str:
+    from wsi_ai.generation.llm_specs import LLM_SPECS
+
+    if release is not None and release.llm["tag"] in LLM_SPECS:
+        return LLM_SPECS[release.llm["tag"]].min_ollama_version
+    return next(iter(LLM_SPECS.values())).min_ollama_version
+
+
+# --------------------------------------------------------------------------- runtime scope
+def check_gpu_nvidia_smi(ctx: Context) -> Outcome:
+    expected = {"gpu": "one NVIDIA GPU visible to nvidia-smi"}
+    argv = [
+        "nvidia-smi",
+        "--query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu",
+        "--format=csv,noheader,nounits",
+    ]
+    proc = ctx.run(argv, _TOOL_TIMEOUT_S)
+    if proc is None or proc.returncode != 0 or not proc.stdout.strip():
+        return _fail({"gpus": []}, expected, "no NVIDIA GPU is visible; GPU jobs refuse to run (there is no silent CPU fallback)")
+
+    def number(text: str) -> int | None:
+        try:
+            return int(float(text))
+        except ValueError:
+            return None
+
+    gpus = []
+    for line in proc.stdout.strip().splitlines():
+        fields = [part.strip() for part in line.split(",")]
+        if len(fields) < 5:
+            continue
+        gpus.append(
+            {
+                "name": fields[0],
+                "driver": fields[1],
+                "memory_used_mib": number(fields[2]),
+                "memory_total_mib": number(fields[3]),
+                "utilization_percent": number(fields[4]),
+            }
+        )
+    if not gpus:
+        return _fail({"gpus": []}, expected, "nvidia-smi printed no readable GPU row")
+    return _ok({"gpus": gpus}, expected)
+
+
+def _check_weights(encoder_id: str, ctx: Context) -> Outcome:
+    from wsi_ai.features.encoder_specs import encoder_availability
+
+    spec = ENCODER_SPECS[encoder_id]
+    info = encoder_availability(spec, runtime_paths.encoder_weights_dir())
+    expected = {"installed": True, "checksum": "pinned", "license_accepted": bool(spec.license_requires_acceptance) or None}
+    digest = info.get("weights_sha256")
+    observed = {
+        "available": bool(info["available"]),
+        "license_accepted": info.get("license_accepted"),
+        "weights_sha256": digest[:16] if isinstance(digest, str) else None,
+    }
+    if not info["available"]:
+        return _fail(observed, expected, info.get("reason"))
+    return _ok(observed, expected)
+
+
+def _weights_checks() -> tuple[Check, ...]:
+    def make(encoder_id: str) -> Callable[[Context], Outcome]:
+        return lambda ctx: _check_weights(encoder_id, ctx)
+
+    return tuple(Check(f"weights.{encoder_id}", "required", "runtime", make(encoder_id)) for encoder_id in ENCODER_SPECS)
+
+
+def _check_registered_model(ctx: Context, role: str, attribute: str) -> Outcome:
+    release, early = need_release(ctx)
+    if early is not None:
+        return early
+    from wsi_ai.models.checkpoint import CheckpointError, read_contract
+
+    model_id = getattr(release, attribute)
+    expected = {"role": role, "model_id": model_id, "registered": True, "synthetic": False}
+    try:
+        contract = read_contract(runtime_paths.models_dir() / model_id)
+    except CheckpointError:
+        return _fail({"model_id": model_id, "registered": False}, expected, "the model is not registered; register it with experiments/register_model.py")
+    pinned = release.model_weights_sha256.get(model_id)
+    matches = None if pinned is None else contract.weights_sha256 == pinned
+    observed = {
+        "model_id": model_id,
+        "registered": True,
+        "synthetic": bool(contract.is_synthetic),
+        "weights_sha256_matches_release": matches,
+    }
+    if contract.model_id != model_id:
+        return _fail(observed, expected, "the checkpoint contract names another model id than its directory")
+    if contract.is_synthetic:
+        return _fail(observed, expected, "the registered checkpoint is a synthetic fixture, never a release model")
+    if matches is False:
+        return _fail(observed, expected, "the registered weights differ from the release manifest")
+    return _ok(observed, expected)
+
+
+def check_models_deployed(ctx: Context) -> Outcome:
+    return _check_registered_model(ctx, "deployed", "deployed_model_id")
+
+
+def check_models_baseline(ctx: Context) -> Outcome:
+    return _check_registered_model(ctx, "baseline", "baseline_model_id")
+
+
+def check_models_synthetic_hidden(ctx: Context) -> Outcome:
+    from wsi_ai.models.checkpoint import CHECKPOINT_JSON, CheckpointError, read_contract
+
+    root = runtime_paths.models_dir()
+    synthetic = 0
+    if root.is_dir():
+        for child in sorted(root.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or not (child / CHECKPOINT_JSON).is_file():
+                continue
+            try:
+                if read_contract(child).is_synthetic:
+                    synthetic += 1
+            except CheckpointError:
+                continue
+    allowed = bool(backend_settings(ctx).allow_synthetic_models)
+    observed = {"synthetic_checkpoints": synthetic, "registry_lists_synthetic": allowed and synthetic > 0}
+    expected = {"synthetic_checkpoints_visible": 0}
+    if allowed and synthetic:
+        return _fail(observed, expected, "synthetic checkpoints are visible to the model registry; unset WSI_ALLOW_SYNTHETIC_MODELS")
+    return _ok(observed, expected)
+
+
+def check_ollama_server(ctx: Context) -> Outcome:
+    floor = _llm_floor(release_state(ctx).release)
+    expected = {"min_version": floor}
+    snapshot = ollama_snapshot(ctx)
+    if snapshot.error is not None:
+        return _ollama_unavailable(snapshot, expected)
+    observed = {"reachable": True, "version": snapshot.version, "loaded_models": snapshot.loaded}
+    server = _version_text(snapshot.version or "")
+    wanted = _version_text(floor)
+    if server is None or wanted is None:
+        return _fail(observed, expected, "the Ollama server reported no readable version")
+    if server < wanted:
+        return _fail(observed, expected, f"update Ollama to {floor} or newer")
+    return _ok(observed, expected)
+
+
+def check_ollama_llm_digest(ctx: Context) -> Outcome:
+    release, early = need_release(ctx)
+    if early is not None:
+        return early
+    from wsi_ai.generation import llm_specs
+    from wsi_ai.generation.errors import (
+        LLMDigestMismatchError,
+        LLMModelMissingError,
+        LLMProtocolError,
+        LLMUnavailableError,
+        LLMUnsupportedVersionError,
+    )
+    from wsi_ai.generation.ollama_provider import verify_ollama_model
+
+    tag = release.llm["tag"]
+    digest = llm_specs.normalise_digest(release.llm["digest"]) or ""
+    expected = {"tag": tag, "digest": f"{digest[:16]}", "chain": "installed == LLM_SPECS[tag] == release.llm.digest"}
+    spec = llm_specs.LLM_SPECS.get(tag)
+    if spec is None:
+        return _fail({"tag_pinned": False}, expected, "release.llm.tag is not pinned in LLM_SPECS (code-reviewed table)")
+    if not llm_specs.digest_matches(spec.digest, digest):
+        return _fail({"tag_pinned": True, "release_matches_spec": False}, expected, "release.llm.digest differs from LLM_SPECS")
+    snapshot = ollama_snapshot(ctx)
+    if snapshot.error is not None or snapshot.host is None:
+        return _ollama_unavailable(snapshot, expected)
+    observed: dict[str, Any] = {"tag_pinned": True, "release_matches_spec": True}
+    try:
+        verify_ollama_model(
+            snapshot.host, tag, spec.digest, min_version=spec.min_ollama_version, timeout_s=_OLLAMA_TIMEOUT_S, transport=ctx.transport
+        )
+    except LLMUnsupportedVersionError:
+        return _fail({**observed, "installed": "server below the floor"}, expected, f"update Ollama to {spec.min_ollama_version} or newer")
+    except LLMDigestMismatchError:
+        return _fail({**observed, "installed": "different digest"}, expected, "the installed model is not the pinned build; fetching it is a human step (ollama pull)")
+    except LLMModelMissingError:
+        return _fail({**observed, "installed": "missing"}, expected, "the pinned model is not installed; fetching it is a human step (ollama pull)")
+    except (LLMUnavailableError, LLMProtocolError):
+        return _ollama_unavailable(OllamaSnapshot(snapshot.host, "unreachable"), expected)
+    return _ok({**observed, "installed": "matches"}, expected)
+
+
+def _active_index(ctx: Context) -> tuple[Any, str | None, str | None]:
+    """``(manifest, active index id, failure hint)`` from Phase 11's publication-state readers (no hashing)."""
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+    from wsi_ai.knowledge.index_files import read_active_index, read_index_manifest
+
+    indexes = runtime_paths.rag_indexes_dir()
+    try:
+        active = read_active_index(indexes)
+        if active is None:
+            return None, None, "no index is activated; build and activate one (python -m wsi_ai.knowledge.cli index activate)"
+        return read_index_manifest(indexes, active), active, None
+    except IndexUnavailableError as exc:
+        reason = getattr(exc, "reason", "index_unavailable")
+        return None, None, f"the active index is unusable ({reason}); verify it with python -m wsi_ai.knowledge.cli index verify"
+
+
+def check_ollama_embedder_digest(ctx: Context) -> Outcome:
+    from wsi_ai.generation import llm_specs
+
+    state = release_state(ctx)
+    if state.state == "invalid":
+        return need_release(ctx)[1]  # type: ignore[return-value]
+    manifest, active, problem = _active_index(ctx)
+    if manifest is None:
+        return _fail({"active_index": None}, {"chain": "installed == release.embedder == index manifest"}, problem)
+    embedder = manifest.embedder
+    model = str(embedder.get("model"))
+    pinned = llm_specs.normalise_digest(str(embedder.get("digest"))) or ""
+    expected = {"tag": model, "digest": pinned[:16], "chain": "installed == release.embedder == index manifest"}
+    if embedder.get("provider") != "ollama":
+        return _fail({"provider": embedder.get("provider")}, expected, "the active index was not built with the Ollama embedder")
+    release = state.release
+    if release is not None and (
+        release.embedder["tag"] != model or llm_specs.normalise_digest(release.embedder["digest"]) != pinned
+    ):
+        return _fail({"release_matches_manifest": False}, expected, "release.embedder differs from the active index manifest")
+    snapshot = ollama_snapshot(ctx)
+    if snapshot.error is not None:
+        return _ollama_unavailable(snapshot, expected)
+    if model not in snapshot.installed:
+        return _fail({"installed": "missing"}, expected, "the pinned embedder is not installed; fetching it is a human step (ollama pull)")
+    if snapshot.installed[model] != pinned:
+        return _fail({"installed": "different digest"}, expected, "the installed embedder is not the build the index was made with")
+    return _ok({"installed": "matches", "release_checked": release is not None}, expected)
+
+
+def check_index_active(ctx: Context) -> Outcome:
+    state = release_state(ctx)
+    if state.state == "invalid":
+        return need_release(ctx)[1]  # type: ignore[return-value]
+    manifest, active, problem = _active_index(ctx)
+    release = state.release
+    expected = {"index_id": release.index_id if release is not None else "an activated, completed index", "synthetic": False}
+    if manifest is None:
+        return _fail({"active_index": None}, expected, problem)
+    observed = {"active_index": active, "manifest": "completed", "synthetic": bool(manifest.synthetic)}
+    if release is not None and active != release.index_id:
+        return _fail(observed, expected, "the active index is not the release index; activate it with index activate --index-id")
+    if manifest.synthetic:
+        return _fail(observed, expected, "the active index is synthetic; a demo must never show it as real")
+    hint = None if release is not None else f"{RELEASE_ABSENT_HINT}: the index id was not compared with the release"
+    return _ok(observed, expected, hint)
+
+
+def check_knowledge_registry(ctx: Context) -> Outcome:
+    from wsi_ai.knowledge import registry
+
+    issues = registry.validate_registry(runtime_paths.knowledge_dir())
+    codes = sorted({str(code) for code in (getattr(issue, "code", None) for issue in issues) if code})
+    observed = {"issues": len(issues), "codes": codes[:10]}
+    expected = {"issues": 0}
+    if issues:
+        return _fail(observed, expected, "the knowledge registry does not validate; run python -m wsi_ai.knowledge.sources validate")
+    return _ok(observed, expected)
+
+
+def check_disk_free(ctx: Context) -> Outcome:
+    target = runtime_paths.data_root()
+    free_gib = round(shutil.disk_usage(target if target.exists() else ctx.repo).free / 2**30, 1)
+    observed = {"free_gib": free_gib}
+    expected = {"min_free_gib": MIN_FREE_GIB}
+    if free_gib < MIN_FREE_GIB:
+        return _warn(observed, expected, "less than 20 GiB free where data/ lives")
+    return _ok(observed, expected)
+
+
+def check_frontend_deps(ctx: Context) -> Outcome:
+    frontend = ctx.repo / "src" / "frontend"
+    modules = frontend / "node_modules"
+    expected = {"node_modules": "present and complete for package.json"}
+    try:
+        manifest = json.loads((frontend / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _fail({"package_json": "unreadable"}, expected, "src/frontend/package.json is missing or invalid")
+    declared = sorted({*manifest.get("dependencies", {}), *manifest.get("devDependencies", {})})
+    if not modules.is_dir():
+        return _fail({"node_modules": False, "declared": len(declared)}, expected, "run npm ci in src/frontend (bootstrap.sh --with-frontend)")
+    missing = [name for name in declared if not (modules / name / "package.json").is_file()]
+    observed = {"node_modules": True, "declared": len(declared), "missing": len(missing), "first_missing": missing[:10]}
+    if missing:
+        return _fail(observed, expected, "node_modules is incomplete; run npm ci in src/frontend")
+    return _ok(observed, expected)
+
+
+def _newest_mtime(paths: Sequence[Path]) -> float:
+    newest = 0.0
+    for root in paths:
+        if root.is_file():
+            newest = max(newest, root.stat().st_mtime)
+        elif root.is_dir():
+            for directory, _, names in os.walk(root):
+                for name in names:
+                    try:
+                        newest = max(newest, (Path(directory) / name).stat().st_mtime)
+                    except OSError:
+                        continue
+    return newest
+
+
+def check_frontend_build(ctx: Context) -> Outcome:
+    frontend = ctx.repo / "src" / "frontend"
+    index = frontend / "dist" / "index.html"
+    expected = {"dist": "index.html present and newer than src/"}
+    if not index.is_file():
+        return _fail({"dist": False}, expected, "run_demo.sh builds the frontend when dist/index.html is missing")
+    sources = (frontend / "src", frontend / "package.json", frontend / "vite.config.ts", frontend / "index.html")
+    stale = _newest_mtime(sources) > index.stat().st_mtime
+    observed = {"dist": True, "stale": stale}
+    if stale:
+        return _warn(observed, expected, "dist/ is older than the sources; run_demo.sh rebuilds it")
+    return _ok(observed, expected)
+
+
+#: ``WSI_*`` names that are neither ``Settings`` fields nor ``wsi_ai.runtime.paths`` directories, each with its reason.
+_EXTRA_WSI_KEYS: Mapping[str, str] = {
+    "WSI_REPO_ROOT": "wsi_ai.runtime.paths repository root override",
+    "WSI_NCBI_TOOL": "knowledge acquisition (NCBI E-utilities) identification",
+    "WSI_NCBI_EMAIL": "knowledge acquisition (NCBI E-utilities) identification",
+    "WSI_NCBI_API_KEY": "knowledge acquisition (NCBI E-utilities) key",
+    "WSI_GDC_API_URL": "GDC API base URL override (cohort CLIs)",
+    "WSI_RAG_INDEX_ID": "retrieval: pinned index id (wsi_ai.retrieval.config)",
+    "WSI_RAG_EMBED_TIMEOUT_S": "retrieval: embed timeout (wsi_ai.retrieval.config)",
+    "WSI_GIT_COMMIT": "generation audit commit override",
+    "WSI_API_PROXY_TARGET": "vite preview proxy target (vite.config.ts)",
+    "WSI_E2E_REPORT": "Phase 14 end-to-end report switch (tests)",
+    "WSI_RUN_OLLAMA": "live Ollama test gate",
+    "WSI_LIVE_OLLAMA_HOST": "live Ollama test host",
+    "WSI_TEST_ENCODER_WEIGHTS_DIR": "test harness encoder weights directory",
+    "WSI_TEST_WRITE_GOLDEN": "test harness golden-file switch",
+}
+
+
+def allowed_wsi_keys() -> dict[str, str]:
+    """Every ``WSI_*`` name the code reads, each with the reason it is allowed (``extra="ignore"`` hides typos)."""
+    from wsi_ai.generation.config import KNOWN_ENV_KEYS
+    from wsi_ai.knowledge import settings as knowledge_settings
+
+    from app.core.config import Settings
+
+    allowed: dict[str, str] = {f"WSI_{name.upper()}": "backend Settings field" for name in Settings.model_fields}
+    for var in runtime_paths._DIR_ENV_VARS:
+        allowed[var] = "wsi_ai.runtime.paths directory variable"
+    for var in knowledge_settings.KNOWN_KB_KEYS:
+        allowed[var] = "knowledge setting (wsi_ai.knowledge.settings)"
+    for var in (knowledge_settings.INDEX_ID_ENV, knowledge_settings.OLLAMA_HOST_ENV, knowledge_settings.SYNTHETIC_CORPUS_ENV):
+        allowed.setdefault(var, "knowledge setting (wsi_ai.knowledge.settings)")
+    for var in KNOWN_ENV_KEYS:
+        allowed.setdefault(var, "generation setting (wsi_ai.generation.config)")
+    for var in TEST_DOUBLE_SWITCHES:
+        allowed.setdefault(var, "test-double switch (reported by env.test_doubles_off)")
+    for var, reason in _EXTRA_WSI_KEYS.items():
+        allowed.setdefault(var, reason)
+    return allowed
+
+
+def check_env_unknown_wsi_keys(ctx: Context) -> Outcome:
+    allowed = allowed_wsi_keys()
+    unknown = sorted(key for key in ctx.environ if key.upper().startswith("WSI_") and key.upper() not in allowed)
+    dotenv = (ctx.repo / "src" / "backend" / ".env").is_file()
+    observed = {"unknown": unknown, "backend_dotenv_present": dotenv}
+    expected = {"unknown": []}
+    if unknown:
+        return _warn(observed, expected, "Settings ignores unknown WSI_* names (extra='ignore'), so a misspelt key silently does nothing")
+    if dotenv:
+        return _ok(observed, expected, "src/backend/.env exists; pydantic-settings loads it and it can change the effective values (the doctor never opens it)")
+    return _ok(observed, expected)
+
+
+def check_env_test_doubles_off(ctx: Context) -> Outcome:
+    active = set(active_test_doubles(ctx.environ))
+    allowed = bool(backend_settings(ctx).allow_synthetic_models)
+    if allowed:
+        active.add("WSI_ALLOW_SYNTHETIC_MODELS")  # pydantic accepts spellings (t, y) the shared definition does not
+    names = sorted(active)
+    observed = {"active_switches": names, "backend_allow_synthetic_models": allowed}
+    expected = {"active_switches": []}
+    if names:
+        return _fail(observed, expected, "unset these test-double switches; a demo must never show test doubles as real (R-32)")
+    return _ok(observed, expected)
+
+
+# --------------------------------------------------------------------------- full scope
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _cohort_root() -> Path:
+    from wsi_ai.datasets import cohort_io
+
+    return runtime_paths.raw_data_dir() / cohort_io.COHORT_DIR
+
+
+def check_cohort_labels(ctx: Context) -> Outcome:
+    release, early = need_release(ctx)
+    if early is not None:
+        return early
+    from wsi_ai.datasets import cohort_io
+
+    path = _cohort_root() / cohort_io.LABELS_DIR / cohort_io.LABEL_NAME
+    expected = {"sha256": release.cohort["label_csv_sha256"][:16]}
+    if not path.is_file():
+        return _fail({"present": False}, expected, "the cohort label file is not on this machine (data/ is git-ignored)")
+    digest = _file_sha256(path)
+    observed = {"present": True, "sha256": digest[:16], "matches_release": digest == release.cohort["label_csv_sha256"]}
+    if not observed["matches_release"]:
+        return _fail(observed, expected, "the label file differs from the release cohort hash")
+    return _ok(observed, expected)
+
+
+def check_cohort_slides(ctx: Context) -> Outcome:
+    from wsi_ai.datasets import cohort_io, download
+
+    root = _cohort_root()
+    slides = root / "slides"
+    if not slides.is_dir():
+        return _fail({"slide_directories": 0, "verified": 0}, {"verified": "every selected slide"}, "the cohort slides are not on this machine (data/ is git-ignored)")
+    directories = 0
+    verified = 0
+    for child in slides.iterdir():
+        if not child.is_dir():
+            continue
+        directories += 1
+        try:
+            sidecar = json.loads((child / download.SIDECAR_NAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(sidecar, dict) and sidecar.get("downloader") in download.ACCEPTED_SIDECAR_DOWNLOADERS:
+            verified += 1
+    selected: int | None = None
+    try:
+        with (root / cohort_io.MANIFEST_DIR / cohort_io.SELECTION_NAME).open(newline="", encoding="utf-8") as stream:
+            selected = max(sum(1 for _ in csv.reader(stream)) - 1, 0)
+    except OSError:
+        selected = None
+    observed = {"slide_directories": directories, "verified": verified, "selected": selected}
+    expected = {"verified": selected if selected is not None else "every selected slide"}
+    if verified == 0 or (selected is not None and verified < selected):
+        return _fail(observed, expected, "some selected slides lack a verified sidecar; run experiments/datasets/tcga_nsclc/download.py status")
+    return _ok(observed, expected)
+
+
+def check_git_data_ignored(ctx: Context) -> Outcome:
+    proc = ctx.run(["git", "ls-files", "-z", "--", "data"], _GIT_TIMEOUT_S, ctx.repo)
+    expected = {"tracked_under_data": sorted(TRACKED_DATA_ALLOWED)}
+    if proc is None or proc.returncode != 0:
+        return _fail({"git": "unavailable"}, expected, "git ls-files could not run in the repository")
+    tracked = [name for name in proc.stdout.split("\0") if name]
+    unexpected = [name for name in tracked if name not in TRACKED_DATA_ALLOWED]
+    observed = {"tracked_under_data": len(tracked), "unexpected": len(unexpected)}
+    if unexpected:
+        return _fail(observed, expected, "files under data/ are tracked by git; data/ must stay git-ignored (names are not listed here)")
+    return _ok(observed, expected)
+
+
+def check_release_frozen_tree(ctx: Context) -> Outcome:
+    release, early = need_release(ctx)
+    if early is not None:
+        return early
+    from wsi_ai.release import ReleaseError, compute_frozen_tree
+
+    expected = {"sha256": release.frozen_tree.sha256[:16], "files": len(release.frozen_tree.files)}
+    try:
+        tree = compute_frozen_tree(ctx.repo, release.frozen_tree.patterns)
+    except ReleaseError as exc:
+        return _fail({"error": str(exc)}, expected, "the frozen tree could not be recomputed")
+    recorded = dict(release.frozen_tree.files)
+    current = dict(tree.files)
+    removed = sorted(recorded.keys() - current.keys())
+    added = sorted(current.keys() - recorded.keys())
+    changed = sorted(name for name in recorded.keys() & current.keys() if recorded[name] != current[name])
+    matches = tree.sha256 == release.frozen_tree.sha256 and not (removed or added or changed)
+    observed = {
+        "sha256": tree.sha256[:16],
+        "files": len(current),
+        "matches_release": matches,
+        "removed": len(removed),
+        "added": len(added),
+        "changed": len(changed),
+        "first_differing": (removed + added + changed)[:10],
+    }
+    if not matches:
+        return _fail(observed, expected, "the frozen tree differs from the release manifest (run python -m wsi_ai.release check)")
+    return _ok(observed, expected)
+
+
 # --------------------------------------------------------------------------- registry
 CHECKS: tuple[Check, ...] = (
     Check("python.version", "required", "install", check_python_version),
@@ -469,6 +1102,25 @@ CHECKS: tuple[Check, ...] = (
     Check("sys.poppler", "recommended", "install", check_sys_poppler),
     Check("sys.node", "recommended", "install", check_sys_node),
     Check("paths.consistent", "required", "install", check_paths_consistent),
+    Check("gpu.nvidia_smi", "recommended", "runtime", check_gpu_nvidia_smi),
+    *_weights_checks(),
+    Check("models.deployed", "required", "runtime", check_models_deployed),
+    Check("models.baseline", "required", "runtime", check_models_baseline),
+    Check("models.synthetic_hidden", "required", "runtime", check_models_synthetic_hidden),
+    Check("ollama.server", "required", "runtime", check_ollama_server),
+    Check("ollama.llm_digest", "required", "runtime", check_ollama_llm_digest),
+    Check("ollama.embedder_digest", "required", "runtime", check_ollama_embedder_digest),
+    Check("index.active", "required", "runtime", check_index_active),
+    Check("knowledge.registry", "required", "runtime", check_knowledge_registry),
+    Check("disk.free", "recommended", "runtime", check_disk_free),
+    Check("frontend.deps", "required", "runtime", check_frontend_deps),
+    Check("frontend.build", "recommended", "runtime", check_frontend_build),
+    Check("env.unknown_wsi_keys", "recommended", "runtime", check_env_unknown_wsi_keys),
+    Check("env.test_doubles_off", "required", "runtime", check_env_test_doubles_off),
+    Check("cohort.labels", "required", "full", check_cohort_labels),
+    Check("cohort.slides", "required", "full", check_cohort_slides),
+    Check("git.data_ignored", "required", "full", check_git_data_ignored),
+    Check("release.frozen_tree", "required", "full", check_release_frozen_tree),
 )
 
 
@@ -512,7 +1164,7 @@ class DoctorReport:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _in_scope(check: Check, scope: str) -> bool:
@@ -618,6 +1270,7 @@ def main(
     *,
     environ: Mapping[str, str] | None = None,
     runner: Runner | None = None,
+    transport: httpx.BaseTransport | None = None,
 ) -> int:
     """Run the doctor; returns the exit code (0 no required failure, 1 a required failure, 2 usage)."""
     parser = _build_parser()
@@ -632,7 +1285,7 @@ def main(
     release_path = Path(args.release) if args.release else DEFAULT_RELEASE_RELATIVE
     if not release_path.is_absolute():
         release_path = REPO_ROOT / release_path
-    ctx = Context(release_path=release_path, runner=runner)
+    ctx = Context(release_path=release_path, runner=runner, transport=transport)
     if environ is not None:
         ctx.environ = environ
 
