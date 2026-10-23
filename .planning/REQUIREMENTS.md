@@ -403,6 +403,10 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   through an idempotent migration. LLM jobs hold the GPU lease. CUDA jobs unload Ollama first.
   Batch CLIs yield at slide boundaries to priority ≥ 10 jobs. A lease race and a stale takeover are
   tested (R-02).
+  *14-01 R share (D-42) closed REAL-VERIFIED 2026-10-23: `test_live_feature_job_unloads_loaded_qwen`
+  passed un-skipped, VRAM 2731 -> 4 MiB, unload 104.1 ms, oom 0, record at
+  `experiments/benchmarks/assistant_arbitration_live_unload.json`. 14-03 R share (status/E2E) still
+  open, so the box stays unticked per the shared-ID gate.*
 - [ ] **SVC-03** (I,S,R): `GET /api/assistant/status` reports the LLM state (ready_warm / ready_cold
   / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
   languages and the ruleset version. Probes are cached and never load a model into the API. The UI
@@ -610,7 +614,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
-| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
+| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending (14-01 D-42 R share REAL-VERIFIED 2026-10-23 in `experiments/benchmarks/assistant_arbitration_live_unload.json`; boxes stay unticked per the shared-ID gate until 14-02/14-03 shares close) |
 | UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
 | UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
 | UI-04 | Phase 15 | I+S (15-01/15-02/15-03 vitest plus axe gates green; Playwright specs written, unwitnessed on the Node 18 host) |

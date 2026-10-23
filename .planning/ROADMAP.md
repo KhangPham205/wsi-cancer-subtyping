@@ -124,7 +124,8 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
   verification deferred to another model per user choice)
 
 - [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
-  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S, live R deferred)
+  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S; 14-01 live R
+  closed 2026-10-23 REAL-VERIFIED, 14-03 live R still deferred)
 
 - [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
   chat, "AI Screening Support Report", E2E and a11y, VI review
