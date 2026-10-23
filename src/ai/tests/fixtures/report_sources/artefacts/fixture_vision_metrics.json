@@ -1,0 +1,9 @@
+{
+  "schema": "fixture-artefact/1",
+  "honesty_level": "TRAINED-ON-REAL",
+  "note": "test fixture for the D-42 checker, not a measurement",
+  "metrics": {
+    "roc_auc": 0.8267,
+    "accuracy": 0.7667
+  }
+}

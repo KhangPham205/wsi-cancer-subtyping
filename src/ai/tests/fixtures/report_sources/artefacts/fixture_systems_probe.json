@@ -1,0 +1,8 @@
+{
+  "schema": "fixture-artefact/1",
+  "honesty_level": "REAL-VERIFIED (fixture mechanics; no quality claim)",
+  "note": "test fixture for the D-42 checker, not a measurement",
+  "latency": {
+    "p95_ms": 12.5
+  }
+}
