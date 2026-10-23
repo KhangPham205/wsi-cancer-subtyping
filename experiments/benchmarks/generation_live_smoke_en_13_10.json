@@ -1,0 +1,80 @@
+{
+  "benchmark": "generation_live_smoke",
+  "context_length": 8192,
+  "determinism": {
+    "all_equal": false,
+    "hashes": [
+      "ca32cc7940f5f326efd0b6222919dc5f291b61b2914b1676926fa8087b79ec6a",
+      "64ef747cb4a619d3bbbae00673dbd0ce2fa46739870efb011b73ae758cf10452",
+      "2c315e492fb90268e9fc9140c83516792a0170de69c865a7bea187c2626b2586"
+    ]
+  },
+  "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+  "generated_at": "2026-10-23T11:49:14Z",
+  "honesty_level": "REAL-VERIFIED (runtime mechanics; synthetic model; not clinical quality)",
+  "kind": "insight",
+  "language": "en",
+  "lease": {
+    "holder_kind": "cli",
+    "purpose": "llm_smoke"
+  },
+  "model": "qwen2.5:7b-instruct-q4_K_M",
+  "ollama_version": "0.40.6",
+  "provider": "ollama",
+  "repeat": 3,
+  "runs": [
+    {
+      "answer_id": "ins_85326bbb33b1672e",
+      "answer_sha256": "ca32cc7940f5f326efd0b6222919dc5f291b61b2914b1676926fa8087b79ec6a",
+      "decode_tok_s": 15.742977773205272,
+      "eval_count": 385,
+      "n_attempts": 1,
+      "outcome": "generated",
+      "outcome_detail": "clean",
+      "prefill_tok_s": 291.616682117128,
+      "request_id": "gen_f4a87b3851df438b",
+      "ttft_ms": 12539.360316999591,
+      "verdicts_by_rule": {},
+      "verdicts_total": 0
+    },
+    {
+      "answer_id": "ins_85326bbb33b1672e",
+      "answer_sha256": "64ef747cb4a619d3bbbae00673dbd0ce2fa46739870efb011b73ae758cf10452",
+      "decode_tok_s": 15.502551236737165,
+      "eval_count": 385,
+      "n_attempts": 1,
+      "outcome": "generated",
+      "outcome_detail": "clean",
+      "prefill_tok_s": 31298.470179104963,
+      "request_id": "gen_8cc9368e96604eef",
+      "ttft_ms": 101.16483000092558,
+      "verdicts_by_rule": {},
+      "verdicts_total": 0
+    },
+    {
+      "answer_id": "ins_85326bbb33b1672e",
+      "answer_sha256": "2c315e492fb90268e9fc9140c83516792a0170de69c865a7bea187c2626b2586",
+      "decode_tok_s": 15.523697165651113,
+      "eval_count": 385,
+      "n_attempts": 1,
+      "outcome": "generated",
+      "outcome_detail": "clean",
+      "prefill_tok_s": 29082.90980808617,
+      "request_id": "gen_ce60326cb6024504",
+      "ttft_ms": 101.33776499969827,
+      "verdicts_by_rule": {},
+      "verdicts_total": 0
+    }
+  ],
+  "size_vram": 2719586712,
+  "smoke_audit_db": true,
+  "unload": {
+    "foreign": [
+      "qwen2.5:7b-instruct-q4_K_M"
+    ],
+    "reachable": true,
+    "unloaded": [
+      "qwen2.5:7b-instruct-q4_K_M"
+    ]
+  }
+}
