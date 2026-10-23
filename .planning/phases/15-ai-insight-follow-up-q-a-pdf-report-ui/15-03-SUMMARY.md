@@ -73,7 +73,7 @@ key-decisions:
   - "Phase 14 runner-absent test premises updated to the implemented report_pdf runner (honest refusal is now report_snapshot_invalid on an empty spec)"
   - "report-render/1.0 registered in the benchmark hygiene allowlist alongside the other measurement schemas"
   - "Seeder ids-only test exempts exactly the documented processed_dir field; --only covered by a new test"
-  - "ADR-57/58/59 take the next free numbers on both branches (57, 58, 59)"
+  - "ADR-59/60/61 (first recorded as ADR-57/58/59; renumbered at the 2026-10-23 merge because Phase 16 already holds ADR-57/58 on planning/v1-clinicgraphrag)"
   - "Real-data UAT and VI review recorded BLOCKED with named missing prerequisites; no REAL-VERIFIED row, no record, no pushed commits"
 
 patterns-established:
@@ -218,7 +218,7 @@ status: complete
   arranged yet"** — scope file, vite-node export, 554-item packet builder plus
   record writer, both gate tests green in the absent state; VI stays
   UNVERIFIED, UI-05 BLOCKED, phase held open per D-70.
-- Task 8 close-out: ADR-57/58/59 (next free on both branches), ARCHITECTURE
+- Task 8 close-out: ADR-59/60/61 (renumbered from 57/58/59 at merge), ARCHITECTURE
   (routes, reporting package, data flow, on-disk layout), DEV_GUIDE (report
   extra, poppler, fonts, four-backend table, `WSI_REPORT_*`, VI procedure),
   TODO (Phase 15 section), AGENTS (exact counts plus the never-HTML rule),
@@ -264,6 +264,12 @@ Each task was committed atomically:
 - `docs/PDF-REPORT.md` — operator runbook; `15-UAT.md` — BLOCKED record.
 
 ## Decisions Made
+
+**Renumbered 2026-10-23 (merge into the Phase 16 branch):** these ADRs were first recorded as ADR-57,
+ADR-58 and ADR-59. Phase 16 had already recorded ADR-57 (single held-out unlock) and ADR-58 (model card 1.2
+held-out block) on `planning/v1-clinicgraphrag` on 2026-10-22, so the Phase 15 ADRs are ADR-59 (AI Screening
+Support Report renderer), ADR-60 (text-node answers, shared YAML texts) and ADR-61 (VI review gate). Content
+is unchanged; every reference was updated.
 
 - C1 fallback to running elements for the PDF footer/watermark (string-set
   `attr()` does not extract on WeasyPrint 70; verified per-page with counters).
@@ -400,7 +406,7 @@ user to add by hand — listed in the final message, not applied.)
   Task 5 (vitest 523, tsc clean, vite build ok, benchmark rows written,
   seeder `--only` verified), Task 6 (BLOCKED recorded in 15-UAT.md), Task 7
   (packet 554 items, record absent-state green, markers UNVERIFIED), Task 8
-  (ADR-57/58/59 on both branches checked, five suites green with exact counts).
+  (ADR numbers checked, renumbered to 59/60/61 at merge; five suites green with exact counts).
 - Re-ran plan `<verification>`: ai suite 4704 passed plus 1 pre-existing
   failure; backend 473 passed; experiments 640 passed plus 3 pre-existing
   failures; `grep INFERENCE_PIPELINE_VERSION` 0 hits; `decimal` grep 0 hits;

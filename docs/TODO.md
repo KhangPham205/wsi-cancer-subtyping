@@ -661,9 +661,9 @@ Remaining limitations and hand-offs:
 
 ## Phase 15 — AI Insight, follow-up Q&A & PDF report UI, I+S close (milestone v1.0)
 
-Plan: `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/`. Decisions: ADR-57 (WeasyPrint 70
-torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`), ADR-58 (text
-nodes plus registry-derived chips, shared backend YAML texts), ADR-59 (hash-bound VI review gate).
+Plan: `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/`. Decisions: ADR-59 (WeasyPrint 70
+torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`), ADR-60 (text
+nodes plus registry-derived chips, shared backend YAML texts), ADR-61 (hash-bound VI review gate).
 Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **No Fake/fixture/synthetic output is ever described as performance; every VI string stays UNVERIFIED.**
 

@@ -581,8 +581,8 @@ the network-dependent rows.
 
 ### Phase 15: the AI Screening Support Report
 
-Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-57
-(renderer, fonts, fetcher, identity), ADR-58 (text-node rendering, shared texts) and ADR-59 (VI review
+Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-59
+(renderer, fonts, fetcher, identity), ADR-60 (text-node rendering, shared texts) and ADR-61 (VI review
 gate). The operator runbook (`docs/PDF-REPORT.md`) covers rendering, verification, the benchmark, the
 E2E and the VI packet. Notes for developers:
 

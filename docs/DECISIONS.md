@@ -2628,7 +2628,7 @@ plan).
 
 ---
 
-## ADR-57: AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`
+## ADR-59: AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`
 
 **Status:** Accepted (Phase 15, 15-03; implements RPT-01/RPT-02/RPT-03 at I+S; R rows wait for the real-data gate).
 
@@ -2666,7 +2666,7 @@ template gains keys (the snapshot `resolved` set and `TEMPLATE_TEXT_KEYS` move t
 
 ---
 
-## ADR-58: Answers render as text nodes plus registry-derived citation chips; web/PDF shared texts come from backend YAML
+## ADR-60: Answers render as text nodes plus registry-derived citation chips; web/PDF shared texts come from backend YAML
 
 **Status:** Accepted (Phase 15, 15-01..15-03; R-16, R-21, R-34).
 
@@ -2700,7 +2700,7 @@ streaming is proposed (v2, gated on the Phase 17 zero-leak result).
 
 ---
 
-## ADR-59: Vietnamese wording review gate with a hash-bound record (R-21, Q-F)
+## ADR-61: Vietnamese wording review gate with a hash-bound record (R-21, Q-F)
 
 **Status:** Accepted as a gate (Phase 15, 15-03 Task 7); the loop is open — UI-05 is BLOCKED until a native
 Vietnamese medical reviewer signs off.
