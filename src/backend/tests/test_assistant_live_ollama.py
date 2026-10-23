@@ -352,7 +352,7 @@ def test_live_e2e_cmu1_report_and_followup(tmp_path):
         "retriever": "fixture" if use_fixture_index else "graphrag",
         "assistant_query_embedder": "ollama",
     }
-    settings = make_test_settings(tmp_path, tmp_path, **params)
+    settings = make_test_settings(tmp_path, params.pop("data_dir"), **params)
     mem_before = _meminfo()
     vram_before = _vram_mib()
     record: dict = {
@@ -368,7 +368,7 @@ def test_live_e2e_cmu1_report_and_followup(tmp_path):
     }
     with TestClient(create_app(settings)) as client:
         slides = client.get("/api/slides").json()
-        matches = [row for row in slides if "CMU-1" in str(row.get("name", ""))]
+        matches = [row for row in slides if "CMU-1" in str(row.get("display_name", ""))]
         assert matches, "CMU-1.svs is not listed by the API"
         sid = matches[0]["slide_id"]
         ext = save_extraction(client, sid, roi=ROI_16)
@@ -500,7 +500,7 @@ def test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary(tmp_path):
         "retriever": "graphrag",
         "assistant_query_embedder": "ollama",
     }
-    settings = make_test_settings(tmp_path, tmp_path, **params)
+    settings = make_test_settings(tmp_path, params.pop("data_dir"), **params)
     mem_before = _meminfo()
     vram_before = _vram_mib()
     cli = subprocess.Popen(
@@ -533,7 +533,7 @@ def test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary(tmp_path):
                 time.sleep(2.0)
             assert cli.poll() is None, "the batch CLI exited before holding the lease"
             slides = client.get("/api/slides").json()
-            matches = [row for row in slides if "CMU-1" in str(row.get("name", ""))]
+            matches = [row for row in slides if "CMU-1" in str(row.get("display_name", ""))]
             assert matches, "CMU-1.svs is not listed by the API"
             sid = matches[0]["slide_id"]
             ext = save_extraction(client, sid, roi=ROI_16)

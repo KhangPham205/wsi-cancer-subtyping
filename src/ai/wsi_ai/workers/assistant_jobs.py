@@ -47,6 +47,15 @@ class RetrieverAdapter:
     Phase 13 ``Retriever`` protocol (``index_identity`` / ``retrieve`` /
     ``attribution_snapshot``). The snapshot comes from the opened index's
     registry snapshot, never re-read.
+
+    Shape note: :meth:`GraphRAGRetriever.retrieve` speaks the D-32 wrapper
+    (``{status, status_reason, index_id, content_sha256, pack}``) while the
+    Phase 13 protocol — and :class:`FixtureRetriever` — trade the raw
+    EvidencePack-1.0 mapping. :meth:`retrieve` unwraps the D-32 envelope so
+    the pipeline always receives the raw pack; without the unwrap the
+    pipeline hashes a pack with no ``input.intent`` and refuses with
+    ``grounding_failed`` even when retrieval succeeded (found live 2026-10-23
+    in 14-03 Task 5).
     """
 
     def __init__(self, rag: Any, inner: Any) -> None:
@@ -66,7 +75,7 @@ class RetrieverAdapter:
         question: str | None,
         language: str = "en",
     ) -> Mapping[str, Any]:
-        return self._inner.retrieve(
+        mapping = self._inner.retrieve(
             task_id=task_id,
             predicted_label=predicted_label,
             confidence=confidence,
@@ -74,6 +83,14 @@ class RetrieverAdapter:
             question=question,
             language=language,
         )
+        result = dict(mapping)
+        inner = result.get("pack")
+        if "input" not in result and isinstance(inner, Mapping):
+            # D-32 wrapper from GraphRAGRetriever: hand the pipeline the raw
+            # pack it is pinned to. FixtureRetriever already returns the raw
+            # pack (it carries "input"), so it passes through untouched.
+            return dict(inner)
+        return result
 
     def attribution_snapshot(self) -> Mapping[str, Any]:
         snapshot = getattr(self._rag, "registry_snapshot", None)
