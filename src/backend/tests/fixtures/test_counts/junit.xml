@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="1" failures="1" skipped="2" tests="7" time="1.234" timestamp="2026-01-01T00:00:00.000000" hostname="HOST">
+    <testcase classname="tests.test_alpha" name="test_passes_one" time="0.001"/>
+    <testcase classname="tests.test_alpha" name="test_passes_two" time="0.001"/>
+    <testcase classname="tests.test_beta" name="test_passes_three" time="0.002"/>
+    <testcase classname="tests.test_beta" name="test_fails" time="0.003">
+      <failure message="assert 1 == 2">assert 1 == 2</failure>
+    </testcase>
+    <testcase classname="tests.test_gamma" name="test_setup_error" time="0.000">
+      <error message="failed on setup with &quot;RuntimeError: fixture broke&quot;">RuntimeError: fixture broke</error>
+    </testcase>
+    <testcase classname="tests.test_delta" name="test_needs_real_model" time="0.000">
+      <skipped type="pytest.skip" message="the real model is not registered">tests/test_delta.py:12: the real model is not registered</skipped>
+    </testcase>
+    <testcase classname="tests.test_delta" name="test_needs_real_corpus" time="0.000">
+      <skipped type="pytest.skip" message="the real model is not registered">tests/test_delta.py:30: the real model is not registered</skipped>
+    </testcase>
+  </testsuite>
+</testsuites>
