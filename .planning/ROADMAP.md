@@ -728,7 +728,7 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 9/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
+**Plans**: 10/10 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
@@ -764,6 +764,7 @@ Plans:
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 
 - [x] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped, smoke exit 0 with 3/3 generated VI, subset note with swap 0 pages; EN insight/follow-up served fallback via R-DX-01 — recorded FAIL, GEN-01 stays open; trained-result smoke skipped, no registered model)
+- [x] 13-10-PLAN.md — Gap closure: offline prompt/repair tuning (prompts-1.1.0, fingerprint-only ruleset, `qwen_live_dx` scenarios) + HUMAN CHECKPOINT live re-run + ADR-60 + Phase 14 CMU-1 cross-check (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped with EN insight served clean, EN smokes 3/3 + 3/3 served exceeding the 2-of-3 threshold, VI clean — GEN-01 R MET and closed; E2E cross-check honest fallback on R-CITE-02 x3 alone with R-DX-01 gone, recorded in the 14-03 addendum)
 
 ### Phase 14: Assistant service integration
 

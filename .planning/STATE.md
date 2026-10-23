@@ -9,7 +9,7 @@ status: executing
 stopped_at: Completed 15-03-PLAN.md
 last_updated: "2026-10-23T08:30:00.000Z"
 last_activity: 2026-10-23
-last_activity_desc: 13-09 live Ollama suite plus smoke plus quiet-window re-measure complete (live test file, REAL-VERIFIED smoke JSON, comparison note; 2 commits; suite 5 passed, smoke exit 0; EN-fallback finding recorded, GEN-01 stays open, phase verification deferred)
+last_activity_desc: 13-10 gap closure complete live 2026-10-23 (prompts-1.1.0 tuning, repeat-3 EN smokes 3/3 + 3/3 served, GEN-01 R MET and closed, CMU-1 E2E cross-check recorded; 3 commits; ADR-60)
 state_head: 6b20bca266f3aeffc7a2a71fbbb47c345562ffdc
 progress:
   total_phases: 15
@@ -33,7 +33,7 @@ leakage-safe protocol, evidence-cited and safety-filtered generation, or a plain
 
 Current Plan: 3 of 3 (Phase 15 ai-insight-follow-up-q-a-pdf-report-ui — 15-01 DONE, 15-02 DONE, 15-03 DONE I+S; phase held open on UI-05 + R rows)
 Phase: 15 (ai-insight-follow-up-q-a-pdf-report-ui) — 15-01 DONE, 15-02 DONE, 15-03 NEXT
-Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 9/9 (13-09 done live 2026-10-23: `-m ollama` suite 5 passed, smoke exit 0, quiet-window note; EN-fallback finding open, GEN-01 not closed, verification deferred) · Phase 14 3/3 (14-01 done 2026-10-22 at I+S plus live R closed 2026-10-23: D-42 unload proof passed un-skipped, VRAM 2731 -> 4 MiB, REAL-VERIFIED `assistant_arbitration_live_unload.json`; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open; Task 5 run live 2026-10-23 on "Continue and execute it for now": status cold-then-warm passed, adapter D-32-unwrap fix in `4953a0e`, E2E served the honest fallback (validation_failed, R-DX-01 x3, same EN cause as 13-09) with cites unmet, yield skipped on no task YAML, no live JSON written, R parts stay open)
+Plan: Phase 11 32/32 · Phase 12 12/12 · Phase 13 10/10 (13-10 done live 2026-10-23: prompts-1.1.0 tuning with `qwen_live_dx` offline proof, `-m ollama` suite 5 passed un-skipped with EN insight served clean, EN smokes 3/3 + 3/3 served over the 2-of-3 threshold, VI clean — GEN-01 R MET and closed, ADR-60; CMU-1 E2E cross-check honest fallback on R-CITE-02 x3 alone with R-DX-01 gone, in the 14-03 addendum; phase verification deferred) · Phase 14 3/3 (14-01 done 2026-10-22 at I+S plus live R closed 2026-10-23: D-42 unload proof passed un-skipped, VRAM 2731 -> 4 MiB, REAL-VERIFIED `assistant_arbitration_live_unload.json`; 14-02 done 2026-10-22: store/cache/gate/runners/API at I+S, SVC-01/04 done, SVC-05 open on .env confirmation; 14-03 done 2026-10-22: status/preflight/guard/panel/ADR-25 at I+S, SVC-02/03/06 R deferred by user "defer live", screenshots open; Task 5 run live 2026-10-23 on "Continue and execute it for now": status cold-then-warm passed, adapter D-32-unwrap fix in `4953a0e`, E2E served the honest fallback (validation_failed, R-DX-01 x3, same EN cause as 13-09) with cites unmet, yield skipped on no task YAML, no live JSON written, R parts stay open)
 Status: Executing — Phases 4–10 complete; Phases 11–13 merged from `planning/phase13-clinicgraphrag` on 2026-10-20; Phase 16 planned (29 plans, not executed)
 Last activity: 2026-10-22 — 15-02 follow-up Q&A chat complete (hook, input, suggestions, QAChat, badge expander, chat axe gate; 5 commits incl. the experiments assistant-isolation cause-fix; I+S, Playwright not runnable on Node 18 host)
 
@@ -48,7 +48,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 216/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 13 (9/9, GEN-01 open on the EN live-finding), 14 (3/3); 15 (3/3, held open on UI-05 + R rows); planned: 16 (0/29)
+Progress: [██████████████████░░] 216/248 plans ([███████░░░] 67%) — 8/15 v1.0 phases complete (04–12; Phase 10 closed by user override with XAI-03 deferred; Phase 12 verification deferred to another model per user choice); executed, verification pending: 11 (32/32), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold), 14 (3/3); 15 (3/3, held open on UI-05 + R rows); planned: 16 (0/29)
 
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
@@ -291,6 +291,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 13-grounded-generation-safety-engine P07 | 15min | 3 tasks | 7 files |
 | Phase 13-grounded-generation-safety-engine P08 | 34min | 3 tasks | 13 files |
 | Phase 13-grounded-generation-safety-engine P09 | ~2h wall (≈25 min live GPU) | 2 tasks | 3 files |
+| Phase 13-grounded-generation-safety-engine P10 | ~1h wall (≈20 min live GPU: suite x2, 2 smokes, E2E) | 3 tasks | 21 files |
 | Phase 11-knowledge-base-corpus-kg P29 | 2 sessions 2026-10-20 | 3 tasks | 38 files |
 | Phase 11-knowledge-base-corpus-kg P30 | 2 sessions 2026-10-20 | 3 tasks | 6 files |
 | Phase 11-knowledge-base-corpus-kg P31 | 28min | 3 tasks | 7 files |

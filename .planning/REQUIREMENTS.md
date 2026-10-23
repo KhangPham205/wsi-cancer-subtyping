@@ -340,7 +340,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Generation (GEN) — Phase 13
 
-- [ ] **GEN-01** (I,S,R): A provider protocol plus:
+- [x] **GEN-01** (I,S,R): A provider protocol plus:
   - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
     / idle / total timeouts, cancellation, identical runner options on every call);
   - `FakeProvider` with scripted scenarios in EN and VI.
@@ -352,6 +352,16 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   2 attempts) while VI insight generated clean and VI follow-up abstained safely — the R
   success criterion "a live run produces a report" is not met in EN, so the requirement stays
   open; prompt/repair tuning with version bumps is follow-up work.*
+  *R closed 2026-10-23 (13-10, `c73bbb3` + `f77ed33`, ADR-60): generation-side tuning only
+  (prompts-1.1.0 — system framing, per-intent exemplars, repair rewrite template; ruleset
+  fingerprint-only, patterns byte-identical). Live on the bumped set: marked suite 5 passed
+  un-skipped (EN insight `generated/clean` 1 attempt, zero verdicts); EN insight smoke 3/3
+  `generated/clean` and EN follow-up smoke 3/3 `generated/unanswerable` (1 attempt each,
+  zero verdicts) — both EN configs exceed the 2-of-3 majority threshold, VI clean, nothing
+  cherry-picked (`generation_live_smoke_en_13_10.json`,
+  `generation_live_followup_en_13_10.json`, REAL-VERIFIED mechanics). CMU-1 E2E cross-check:
+  honest fallback with R-CITE-02 x3 alone (R-DX-01 gone on the real stack); that residual
+  belongs to Phase 14 SVC-03/06 R, not this requirement.*
 - [x] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
@@ -431,6 +441,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   items E1–E8, SYNTHETIC-TESTED) but completed as the honest fallback (validation_failed,
   R-DX-01 x3 — same EN root cause as 13-09, GEN-01 open), so the cites assertion was not met
   and no `assistant_e2e_cmu1.json` was written; this R stays open.*
+  *Cross-checked 2026-10-23 after the 13-10 prompt bump (14-03-SUMMARY addendum): honest
+  fallback again, now R-CITE-02 x3 alone with R-DX-01 gone on the real stack; still open
+  on that residual.*
 
 ### Insight and Q&A UI (UI) — Phase 15
 
