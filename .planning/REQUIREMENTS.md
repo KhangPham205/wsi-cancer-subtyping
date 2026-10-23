@@ -344,6 +344,14 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
     / idle / total timeouts, cancellation, identical runner options on every call);
   - `FakeProvider` with scripted scenarios in EN and VI.
+  *Live-probed 2026-10-23 (13-09, `24f0c2b`): provider mechanics verified live — digest pin
+  match, schema-valid JSON with enum cites on every attempt, served cites all resolving,
+  code-owned fixed blocks, audit with digest/server/sha parity, SYNTHETIC-TESTED labelling,
+  triple-run determinism reported unequal (3 distinct hashes). But EN insight served
+  `fallback/validation_failed` (R-DX-01 x3, 3 attempts) and EN follow-up likewise (R-DX-01 x2,
+  2 attempts) while VI insight generated clean and VI follow-up abstained safely — the R
+  success criterion "a live run produces a report" is not met in EN, so the requirement stays
+  open; prompt/repair tuning with version bumps is follow-up work.*
 - [x] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused

@@ -118,8 +118,10 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (completed 2026-10-22)
   expansion + RRF, provenance checks, EvidencePack, gold set
 
-- [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
-  router, EN/VI rule engine, repair/fallback, renderer, audit
+- [x] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
+  router, EN/VI rule engine, repair/fallback, renderer, audit (executed 2026-10-23, 9/9; live suite
+  5 passed, smoke exit 0, quiet-window note; EN-fallback finding open so GEN-01 stays open;
+  verification deferred to another model per user choice)
 
 - [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
   Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S, live R deferred)
@@ -724,7 +726,7 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 8/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
+**Plans**: 9/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
@@ -759,7 +761,7 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 
-- [ ] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R)
+- [x] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped, smoke exit 0 with 3/3 generated VI, subset note with swap 0 pages; EN insight/follow-up served fallback via R-DX-01 — recorded FAIL, GEN-01 stays open; trained-result smoke skipped, no registered model)
 
 ### Phase 14: Assistant service integration
 
