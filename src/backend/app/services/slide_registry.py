@@ -11,10 +11,16 @@ Design notes
   changes are tracked separately by ``file_version`` (size + mtime + inode) for
   cache invalidation — see ``slide_manager``.
 * Discovery is stat-only (no OpenSlide open) so listing stays cheap.
+* The discovery cache is keyed on a directory-tree signature (the mtimes of the
+  data directory and every subdirectory), so a slide published into a nested
+  directory such as ``tcga_nsclc/slides/<file_id>/`` appears without a restart
+  (18 D-13). Only directories are stat-ed, never files, and symlinks are not
+  followed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from dataclasses import dataclass
@@ -55,23 +61,24 @@ class FileVersion:
 class SlideRegistry:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir: Path = data_dir.resolve()
-        self._cache: tuple[int, list[SlideRecord]] | None = None
+        self._cache: tuple[str, list[SlideRecord]] | None = None
 
     # --------------------------------------------------------------- discovery
     def discover(self) -> list[SlideRecord]:
         """List supported slides under the data directory (stat-only)."""
         try:
-            dir_stat = self.data_dir.stat()
+            self.data_dir.stat()
         except OSError:
             self._cache = None
             return []
 
-        if self._cache is not None and self._cache[0] == dir_stat.st_mtime_ns:
+        signature = self._tree_signature()
+        if self._cache is not None and self._cache[0] == signature:
             return self._cache[1]
 
         records: list[SlideRecord] = []
         if not self.data_dir.is_dir():
-            self._cache = (dir_stat.st_mtime_ns, records)
+            self._cache = (signature, records)
             return records
 
         for root, _dirs, files in os.walk(self.data_dir, followlinks=False):
@@ -89,7 +96,7 @@ class SlideRegistry:
                     continue
 
         records.sort(key=lambda r: r.display_name.lower())
-        self._cache = (dir_stat.st_mtime_ns, records)
+        self._cache = (signature, records)
         return records
 
     def list_summaries(self) -> list[SlideSummary]:
@@ -113,6 +120,35 @@ class SlideRegistry:
         return FileVersion(st.st_size, st.st_mtime_ns, st.st_ino)
 
     # --------------------------------------------------------------- internals
+    def _tree_signature(self) -> str:
+        """Hex sha256 over the sorted (relpath, st_mtime_ns) of the data directory and every subdirectory.
+
+        Directory stats only (no file stats), ``follow_symlinks=False`` throughout, so a symlinked
+        directory is neither entered nor stat-ed through its target. A directory that disappears or
+        cannot be read while walking is left out of the signature (the next change re-keys the cache).
+        """
+        entries: list[tuple[str, int]] = []
+        stack: list[tuple[str, str]] = [(str(self.data_dir), ".")]
+        while stack:
+            abs_dir, rel_dir = stack.pop()
+            try:
+                entries.append((rel_dir, os.stat(abs_dir, follow_symlinks=False).st_mtime_ns))
+                with os.scandir(abs_dir) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                rel = entry.name if rel_dir == "." else f"{rel_dir}/{entry.name}"
+                                stack.append((entry.path, rel))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        entries.sort()
+        digest = hashlib.sha256()
+        for rel, mtime_ns in entries:
+            digest.update(f"{rel}\0{mtime_ns}\n".encode())
+        return digest.hexdigest()
+
     def _make_record(self, path: Path) -> SlideRecord:
         # Reject symlinks that escape the data directory (resolve follows links).
         if not self._is_within_data_dir(path):

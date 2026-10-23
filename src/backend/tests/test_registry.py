@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import statistics
+import time
 from pathlib import Path
 
 import pytest
@@ -95,3 +97,59 @@ def test_stat_error_log_has_no_file_name(
     assert str(data_dir) not in text
     assert str(data_dir.resolve()) not in text
     assert ".svs" not in text
+
+
+def test_new_slide_in_nested_dir_is_discovered_without_restart(data_dir: Path, wsi_path: Path) -> None:
+    """18 D-13: a slide published into data/raw/tcga_nsclc/slides/<file_id>/ is listed by the same registry."""
+    reg = SlideRegistry(data_dir)
+    assert [r.display_name for r in reg.discover()] == ["sample"]
+
+    time.sleep(0.02)  # stay clear of the filesystem timestamp granularity
+    nested = data_dir / "tcga_nsclc" / "slides" / "file-0001"
+    nested.mkdir(parents=True)
+    make_pyramidal_tiff(nested / "x.tif", base=512, num_levels=2)
+
+    names = {r.display_name for r in reg.discover()}
+    assert names == {"sample", "x"}
+
+    # A second slide dropped into the already known nested directory is seen too.
+    time.sleep(0.02)
+    make_pyramidal_tiff(nested / "y.tif", base=512, num_levels=2)
+    assert {r.display_name for r in reg.discover()} == {"sample", "x", "y"}
+
+
+def test_unchanged_tree_reuses_cache(data_dir: Path, wsi_path: Path) -> None:
+    nested = data_dir / "cohort" / "slides"
+    nested.mkdir(parents=True)
+    make_pyramidal_tiff(nested / "a.tif", base=512, num_levels=2)
+    reg = SlideRegistry(data_dir)
+    first = reg.discover()
+    assert reg.discover() is first
+
+
+def test_symlinked_directory_is_not_entered_by_signature(data_dir: Path, wsi_path: Path, tmp_path: Path) -> None:
+    """The signature never follows a directory symlink: a change behind the link does not re-key the cache."""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    os.symlink(outside, data_dir / "linked", target_is_directory=True)
+    reg = SlideRegistry(data_dir)
+    before = reg._tree_signature()
+    time.sleep(0.02)
+    (outside / "sub").mkdir()
+    assert reg._tree_signature() == before
+
+
+def test_tree_signature_cost_is_bounded(tmp_path: Path) -> None:
+    """300 nested directories: the signature stays well under 50 ms (median of 5 calls)."""
+    root = tmp_path / "many"
+    for i in range(30):
+        for j in range(10):
+            (root / f"c{i:02d}" / f"s{j:02d}").mkdir(parents=True)
+    reg = SlideRegistry(root)
+    reg._tree_signature()  # warm the dentry cache
+    timings = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        reg._tree_signature()
+        timings.append(time.perf_counter() - t0)
+    assert statistics.median(timings) < 0.05
