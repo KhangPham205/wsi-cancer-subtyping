@@ -37,11 +37,11 @@ def _flatten(mapping, prefix, flat) -> None:
         flat[prefix] = mapping
 
 
-def _expected_keys() -> set[tuple[str, str]]:
+def _expected_keys(export_path: Path) -> set[tuple[str, str]]:
     scope = yaml.safe_load(SCOPE.read_text(encoding="utf-8"))
     expected: set[tuple[str, str]] = set()
-    export = json.loads((REPO / "data" / "reviews" / "i18n_export.json").read_text(encoding="utf-8")) \
-        if (REPO / "data" / "reviews" / "i18n_export.json").is_file() else None
+    # The fresh tmp export from _build_packet, never a stale git-ignored copy under data/reviews/.
+    export = json.loads(export_path.read_text(encoding="utf-8")) if export_path.is_file() else None
     for entry in scope["files"]:
         path = str(entry["path"])
         kind = str(entry["kind"])
@@ -94,6 +94,6 @@ def test_packet_lists_every_scoped_vi_string(tmp_path: Path) -> None:
     assert rows, "packet.csv holds no rows"
     assert tuple(rows[0].keys()) == EXPECTED_COLUMNS
     packet_keys = {(row["file"], row["key"]) for row in rows}
-    assert packet_keys == _expected_keys()
+    assert packet_keys == _expected_keys(tmp_path / "i18n_export.json")
     assert all(row["en"] for row in rows)
     assert all(row["verdict"] == "" and row["vi_proposed"] == "" for row in rows)
