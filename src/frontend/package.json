@@ -1,6 +1,6 @@
 {
   "name": "wsi-frontend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Phase 1 WSI viewer frontend: React + OpenSeadragon Deep Zoom client.",
