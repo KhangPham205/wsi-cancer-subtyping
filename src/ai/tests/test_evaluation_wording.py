@@ -6,16 +6,27 @@ boundary. Nothing here is evidence of model performance.
 
 from __future__ import annotations
 
+import importlib
 import itertools
+import sys
+from pathlib import Path
 
 import pytest
+from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.wording import (
     BANNED_PHRASES,
     CODES,
     FAMILIES,
+    check_heldout_text,
     comparison_wording,
+    descriptive_comparison_wording,
     detectable_delta_statement,
+    held_out_access_line,
+    held_out_label,
 )
+from wsi_ai.privacy import scan_public_payload
+
+_EXPERIMENTS_DIR = Path(__file__).resolve().parents[3] / "experiments"
 
 
 def _word(**overrides):
@@ -128,3 +139,132 @@ def test_detectable_delta_statement_a_priori_and_observed():
         detectable_delta_statement(0)
     with pytest.raises(ValueError):
         detectable_delta_statement(120, observed_ci_half_width=-0.1)
+
+
+def test_held_out_label_renders_access_count_and_passes_privacy_scan():
+    first = held_out_label(30, 5, 1)
+    assert first == "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))"
+    second = held_out_label(30, 5, 2)
+    assert second.endswith("test accessed 2 time(s))")
+    for text in (first, second):
+        assert text.startswith(wording.HELD_OUT_LABEL_PREFIX)
+        assert scan_public_payload(text, forbid_internal_ids=True) == []
+    for bad in (0, -1, 1.5, True, "1", None):
+        with pytest.raises(ValueError):
+            held_out_label(30, 5, bad)
+    with pytest.raises(ValueError):
+        held_out_label(-1, 5, 1)
+
+
+def test_held_out_access_line_counts():
+    assert held_out_access_line(2, 1) == "test accessed 2 time(s); recomputed 1 time(s)"
+    assert held_out_access_line(1, 0) == "test accessed 1 time(s); recomputed 0 time(s)"
+    with pytest.raises(ValueError):
+        held_out_access_line(0, 0)
+    with pytest.raises(ValueError):
+        held_out_access_line(1, -1)
+
+
+def test_synthetic_banner_and_confound_single_source():
+    assert wording.SYNTHETIC_FIXTURE_BANNER == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+    assert wording.R24_CONFOUND_NOTE.startswith("Confound (R-24): V0 reads 256-native patches")
+    sys.path.insert(0, str(_EXPERIMENTS_DIR))
+    try:
+        stats_compare = importlib.import_module("stats_compare")
+    finally:
+        sys.path.remove(str(_EXPERIMENTS_DIR))
+    assert stats_compare.SYNTHETIC_BANNER is wording.SYNTHETIC_FIXTURE_BANNER
+    assert stats_compare.R24_CONFOUND_NOTE is wording.R24_CONFOUND_NOTE
+
+
+def test_cv_analysis_banner_is_the_wording_constant():
+    """IN-06a: ``cv_analysis`` keeps the name but holds the one wording object, text unchanged."""
+    from wsi_ai.evaluation import cv_analysis
+
+    assert cv_analysis.SYNTHETIC_BANNER is wording.SYNTHETIC_FIXTURE_BANNER
+    assert cv_analysis.SYNTHETIC_BANNER == "SYNTHETIC FIXTURE — pipeline check only, not performance"
+
+
+def test_descriptive_comparison_wording_adds_test_context():
+    result = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.03, [-0.08, 0.14], 30)
+    assert result["code"] == "descriptive"
+    assert result["text"] == (
+        "Descriptive test-set difference V4 − V3: Δ = +0.030, 95 % CI [-0.080, 0.140] "
+        "(not a confirmatory test; n = 30)"
+    )
+    assert result["text"].startswith("Descriptive test-set difference V4 − V3")
+    assert "not a confirmatory test; n = 30" in result["text"]
+    # a zero delta, and even a CI that excludes zero, is never ranked
+    zero = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.0, [-0.1, 0.1], 30)
+    assert zero["code"] == "descriptive"
+    excluding = descriptive_comparison_wording("V4", "V3", "roc_auc", 0.2, [0.1, 0.3], 30)
+    assert excluding["code"] == "descriptive"
+    for text in (zero["text"], excluding["text"]):
+        lowered = text.lower()
+        for word in ("better", "worse", "higher", "lower", "no detectable"):
+            assert word not in lowered
+
+
+def test_descriptive_comparison_wording_v0_pair_carries_confound():
+    for a, b in (("V4", "V0"), ("V0", "V1")):
+        result = descriptive_comparison_wording(a, b, "roc_auc", 0.03, [-0.08, 0.14], 30)
+        assert result["code"] == "descriptive"
+        assert result["text"].endswith(wording.R24_CONFOUND_NOTE)
+    other = descriptive_comparison_wording("V1", "V2", "roc_auc", 0.03, [-0.08, 0.14], 30)
+    assert wording.R24_CONFOUND_NOTE not in other["text"]
+    assert "R-24" not in other["text"]
+
+
+def test_descriptive_comparison_wording_undefined_inputs():
+    for kwargs in (
+        {"delta": None, "ci95": [-0.08, 0.14]},
+        {"delta": 0.03, "ci95": None},
+        {"delta": float("nan"), "ci95": [-0.08, 0.14]},
+        {"delta": 0.03, "ci95": [0.14, -0.08]},
+    ):
+        result = descriptive_comparison_wording("V4", "V3", "roc_auc", n=30, **kwargs)
+        assert result["code"] == "undefined"
+        assert result["text"].startswith("Undefined for V4 versus V3 on roc_auc:")
+        assert "Δ =" not in result["text"]
+        assert "nan" not in result["text"].lower().replace("finite", "")
+    with pytest.raises(ValueError):
+        descriptive_comparison_wording("V4", "V3", "roc_auc", 0.03, [-0.08, 0.14], 0)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "no difference",
+        "No Difference",
+        "equivalent",
+        "outperform",
+        "proves",
+        "state-of-the-art",
+        "clinically proven",
+        "diagnostic accuracy",
+        "The model is validated on the test set.",
+        "validated",
+        "severity",
+        "A severity estimate",
+        "evaluated once",
+        "evaluated  once",
+        "The test was Evaluated Once.",
+    ],
+)
+def test_heldout_banned_patterns_reject_d30_phrases(phrase):
+    with pytest.raises(ValueError):
+        check_heldout_text(f"Result: {phrase}")
+
+
+def test_heldout_banned_patterns_negations_allowed():
+    assert BANNED_PHRASES == ("no difference", "equivalent", "outperform", "proves")
+    for text in (
+        "not clinically validated",
+        "Not clinically validated",
+        "not validated explanations",
+        "model confidence (not severity)",
+        "Model confidence (not severity or stage).",
+    ):
+        assert check_heldout_text(text) == text
+    with pytest.raises(ValueError, match="validated"):
+        check_heldout_text("Explanations are validated. Not clinically relevant.")

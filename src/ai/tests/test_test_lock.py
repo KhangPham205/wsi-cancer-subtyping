@@ -71,6 +71,22 @@ def test_first_synthetic_access_granted(locks_root):
     assert len(doc["accesses"]) == 1
 
 
+def test_acquire_uses_the_module_lock_timeout(locks_root, monkeypatch):
+    """IN-01: the file-lock wait comes from ``LOCK_TIMEOUT_S``, the one value in effect."""
+    monkeypatch.setattr(tl, "LOCK_TIMEOUT_S", 7)
+    seen: list[float] = []
+    real_acquire = tl.FileLock.acquire
+
+    def recording_acquire(self, timeout_s=0.0, poll_s=0.1):
+        seen.append(timeout_s)
+        return real_acquire(self, timeout_s=timeout_s, poll_s=poll_s)
+
+    monkeypatch.setattr(tl.FileLock, "acquire", recording_acquire)
+    grant = acquire(new_lock(), subject("a"))
+    assert seen == [7]
+    assert (grant.access_index, grant.test_access_count, grant.is_new) == (1, 1, True)
+
+
 def test_grant_and_access_record_carry_task_id_and_test_set_sha256(locks_root, tmp_path):
     lock = new_lock()
     for i, run_id in enumerate(["r1", "r2"]):
@@ -289,3 +305,105 @@ def test_write_test_access_record_refuses_disallowed_run_dir():
     grant = acquire(lock, subject("a"))
     with pytest.raises(RunDirError):
         write_test_access_record(Path("/usr/lib/not-allowed-run-dir"), grant)
+
+
+def test_write_test_access_record_default_path_unchanged(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant)
+    assert out == (tmp_path / "run" / "test" / "test_access.json").resolve()
+    explicit = write_test_access_record(tmp_path / "run2", grant, relpath="test/test_access.json")
+    assert out.read_bytes() == explicit.read_bytes()
+
+
+def test_write_test_access_record_relpath_under_test_only(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    run = tmp_path / "run"
+    for ok in ("test/rerun_1/test_access.json", "test/attention_access.json"):
+        out = write_test_access_record(run, grant, relpath=ok)
+        assert out == (run / ok).resolve()
+        assert json.loads(out.read_text())["schema"] == "test-access/1.0"
+    for bad in ("../x.json", "/abs.json", "other/x.json", "test/../x.json", "test/x.txt", "test", "test/", "test\\x.json", ""):
+        with pytest.raises(ValueError):
+            write_test_access_record(run, grant, relpath=bad)
+    assert sorted(p.relative_to(run).as_posix() for p in run.rglob("*")) == [
+        "test",
+        "test/attention_access.json",
+        "test/rerun_1",
+        "test/rerun_1/test_access.json",
+    ]
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_write_test_access_record_refuses_before_creating_any_directory(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    run = tmp_path / "fresh_run"
+    with pytest.raises(ValueError):
+        write_test_access_record(run, grant, relpath="other/x.json")
+    assert not run.exists()
+
+
+def test_write_test_access_record_carries_lock_key(locks_root, tmp_path):
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant, relpath="test/rerun_1/test_access.json")
+    rec = json.loads(out.read_text())
+    assert rec["task_id"] == lock.task_id == TASK
+    assert rec["test_set_sha256"] == lock.test_set_sha256
+
+
+def test_write_test_access_record_keeps_the_first_record_of_a_restart(locks_root, tmp_path):
+    """WR-05: a restart (same access, ``is_new`` false) never replaces the evidence of the first access; it appends to
+    ``evaluations``. A record of another access index at the same path is still replaced."""
+    lock = new_lock()
+    first = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", first)
+    original = json.loads(out.read_text())
+    assert "evaluations" not in original and original["is_new"] is True
+
+    again = acquire(lock, subject("a"), run_id="r2")
+    assert again.is_new is False
+    write_test_access_record(tmp_path / "run", again)
+    kept = json.loads(out.read_text())
+    assert {k: v for k, v in kept.items() if k != "evaluations"} == original  # the first record is untouched
+    assert kept["evaluations"] == [{
+        "acquired_at": again.acquired_at, "is_new": False, "lock_file_sha256_after": again.lock_file_sha256_after,
+    }]
+    write_test_access_record(tmp_path / "run", again)
+    assert len(json.loads(out.read_text())["evaluations"]) == 2
+
+    second = acquire(lock, subject("b"), run_id="r3", new_access=True, reason="a different frozen model set")
+    write_test_access_record(tmp_path / "run", second)
+    assert json.loads(out.read_text())["access_index"] == 2  # another access does not inherit the first one's record
+
+
+def test_write_test_access_record_is_atomic(locks_root, tmp_path, monkeypatch):
+    """WR-05: the record goes through a temporary file and ``os.replace``; a failed replace leaves the old file whole."""
+    lock = new_lock()
+    grant = acquire(lock, subject("a"))
+    out = write_test_access_record(tmp_path / "run", grant)
+    before = out.read_bytes()
+    again = acquire(lock, subject("a"), run_id="r2")
+
+    def broken(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tl.os, "replace", broken)
+    with pytest.raises(OSError, match="disk full"):
+        write_test_access_record(tmp_path / "run", again)
+    assert out.read_bytes() == before
+    assert [p.name for p in out.parent.iterdir()] == ["test_access.json"]  # no temporary file is left behind
+
+
+def test_recorded_access_count_reads_the_lock_of_a_manifest(locks_root):
+    """WR-01: the count of the lock, found through the manifest's ``test_lock`` block, read only; unknown when absent."""
+    lock = new_lock()
+    block = {"test_lock": {"task_id": lock.task_id, "test_set_sha256": lock.test_set_sha256}}
+    assert tl.recorded_access_count(block) == 0 and not locks_root.exists()  # read only: nothing is created
+    acquire(lock, subject("a"))
+    acquire(lock, subject("b"), run_id="r2", new_access=True, reason="a different frozen model set")
+    assert tl.recorded_access_count(block) == 2
+    assert tl.recorded_access_count({}) is None and tl.recorded_access_count({"test_lock": "x"}) is None
+    assert tl.recorded_access_count({"test_lock": {"task_id": "Not A Task!", "test_set_sha256": "x"}}) is None

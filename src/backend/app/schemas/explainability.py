@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 #: ``layer`` query parameter (D-11): the attention itself or one class's signed contribution.
 LAYER_PATTERN = r"^(attention|contribution:[A-Za-z0-9_.\-]{1,64})$"
@@ -180,17 +180,86 @@ class TrainingDataView(_Strict):
 
 
 class HeldOutTestSummary(_Strict):
-    """The top-level ``held_out_test`` card block, read with defaults; unknown keys are dropped (16-02 extends this
-    additively with a typed ``HeldOutTestView`` for the ``model-card/1.2`` block)."""
+    """The top-level ``held_out_test`` card block, read with defaults; unknown keys are dropped (``HeldOutTestView``
+    below extends this additively for the ``model-card/1.2`` block, 16-14)."""
 
     status: str = "not_yet_evaluated"
     text: str | None = None
     test_access_count: int = 0
 
 
+class HeldOutMetricEntry(_Strict):
+    """One flattened held-out metric (16 D-35, UI-SPEC "Typed data contract"). ``value`` and ``ci95`` are always present:
+    ``value`` is a finite number or null, ``ci95`` two finite numbers or null (an undefined metric states a ``reason``)."""
+
+    value: float | None = None
+    ci95: list[float] | None = None
+    ci_method: str | None = None
+    reason: str | None = None
+    n_patients: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_optionals(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """``value`` and ``ci95`` are always sent; ``ci_method``, ``reason`` and ``n_patients`` only when the card leaf had them."""
+        data = handler(self)
+        return {key: value for key, value in data.items() if key in ("value", "ci95") or key in self.model_fields_set}
+
+
+class HeldOutTestView(HeldOutTestSummary):
+    """``HeldOutTestSummary`` extended additively for the ``model-card/1.2`` evaluated block (16 D-35, RESEARCH C1
+    option (a)): the named optional fields below plus the flattened metric entries ``roc_auc``, ``balanced_accuracy``,
+    ``accuracy``, ``accuracy_wilson``, ``macro_f1``, ``pr_auc_<CLASS>`` and ``<metric>_{before,after}_t`` (the
+    per-class and per-calibration keys are open, so extra keys are allowed, like the UI type's index signature).
+
+    The projection (``screening_service._held_out``) sets only what the card block carries and drops every other key, so
+    a not-yet-evaluated card still serialises to ``status``, ``text`` and ``test_access_count`` alone: a field that was
+    not set is left out of the body rather than sent as a null placeholder.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    label: str | None = None
+    rerun_count: int | None = None
+    evaluated_at: str | None = None
+    test_run_id: str | None = None
+    subject_sha256_prefix: str | None = None
+    lock_file_sha256_after_prefix: str | None = None
+    member_weights_sha256_prefix: str | None = None
+    n_patients: int | None = None
+    n_slides: int | None = None
+    n_institutions: int | None = None
+    class_counts: dict[str, int] | None = None
+    calibration_note: str | None = None
+    comparison_note: str | None = None
+    small_n_note: str | None = None
+    shortcut_review: dict[str, Any] | None = None
+    attention_checks: dict[str, Any] | None = None
+    attention_checks_reason: str | None = None
+    roc_auc: HeldOutMetricEntry | None = None
+    balanced_accuracy: HeldOutMetricEntry | None = None
+    accuracy: HeldOutMetricEntry | None = None
+    accuracy_wilson: HeldOutMetricEntry | None = None
+    macro_f1: HeldOutMetricEntry | None = None
+    brier_before_t: HeldOutMetricEntry | None = None
+    brier_after_t: HeldOutMetricEntry | None = None
+    nll_before_t: HeldOutMetricEntry | None = None
+    nll_after_t: HeldOutMetricEntry | None = None
+    ece_em5_before_t: HeldOutMetricEntry | None = None
+    ece_em5_after_t: HeldOutMetricEntry | None = None
+    ece_ew10_before_t: HeldOutMetricEntry | None = None
+    ece_ew10_after_t: HeldOutMetricEntry | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        keep = self.model_fields_set | set(HeldOutTestSummary.model_fields)
+        declared = type(self).model_fields
+        return {key: value for key, value in data.items() if key in keep or key not in declared}
+
+
 class MetricsView(_Strict):
     cv: dict[str, Any] | None = None
-    held_out_test: HeldOutTestSummary
+    held_out_test: HeldOutTestView
 
 
 class CvEstimateView(_Strict):

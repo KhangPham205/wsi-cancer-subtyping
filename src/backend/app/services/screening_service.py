@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from wsi_ai.models.checkpoint import PROVENANCE_SYNTHETIC, CheckpointContract, C
 from wsi_ai.models.model_card import (
     HELD_OUT_NOT_EVALUATED,
     HELD_OUT_NOT_EVALUATED_STATUS,
+    HELD_OUT_RANDOMISATION_LEVELS,
     HONESTY_SYNTHETIC,
     MODEL_CARD_FILE,
     validate_model_card,
@@ -133,15 +135,159 @@ def _n_patients(value: Any) -> dict[str, int] | int | None:
     return _count(value)
 
 
+#: Text fields of the evaluated ``held_out_test`` block copied by name (16 D-35); every other key is dropped.
+_HELD_OUT_TEXT_FIELDS = (
+    "label", "evaluated_at", "test_run_id", "subject_sha256_prefix", "lock_file_sha256_after_prefix",
+    "member_weights_sha256_prefix", "calibration_note", "comparison_note", "small_n_note", "attention_checks_reason",
+)
+_HELD_OUT_COUNT_FIELDS = ("rerun_count", "n_patients", "n_slides", "n_institutions")
+_HELD_OUT_ATTENTION_KEYS = ("randomisation_median_rho", "deletion_d_q10", "fold_stability_median_rho")
+#: The additive leaf of the 16-30 card shape; projected only when the card carries it, so an older card is unchanged.
+_HELD_OUT_ATTENTION_UV_KEY = "attention_uv_median_rho"
+#: The additive level and stage tokens of the 16-30 card shape; a value outside the pre-registered tokens becomes null.
+_HELD_OUT_ATTENTION_TOKEN_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_level")
+_HELD_OUT_LEVEL_TOKENS = frozenset(HELD_OUT_RANDOMISATION_LEVELS) | frozenset(HELD_OUT_RANDOMISATION_LEVELS.values())
+
+#: ``metrics.<name>`` leaves that become one flat entry each, in the UI-SPEC order.
+_HELD_OUT_SCALAR_METRICS = ("roc_auc", "balanced_accuracy", "accuracy", "macro_f1")
+#: ``metrics.<name>`` blocks holding ``before_t`` and ``after_t`` leaves, with the flat key each leaf becomes.
+_HELD_OUT_CALIBRATION_KEYS = {
+    "brier": ("brier_before_t", "brier_after_t"),
+    "nll": ("nll_before_t", "nll_after_t"),
+    "ece_em5": ("ece_em5_before_t", "ece_em5_after_t"),
+    "ece_ew10": ("ece_ew10_before_t", "ece_ew10_after_t"),
+}
+_WILSON_METHOD = "Wilson score interval"
+_CLASS_KEY = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def _finite(value: Any) -> float | None:
+    number = _number(value)
+    return number if number is not None and math.isfinite(number) else None
+
+
+def _interval(value: Any) -> list[float] | None:
+    """``[lo, hi]`` when ``value`` is a list of two finite numbers, else null (never a guess)."""
+    if isinstance(value, list) and len(value) == 2:
+        bounds = [_finite(v) for v in value]
+        if None not in bounds:
+            return [float(v) for v in bounds if v is not None]
+    return None
+
+
+def _metric_entry(leaf: Any, *, ci95: Any = None, ci_method: Any = None, force_method: str | None = None) -> dict[str, Any] | None:
+    """A ``HeldOutMetricEntry`` dict of one card leaf ``{value, ci95, ci_method, reason, n_patients}``, or ``None`` when
+    the leaf is not a mapping (the key is then left out). ``value`` and ``ci95`` are always present, null when they are
+    not finite numbers; ``ci_method``, ``reason`` and ``n_patients`` are carried only when the leaf has them."""
+    if not isinstance(leaf, dict):
+        return None
+    entry: dict[str, Any] = {
+        "value": _finite(leaf.get("value")),
+        "ci95": _interval(leaf.get("ci95") if ci95 is None else ci95),
+    }
+    method = force_method if force_method is not None else _text(leaf.get("ci_method") if ci_method is None else ci_method)
+    if force_method is not None or "ci_method" in leaf:
+        entry["ci_method"] = method
+    if "reason" in leaf:
+        entry["reason"] = _text(leaf.get("reason"))
+    patients = _count(leaf.get("n_patients"))
+    if patients is not None:
+        entry["n_patients"] = patients
+    return entry
+
+
+def _held_out_metric_entries(block: dict[str, Any], class_order: list[str] | None = None) -> dict[str, dict[str, Any]]:
+    """The flat metric entries of an evaluated block's ``metrics`` (16 D-35, RESEARCH C1 option (a), UI-SPEC keys):
+    ``roc_auc``, ``balanced_accuracy``, ``accuracy``, ``accuracy_wilson`` (the accuracy value with ``wilson95`` as its
+    interval), ``macro_f1``, ``pr_auc_<CLASS>`` in ``class_order`` (else the block's own order), then
+    ``<metric>_before_t`` and ``<metric>_after_t`` for Brier, NLL and both ECEs. Only these keys are read, so an unknown
+    metric key stays dropped; a leaf that is not a mapping is omitted."""
+    metrics = _mapping(block.get("metrics"))
+    entries: dict[str, dict[str, Any]] = {}
+
+    def add(key: str, entry: dict[str, Any] | None) -> None:
+        if entry is not None:
+            entries[key] = entry
+
+    for name in _HELD_OUT_SCALAR_METRICS:
+        add(name, _metric_entry(metrics.get(name)))
+        if name == "accuracy" and isinstance(metrics.get("accuracy"), dict):
+            accuracy = metrics["accuracy"]
+            add("accuracy_wilson", _metric_entry(accuracy, ci95=accuracy.get("wilson95"), force_method=_WILSON_METHOD))
+    pr_auc = _mapping(metrics.get("pr_auc"))
+    classes = [name for name in class_order or [] if name in pr_auc] + [
+        name for name in pr_auc if name not in (class_order or [])
+    ]
+    for name in classes:
+        if isinstance(name, str) and _CLASS_KEY.fullmatch(name):
+            add(f"pr_auc_{name}", _metric_entry(pr_auc[name]))
+    for name, (before_key, after_key) in _HELD_OUT_CALIBRATION_KEYS.items():
+        pair = _mapping(metrics.get(name))
+        add(before_key, _metric_entry(pair.get("before_t")))
+        add(after_key, _metric_entry(pair.get("after_t")))
+    return entries
+
+
+def _held_out_attention_checks(value: Any) -> dict[str, Any] | None:
+    """The attention-check summary by named keys: each rho is a finite number or ``{value, ci95}``; ``caveat`` is text.
+
+    The three 16-02 leaves are always emitted (null when absent). ``attention_uv_median_rho`` and the level and stage
+    tokens (16-30, D-35) are emitted only when the card carries them; a token outside
+    :data:`HELD_OUT_RANDOMISATION_LEVELS` projects as null, so no raw card string reaches the body through them."""
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in _HELD_OUT_ATTENTION_KEYS:
+        out[key] = _attention_leaf(value.get(key))
+    if _HELD_OUT_ATTENTION_UV_KEY in value:
+        out[_HELD_OUT_ATTENTION_UV_KEY] = _attention_leaf(value[_HELD_OUT_ATTENTION_UV_KEY])
+    for key in _HELD_OUT_ATTENTION_TOKEN_KEYS:
+        if key in value:
+            token = value[key]
+            out[key] = token if isinstance(token, str) and token in _HELD_OUT_LEVEL_TOKENS else None
+    out["caveat"] = _text(value.get("caveat"))
+    return out
+
+
+def _attention_leaf(item: Any) -> dict[str, Any] | float | None:
+    """One attention rho: ``{value, ci95}`` for a mapping, else a finite number or null."""
+    if isinstance(item, dict):
+        return {"value": _finite(item.get("value")), "ci95": _interval(item.get("ci95"))}
+    return _finite(item)
+
+
 def _held_out(card: dict[str, Any]) -> dict[str, Any]:
-    """The top-level ``held_out_test`` block with defaults (research F3.2); unknown keys are dropped."""
+    """The top-level ``held_out_test`` block with defaults (research F3.2); unknown keys are dropped.
+
+    ``status``, ``text`` and ``test_access_count`` are always present. The Phase 16 named fields and the flattened metric
+    entries (16 D-35) are added only for the keys the block carries, by explicit reads, so a not-yet-evaluated card
+    projects exactly as in Phase 10.
+    """
     block = _mapping(card.get("held_out_test"))
     status = _text(block.get("status")) or HELD_OUT_NOT_EVALUATED_STATUS
     text = _text(block.get("text"))
     if text is None and status == HELD_OUT_NOT_EVALUATED_STATUS:
         text = HELD_OUT_NOT_EVALUATED
     count = _count(block.get("test_access_count"))
-    return {"status": status, "text": text, "test_access_count": count if count is not None else 0}
+    view: dict[str, Any] = {"status": status, "text": text, "test_access_count": count if count is not None else 0}
+    for key in _HELD_OUT_TEXT_FIELDS:
+        if _text(block.get(key)) is not None:
+            view[key] = block[key]
+    for key in _HELD_OUT_COUNT_FIELDS:
+        if _count(block.get(key)) is not None:
+            view[key] = block[key]
+    counts = block.get("class_counts")
+    if isinstance(counts, dict):
+        view["class_counts"] = {k: v for k, v in counts.items() if isinstance(k, str) and _count(v) is not None}
+    if "shortcut_review" in block:
+        review = block["shortcut_review"]
+        view["shortcut_review"] = {"note": _text(review.get("note"))} if isinstance(review, dict) else None
+    if "attention_checks" in block:
+        view["attention_checks"] = _held_out_attention_checks(block["attention_checks"])
+    task = _mapping(card.get("task"))
+    class_order = [name for name in task.get("class_names") or [] if isinstance(name, str)]
+    view.update(_held_out_metric_entries(block, class_order))
+    return view
 
 
 def _cv_estimate(card: dict[str, Any]) -> dict[str, Any] | None:

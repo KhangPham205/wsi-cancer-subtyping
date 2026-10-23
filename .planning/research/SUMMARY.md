@@ -263,7 +263,7 @@ register left open.
 | Extraction rate (GPU-only) | resnet 529 p/s; ConvNeXtV2-T 256; Swin-T 367; dual 140–154; triple 117 p/s; peak ≤ 1.25 GiB (M) |
 | Cohort extraction, triple pass | ≈3.6 h at 10k patches/slide (E) |
 | Qwen2.5-7B Q4 decode | 5–7 tok/s with partial offload (E); report ≈1.5–2 min; follow-up ≈1 min (E) |
-| Expected LUAD-vs-LUSC performance | AUC ≈0.85–0.93, accuracy ≈0.78–0.88 (E, from literature at this n) |
+| Expected LUAD-vs-LUSC performance | Planning range was AUC ≈0.85–0.93, accuracy ≈0.78–0.88 (E, from literature at this n). Measured (M, Phase 16, held-out estimate, site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s); descriptive only, wide CIs, cannot rank models): deployed V4 ROC-AUC 0.8267 (95 % CI 0.6533–0.9600), accuracy 0.7667 (bootstrap 95 % CI 0.600–0.900; Wilson 0.591–0.882); V0 ROC-AUC 0.7156 (0.5111–0.8844), accuracy 0.6000 (0.433–0.767); the V4 point estimates lie just under the lower end of the planning ranges but its intervals contain them, and the V0 and V4 intervals overlap, so the data neither confirm the literature range nor separate V0 from V4 (`docs/vision-heldout-report.md`, run `20261021-0558_heldout_74321782`) |
 | Detectable AUROC difference at n≈120 | ≈0.04 or more; the paper's Table-5 gaps (0.5–1.4 pp) are not detectable (E, computed) |
 | Corpus v1 | 20 docs, ≈72k tokens, ≈260–290 chunks, ≈6 MB raw (E) |
-| Test set | ≈30 patients → accuracy CI ±11–13 pp (computed) |
+| Test set | ≈30 patients → accuracy CI ±11–13 pp (computed). Measured (M, Phase 16): 30 patients / 30 slides / 5 institutions, LUAD 15 / LUSC 15, site-disjoint, accessed 1 time (lock `access_count` 1); the deployed variant's accuracy Wilson 95 % interval is 0.591–0.882 (`docs/vision-heldout-report.md`) |

@@ -3,6 +3,7 @@ import { formatInteger, formatNumber, safetyText, useLang, useT } from "../../i1
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import type { ModelCardView, SafetyTextsPayload } from "../../services/api";
 import type { CardStatus } from "./screeningState";
+import { HeldOutBlock, HeldOutRowState, resolveHeldOutState } from "./HeldOutBlock";
 import { UnverifiedMark } from "./UnverifiedMark";
 
 /**
@@ -344,73 +345,107 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
   const na = t("modelcard.na");
   const patients = patientCounts(training, lang);
   const heldOutNote = card.metrics?.held_out_test?.note;
+  const heldOut = card.metrics?.held_out_test;
+  const heldOutState = resolveHeldOutState(heldOut, { weightsPrefix: card.weights_sha256_prefix, honestyLevel: card.honesty_level });
+  // The evaluated block (Phase 16) sits between the Held-out test row and the Calibration row, so the grid is split in two lists
+  // around it; every other state keeps one grid (a `<div>` is not valid free content inside a `<dl>`).
+  const upper = (
+    <>
+      <Row label={t("modelcard.row.version")} testId="modelcard-row-version">
+        {nonEmpty(card.model_version) ? safeText(card.model_version) : na}
+        {nonEmpty(card.variant) && <span lang="en"> ({safeText(card.variant)})</span>}
+      </Row>
+      <Row label={t("modelcard.row.architecture")} testId="modelcard-row-architecture">
+        <span lang="en">{nonEmpty(architecture) ? safeText(architecture) : na}</span>
+      </Row>
+      <Row label={t("modelcard.row.encoders")} testId="modelcard-row-encoders">
+        <EncoderList card={card} texts={texts} lang={lang} t={t} />
+      </Row>
+      <Row label={t("modelcard.row.training_data")} testId="modelcard-row-training-data">
+        <span lang="en">{trainingParts.length > 0 ? trainingParts.join(" · ") : na}</span>
+      </Row>
+      <Row label={t("modelcard.row.patients")} testId="modelcard-row-patients">
+        {patients ?? na}
+      </Row>
+      <Row label={t("modelcard.row.slides")} testId="modelcard-row-slides">
+        {finite(training?.n_slides) ? formatInteger(training.n_slides, lang) : na}
+      </Row>
+      <Row label={t("modelcard.row.institutions")} testId="modelcard-row-institutions">
+        {finite(training?.n_institutions) ? formatInteger(training.n_institutions, lang) : na}
+      </Row>
+      <Row label={t("modelcard.row.cv_roc_auc")} testId="modelcard-row-cv">
+        <CvValue card={card} lang={lang} t={t} />
+      </Row>
+      <Row label={t("modelcard.row.held_out_test")} testId="modelcard-held-out" emphasis>
+        {heldOutState.kind === "synthetic" || heldOutState.kind === "invalid" ? (
+          // S4 and S5 show no number and not the card text (UI-SPEC honesty state matrix).
+          <HeldOutRowState state={heldOutState} />
+        ) : (
+          <>
+            <HeldOutValue card={card} t={t} />
+            {nonEmpty(heldOutNote) && (
+              <p className="screening-caption muted" lang="en" data-testid="modelcard-held-out-note">
+                {safeText(heldOutNote)}
+              </p>
+            )}
+          </>
+        )}
+      </Row>
+    </>
+  );
+  const lower = (
+    <>
+      <Row label={t("modelcard.row.calibration")} testId="modelcard-row-calibration">
+        <CalibrationValue card={card} lang={lang} t={t} />
+      </Row>
+      <Row label={t("modelcard.row.limitations")} testId="modelcard-row-limitations">
+        {card.limitations.length === 0 ? (
+          na
+        ) : (
+          <ul className="modelcard__list modelcard__limitations" lang="en" data-testid="modelcard-limitations">
+            {card.limitations.map((limitation, index) => (
+              <li key={index}>{safeText(limitation)}</li>
+            ))}
+          </ul>
+        )}
+      </Row>
+      <Row label={t("modelcard.row.protocol")} testId="modelcard-row-protocol">
+        {protocol.length > 0 ? <ScalarLines entries={protocol} /> : na}
+      </Row>
+      <Row label={t("modelcard.row.provenance")} testId="modelcard-row-provenance">
+        {provenance.length > 0 ? <ScalarLines entries={provenance} /> : na}
+      </Row>
+      <Row label={t("modelcard.row.weights_sha")} testId="modelcard-sha-prefix-row">
+        {prefix !== null ? (
+          <span className="modelcard__mono" data-testid="modelcard-sha-prefix">
+            {prefix}
+          </span>
+        ) : (
+          na
+        )}
+      </Row>
+    </>
+  );
   return (
     <>
-      <dl className="metadata-grid modelcard__grid">
-        <Row label={t("modelcard.row.version")} testId="modelcard-row-version">
-          {nonEmpty(card.model_version) ? safeText(card.model_version) : na}
-          {nonEmpty(card.variant) && <span lang="en"> ({safeText(card.variant)})</span>}
-        </Row>
-        <Row label={t("modelcard.row.architecture")} testId="modelcard-row-architecture">
-          <span lang="en">{nonEmpty(architecture) ? safeText(architecture) : na}</span>
-        </Row>
-        <Row label={t("modelcard.row.encoders")} testId="modelcard-row-encoders">
-          <EncoderList card={card} texts={texts} lang={lang} t={t} />
-        </Row>
-        <Row label={t("modelcard.row.training_data")} testId="modelcard-row-training-data">
-          <span lang="en">{trainingParts.length > 0 ? trainingParts.join(" · ") : na}</span>
-        </Row>
-        <Row label={t("modelcard.row.patients")} testId="modelcard-row-patients">
-          {patients ?? na}
-        </Row>
-        <Row label={t("modelcard.row.slides")} testId="modelcard-row-slides">
-          {finite(training?.n_slides) ? formatInteger(training.n_slides, lang) : na}
-        </Row>
-        <Row label={t("modelcard.row.institutions")} testId="modelcard-row-institutions">
-          {finite(training?.n_institutions) ? formatInteger(training.n_institutions, lang) : na}
-        </Row>
-        <Row label={t("modelcard.row.cv_roc_auc")} testId="modelcard-row-cv">
-          <CvValue card={card} lang={lang} t={t} />
-        </Row>
-        <Row label={t("modelcard.row.held_out_test")} testId="modelcard-held-out" emphasis>
-          <HeldOutValue card={card} t={t} />
-          {nonEmpty(heldOutNote) && (
-            <p className="screening-caption muted" lang="en" data-testid="modelcard-held-out-note">
-              {safeText(heldOutNote)}
-            </p>
-          )}
-        </Row>
-        <Row label={t("modelcard.row.calibration")} testId="modelcard-row-calibration">
-          <CalibrationValue card={card} lang={lang} t={t} />
-        </Row>
-        <Row label={t("modelcard.row.limitations")} testId="modelcard-row-limitations">
-          {card.limitations.length === 0 ? (
-            na
-          ) : (
-            <ul className="modelcard__list modelcard__limitations" lang="en" data-testid="modelcard-limitations">
-              {card.limitations.map((limitation, index) => (
-                <li key={index}>{safeText(limitation)}</li>
-              ))}
-            </ul>
-          )}
-        </Row>
-        <Row label={t("modelcard.row.protocol")} testId="modelcard-row-protocol">
-          {protocol.length > 0 ? <ScalarLines entries={protocol} /> : na}
-        </Row>
-        <Row label={t("modelcard.row.provenance")} testId="modelcard-row-provenance">
-          {provenance.length > 0 ? <ScalarLines entries={provenance} /> : na}
-        </Row>
-        <Row label={t("modelcard.row.weights_sha")} testId="modelcard-sha-prefix-row">
-          {prefix !== null ? (
-            <span className="modelcard__mono" data-testid="modelcard-sha-prefix">
-              {prefix}
-            </span>
-          ) : (
-            na
-          )}
-        </Row>
-      </dl>
-      <MetricsTable rows={metricRows(card.metrics?.held_out_test)} lang={lang} t={t} />
+      {heldOutState.kind === "evaluated" && heldOut ? (
+        <>
+          <dl className="metadata-grid modelcard__grid">{upper}</dl>
+          <HeldOutBlock
+            view={heldOut}
+            weightsPrefix={card.weights_sha256_prefix}
+            honestyLevel={card.honesty_level}
+            classOrder={card.task?.class_names ?? []}
+          />
+          <dl className="metadata-grid modelcard__grid modelcard__grid--after-block">{lower}</dl>
+        </>
+      ) : (
+        <dl className="metadata-grid modelcard__grid">
+          {upper}
+          {lower}
+        </dl>
+      )}
+      {heldOutState.kind === "legacy" && <MetricsTable rows={metricRows(heldOut)} lang={lang} t={t} />}
       <CardStatement card={card} lang={lang} t={t} />
       <details className="analysis-details modelcard__label-source" lang="en" data-testid="modelcard-label-source">
         <summary>{t("modelcard.row.label_source")}</summary>

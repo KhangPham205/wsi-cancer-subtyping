@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0`` and ``/1.1``: build, validate, load (D-30, D-37, R-29).
+"""Model card ``model-card/1.0``, ``/1.1`` and ``/1.2``: build, validate, load (D-30, D-37, R-29; Phase 16 D-33).
 
 Only synthetic contracts and synthetic dataset summaries are used.
 """
@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 from test_abmil_and_checkpoint import make_contract, make_dual_contract
+
 from wsi_ai.datasets import tcga_nsclc
+from wsi_ai.evaluation import wording
 from wsi_ai.features.encoder_specs import ENCODER_SPECS
 from wsi_ai.models import model_card as model_card_module
 from wsi_ai.models.abmil import ABMILConfig
@@ -28,18 +30,22 @@ from wsi_ai.models.dual_path import DualPathABMIL, DualPathABMILConfig
 from wsi_ai.models.model_card import (
     DEPLOYED_SELECTED_BY,
     HELD_OUT_NOT_EVALUATED,
+    HELD_OUT_RUN_ID_PATTERN,
     LICENSE_NOTICE_NC,
     LIMITATIONS,
     MODEL_CARD_SCHEMA,
     MODEL_CARD_SCHEMA_1_1,
+    MODEL_CARD_SCHEMA_1_2,
     SCOPE_STATEMENT_EN,
     URL_FIELDS,
+    apply_held_out_results,
     build_model_card,
     build_synthetic_card,
     calibration_qualification,
     load_model_card,
     validate_model_card,
 )
+from wsi_ai.privacy import scan_public_payload
 from wsi_ai.tasks.task_config import TaskConfig
 
 WEIGHTS_SHA = "a" * 64
@@ -970,3 +976,413 @@ def test_model_card_module_is_torch_free():
     code = "import sys, wsi_ai.models.model_card; assert 'torch' not in sys.modules"
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+
+
+# --------------------------------------------------------------------------- 1.2: the evaluated held-out block (16-10, D-33)
+HELD_OUT_RUN_ID = "20261101-1200_heldout_0123abcd"
+HELD_OUT_LIMITATION = "held-out n≈30: wide CIs; cannot rank variants"
+
+
+def _entry(value, lo, hi, method="stratified bootstrap", reason=None) -> dict:
+    return {"value": value, "ci95": [lo, hi], "ci_method": method, "reason": reason}
+
+
+def _before_after(before, after) -> dict:
+    return {"before_t": _entry(*before), "after_t": _entry(*after)}
+
+
+def evaluated_block(
+    weights_sha: str = WEIGHTS_SHA, *, n_patients: int = 30, n_institutions: int = 5, access: int = 1, **overrides
+) -> dict:
+    """A D-33 evaluated block as ``heldout.held_out_card_block`` builds it (12-hex prefixes, label from wording)."""
+    label = wording.held_out_label(n_patients, n_institutions, access)
+    block = {
+        "status": "evaluated",
+        "label": label,
+        "text": f"{label}: ROC-AUC 0.84 (95 % CI 0.62-0.96)",
+        "test_access_count": access,
+        "rerun_count": 0,
+        "evaluated_at": "2026-11-01T12:00:00Z",
+        "test_run_id": HELD_OUT_RUN_ID,
+        "subject_sha256_prefix": "0123456789ab",
+        "lock_file_sha256_after_prefix": "fedcba987654",
+        "member_id": "V4",
+        "member_weights_sha256_prefix": weights_sha[:12],
+        "n_patients": n_patients,
+        "n_slides": 30,
+        "n_institutions": n_institutions,
+        "class_counts": {"LUAD": 15, "LUSC": 15},
+        "metrics": {
+            "roc_auc": _entry(0.84, 0.62, 0.96),
+            "balanced_accuracy": _entry(0.77, 0.58, 0.9),
+            "accuracy": {**_entry(0.77, 0.59, 0.88, "Wilson score interval"), "wilson95": [0.59, 0.88]},
+            "macro_f1": _entry(0.76, 0.55, 0.89),
+            "pr_auc": {"LUAD": _entry(0.83, 0.6, 0.95), "LUSC": _entry(0.82, 0.58, 0.95)},
+            "brier": _before_after((0.2, 0.1, 0.3), (0.19, 0.09, 0.29)),
+            "nll": _before_after((0.6, 0.4, 0.8), (0.55, 0.35, 0.75)),
+            "ece_em5": _before_after((0.12, 0.05, 0.2), (0.1, 0.04, 0.18)),
+            "ece_ew10": _before_after((0.13, 0.06, 0.21), (0.11, 0.05, 0.19)),
+        },
+        "calibration_note": "T fitted on pooled CV out-of-fold logits, never on the test",
+        "comparison_note": "Descriptive only: the held-out set is too small to rank variants.",
+        "small_n_note": "30 patients: intervals are wide; differences between variants cannot be resolved.",
+        "shortcut_review": None,
+        "attention_checks": None,
+        "attention_checks_reason": "attention checks ran on another weights file",
+    }
+    block.update(overrides)
+    return block
+
+
+def saved_dual_card(tmp_path: Path, variant: str = "V4") -> tuple[CheckpointContract, dict, Path]:
+    """A saved dual-path checkpoint, its 1.1 card (real weights sha and contract sha) and the model directory."""
+    contract = dual_trained_contract(variant)
+    models = tmp_path / "models"
+    contract = save_checkpoint(models / contract.model_id, contract, DualPathABMIL(dual_config(variant)))
+    directory = models / contract.model_id
+    contract_sha = hashlib.sha256((directory / "checkpoint.json").read_bytes()).hexdigest()
+    card = build_dual(contract, variant, contract_sha256=contract_sha)
+    return contract, card, directory
+
+
+def test_apply_held_out_results_sets_evaluated_block_v1_2(tmp_path):
+    """Tracer (EVV-03): a dual-path 1.1 card plus an evaluated block is a loadable, evaluated 1.2 card."""
+    contract, card, directory = saved_dual_card(tmp_path)
+    assert card["schema"] == MODEL_CARD_SCHEMA_1_1
+    before = copy.deepcopy(card)
+    block = evaluated_block(contract.weights_sha256)
+
+    updated = apply_held_out_results(card, block)
+
+    assert card == before and updated is not card, "the input card is never mutated"
+    assert updated["schema"] == MODEL_CARD_SCHEMA_1_2 == "model-card/1.2"
+    assert updated["held_out_test"] == block and updated["held_out_test"] is not block
+    assert "held_out_test" not in updated["metrics"], "the block is the top-level key, not metrics.held_out_test (C1)"
+    assert {"status", "text", "test_access_count"} <= set(updated["held_out_test"])  # keys existing consumers read
+    assert updated["held_out_test"]["label"].startswith(wording.HELD_OUT_LABEL_PREFIX)
+    assert HELD_OUT_RUN_ID_PATTERN.fullmatch(updated["held_out_test"]["test_run_id"])
+    assert "not yet evaluated" not in updated["honesty_note"] and "held-out" in updated["honesty_note"]
+    assert updated["limitations"].count(HELD_OUT_LIMITATION) == 1
+    assert updated["limitations"][: len(card["limitations"])] == card["limitations"]
+    assert validate_model_card(updated, contract=contract) == []
+
+    (directory / "model_card.json").write_text(json.dumps(updated))
+    loaded = load_model_card(directory)
+    assert loaded == updated
+    assert loaded["schema"] == "model-card/1.2" and loaded["held_out_test"]["status"] == "evaluated"
+
+
+@pytest.mark.parametrize("variant", ["V1", "V4"])
+def test_model_card_1_2_dual_path_validates_and_loads(tmp_path, variant):
+    """C2: the 1.1 gates accept 1.2, so a 1.2 dual-path card (not yet evaluated, then evaluated) still loads."""
+    contract, card, directory = saved_dual_card(tmp_path, variant)
+    as_1_2 = {**copy.deepcopy(card), "schema": MODEL_CARD_SCHEMA_1_2}
+    assert validate_model_card(as_1_2, contract=contract) == []
+    (directory / "model_card.json").write_text(json.dumps(as_1_2))
+    assert load_model_card(directory) == as_1_2
+
+    evaluated = apply_held_out_results(card, evaluated_block(contract.weights_sha256))
+    (directory / "model_card.json").write_text(json.dumps(evaluated))
+    assert load_model_card(directory) == evaluated
+    # the 1.1 dual-path rules still bite at 1.2: a dual-path card without its licence notice does not load
+    broken = copy.deepcopy(evaluated)
+    del broken["license_notice"]
+    if any(entry["license_requires_acceptance"] for entry in broken["encoders"]):
+        assert validate_model_card(broken, contract=contract)
+        (directory / "model_card.json").write_text(json.dumps(broken))
+        assert load_model_card(directory) is None
+
+
+# --------------------------------------------------------------------------- 1.2 validation rules (D-33, R-29, T-16-23..26)
+V0_SHAPE_FIXTURE = Path(__file__).parent / "fixtures" / "model_card_v0_shape.json"
+
+
+def v0_evaluated_card(**block_overrides) -> tuple[CheckpointContract, dict]:
+    """A V0 (single-encoder, 1.0-shaped) card moved to 1.2 with an evaluated block bound to its weights."""
+    contract, card = build_trained()
+    return contract, apply_held_out_results(card, evaluated_block(contract.weights_sha256, **block_overrides))
+
+
+def _set_path(block: dict, path: tuple[str, ...], value) -> None:
+    node = block
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+
+
+def test_evaluated_block_baseline_validates():
+    contract, card = v0_evaluated_card()
+    assert card["schema"] == "model-card/1.2"
+    assert validate_model_card(card, contract=contract) == []
+    assert validate_model_card(card) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "needle"),
+    [
+        (("test_access_count",), 0, "test_access_count >= 1"),
+        (("metrics", "roc_auc", "ci95"), [0.6], "held_out_test.metrics.roc_auc.ci95"),
+        (("metrics", "roc_auc", "ci95"), None, "held_out_test.metrics.roc_auc.ci95"),
+        (("metrics", "pr_auc", "LUSC", "ci95"), [0.5, 0.6, 0.7], "held_out_test.metrics.pr_auc.LUSC.ci95"),
+        (("metrics", "ece_em5", "after_t", "ci95"), [0.1, "x"], "held_out_test.metrics.ece_em5.after_t.ci95"),
+        (("label",), "Held-out test (site-disjoint; 30 patients, 5 institutions; test accessed 1 time(s))", "label"),
+        (("label",), None, "label"),
+        (("n_patients",), 0, "n_patients"),
+        (("n_patients",), True, "n_patients"),
+        (("test_run_id",), "20261101-1200_heldout_0123abcdx", "test_run_id"),
+        (("test_run_id",), "heldout_run", "test_run_id"),
+        (("member_weights_sha256_prefix",), "0" * 12, "member_weights_sha256_prefix"),
+        (("member_weights_sha256_prefix",), None, "member_weights_sha256_prefix"),
+        (("subject_sha256_prefix",), "a" * 64, "subject_sha256_prefix"),
+    ],
+)
+def test_evaluated_block_requires_access_ci_and_label(path, value, needle):
+    contract, card = v0_evaluated_card()
+    _set_path(card["held_out_test"], path, value)
+    errors = validate_model_card(card, contract=contract)
+    assert any(needle in error for error in errors), errors
+    assert errors and all(isinstance(error, str) for error in errors)
+
+
+def test_evaluated_block_metric_without_value_needs_no_ci():
+    contract, card = v0_evaluated_card()
+    card["held_out_test"]["metrics"]["pr_auc"]["LUAD"] = {
+        "value": None, "ci95": None, "ci_method": None, "reason": "one class absent from the test set",
+    }
+    assert validate_model_card(card, contract=contract) == []
+
+
+def test_evaluated_block_of_another_weights_file_is_refused(tmp_path):
+    """T-16-23: a block bound to other weights never loads next to this checkpoint."""
+    contract, card = v0_evaluated_card()
+    other = apply_held_out_results(card, evaluated_block("0" * 64))
+    assert any("member_weights_sha256_prefix" in e for e in validate_model_card(other, contract=contract))
+    assert load_model_card(write_model_dir(tmp_path / "other", contract, other)) is None
+    assert load_model_card(write_model_dir(tmp_path / "own", contract, card)) == card
+
+
+def test_default_held_out_label_and_text_pass_validation_and_privacy_scan():
+    label = wording.held_out_label(30, 5, 1)
+    text = (
+        "Held-out test (site-disjoint; 30 patients, 5 institutions; test accessed 1 time(s)): "
+        "ROC-AUC 0.84 (95 % CI 0.62–0.96)"
+    )
+    contract, card = v0_evaluated_card(label=label, text=text)
+    assert card["held_out_test"]["label"].startswith("held-out estimate")
+    assert validate_model_card(card, contract=contract) == []
+    assert scan_public_payload(card, url_fields=URL_FIELDS, forbid_internal_ids=True) == []
+    # the placeholder form of the CONTEXT example passes too
+    placeholder_text = (
+        "Held-out test (site-disjoint; 30 patients, 5 institutions; test accessed 1 time(s)): "
+        "ROC-AUC 0.xx (95 % CI a–b)"
+    )
+    _, placeholder = v0_evaluated_card(text=placeholder_text)
+    assert validate_model_card(placeholder) == []
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "TCGA-A1-B2C3",
+        "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "data/eval_locks/test_access.json",
+        "see attention.h5 for the map",
+        "slide_0123456789abcdef",
+        "inf_0123456789abcdef",
+    ],
+)
+@pytest.mark.parametrize("field", ["text", "comparison_note", "label"])
+def test_held_out_block_rejects_barcodes_uuids_paths_internal_ids(leak, field):
+    contract, card = v0_evaluated_card()
+    block = card["held_out_test"]
+    block[field] = f"{block[field]} {leak}"
+    errors = validate_model_card(card, contract=contract)
+    assert any("held_out_test" in e for e in errors if e.startswith("privacy:")), errors
+    assert all(leak not in e for e in errors), "the matched text must never be echoed"
+
+
+@pytest.mark.parametrize("phrase", ["evaluated once", "Evaluated  Once", "this was evaluated\nonce"])
+def test_evaluated_once_rejected_when_access_count_gt_1(phrase):
+    note = f"The test set was {phrase}."
+    contract, once_card = v0_evaluated_card(comparison_note=note)
+    assert validate_model_card(once_card, contract=contract) == [], "count 1: the card validator accepts the phrase"
+    contract, twice = v0_evaluated_card(access=2, rerun_count=1, comparison_note=note)
+    errors = validate_model_card(twice, contract=contract)
+    assert any("evaluated once" in e for e in errors), errors
+    # anywhere in the block, including nested strings
+    contract, nested = v0_evaluated_card(access=3)
+    nested["held_out_test"]["metrics"]["roc_auc"]["reason"] = f"{phrase}"
+    assert any("evaluated once" in e for e in validate_model_card(nested, contract=contract))
+    # a clean count-2 block validates and its label counts the accesses
+    contract, clean = v0_evaluated_card(access=2, rerun_count=1)
+    assert "test accessed 2 time(s)" in clean["held_out_test"]["label"]
+    assert validate_model_card(clean, contract=contract) == []
+
+
+def test_model_card_1_0_and_1_1_still_validate(tmp_path):
+    # build_model_card is unchanged: 1.0 for a V0 contract, 1.1 for a dual-path one, never 1.2
+    contract, v0 = build_trained()
+    assert v0["schema"] == "model-card/1.0" and validate_model_card(v0, contract=contract) == []
+    dual_contract, dual = dual_card("V4")
+    assert dual["schema"] == "model-card/1.1" and validate_model_card(dual, contract=dual_contract) == []
+    # the real-V0-shaped fixture (no run_honesty_levels, 1.0) validates with and without a contract
+    fixture = json.loads(V0_SHAPE_FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["schema"] == "model-card/1.0" and "run_honesty_levels" not in fixture["provenance"]
+    assert validate_model_card(fixture) == []
+    # a legacy (1.0/1.1) card with the minimal evaluated status keeps validating; the D-33 rules are for 1.2
+    legacy = copy.deepcopy(v0)
+    legacy["held_out_test"] = {"status": "evaluated", "text": "evaluated", "test_access_count": 1}
+    assert validate_model_card(legacy, contract=contract) == []
+    # and they load next to their checkpoints
+    assert load_model_card(write_model_dir(tmp_path / "v0", contract, v0)) == v0
+
+
+def test_apply_held_out_results_v0_1_0_and_v4_1_1_to_1_2(tmp_path):
+    # V0: the real 1.0 shape, with no provenance.run_honesty_levels (Phase 7 card)
+    contract, card = build_trained()
+    del card["provenance"]["run_honesty_levels"]
+    assert card["schema"] == "model-card/1.0" and validate_model_card(card, contract=contract) == []
+    block = evaluated_block(contract.weights_sha256)
+    once = apply_held_out_results(card, block)
+    twice = apply_held_out_results(once, block)
+    assert twice == once, "applying the same block twice changes nothing more"
+    assert once["schema"] == "model-card/1.2" and once["model"]["weights_sha256"] == WEIGHTS_SHA
+    assert len(once["limitations"]) == len(card["limitations"]) + 1
+    assert once["limitations"].count(HELD_OUT_LIMITATION) == 1
+    assert "encoders" in once and "license_id" not in once["encoders"][0] and "fusion" not in once["model"]
+    assert validate_model_card(once, contract=contract) == []
+    v0_dir = write_model_dir(tmp_path / "v0", contract, once)
+    assert load_model_card(v0_dir) == once
+
+    # the real-V0-shaped fixture reaches 1.2 too (no contract: its placeholder weights are "a" * 64)
+    fixture = json.loads(V0_SHAPE_FIXTURE.read_text(encoding="utf-8"))
+    moved = apply_held_out_results(fixture, evaluated_block("a" * 64))
+    assert moved["schema"] == "model-card/1.2" and validate_model_card(moved) == []
+
+    # V4: a 1.1 dual-path card
+    v4_contract, v4_card, v4_dir = saved_dual_card(tmp_path, "V4")
+    v4_block = evaluated_block(v4_contract.weights_sha256)
+    v4_once = apply_held_out_results(v4_card, v4_block)
+    v4_twice = apply_held_out_results(v4_once, v4_block)
+    assert v4_twice == v4_once
+    assert v4_once["schema"] == "model-card/1.2" and v4_once["model"]["weights_sha256"] == v4_contract.weights_sha256
+    assert len(v4_once["limitations"]) == len(v4_card["limitations"]) + 1
+    assert v4_once["deployment"] == v4_card["deployment"] and v4_once["license_notice"] == LICENSE_NOTICE_NC
+    (v4_dir / "model_card.json").write_text(json.dumps(v4_twice))
+    assert load_model_card(v4_dir) == v4_twice
+
+
+# --------------------------------------------------------------------------- 1.2: the attention block (16-30, D-23, D-33)
+def _attention_leaf_fixture(value, lo=None, hi=None, reason=None) -> dict:
+    return {"value": value, "ci95": None if lo is None else [lo, hi], "reason": reason}
+
+
+def attention_block(*, new_keys: bool) -> dict:
+    """An ``attention_checks`` mapping in the 16-02 shape, plus the four additive keys when ``new_keys``."""
+    block = {
+        "randomisation_median_rho": _attention_leaf_fixture(0.31, 0.2, 0.42),
+        "deletion_d_q10": _attention_leaf_fixture(0.03, 0.0, 0.07),
+        "fold_stability_median_rho": _attention_leaf_fixture(0.4, 0.3, 0.5),
+        "caveat": "Attention is an association with the model output, not a localisation of tissue.",
+    }
+    if new_keys:
+        block.update(
+            randomisation_stage="instance_encoder",
+            randomisation_level="encoder_and_head",
+            attention_uv_median_rho=_attention_leaf_fixture(0.55, 0.45, 0.66),
+            attention_uv_level="attention_head",
+        )
+    return block
+
+
+def attention_card(attention, **extra) -> tuple[CheckpointContract, dict]:
+    contract, card = v0_evaluated_card()
+    held_out = card["held_out_test"]
+    held_out["attention_checks"] = attention
+    held_out.pop("attention_checks_reason", None)
+    held_out.update(extra)
+    return contract, card
+
+
+def _attention_errors(attention, **extra) -> list[str]:
+    contract, card = attention_card(attention, **extra)
+    return validate_model_card(card, contract=contract)
+
+
+NEW_ATTENTION_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")
+
+
+def test_evaluated_block_attention_old_shape_still_validates():
+    assert _attention_errors(attention_block(new_keys=False)) == []
+
+
+def test_evaluated_block_attention_new_keys_validate():
+    assert _attention_errors(attention_block(new_keys=True)) == []
+    block = attention_block(new_keys=True)
+    block["attention_uv_median_rho"] = _attention_leaf_fixture(None, reason="the attention_uv stage was not run for V4")
+    assert _attention_errors(block) == []
+
+
+@pytest.mark.parametrize("keep", [(), ("randomisation_stage",), ("randomisation_stage", "randomisation_level"), NEW_ATTENTION_KEYS[1:]])
+def test_evaluated_block_attention_keys_all_or_none(keep):
+    block = attention_block(new_keys=True)
+    for key in NEW_ATTENTION_KEYS:
+        if key not in keep:
+            del block[key]
+    errors = _attention_errors(block)
+    if len(keep) == 0:
+        assert errors == []
+        return
+    missing = [key for key in NEW_ATTENTION_KEYS if key not in keep]
+    assert errors and all(any(key in error for error in errors) for key in missing), errors
+    assert any("held_out_test.attention_checks" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("randomisation_stage", "attention_uv"),
+        ("randomisation_level", "attention_head"),
+        ("randomisation_level", "other"),
+        ("attention_uv_level", "encoder_and_head"),
+    ],
+)
+def test_evaluated_block_attention_level_must_be_preregistered(key, value):
+    block = attention_block(new_keys=True)
+    block[key] = value
+    errors = _attention_errors(block)
+    assert any(f"held_out_test.attention_checks.{key}" in error for error in errors), errors
+
+
+@pytest.mark.parametrize("leaf", ["randomisation_median_rho", "attention_uv_median_rho", "deletion_d_q10", "fold_stability_median_rho"])
+@pytest.mark.parametrize("ci", [None, [0.1], [0.1, "x"], [0.1, 0.2, 0.3]])
+def test_evaluated_block_attention_leaf_needs_ci_when_valued(leaf, ci):
+    block = attention_block(new_keys=True)
+    block[leaf]["ci95"] = ci
+    errors = _attention_errors(block)
+    assert any(f"held_out_test.attention_checks.{leaf}.ci95" in error for error in errors), errors
+    block[leaf] = _attention_leaf_fixture(None, reason="not run")
+    assert _attention_errors(block) == []
+    block[leaf] = "0.3"
+    assert any(f"held_out_test.attention_checks.{leaf}" in error for error in _attention_errors(block))
+
+
+def test_evaluated_block_attention_null_needs_reason():
+    contract, card = attention_card(None, attention_checks_reason="attention checks ran on another weights file")
+    assert validate_model_card(card, contract=contract) == []
+    for reason in (None, "", "   ", 3):
+        contract, card = attention_card(None)
+        if reason is not None:
+            card["held_out_test"]["attention_checks_reason"] = reason
+        errors = validate_model_card(card, contract=contract)
+        assert any("held_out_test.attention_checks_reason" in error for error in errors), (reason, errors)
+    for caveat in ("", "  ", None):
+        block = attention_block(new_keys=True)
+        block["caveat"] = caveat
+        errors = _attention_errors(block)
+        assert any("held_out_test.attention_checks.caveat" in error for error in errors), (caveat, errors)
+    block = attention_block(new_keys=True)
+    del block["caveat"]
+    assert any("held_out_test.attention_checks.caveat" in error for error in _attention_errors(block))
+    assert any("held_out_test.attention_checks must be" in error for error in _attention_errors("none"))
+

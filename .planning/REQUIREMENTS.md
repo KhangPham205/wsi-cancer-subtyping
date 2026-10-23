@@ -352,7 +352,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   2 attempts) while VI insight generated clean and VI follow-up abstained safely — the R
   success criterion "a live run produces a report" is not met in EN, so the requirement stays
   open; prompt/repair tuning with version bumps is follow-up work.*
-  *R closed 2026-10-23 (13-10, `c73bbb3` + `f77ed33`, ADR-60): generation-side tuning only
+  *R closed 2026-10-23 (13-10, `c73bbb3` + `f77ed33`, ADR-62): generation-side tuning only
   (prompts-1.1.0 — system framing, per-intent exemplars, repair rewrite template; ruleset
   fingerprint-only, patterns byte-identical). Live on the bumped set: marked suite 5 passed
   un-skipped (EN insight `generated/clean` 1 attempt, zero verdicts); EN insight smoke 3/3
@@ -503,18 +503,25 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Vision held-out evaluation (EVV) — Phase 16
 
-- [ ] **EVV-01** (L): The test is unlocked once for every frozen variant refit (V0–V5). Reported:
+- [x] **EVV-01** (L): The test is unlocked once for every frozen variant refit (V0–V5). Reported:
   - accuracy, balanced accuracy, macro-F1, ROC-AUC and PR-AUC per class, with patient-cluster
     bootstrap CIs and Wilson intervals;
   - Brier/ECE before and after temperature scaling;
   - per-institution, per-scanner and per-magnification strata;
   - McNemar and a paired ΔAUC bootstrap, descriptive only;
   - the access count.
-- [ ] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
+  - *Recorded at L (16-01, 2026-10-21): one access, the lock count is 1; V4 (deployed) ROC-AUC 0.8267 (95 % CI 0.6533–0.9600), V0 0.7156 (0.5111–0.8844); held-out estimate, site-disjoint test; 30 patients, 5 institutions; descriptive only, cannot rank models.*
+- [x] **EVV-02** (L): Attention checks on the test set (randomisation, deletion curve with CIs,
   fold/seed stability) are reported with the "attention is not explanation" caveat.
-- [ ] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
+  - *Recorded at L (16-28, under the same access, count stays 1): seed stability ran, so this is not partial.*
+  - *Reverted to pending by 16-VERIFICATION.md (gaps_found, 2026-10-21): the card and UI presentation of the attention checks is incomplete (no stage name, no attention_uv rho, CI of the per-slide mean labelled like a CI of the median). Closes with the Phase 16 gap plan.*
+  - *Closed by the Phase 16 gap plan (16-30..16-34), 2026-10-22: the card builder and validator name the randomisation level and carry the attention_uv rho (16-30, commits 3728852, 1c06b6c); the card endpoint serves them (16-31); the UI lines label the bracket as the 95 % CI of the per-slide mean and add the attention_head line (16-32, commits 636bcf9, 62e5ded, 576db9d); the six registered cards were re-applied with no test access, the lock stays at 1 (16-33, user-approved; real-state test d0e46a3); the eight re-captured screenshots (V4 and V0, EN and VI, 380 px and 640 px) were approved by the user at 16-34 (reply, verbatim: "approved") and committed in 195e4b1 under `.planning/phases/16-vision-held-out-evaluation/uat/`. Complete (L) again.*
+- [x] **EVV-03** (L): A model report (`REPORT.md` generated from JSON) compares against the
   paper's Tables 3–5 honestly. The model card is updated with the test metrics, and the UI shows
   them.
+  - *Recorded at L (16-02 report, published aggregates and six evaluated cards; 16-29 UI screenshots approved by the user). Open gap items: card and UI attention labelling; see `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`.*
+  - *Reverted to pending by 16-VERIFICATION.md (gaps_found, 2026-10-21): "the UI shows them" is partial for the attention lines. Closes with the Phase 16 gap plan.*
+  - *Closed by the Phase 16 gap plan (16-30..16-34), 2026-10-22: the cards (re-applied at 16-33) and the UI (16-32) now show the attention lines correctly (level named, attention_head rho, 95 % CI of the per-slide mean); the user approved the re-captured screenshots at 16-34 (reply, verbatim: "approved"), committed in 195e4b1. Complete (L) again.*
 
 ### RAG, safety and systems evaluation (EVR) — Phase 17
 
@@ -627,7 +634,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | FUS-05 | Phase 9 | Complete (L; `site_effect.json` V0 gap −0.029 patient_grouped_lower, V4 +0.011 no_material_gap, descriptive; patient split verified with the primary's test hash, 09-13/09-21/09-25) |
 | XAI-01 | Phase 10 | Complete (I,S,R; backend suite 336 passed, 0 skipped incl. `test_explainability_api.py`, `test_explainability_tile_isolation.py` and the real heatmap test; summary 304 only after attention validation, 10-33/10-39; R is alignment and plumbing on an in-sample development slide, not model performance; held-out test pending Phase 16) |
 | XAI-02 | Phase 10 | Complete (I,S,R; patch-image tests, single cold read test, real heatmap test passed unskipped; backend 336 passed, 0 skipped, 10-33/10-39; R is plumbing on an in-sample development slide, not model performance) |
-| XAI-03 | Phase 10 | Deferred (Phase 10 closed 2026-10-20 by user decision with this gap open; becomes Complete only after the /gsd-debug session, the WR-01 cold-overview fix and a re-measure that meets gate (a) on cmu1 and dense; tile half of success criterion 2 NOT MET in 10-37: `gates.cmu1.ratio_met` false at 1.2162645218945487 with `gates.cmu1.comparable` true, `gates.dense.ratio_met` false at 1.496774193548387, limit 1.10; frame half MET at DPR 1 and 2 in `heatmap_frame_time.json`; 10-38 re-captured UAT approved; the user chose `investigate` at 10-37, not record-met; a debug session on the residual tile-latency tail precedes the next gap plan) |
+| XAI-03 | Phase 10 | Deferred (user decision 2026-10-20; Phase 10 stays open on this gap; becomes Complete only after the /gsd-debug session, the WR-01 cold-overview fix and a re-measure that meets gate (a) on cmu1 and dense; tile half of success criterion 2 NOT MET in 10-37: `gates.cmu1.ratio_met` false at 1.2162645218945487 with `gates.cmu1.comparable` true, `gates.dense.ratio_met` false at 1.496774193548387, limit 1.10; frame half MET at DPR 1 and 2 in `heatmap_frame_time.json`; 10-38 re-captured UAT approved; the user chose `investigate` at 10-37, not record-met; a debug session on the residual tile-latency tail precedes the next gap plan) |
 | XAI-04 | Phase 10 | Complete (I,S,R; vitest 342 passed in 21 files incl. `App.slideSwitch.test.tsx` and `AnalysisPanel.test.tsx`, Playwright 20 passed, real-slide UAT approved in 10-03 and 10-38, 10-34/10-39; R is an in-sample development slide, not model performance) |
 | XAI-05 | Phase 10 | Complete (I,S; vitest 342 passed incl. `i18n.test.tsx` and `chrome.test.tsx`, backend `test_safety_texts_api.py`, 10-39; Vietnamese UNVERIFIED until Phase 15 review) |
 | XAI-06 | Phase 10 | Complete (I,S; `test_attention_checks_cli.py` 18 passed in the full experiments run of 667 passed, 10-36/10-39; no real-model check run, held-out attention pending Phase 16) |
@@ -643,7 +650,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | UI-05 | Phase 15 | BLOCKED (no native Vietnamese medical reviewer arranged yet; packet toolchain ready, markers UNVERIFIED) |
 | RPT-01, RPT-03 | Phase 15 | I+S (fixture PDFs pass every D-61 check; R rows BLOCKED on the real-data gate) |
 | RPT-02 | Phase 15 | Complete (I,S; 15-03: R-47-first service, five routes, reconciled history, ReportPanel) |
-| EVV-01, EVV-02, EVV-03 | Phase 16 | Pending |
+| EVV-01 | Phase 16 | Complete (L) |
+| EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
 | DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
 

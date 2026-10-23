@@ -1,4 +1,4 @@
-"""Model card ``model-card/1.0`` and ``/1.1``: build, validate and safely load (D-30, D-37, R-29, R-30; no PyTorch import).
+"""Model card ``model-card/1.0``, ``/1.1`` and ``/1.2``: build, validate and safely load (D-30, D-37, D-33, R-29, R-30; no PyTorch import).
 
 A model card is the public, human-readable description of one registered checkpoint. It sits next to
 ``checkpoint.json`` as ``model_card.json`` and is bound to that checkpoint by ``weights_sha256``: a card
@@ -8,7 +8,8 @@ Honesty rules enforced here (R-29, REPORT-UI 3.2):
 
 * the card speaks of *model confidence* and *model-selection estimates* only, never of disease probability,
   severity, diagnosis or detection;
-* ``held_out_test`` says "not yet evaluated" until Phase 16 evaluates the frozen test set;
+* ``held_out_test`` says "not yet evaluated" until Phase 16 evaluates the frozen test set, then carries the evaluated
+  block of ``model-card/1.2`` (:func:`apply_held_out_results`);
 * a trained card needs the cross-validation estimate, the calibration block and the refit block, so a fold
   checkpoint cannot be registered with a card;
 * the whole card passes ``wsi_ai.privacy.scan_public_payload`` with ``forbid_internal_ids=True``; URLs and
@@ -16,8 +17,14 @@ Honesty rules enforced here (R-29, REPORT-UI 3.2):
 
 ``model-card/1.1`` (Phase 9, D-37) is the dual-path card: it adds the encoder licences, the licence notice, the
 ablation and deployment blocks and the fusion name; it is emitted when an ablation or deployment block is given or
-the architecture is ``dual_path_abmil``, and the Phase 7 1.0 card is otherwise unchanged. The validator accepts 1.0 and
-1.1 and ignores unknown keys, so later schema versions (1.2 adds the held-out block) stay readable.
+the architecture is ``dual_path_abmil``, and the Phase 7 1.0 card is otherwise unchanged.
+
+``model-card/1.2`` (Phase 16, D-33) is additive: it is the schema of a card whose top-level ``held_out_test`` block
+holds the evaluated held-out result. It is never emitted by :func:`build_model_card` (a card is never rebuilt after the
+unlock: the run manifests would refuse it); :func:`apply_held_out_results` moves an existing 1.0 or 1.1 card to 1.2.
+The 1.1 rules (licences, encoder count, ablation, deployment) apply to a 1.2 card that is dual-path or carries the 1.1
+blocks, so a 1.2 dual-path card still loads; a Phase 7 1.0 card moved to 1.2 keeps its 1.0 shape. The validator
+ignores unknown keys, so later schema versions stay readable.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from wsi_ai import privacy
+from wsi_ai.evaluation import wording
 from wsi_ai.evaluation.refit_rule import WEIGHTS_FINAL_EPOCH
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
@@ -43,10 +51,18 @@ from wsi_ai.models.checkpoint import (
 
 MODEL_CARD_SCHEMA = "model-card/1.0"
 MODEL_CARD_SCHEMA_1_1 = "model-card/1.1"
+MODEL_CARD_SCHEMA_1_2 = "model-card/1.2"
 MODEL_CARD_FILE = "model_card.json"
 HELD_OUT_NOT_EVALUATED = "Held-out test: not yet evaluated"
 HELD_OUT_NOT_EVALUATED_STATUS = "not_yet_evaluated"
 HELD_OUT_EVALUATED_STATUS = "evaluated"
+#: ``held_out_test.test_run_id`` of an evaluated block (``<YYYYMMDD>-<HHMM>_heldout_<8 hex>``); match with ``fullmatch``.
+HELD_OUT_RUN_ID_PATTERN = re.compile(r"\d{8}-\d{4}_heldout_[0-9a-f]{8}")
+#: The pre-registered randomisation levels of the held-out attention checks and the cascade stage that produces each
+#: (D-10, D-23; the frozen plan's ``attention.randomisation.levels``). ``attention_head`` is descriptive.
+HELD_OUT_RANDOMISATION_LEVELS: dict[str, str] = {"attention_head": "attention_uv", "encoder_and_head": "instance_encoder"}
+#: The level whose stage is the flagged one (the frozen plan's ``attention.randomisation.flag_level``, D-10, D-23).
+HELD_OUT_RANDOMISATION_FLAG_LEVEL = "encoder_and_head"
 SCOPE_STATEMENT_EN = (
     "This model only distinguishes LUAD from LUSC on H&E diagnostic slides. "
     "It will output one of these two for any slide, including normal lung, other tumour types, "
@@ -58,6 +74,11 @@ URL_FIELDS = ("acknowledgement", "attribution", "gdc_citation")
 HONESTY_SYNTHETIC = "SYNTHETIC-TESTED"
 HONESTY_TRAINED = "TRAINED-ON-REAL"
 HONESTY_NOTE = "CV model-selection estimate; held-out test not yet evaluated"
+_HONESTY_NOT_EVALUATED_CLAUSE = "held-out test not yet evaluated"
+#: Replaces :data:`_HONESTY_NOT_EVALUATED_CLAUSE` once the held-out block is applied (the count lives in the block).
+HELD_OUT_HONESTY_CLAUSE = "held-out estimate from a counted access to the site-disjoint test set"
+#: Appended once to the limitations of a card with an evaluated held-out block (D-33).
+HELD_OUT_LIMITATION = "held-out n≈30: wide CIs; cannot rank variants"
 SYNTHETIC_HONESTY_NOTE = "Synthetic test fixture with random weights; its outputs carry no diagnostic meaning."
 #: The documented V0 example of :func:`describe_architecture`; the card text itself is always derived from the contract.
 ARCHITECTURE_DESCRIPTION = "resnet50_trunc_imagenet (frozen) → gated ABMIL (256/128, dropout 0.35) → linear head"
@@ -99,6 +120,11 @@ SYNTHETIC_LIMITATIONS = (
 )
 
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_SHA256_PREFIX_HEX = re.compile(r"[0-9a-f]{12}")
+#: The phrase a held-out text must never carry once the test was accessed more than once (counts come from the label).
+_ONCE_PHRASE = re.compile(r"evaluated\s+once", re.IGNORECASE)
+#: Hash-prefix fields of an evaluated block; only 12-hex prefixes may appear in a card (10 D-38: no 64-hex string).
+_HELD_OUT_PREFIX_FIELDS = ("subject_sha256_prefix", "lock_file_sha256_after_prefix", "member_weights_sha256_prefix")
 _VARIANT = re.compile(r"V[0-9]+")
 _VALID_HELD_OUT = (HELD_OUT_NOT_EVALUATED_STATUS, HELD_OUT_EVALUATED_STATUS)
 _VALID_HONESTY = (HONESTY_SYNTHETIC, HONESTY_TRAINED)
@@ -584,8 +610,9 @@ def validate_model_card(
             f"honesty_level {HONESTY_TRAINED} requires provenance.run_honesty_levels to record {HONESTY_TRAINED} "
             "for both the cv and the refit run (07-REVIEW CR-01)."
         )
-    if honesty == HONESTY_TRAINED and run_levels is None and schema == MODEL_CARD_SCHEMA_1_1:
-        errors.append(f"a {MODEL_CARD_SCHEMA_1_1} {HONESTY_TRAINED} card requires provenance.run_honesty_levels.")
+    v11_rules = _carries_v11_rules(card, contract)
+    if honesty == HONESTY_TRAINED and run_levels is None and v11_rules:
+        errors.append(f"a {schema} {HONESTY_TRAINED} card requires provenance.run_honesty_levels.")
     if contract is not None:
         if contract.is_synthetic and honesty != HONESTY_SYNTHETIC:
             errors.append(f"a synthetic checkpoint requires honesty_level {HONESTY_SYNTHETIC}.")
@@ -616,15 +643,52 @@ def validate_model_card(
         if model.get("architecture_description") != describe_architecture(contract):
             errors.append("model.architecture_description does not match the description derived from the checkpoint.")
 
-    if schema == MODEL_CARD_SCHEMA_1_1:
+    if v11_rules:
         errors.extend(_v11_errors(card, contract, deployed_variant))
+    elif schema == MODEL_CARD_SCHEMA_1_2:
+        errors.extend(_v12_plain_errors(card, contract))
     elif _is_dual_path(contract):
-        errors.append(f"a dual-path checkpoint requires a {MODEL_CARD_SCHEMA_1_1} card (licences and encoder count).")
+        errors.append(
+            f"a dual-path checkpoint requires a {MODEL_CARD_SCHEMA_1_1} or {MODEL_CARD_SCHEMA_1_2} card "
+            "(licences and encoder count)."
+        )
 
-    errors.extend(_held_out_errors(card.get("held_out_test")))
+    errors.extend(_held_out_errors(card.get("held_out_test"), card))
     limitations = card.get("limitations")
     if not (isinstance(limitations, list) and limitations and all(isinstance(x, str) for x in limitations)):
         errors.append("limitations must be a non-empty list of strings.")
+    return errors
+
+
+def _carries_v11_rules(card: Mapping[str, Any], contract: CheckpointContract | None) -> bool:
+    """Whether the 1.1 rules (licences, encoder count, ablation, deployment, fusion, run levels) apply to ``card``.
+
+    Always for ``model-card/1.1``. A ``model-card/1.2`` card is the same document with an evaluated held-out block, so
+    the rules apply when it is dual-path or its encoder entries carry licence fields (it was a 1.1 card); a Phase 7
+    1.0 card moved to 1.2 by :func:`apply_held_out_results` keeps its 1.0 shape and is not held to rules it was never
+    built under (its provenance has no ``run_honesty_levels``), and unknown keys stay ignored.
+    """
+    schema = card.get("schema")
+    if schema == MODEL_CARD_SCHEMA_1_1:
+        return True
+    if schema != MODEL_CARD_SCHEMA_1_2:
+        return False
+    if _is_dual_path(contract) or _mapping(card.get("model")).get("architecture") == DUAL_PATH_ARCHITECTURE:
+        return True
+    encoders = card.get("encoders")
+    return isinstance(encoders, list) and any(
+        isinstance(entry, dict) and "license_requires_acceptance" in entry for entry in encoders
+    )
+
+
+def _v12_plain_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    """The rules of a 1.2 card that keeps its 1.0 shape: the licence notice (from the contract) and the fusion name."""
+    errors: list[str] = []
+    notice_needed = contract is not None and _license_notice_required(_encoders_block(contract, v11=True))
+    if notice_needed and card.get("license_notice") != LICENSE_NOTICE_NC:
+        errors.append(f"license_notice must be {LICENSE_NOTICE_NC!r} while an encoder requires licence acceptance.")
+    if contract is not None and _mapping(card.get("model")).get("fusion") != _contract_fusion(contract):
+        errors.append("model.fusion does not equal the checkpoint's fusion.")
     return errors
 
 
@@ -773,7 +837,12 @@ def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract 
     return errors
 
 
-def _held_out_errors(held_out: Any) -> list[str]:
+def _held_out_errors(held_out: Any, card: Mapping[str, Any] | None = None) -> list[str]:
+    """The ``held_out_test`` rules. The D-33 evaluated-block rules apply to ``model-card/1.2`` cards (``card``).
+
+    A 1.0 or 1.1 card that says ``evaluated`` keeps the Phase 7 rule (``test_access_count >= 1``); only a 1.2 card is
+    written by :func:`apply_held_out_results`, which is where a real block comes from.
+    """
     if not isinstance(held_out, dict):
         return ["held_out_test must be a mapping."]
     status, count = held_out.get("status"), held_out.get("test_access_count")
@@ -788,7 +857,162 @@ def _held_out_errors(held_out: Any) -> list[str]:
         errors.append("held_out_test.status 'not_yet_evaluated' requires test_access_count == 0.")
     if status == HELD_OUT_NOT_EVALUATED_STATUS and held_out.get("text") != HELD_OUT_NOT_EVALUATED:
         errors.append(f"held_out_test.text must be {HELD_OUT_NOT_EVALUATED!r} while not evaluated.")
+    if status == HELD_OUT_EVALUATED_STATUS:
+        if _is_count(count) and count > 1 and any(_ONCE_PHRASE.search(text) for text in _block_strings(held_out)):
+            errors.append("held_out_test must not say 'evaluated once' when test_access_count > 1.")
+        if isinstance(card, Mapping) and card.get("schema") == MODEL_CARD_SCHEMA_1_2:
+            errors.extend(_evaluated_block_errors(held_out, card))
     return errors
+
+
+def _block_strings(node: Any) -> list[str]:
+    """Every string value in a nested block (keys excluded)."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, Mapping):
+        return [text for value in node.values() for text in _block_strings(value)]
+    if isinstance(node, (list, tuple)):
+        return [text for value in node for text in _block_strings(value)]
+    return []
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _metric_errors(node: Any, path: str) -> list[str]:
+    """``ci95`` rule for every metric entry (a mapping with a ``value``) under ``held_out_test.metrics``.
+
+    An entry whose value is ``None`` (a metric the test set cannot support) needs no interval; it says why in ``reason``.
+    """
+    if not isinstance(node, Mapping):
+        return []
+    if "value" in node:
+        value, ci95 = node.get("value"), node.get("ci95")
+        errors: list[str] = []
+        if value is None:
+            return errors
+        if not _is_finite_number(value):
+            errors.append(f"{path}.value must be a finite number or null.")
+        if not (isinstance(ci95, (list, tuple)) and len(ci95) == 2 and all(_is_finite_number(x) for x in ci95)):
+            errors.append(f"{path}.ci95 must be a list of two numbers for a metric that has a value.")
+        return errors
+    return [error for key, child in node.items() for error in _metric_errors(child, f"{path}.{key}")]
+
+
+def _evaluated_block_errors(held_out: Mapping[str, Any], card: Mapping[str, Any]) -> list[str]:
+    """The D-33 rules of an evaluated block: label, patients, run id, weights binding, intervals, 12-hex prefixes."""
+    errors: list[str] = []
+    label = held_out.get("label")
+    if not (isinstance(label, str) and label.startswith(wording.HELD_OUT_LABEL_PREFIX)):
+        errors.append(f"held_out_test.label must start with {wording.HELD_OUT_LABEL_PREFIX!r}.")
+    n_patients = held_out.get("n_patients")
+    if not (_is_count(n_patients) and n_patients >= 1):
+        errors.append("held_out_test.n_patients must be an integer >= 1.")
+    run_id = held_out.get("test_run_id")
+    if not (isinstance(run_id, str) and HELD_OUT_RUN_ID_PATTERN.fullmatch(run_id)):
+        errors.append("held_out_test.test_run_id must match YYYYMMDD-HHMM_heldout_<8 hex>.")
+    model = _mapping(card.get("model"))
+    card_prefix = model.get("weights_sha256_prefix")
+    if card_prefix is None and isinstance(model.get("weights_sha256"), str):
+        card_prefix = model["weights_sha256"][:12]
+    member_prefix = held_out.get("member_weights_sha256_prefix")
+    if not (isinstance(member_prefix, str) and member_prefix == card_prefix):
+        errors.append("held_out_test.member_weights_sha256_prefix must equal the card's model.weights_sha256_prefix.")
+    for field in _HELD_OUT_PREFIX_FIELDS:
+        value = held_out.get(field)
+        if value is not None and not (isinstance(value, str) and _SHA256_PREFIX_HEX.fullmatch(value)):
+            errors.append(f"held_out_test.{field} must be a 12-character lower-case hex prefix.")
+    metrics = held_out.get("metrics")
+    if metrics is not None and not isinstance(metrics, Mapping):
+        errors.append("held_out_test.metrics must be a mapping.")
+    errors.extend(_metric_errors(metrics, "held_out_test.metrics"))
+    errors.extend(_attention_block_errors(held_out))
+    return errors
+
+
+_ATTENTION_LEAVES = ("randomisation_median_rho", "attention_uv_median_rho", "deletion_d_q10", "fold_stability_median_rho")
+_ATTENTION_LEVEL_KEYS = ("randomisation_stage", "randomisation_level", "attention_uv_median_rho", "attention_uv_level")
+
+
+def _attention_block_errors(held_out: Mapping[str, Any]) -> list[str]:
+    """The ``held_out_test.attention_checks`` rules of a 1.2 evaluated block (16-30, D-23, D-33).
+
+    A mapping needs a ``{value, ci95, reason}`` leaf with a two-number ``ci95`` for every present rho or deletion value
+    and a non-empty ``caveat``. The four additive keys (``randomisation_stage``, ``randomisation_level``,
+    ``attention_uv_median_rho``, ``attention_uv_level``) come all or none, and the level, stage and second level must be
+    the pre-registered ones. The 16-02 shape (no additive keys) stays valid. Without checks the block says why in
+    ``attention_checks_reason``.
+    """
+    path = "held_out_test.attention_checks"
+    attention = held_out.get("attention_checks")
+    if attention is None:
+        reason = held_out.get("attention_checks_reason")
+        if not (isinstance(reason, str) and reason.strip()):
+            return ["held_out_test.attention_checks_reason must be a non-empty string when attention_checks is null."]
+        return []
+    if not isinstance(attention, Mapping):
+        return [f"{path} must be a mapping or null."]
+    errors: list[str] = []
+    for key in _ATTENTION_LEAVES:
+        if key not in attention:
+            continue
+        leaf = attention[key]
+        if not isinstance(leaf, Mapping) or "value" not in leaf:
+            errors.append(f"{path}.{key} must be a mapping with a value.")
+            continue
+        errors.extend(_metric_errors(leaf, f"{path}.{key}"))
+    caveat = attention.get("caveat")
+    if not (isinstance(caveat, str) and caveat.strip()):
+        errors.append(f"{path}.caveat must be a non-empty string.")
+    present = [key for key in _ATTENTION_LEVEL_KEYS if key in attention]
+    if present and len(present) != len(_ATTENTION_LEVEL_KEYS):
+        missing = [key for key in _ATTENTION_LEVEL_KEYS if key not in attention]
+        errors.append(f"{path} carries only some of the randomisation level keys; missing {missing}.")
+    elif present:
+        level, stage = attention["randomisation_level"], attention["randomisation_stage"]
+        if level != HELD_OUT_RANDOMISATION_FLAG_LEVEL:
+            errors.append(f"{path}.randomisation_level must be {HELD_OUT_RANDOMISATION_FLAG_LEVEL!r}.")
+        if stage != HELD_OUT_RANDOMISATION_LEVELS[HELD_OUT_RANDOMISATION_FLAG_LEVEL]:
+            errors.append(
+                f"{path}.randomisation_stage must be {HELD_OUT_RANDOMISATION_LEVELS[HELD_OUT_RANDOMISATION_FLAG_LEVEL]!r}."
+            )
+        if attention["attention_uv_level"] != "attention_head":
+            errors.append(f"{path}.attention_uv_level must be 'attention_head'.")
+    return errors
+
+
+# --------------------------------------------------------------------------- 1.2: apply the evaluated block (D-33)
+def _held_out_honesty_note(note: Any) -> str:
+    """``honesty_note`` with its "not yet evaluated" clause replaced by :data:`HELD_OUT_HONESTY_CLAUSE` (idempotent)."""
+    text = note if isinstance(note, str) else ""
+    if HELD_OUT_HONESTY_CLAUSE in text:
+        return text
+    if _HONESTY_NOT_EVALUATED_CLAUSE in text:
+        return text.replace(_HONESTY_NOT_EVALUATED_CLAUSE, HELD_OUT_HONESTY_CLAUSE)
+    return f"{text}; {HELD_OUT_HONESTY_CLAUSE}" if text else HELD_OUT_HONESTY_CLAUSE
+
+
+def apply_held_out_results(card: Mapping[str, Any], block: Mapping[str, Any]) -> dict[str, Any]:
+    """A new ``model-card/1.2`` card whose top-level ``held_out_test`` is ``block`` (D-33; ``card`` is not modified).
+
+    ``card`` may be 1.0, 1.1 or already 1.2 (applying the same block twice changes nothing more). The block lives at
+    the top-level key ``held_out_test`` (RESEARCH C1), not at ``metrics.held_out_test``, and keeps ``status``, ``text``
+    and ``test_access_count`` for the existing consumers. The ``honesty_note`` drops "held-out test not yet evaluated"
+    for :data:`HELD_OUT_HONESTY_CLAUSE`, and :data:`HELD_OUT_LIMITATION` is appended once. This never calls
+    :func:`build_model_card` and does not validate: the caller runs :func:`validate_model_card` (or
+    :func:`load_model_card` on a temp copy) before writing the card.
+    """
+    updated = copy.deepcopy(dict(card))
+    updated["schema"] = MODEL_CARD_SCHEMA_1_2
+    updated["held_out_test"] = copy.deepcopy(dict(block))
+    updated["honesty_note"] = _held_out_honesty_note(updated.get("honesty_note"))
+    limitations = updated.get("limitations")
+    limitations = list(limitations) if isinstance(limitations, list) else []
+    if HELD_OUT_LIMITATION not in limitations:
+        limitations.append(HELD_OUT_LIMITATION)
+    updated["limitations"] = limitations
+    return updated
 
 
 # --------------------------------------------------------------------------- note helpers (07-REVIEW WR-04)

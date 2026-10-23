@@ -227,7 +227,7 @@ and is pending Phase 16. Levels are the ones reached, nothing is rounded up.
       exception is `TrainingConfig.restore_best` in `trainer.py` (07-24, commit c1163fb: 7 hunks, 12 lines added, 2 removed)
 - [x] Suites green at plan 07-23: wsi_ai 1427 passed, 1 skipped · backend 177 passed · experiments 426 passed ·
       vitest 24 · Playwright 1 (see `AGENTS.md`)
-- [ ] Held-out test evaluation of V0 (Phase 16); until then the card and the app say "Held-out test: not yet evaluated"
+- [x] Held-out test evaluation of V0 done in Phase 16 (held-out estimate, site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s)): ROC-AUC 0.7156 (95 % CI 0.5111-0.8844), accuracy 0.6000; the card and the app now show the evaluated block instead of "not yet evaluated" (see the Phase 16 section)
 - [ ] The CV estimate (0.739) is below the 0.85-0.93 literature context range; read it as a baseline, not a target. The registered model was
       refit for a fixed 39 epochs and differs from the early-stopped fold models that produced the estimate (ADR-38)
 - [ ] Card provenance records `git_dirty: true`, caused only by the unrelated tracked `.planning/milestone.lock`
@@ -332,8 +332,8 @@ Not implemented, by design:
 
 Remaining limitations and hand-offs:
 
-- [ ] Held-out test evaluation of V0–V5 (Phase 16, by the frozen set); until then cards and the app say "Held-out test: not yet evaluated" and no
-      CV estimate may be worded as a held-out result or as "better/outperforms/significant"
+- [x] Held-out test evaluation of V0–V5 done in Phase 16 (by the frozen set, one access); the cards and the app show it, and no CV estimate may be worded as a held-out result
+      and no held-out number as "better/outperforms/significant": n = 30, the intervals overlap, the numbers cannot rank models (see the Phase 16 section)
 - [ ] V0 versus V1..V5 carries a resolution confound (V0 reads 256 px native patches, V1–V5 the 256→224 resize), so H3 mixes encoder and input
       size; it is absent within V1..V5 (stated in the report wording)
 - [ ] CC-BY-NC-4.0 (ConvNeXtV2-T) propagates to V1, V3, V4 and V5, including the deployed V4: non-commercial use only
@@ -422,7 +422,7 @@ Open items and hand-offs:
 - [ ] **Vietnamese review (Phase 15, UI-05):** every VI text, in the catalogue and in the 12 safety texts, is an UNVERIFIED draft until a medical translator signs it off
 - [ ] **User action, `.env.example`:** add `WSI_EXPLAIN_CACHE_BYTES=67108864` (the setting works at this default without it) and, optionally,
       `WSI_API_PROXY_TARGET=http://localhost:8000` (agents cannot edit that file)
-- [ ] Attention checks on a real trained model (development split only) have not been run; held-out attention belongs to Phase 16 through the library (R-49)
+- [x] Held-out attention checks for V0 and V4 ran in Phase 16 through the library under the single access (16-28; the dev-split CLI `experiments/attention_checks.py` was never run on the test); attention is not explanation (R-49)
 - [ ] The heatmap is an association, not a localisation, and a screening confidence is a model score, not severity or stage; no confidence band exists
       until a model card defines thresholds (ADR-45)
 - [ ] Phases 14 and 15 mount their additions through the ScreeningTab `assistantSlot`, extend `routes/assistant.py` (keeping `lang`, `texts`, `unverified_keys`), extend
@@ -653,7 +653,12 @@ Remaining limitations and hand-offs:
 - [ ] R parts of SVC-02, SVC-03 and SVC-06 stay open (user reply "defer live", 2026-10-22; all live checks
       run together later): the pinned Qwen pull (about 4.7 GB, user approval), a running Ollama, the
       activated real index, CMU-1 plus one more slide, the resnet weights, and an idle machine. No live
-      JSON was written; nothing is recorded REAL-VERIFIED for D-42
+      JSON was written at the 14-03 close; nothing was recorded REAL-VERIFIED for D-42 then
+- [x] Live update 2026-10-23 (after the 14-03 close): 14-01 D-42 R share closed REAL-VERIFIED
+      (`experiments/benchmarks/assistant_arbitration_live_unload.json`); 14-03 Task 5 run live on "Continue
+      and execute it for now" — status cold-then-warm passed, E2E served the honest fallback (cites unmet),
+      yield skipped on no task YAML, no live JSON written. SVC-02/03/06 R parts stay open. Details:
+      `14-03-SUMMARY.md` addendum and `.planning/STATE.md`
 - [ ] Phase 15 consumes the `assistant-status/1` schemas, `types.ts` plus `assistantApi.ts` seams,
       `FileAnswerCache.read_answer`, the `pipeline_test_mode` spec field, and the Phase 15 deltas recorded
       in `14-03-SUMMARY.md` (index `corrupt` not `index_invalid`, no `stale` state, `assistant_disabled`
@@ -661,9 +666,9 @@ Remaining limitations and hand-offs:
 
 ## Phase 15 — AI Insight, follow-up Q&A & PDF report UI, I+S close (milestone v1.0)
 
-Plan: `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/`. Decisions: ADR-57 (WeasyPrint 70
-torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`), ADR-58 (text
-nodes plus registry-derived chips, shared backend YAML texts), ADR-59 (hash-bound VI review gate).
+Plan: `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/`. Decisions: ADR-59 (WeasyPrint 70
+torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`), ADR-60 (text
+nodes plus registry-derived chips, shared backend YAML texts), ADR-61 (hash-bound VI review gate).
 Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **No Fake/fixture/synthetic output is ever described as performance; every VI string stays UNVERIFIED.**
 
@@ -704,6 +709,61 @@ Remaining limitations and hand-offs (Phase 15 stays open per D-70):
       `WSI_REPORT_TOP_K=8`, `WSI_REPORT_RENDERER=weasyprint` (agents cannot edit that file).
 - [ ] DATA-06 moves from Partial to its closing status in `15-VERIFICATION.md` once the RPT-03
       acknowledgement checks pass on the real report.
+## Phase 16 — Vision held-out evaluation (milestone v1.0)
+
+Closed at L by plans 16-01, 16-28, 16-02 and 16-29 (held-out estimate, site-disjoint test; 30 patients, 5 institutions; **test accessed 1 time(s)**).
+Every number below is descriptive, carries its interval, and cannot rank the variants (n = 30, wide overlapping intervals; the shortcut review
+was not triggered). Evidence lives in the plan SUMMARYs and in `docs/vision-heldout-report.md` (aggregates only).
+
+- [x] EVV-01 (L): THE unlock ran once (16-01; lock `access_count` 1, one lock record named after the test-set hash, 38 members on the same 30
+      slides): accuracy, balanced accuracy, macro-F1, ROC-AUC and PR-AUC with patient-cluster bootstrap CIs and Wilson intervals, calibration,
+      per-institution, per-scanner and per-magnification strata, McNemar and paired ΔAUC (descriptive only), the access count
+- [x] EVV-02 (L): attention checks on the test under the same access (16-28; the lock count stays 1): randomisation, deletion curve with CIs,
+      fold stability and V4 seed stability (the seed refits existed, so EVV-02 is not partial), with the "attention is not explanation" caveat
+- [x] EVV-03 (L): `REPORT.md` generated from JSON and the aggregates-only `docs/vision-heldout-report.md` (16-02, commit `3dc8e60`); the six registered
+      cards (V0-V5) at model-card/1.2 with the evaluated block (16-02); the backend serves it; the UI shows it on the real cards, EN and VI, at 380 px
+      and a widened column (16-29, commit `0521438`, 24 screenshots in `.planning/phases/16-vision-held-out-evaluation/uat/`, barcode-checked, user-approved)
+      EVV-02 and EVV-03 were reverted to pending by 16-VERIFICATION.md for the attention lines and returned to Complete (L) by the gap plan 16-30..16-34 (cards re-applied at 16-33, UI lines 16-32, eight screenshots re-captured and user-approved at 16-34, commit `195e4b1`)
+- [x] Deployed V4: held-out ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), accuracy 0.7667; V0: ROC-AUC 0.7156 (0.5111-0.8844), accuracy 0.6000; test set 30
+      patients / 30 slides / 5 institutions, LUAD 15 / LUSC 15 (key numbers in `.planning/research/SUMMARY.md`, honesty M)
+- [x] Exit checklist (16-29): lock `access_count` 1; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep over the three CLIs, their tests
+      and `experiments/README.md` is empty; the suites at the counts recorded in `AGENTS.md` (src/ai: exactly the 218 known `[rag-build]` failures;
+      backend, vitest and Playwright green; experiments: 795 passed, 1 skipped after the guard-test fix `66a0d1a`)
+- [x] Exit checklist re-run after the gap round (16-39, main checkout, one suite at a time, 2026-10-22): src/ai 4500 passed, 1 skipped, exactly the 218 known
+      `[rag-build]` failures (124 failed + 94 errors, none outside `test_knowledge_*` and `test_retrieval_linking*`); experiments 818 passed, 1 skipped (the opt-in rehearsal;
+      the two `-I` torch-free tests pass); backend 373 passed, 0 skipped; vitest 421 passed (22 files), `tsc` clean, `vite build` ok; Playwright 20 passed; lock
+      `access_count` 1 with an unchanged sha256; one `INFERENCE_PIPELINE_VERSION = "1.1.0"`; the XR-12 grep empty; one production `lock.acquire(`
+- [x] Review-fix round of `/gsd-code-review 16 --fix` (16-REVIEW-FIX.md) confirmed by the user at the 16-39 blocking checkpoint (reply "confirmed"): CR-01 `380b255`
+      (a spent run directory keeps its passing preflight record), CR-02 `73e5426` and `7c89956` (the pre-lock dry run, the restart disclosure, exit 3 `post_unlock_failed`,
+      exit 4 `test_lock_busy`), WR-01 `d333932` (the card and report access count read from the lock), WR-05 `31fb0cc` (the first access record is kept on a restart); WR-03
+      (small-strata suppression in the published report) was regenerated in `a40eddc`. Accepted limits: a restart is a `deviations[]` entry, the access count is the `max()` of
+      manifest and lock, and a restart whose first attempt died before the record was written shows `is_new: false`
+
+Remaining limitations and hand-offs:
+
+- [x] **Gap plan after verification (`/gsd-plan-phase 16 --gaps`), card and UI attention labelling (user-approved; RESOLVED by the Phase 16 gap plan 16-30..16-34, 2026-10-22: card builder and validator 3728852 and 1c06b6c, card endpoint 6cf1d48 and 0d6fae7, UI lines 636bcf9, 62e5ded and 576db9d, six cards re-applied at 16-33 with no test access, eight re-captured screenshots approved by the user and committed in 195e4b1).** The V0 and V4 card attention block
+      does not name its randomisation stage (`instance_encoder`, the D-23 `encoder_and_head` flag level) and does not show the `attention_uv` rho
+      (V0 -0.27, V4 -0.50); the UI attention lines (EN and VI catalogue keys `modelcard.held_out.attention_randomisation` and
+      `modelcard.held_out.attention_fold`) read "median ρ (95 % CI ...)", which implies a CI of the median, while the interval is the 95 % patient-cluster
+      bootstrap CI of the per-slide mean: the lines must label it as the 95 % CI of the mean. Fix the card builder and the catalogue, then re-apply the six
+      cards with `update_model_card.py` (no test access involved). Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
+- [x] **Gap plan after verification, 16-20 spent-lock path (RESOLVED by the Phase 16 gap plan, 2026-10-22).** A run directory for a second test access could not be
+      prepared after access 1 (preflight, seed-refits and freeze exit 4 on a spent lock). 16-35 adds the spent-lock `--new-test-access --reason` path at preflight,
+      seed-refits and freeze (count >= 1, reason recorded in `preflight.json` and the manifest, run labelled, the lock only read; one acquire at the run stage; a frozen set
+      that is already an access is refused as `subject_already_accessed`), 16-36 derives the help of the lock flags from `STAGE_FLAGS` (closes the 16-25 help-text item), and
+      16-38 documents it in the runbook, the DEV_GUIDE and the ADR-57 amendment. Proven on synthetic worlds only: the real lock stays at count 1 and no real second access
+      exists or is planned. Details: `.planning/phases/16-vision-held-out-evaluation/deferred-items.md`
+- [x] **Experiments suite, 2 failures (RESOLVED `66a0d1a`: 795 passed, 1 skipped).** `experiments/tests/test_evaluate_test.py::test_allow_synthetic_fixture_refuses_real_dirs` asserts the real
+      eval-locks directory does not exist and `experiments/tests/test_heldout_report.py::test_publish_refuses_synthetic_run_and_passes_privacy_scan` asserts the
+      real `docs/vision-heldout-report.md` does not exist; both held while the test was unspent and are false after the real unlock (16-01) and publish (16-02). Both
+      passed at the 16-24 pre-real baseline and the code under test is unchanged since; the fix is test-only (compare the real tree before and after instead of
+      asserting absence), which is what `66a0d1a` did. Found by the 16-29 full experiments run (793 passed, 1 skipped, 2 failed).
+- [ ] The held-out test is spent: nothing may be re-selected, re-tuned or re-registered because of these results; a code fix is a user-approved `--rerun --reason`,
+      a model change is a counted second access
+- [ ] UI observations from the 16-29 captures (by design or pre-existing, not contract failures): the backend-owned "Held-out test" row text and some notes stay English in
+      VI; the row shows two decimals against three in the table; the native model `<select>` truncates at 380 px; states S2-S5 cannot occur on the real cards and are covered
+      by vitest fixtures only (`ModelCard.test.tsx`, `AnalysisPanel.test.tsx`, `heldOut.test.ts`)
+- [ ] Phase 18 reads `docs/vision-heldout-report.md` and the evaluated cards for the report; Vietnamese texts remain UNVERIFIED drafts (UI-05)
 
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 

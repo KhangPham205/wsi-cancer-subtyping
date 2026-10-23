@@ -2241,6 +2241,49 @@ def test_refit_stage_v4_through_shared_core(an_run, capsys, monkeypatch):
     assert read_json(run_dir / "run_manifest.json")["refit"]["lease"]["mode"] == "not_required"
 
 
+def test_refit_variant_with_seed_produces_aux_checkpoint(an_run, capsys):
+    """16-07 (D-08, C9): the public one-variant helper refits V4 with another seed through the one refit core into a run
+    directory of the caller's choosing: seed 3337 in the contract, other weights than refit/V4 (seed 1337), the calibration
+    temperature of variants/V4 and the same pre-registered E. V0 is refused and no test slide is read."""
+    run_dir = refit_copy(an_run, "refit_seed_base")
+    unbound_temperature(run_dir, "V4")
+    code, out, err = run_main(refit_args(an_run.world, run_dir, "--variants", "V4"), capsys)
+    assert code == 0, err[-3000:]
+    default_member = json.loads(out)["variants"]["V4"]
+    default_contract = read_json(run_dir / "refit" / "V4" / "checkpoint" / default_member["model_id"] / "checkpoint.json")
+    assert default_contract["training"]["refit"]["seed"] == 1337
+
+    abl_cfg = run_ablation.load_ablation_config(an_run.world.ablation_cfg_path)
+    aux_dir = an_run.tmp / "aux_V4_seed3337"
+    aux_id = "tcga_nsclc_aux_v4_seed3337"
+    lease_cfg = ("auto", 30.0, None, 0.0)
+    with pytest.raises(ValueError):
+        run_ablation.refit_variant_with_seed(
+            abl_cfg, an_run.world.ablation_cfg_path, run_dir, variant="V0", seed=3337, model_id=aux_id,
+            run_dir=an_run.tmp / "aux_V0", run_id="aux_v0", lease_cfg=lease_cfg,
+        )
+    assert not (an_run.tmp / "aux_V0").exists()
+
+    summary = run_ablation.refit_variant_with_seed(
+        abl_cfg, an_run.world.ablation_cfg_path, run_dir, variant="V4", seed=3337, model_id=aux_id,
+        run_dir=aux_dir, run_id="aux_v4_seed3337", lease_cfg=lease_cfg,
+    )
+    capsys.readouterr()
+    manifest = read_json(aux_dir / "run_manifest.json")
+    assert manifest["status"] == "completed" and manifest["kind"] == "refit_v0" and manifest["variant"] == "V4"
+    assert manifest["test_ids_absent"] is True and manifest["test_access_count"] == 0
+    assert manifest["seeds"]["refit"] == 3337
+    contract = read_json(aux_dir / "checkpoint" / aux_id / "checkpoint.json")
+    assert contract["training"]["refit"]["seed"] == 3337
+    assert contract["architecture"] == "dual_path_abmil" and len(contract["encoders"]) == 2
+    assert summary["weights_sha256"] != default_member["weights_sha256"]
+    temperature = read_json(run_dir / "variants" / "V4" / "calibration" / "temperature.json")["temperature"]
+    assert contract["calibration"]["temperature"] == temperature == default_contract["calibration"]["temperature"]
+    assert contract["training"]["refit"]["epochs"] == default_contract["training"]["refit"]["epochs"]
+    # the ablation run itself is untouched: its refit/V4 keeps the default seed and weights
+    assert read_json(run_dir / "refit" / "V4" / "run_manifest.json")["seeds"]["refit"] == 1337
+
+
 # ------------------------------------------------------------------ Task 2: registered members and the frozen set
 ANALYSIS_ARGS = ["--n-boot", "100", "--probe-permutations", "10"]
 REFIT_SET = ["V1", "V2", "V3", "V4", "V5"]

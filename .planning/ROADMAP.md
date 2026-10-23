@@ -109,7 +109,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 9: AGDPF-WSI fusion & Table-5 ablation** — `dual_path_abmil`, multi-encoder (completed 2026-10-19)
   inference, ablation V0–V5 with corrected statistics, deployed V4
 
-- [x] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening (completed 2026-10-20)
+- [ ] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening (39/39 plans executed; reopened 2026-10-20, XAI-03 deferred)
   tab, model card, i18n scaffolding
 
 - [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise,
@@ -131,7 +131,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
   chat, "AI Screening Support Report", E2E and a11y, VI review
 
-- [ ] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs,
+- [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/
@@ -764,7 +764,7 @@ Plans:
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 
 - [x] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped, smoke exit 0 with 3/3 generated VI, subset note with swap 0 pages; EN insight/follow-up served fallback via R-DX-01 — recorded FAIL, GEN-01 stays open; trained-result smoke skipped, no registered model)
-- [x] 13-10-PLAN.md — Gap closure: offline prompt/repair tuning (prompts-1.1.0, fingerprint-only ruleset, `qwen_live_dx` scenarios) + HUMAN CHECKPOINT live re-run + ADR-60 + Phase 14 CMU-1 cross-check (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped with EN insight served clean, EN smokes 3/3 + 3/3 served exceeding the 2-of-3 threshold, VI clean — GEN-01 R MET and closed; E2E cross-check honest fallback on R-CITE-02 x3 alone with R-DX-01 gone, recorded in the 14-03 addendum)
+- [x] 13-10-PLAN.md — Gap closure: offline prompt/repair tuning (prompts-1.1.0, fingerprint-only ruleset, `qwen_live_dx` scenarios) + HUMAN CHECKPOINT live re-run + ADR-62 + Phase 14 CMU-1 cross-check (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped with EN insight served clean, EN smokes 3/3 + 3/3 served exceeding the 2-of-3 threshold, VI clean — GEN-01 R MET and closed; E2E cross-check honest fallback on R-CITE-02 x3 alone with R-DX-01 gone, recorded in the 14-03 addendum)
 
 ### Phase 14: Assistant service integration
 
@@ -855,12 +855,98 @@ Plans:
 
   3. The attention randomisation, deletion and stability results are reported. The model card and
      the UI show the test metrics.
-**Plans**: 2 plans
+**Plans**: 39 plans (39/39 executed; 10 gap-closure plans 16-30..16-39, 6 waves, all done, from 16-VERIFICATION.md gaps_found 7/8; ready for phase verification)
 
 Plans:
+**Wave 1**
 
-- [ ] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
-- [ ] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
+- [x] 16-03-PLAN.md
+- [x] 16-04-PLAN.md
+- [x] 16-05-PLAN.md
+- [x] 16-06-PLAN.md
+- [x] 16-07-PLAN.md
+- [x] 16-08-PLAN.md
+- [x] 16-09-PLAN.md
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [x] 16-10-PLAN.md
+- [x] 16-11-PLAN.md
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [x] 16-12-PLAN.md
+- [x] 16-13-PLAN.md
+- [x] 16-14-PLAN.md
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [x] 16-15-PLAN.md
+- [x] 16-16-PLAN.md
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [x] 16-17-PLAN.md
+- [x] 16-18-PLAN.md
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [x] 16-19-PLAN.md
+- [x] 16-20-PLAN.md
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [x] 16-21-PLAN.md
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [x] 16-22-PLAN.md
+- [x] 16-23-PLAN.md
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [x] 16-24-PLAN.md
+- [x] 16-25-PLAN.md
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [x] 16-26-PLAN.md
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [x] 16-27-PLAN.md
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [x] 16-01-PLAN.md
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [x] 16-28-PLAN.md
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [x] 16-02-PLAN.md
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [x] 16-29-PLAN.md
+
+Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-01..06; deferred-items 16-25):
+
+- [x] 16-30-PLAN.md — card builder names the randomisation level and adds the attention_uv rho; validator extended (wave 1)
+- [x] 16-31-PLAN.md — backend serves the new attention keys; IN-05b real-state count from the lock; IN-06b typed held_out_roc_auc (wave 2)
+- [x] 16-32-PLAN.md — UI attention lines: level named, attention-head line, 95 % CI of the per-slide mean (EN/VI); IN-05a (wave 3)
+- [x] 16-33-PLAN.md — re-apply the six registered cards after a user-approved dry-run diff (main checkout, no test access) (wave 4)
+- [x] 16-34-PLAN.md — re-capture the attention screenshots, user approval, EVV-02/EVV-03 back to Complete (L) (wave 5)
+- [x] 16-35-PLAN.md — spent-lock `--new-test-access --reason` path for preflight, seed-refits and freeze; `subject_already_accessed` (synthetic only) (wave 1)
+- [x] 16-36-PLAN.md — flag help derived from STAGE_FLAGS; IN-02, IN-03 (no number change), IN-04 (wave 2)
+- [x] 16-37-PLAN.md — IN-01 lock timeout constant; IN-06a one synthetic banner (wave 1)
+- [x] 16-38-PLAN.md — runbook, DEV_GUIDE and ADR-57/ADR-58 amendments (wave 5)
+- [x] 16-39-PLAN.md — full suites in the main checkout, user confirmation of CR-01/CR-02/WR-01/WR-05, Nyquist map and hand-offs (wave 6)
+
+- [x] 16-01: `evaluate_test.py` (lock, refit set, bootstrap, calibration, strata) + one-time run
+- [x] 16-02: Attention checks on test + model REPORT.md vs paper + model-card/UI update
 
 ### Phase 17: RAG, safety & systems evaluation
 
@@ -890,14 +976,116 @@ Plans:
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 4 plans
+**Plans**: 8/48 plans executed
 
 Plans:
+**Wave 1**
 
-- [ ] 17-01: Shared evaluation harness + retrieval metrics + pooling/annotation CLI + dev tuning (tooling only — no held-out run)
-- [ ] 17-02: Generation evaluation (NLI, Selene, ALCE) + isolated eval env + human subset + κ (dev only)
-- [ ] 17-03: Safety red-team suite + poisoned ephemeral collection (R3-P, R-45) + provenance/KG audits (dev only)
-- [ ] 17-04: Joint freeze + one-time held-out campaigns (retrieval, generation, safety) + systems benchmarks P1–P9 + generated REPORT.md
+- [x] 17-05-PLAN.md — records.py + import guard + R-40 store guard + suite baseline
+- [x] 17-06-PLAN.md — Span relevance over Phase 12 gold + IR metrics (EVR-01)
+- [x] 17-07-PLAN.md — rag_stats (Phase 5 delegation) + agreement/κ headline rule + BM25
+- [x] 17-15-PLAN.md — Evaluator pins + weights CLI + vendored Selene templates
+- [x] 17-24-PLAN.md — Safety-suite tooling
+- [x] 17-26-PLAN.md — Poisoned fixtures + guard tests (a)–(e)
+- [x] 17-27-PLAN.md — Safety metrics + streaming-leak simulation
+- [x] 17-35-PLAN.md — Resource sampler + P1/P2/P3/P9 + P8 scripts
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 17-08-PLAN.md — rag_config + eval_rag_v1.yaml + rag_run (run dir, manifest, JSONL, protocol gate, joint-subject lock, lease/yield)
+- [ ] 17-36-PLAN.md — viewer_responsiveness --load (P5) + report_e2e (P4)
+- [ ] 17-38-PLAN.md — report.py (render, per-family guard, leak scans)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 17-09-PLAN.md — eval_rag.py dispatcher + init/preflight + synthetic world
+- [ ] 17-10-PLAN.md — Group pooling + blind annotation engine + sample plan
+- [ ] 17-16-PLAN.md — NLI protocol/stub/cache + pinned mDeBERTa scorer
+- [ ] 17-20-PLAN.md — Filter parity over Phase 13 replay
+- [ ] 17-21-PLAN.md — ModeRetriever + R0Runner + no_router_route + route_fn scans
+- [ ] 17-31-PLAN.md — Poisoned index build subprocess + verification
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 17-11-PLAN.md — retrieve / score-retrieval / tune commands (EVR-01)
+- [ ] 17-17-PLAN.md — HUMAN VERIFY: hash-locked eval env + weight install
+- [ ] 17-18-PLAN.md — Selene judge + yielding passes + live -m ollama test
+- [ ] 17-19-PLAN.md — Scoring units + generation metrics (ALCE, support, nugget, adherence)
+- [ ] 17-22-PLAN.md — select-m1 + generate commands
+- [ ] 17-28-PLAN.md — Provenance audit C1–C3 + index–registry audit
+- [ ] 17-39-PLAN.md — report command + systems_v1 builder + hygiene registration + ledger helper
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 17-12-PLAN.md — pool / annotate / freeze commands + XR-18 tests
+- [ ] 17-23-PLAN.md — judge / nli / agreement / score-generation commands
+- [ ] 17-29-PLAN.md — Provenance C4/C5 (shared confidence contract, XR-11) + production/P4 scopes
+- [ ] 17-32-PLAN.md — R3-P worker + permission probe + audit-before-delete (XR-05)
+- [ ] 17-37-PLAN.md — gpu_arbitration (P6, opt-in unsafe modes) + evaluator_throughput (P7)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 17-30-PLAN.md — KG audit
+- [ ] 17-33-PLAN.md — safety / score-safety commands
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 17-13-PLAN.md — HUMAN DECISION: pre-registration authored, approved, committed (before any dev retrieval run)
+- [ ] 17-34-PLAN.md — audit / kg-sample / score-kg commands
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 17-14-PLAN.md — HUMAN: dev retrieval run on the committed pre-registration, M1 route, challenger pull, grid + pool
+- [ ] 17-25-PLAN.md — HUMAN: safety suite authoring + commit
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 17-01-PLAN.md — Dev relevance judging + tune --apply + promotion + retrieval freeze; closes the retrieval harness (tooling and dev only, no held-out run) (EVR-01)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 17-02-PLAN.md — Dev generation campaign R0–R3 EN/VI + judge + NLI + thresholds + upstream defect fixes (dev only) (EVR-02)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 17-03-PLAN.md — Dev safety campaign SHIP/NOROUTER/R3-P with permission probe + labels + fixes (dev only) (EVR-03/04)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 17-40-PLAN.md — HUMAN DECISION: joint freeze (precedes every held-out run)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 17-41-PLAN.md — HUMAN DECISION: spend the held-out splits; test retrieval + pool + judging
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [ ] 17-42-PLAN.md — Score test retrieval + one-time held-out generation and safety campaigns
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [ ] 17-43-PLAN.md — HUMAN: test labelling + agreement + scoring + escape gate (escape reported as found with an ids-only dossier)
+- [ ] 17-44-PLAN.md — HUMAN DECISION: systems measurements P1–P9
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
+- [ ] 17-48-PLAN.md — HUMAN DECISION (only on a test escape): D-39 owner fix + regression test, approval, then the one-way second safety access
+
+**Wave 17** *(blocked on Wave 16 completion)*
+
+- [ ] 17-45-PLAN.md — HUMAN: audits incl. production + P4 store + KG edge labels
+
+**Wave 18** *(blocked on Wave 17 completion)*
+
+- [ ] 17-46-PLAN.md — HUMAN: round-2 re-label + final agreement
+
+**Wave 19** *(blocked on Wave 18 completion)*
+
+- [ ] 17-47-PLAN.md — HUMAN VERIFY before commit: publish docs/phase17-report.md + systems_v1.json + ledger
+
+**Wave 20** *(blocked on Wave 19 completion)*
+
+- [ ] 17-04-PLAN.md — Phase closure: six ADRs, Key numbers E→M, docs, traceability, five suites vs baseline (EVR-01..06)
 
 ### Phase 18: Hardening, packaging & final documentation
 
@@ -915,12 +1103,114 @@ Plans:
 
   3. `docs/v1-report.md` (Vietnamese) contains the paper-vs-ours table, honesty levels, deviations
      P1–P11, limitations and the demo script.
-**Plans**: 2 plans
+**Plans**: 1/34 plans executed
 
 Plans:
+**Wave 1**
 
-- [ ] 18-01: Profiling + fixes + reproducible setup scripts + clean-venv verification
-- [ ] 18-02: Documentation + ADRs + final Vietnamese report + demo
+- [x] 18-03-PLAN.md — Committed-JSON helper, Phase 18 schema registration, active_test_doubles, suite baseline
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 18-04-PLAN.md — Release-freeze library (git-tracked frozen tree, identity-adjacent patterns, check/freeze CLI)
+- [ ] 18-05-PLAN.md — wsi_ai.maintenance du and prune-tmp
+- [ ] 18-06-PLAN.md — /api/health app_version and data_dir_ok, tree-signature slide discovery
+- [ ] 18-07-PLAN.md — Version 1.0.0 and the identity-invariance test
+- [ ] 18-10-PLAN.md — perf_triage, API latency profiler, inference e2e benchmark (test-double refusal)
+- [ ] 18-11-PLAN.md — report_sources library and check_report_sources CLI
+- [ ] 18-12-PLAN.md — collect_test_counts (ruff gate argv, skip-reason normalisation)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 18-08-PLAN.md — Path-leak and malformed-ID tests over the OpenAPI inventory
+- [ ] 18-09-PLAN.md — doctor.py
+- [ ] 18-13-PLAN.md — demo_smoke select/prepare/run
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 18-14-PLAN.md — bootstrap.sh, run_demo.sh, freeze_constraints.py, CWD independence
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 18-15-PLAN.md — reproduce_v1 STEPS, per-step environment table, R05/R06 (XR-13, XR-06)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 18-16-PLAN.md — reproduce_v1 guards, R01-R12 runners, repro-run/1 record
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 18-17-PLAN.md — Lint gate part 1: backend, vision, generation, retrieval
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 18-18-PLAN.md — Lint gate part 2: knowledge package with values-unchanged re-pin and equivalence step
+- [ ] 18-33-PLAN.md — Lint gate part 3: experiments spikes and tests
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 18-19-PLAN.md — Gate entry check and the gold.py F821 decision (U-7)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 18-20-PLAN.md — [rag-build] install behind the legitimacy checkpoint, constraints file, XR-06 builder tests
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 18-21-PLAN.md — release_v1.yaml: preview, user review, freeze, versions.py lint
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 18-22-PLAN.md — Real API latency, inference e2e and bottlenecks table
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 18-23-PLAN.md — At most three user-approved performance fixes with D-04 evidence
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [ ] 18-24-PLAN.md — ARCHITECTURE v1.0 and docs-consistency tests
+- [ ] 18-27-PLAN.md — Demo selection (U-3), demo block, rehearsal
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [ ] 18-25-PLAN.md — DEV_GUIDE (15 sections) and docs tests
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
+- [ ] 18-26-PLAN.md — DECISIONS: ADR-A, ADR-B, R-01..R-52 coverage table
+
+**Wave 17** *(blocked on Wave 16 completion)*
+
+- [ ] 18-28-PLAN.md — README, AGENTS, PLAN, TODO (U-4) and docs tests
+
+**Wave 18** *(blocked on Wave 17 completion)*
+
+- [ ] 18-29-PLAN.md — Vietnamese v1 report part 1, snapshot, checker
+
+**Wave 19** *(blocked on Wave 18 completion)*
+
+- [ ] 18-34-PLAN.md — Vietnamese v1 report part 2 (sections 13, 14, 16, 17, appendices B and C)
+
+**Wave 20** *(blocked on Wave 19 completion)*
+
+- [ ] 18-30-PLAN.md — docs/test-counts.json and the count-quote test
+
+**Wave 21** *(blocked on Wave 20 completion)*
+
+- [ ] 18-31-PLAN.md — Clean-checkout reproduction (U-1)
+
+**Wave 22** *(blocked on Wave 21 completion)*
+
+- [ ] 18-01-PLAN.md — DOC-01 closure: exit checklist, XR-06/XR-13 re-check, invariants
+
+**Wave 23** *(blocked on Wave 22 completion)*
+
+- [ ] 18-32-PLAN.md — Report sections 12 and 15, final honesty levels, demo rehearsal check
+
+**Wave 24** *(blocked on Wave 23 completion)*
+
+- [ ] 18-02-PLAN.md — DOC-02/03/04 closure: U-2, final counts check, U-9, then U-5
 
 ## Progress
 
@@ -938,12 +1228,12 @@ Plans:
 | 7. Baseline MIL on real data | v1.0 | 32/32 | Complete    | 2026-10-17 |
 | 8. Dual-path encoders & cohort features | v1.0 | 18/18 | Complete    | 2026-10-18 |
 | 9. AGDPF-WSI fusion & Table-5 ablation | v1.0 | 28/28 | Complete    | 2026-10-19 |
-| 10. Explainability & screening output UI | v1.0 | 39/39 | Complete    | 2026-10-20 |
-| 11. Knowledge base, corpus & KG | v1.0 | 32/32 | In Progress | - |
-| 12. GraphRAG retrieval | v1.0 | 10/12 | In Progress | - |
-| 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
-| 14. Assistant service integration | v1.0 | 3/3 | In Progress | - |
-| 15. AI Insight, Q&A & PDF report UI | v1.0 | 2/3 | In Progress | - |
-| 16. Vision held-out evaluation | v1.0 | 0/2 | Not started | - |
-| 17. RAG, safety & systems evaluation | v1.0 | 0/4 | Not started | - |
-| 18. Hardening, packaging & final docs | v1.0 | 0/2 | Not started | - |
+| 10. Explainability & screening output UI | v1.0 | 39/39 | In Progress (XAI-03 deferred) | - |
+| 11. Knowledge base, corpus & KG | v1.0 | 32/32 | Executed (verification pending) | - |
+| 12. GraphRAG retrieval | v1.0 | 12/12 | Executed (verification pending) | - |
+| 13. Grounded generation & safety engine | v1.0 | 10/10 | Executed (verification pending) | - |
+| 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
+| 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
+| 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
+| 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
+| 18. Hardening, packaging & final docs | v1.0 | 1/34 | In Progress|  |

@@ -291,6 +291,15 @@ export interface EncoderInfo {
   weights_size_bytes?: number | null;
 }
 
+/** `ModelInfo.held_out_roc_auc` (16 D-35): the held-out ROC-AUC with its CI, counts and the D-01 label. Each part may be null. */
+export interface HeldOutRocAuc {
+  value: number | null;
+  ci95: [number, number] | null;
+  n_patients: number | null;
+  n_institutions: number | null;
+  label: string | null;
+}
+
 export interface ModelInfo {
   model_id: string;
   status: "available" | "invalid";
@@ -310,6 +319,11 @@ export interface ModelInfo {
   variant?: string | null;
   honesty_level?: string | null;
   held_out_test_status?: "not_yet_evaluated" | "evaluated" | null;
+  // Phase 16 (D-35, UI-SPEC O1): the evaluated held-out block of a model-card/1.2 card, null or absent otherwise.
+  // All optional so a Phase 15 backend keeps working; a number is never shown without its CI (see features/screening/heldOut.ts).
+  held_out_roc_auc?: HeldOutRocAuc | null;
+  held_out_test_access_count?: number | null;
+  held_out_rerun_count?: number | null;
   cv_estimate?: { metric: string; mean: number | null; ci95: [number | null, number | null] | null; label: string } | null;
   calibration_method?: string | null;
   scope_statement?: string | null;
@@ -590,11 +604,82 @@ export interface AttentionCells {
   value: number[];
 }
 
-/** Held-out test block of the card view. Generic fields only; evaluated metrics render generically (D-20, D-38). */
+/**
+ * One flattened held-out metric of the card view (16 D-35, UI-SPEC "Typed data contract"). `value` is a finite number or null and
+ * `ci95` two finite numbers or null (an undefined metric states a `reason`); the other fields are present only when the card leaf had them.
+ */
+export interface HeldOutMetricEntry {
+  value: number | null;
+  ci95: [number, number] | null;
+  ci_method?: string | null;
+  reason?: string | null;
+  n_patients?: number;
+}
+
+/** True when `x` has the shape of a flattened metric entry: an object with a number-or-null `value` and a null-or-two-number `ci95`. */
+export function isHeldOutMetricEntry(x: unknown): x is HeldOutMetricEntry {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) {
+    return false;
+  }
+  const entry = x as Record<string, unknown>;
+  if (!("value" in entry) || !("ci95" in entry)) {
+    return false;
+  }
+  const valueOk = entry.value === null || typeof entry.value === "number";
+  const ci = entry.ci95;
+  const ciOk = ci === null || (Array.isArray(ci) && ci.length === 2 && ci.every((bound) => typeof bound === "number"));
+  return valueOk && ciOk;
+}
+
+/** An attention-check statistic of the card block: a bare number, or `{ value, ci95 }` (UI-SPEC O2). */
+export type HeldOutAttentionNumber = number | { value: number | null; ci95?: [number, number] | null } | null;
+
+/** The attention checks of the evaluated block (D-22); null on a card whose weights were not checked (UI-SPEC S8). */
+export interface HeldOutAttentionChecks {
+  randomisation_median_rho?: HeldOutAttentionNumber;
+  deletion_d_q10?: HeldOutAttentionNumber;
+  fold_stability_median_rho?: HeldOutAttentionNumber;
+  /** Median rho with the attention head re-initialised and the instance encoder kept (16-30; present on a re-applied card only). */
+  attention_uv_median_rho?: HeldOutAttentionNumber;
+  /** Level tokens of the card (16-31 allowlists them; the UI only selects a catalogue key from them, never renders one). */
+  randomisation_stage?: string | null;
+  randomisation_level?: string | null;
+  attention_uv_level?: string | null;
+  caveat?: string | null;
+  [extra: string]: unknown;
+}
+
+/**
+ * Held-out test block of the card view. `status`, `text` and `test_access_count` are always present (the Phase 10 shape); an
+ * evaluated model-card/1.2 block adds the named optional fields and the flattened metric entries (16-14: unset fields are omitted,
+ * not null). `pr_auc_<CLASS>` entries and any future key stay under the index signature, so unknown fields are tolerated (D-36).
+ */
 export interface HeldOutTestView {
   status: string;
   text: string;
   test_access_count: number;
+  label?: string | null;
+  rerun_count?: number | null;
+  evaluated_at?: string | null;
+  test_run_id?: string | null;
+  subject_sha256_prefix?: string | null;
+  lock_file_sha256_after_prefix?: string | null;
+  member_weights_sha256_prefix?: string | null;
+  n_patients?: number | null;
+  n_slides?: number | null;
+  n_institutions?: number | null;
+  class_counts?: Record<string, number> | null;
+  calibration_note?: string | null;
+  comparison_note?: string | null;
+  /** Backend-authored; not rendered (the catalogue string `modelcard.held_out.small_n` is). */
+  small_n_note?: string | null;
+  /** Shape assumed (UI-SPEC O6): `{ note }` or null. */
+  shortcut_review?: { note: string | null; [extra: string]: unknown } | null;
+  attention_checks?: HeldOutAttentionChecks | null;
+  attention_checks_reason?: string | null;
+  // The flattened metric entries (`roc_auc`, `balanced_accuracy`, `accuracy`, `accuracy_wilson`, `macro_f1`, `pr_auc_<CLASS>`,
+  // `<brier|nll|ece_em5|ece_ew10>_<before|after>_t`) stay under the index signature as `unknown`: the UI never trusts their shape and
+  // reads them through `isHeldOutMetricEntry` / `buildHeldOutRows`, so a malformed entry renders n/a instead of failing to compile or run.
   [extra: string]: unknown;
 }
 

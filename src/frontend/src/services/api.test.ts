@@ -9,6 +9,7 @@ import {
   fetchScreening,
   fetchSlides,
   heatmapPngUrl,
+  isHeldOutMetricEntry,
   overviewUrl,
   patchImageUrl,
 } from "./api";
@@ -16,7 +17,10 @@ import type {
   AboutData,
   AttentionCells,
   AttentionSummary,
+  HeldOutMetricEntry,
+  HeldOutTestView,
   ModelCardView,
+  ModelInfo,
   ScreeningResponse,
 } from "./api";
 
@@ -339,5 +343,94 @@ describe("Phase 10 contracts", () => {
     expect(card.training_data?.n_slides).toBeNull();
     stubJson(about);
     await expect(fetchAboutData()).resolves.toEqual(about);
+  });
+});
+
+describe("Phase 16 held-out contracts (D-36, additive)", () => {
+  function stubJson(body: unknown) {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => body }) as Response));
+  }
+
+  beforeEach(() => vi.unstubAllGlobals());
+
+  const evaluatedInfo: ModelInfo = {
+    model_id: "model_v4",
+    status: "available",
+    class_names: ["LUAD", "LUSC"],
+    honesty_level: "TRAINED-ON-REAL",
+    held_out_test_status: "evaluated",
+    held_out_roc_auc: {
+      value: 0.857,
+      ci95: [0.712, 0.951],
+      n_patients: 30,
+      n_institutions: 5,
+      label: "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))",
+    },
+    held_out_test_access_count: 1,
+    held_out_rerun_count: 0,
+  };
+  const entry: HeldOutMetricEntry = { value: 0.857, ci95: [0.712, 0.951], ci_method: "bootstrap", n_patients: 30 };
+  const undefinedEntry: HeldOutMetricEntry = { value: null, ci95: null, reason: "undefined for a single class" };
+  const evaluatedView: HeldOutTestView = {
+    status: "evaluated",
+    text: "Held-out test (site-disjoint; 30 patients, 5 institutions): ROC-AUC 0.857 (95 % CI 0.712–0.951)",
+    test_access_count: 1,
+    label: "held-out estimate (site-disjoint test; 30 patients, 5 institutions; test accessed 1 time(s))",
+    rerun_count: 0,
+    n_patients: 30,
+    n_institutions: 5,
+    class_counts: { LUAD: 15, LUSC: 15 },
+    shortcut_review: null,
+    attention_checks: {
+      randomisation_median_rho: 0.12,
+      randomisation_stage: "instance_encoder",
+      randomisation_level: "encoder_and_head",
+      attention_uv_median_rho: { value: -0.497, ci95: [-0.7, -0.2] },
+      attention_uv_level: "attention_head",
+      deletion_d_q10: { value: 0.2, ci95: [0.1, 0.3] },
+      caveat: null,
+    },
+    attention_checks_reason: null,
+    roc_auc: entry,
+    brier_before_t: undefinedEntry,
+    pr_auc_LUAD: entry,
+    // A field this client has never heard of is tolerated, not rejected (the index signature).
+    future_field: { anything: [1, 2, 3] },
+  };
+
+  it("an evaluated ModelInfo and HeldOutTestView type-check and survive the fetch layer unchanged", async () => {
+    const card = {
+      schema_version: "model-card-view/1",
+      model_id: "model_v4",
+      metrics: { cv: null, held_out_test: evaluatedView },
+    } as unknown as ModelCardView;
+    stubJson(card);
+    const fetched = await fetchModelCard("model_v4");
+    expect(fetched.metrics?.held_out_test).toEqual(evaluatedView);
+    expect(fetched.metrics?.held_out_test.future_field).toEqual({ anything: [1, 2, 3] });
+    expect(evaluatedInfo.held_out_roc_auc?.ci95).toEqual([0.712, 0.951]);
+  });
+
+  it("a not-yet-evaluated card and an older ModelInfo keep the Phase 10 shape (all new fields absent)", () => {
+    const old: ModelInfo = { model_id: "model_v0", status: "available", class_names: ["LUAD", "LUSC"] };
+    expect(old.held_out_roc_auc).toBeUndefined();
+    const notYet: HeldOutTestView = { status: "not_yet_evaluated", text: "Held-out test: not yet evaluated", test_access_count: 0 };
+    expect(Object.keys(notYet)).toEqual(["status", "text", "test_access_count"]);
+  });
+
+  it("isHeldOutMetricEntry accepts value/ci95 shapes, nulls included, and rejects everything else", () => {
+    expect(isHeldOutMetricEntry(entry)).toBe(true);
+    expect(isHeldOutMetricEntry(undefinedEntry)).toBe(true);
+    expect(isHeldOutMetricEntry({ value: 0.5, ci95: null })).toBe(true);
+    expect(isHeldOutMetricEntry({ value: 0.5 })).toBe(false);
+    expect(isHeldOutMetricEntry({ ci95: [0.1, 0.2] })).toBe(false);
+    expect(isHeldOutMetricEntry({ value: "0.5", ci95: [0.1, 0.2] })).toBe(false);
+    expect(isHeldOutMetricEntry({ value: 0.5, ci95: [0.1] })).toBe(false);
+    expect(isHeldOutMetricEntry({ value: 0.5, ci95: [0.1, null] })).toBe(false);
+    expect(isHeldOutMetricEntry({ value: 0.5, ci95: [0.1, 0.2, 0.3] })).toBe(false);
+    expect(isHeldOutMetricEntry({ mean: 0.5, ci95: [0.1, 0.2] })).toBe(false);
+    expect(isHeldOutMetricEntry(null)).toBe(false);
+    expect(isHeldOutMetricEntry([0.5, [0.1, 0.2]])).toBe(false);
+    expect(isHeldOutMetricEntry("evaluated")).toBe(false);
   });
 });

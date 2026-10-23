@@ -1,0 +1,80 @@
+{
+  "schema": "phase18-suite-baseline/1.0",
+  "commit": "ee1452b0302fe34d56e4346c75f62accb7d105d8",
+  "recorded_at": "2026-10-22T14:16:24Z",
+  "measured_window": {
+    "started": "2026-10-22T12:35:25Z",
+    "finished": "2026-10-22T14:16:24Z"
+  },
+  "suites": {
+    "backend": {
+      "passed": 384,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0
+    },
+    "wsi_ai": {
+      "passed": 4918,
+      "failed": 3,
+      "skipped": 3,
+      "errors": 0
+    },
+    "experiments": {
+      "passed": 856,
+      "failed": 1,
+      "skipped": 1,
+      "errors": 0
+    },
+    "vitest": {
+      "passed": 421,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0,
+      "test_files": 22,
+      "tsc": "clean",
+      "vite_build": "ok"
+    },
+    "playwright": {
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0
+    }
+  },
+  "failing_ids": {
+    "wsi_ai": [
+      "tests.test_eval_gold_set::test_gold_v1_freeze_gates_on_real_shape",
+      "tests.test_eval_gold_set::test_gold_v1_spans_resolve_against_corpus",
+      "tests.test_eval_gold_set::test_gold_v1_validate_clean_full"
+    ],
+    "experiments": [
+      "tests.test_retrieval_smoke_script::test_smoke_refuses_before_gold_freeze"
+    ]
+  },
+  "ruff_gate_findings": 80,
+  "ruff_gate": {
+    "command": "python -m ruff check --isolated --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments",
+    "by_area": {
+      "experiments": 38,
+      "src/ai/wsi_ai": 35,
+      "src/backend": 7
+    },
+    "by_code": {
+      "B007": 5,
+      "B009": 1,
+      "B010": 1,
+      "B023": 2,
+      "B904": 2,
+      "B905": 15,
+      "F401": 24,
+      "F811": 26,
+      "F821": 1,
+      "F841": 3
+    },
+    "note": "No exemption applied (D-17 not yet implemented). Two findings are in the hashed file generation/safety/engine.py, which feeds RULESET_SHA256 and must not be edited to reach zero (research F-2)."
+  },
+  "failing_id_form": "junit '<testcase classname>::<testcase name>' (classname is the dotted module path under the suite root, e.g. tests.test_eval_gold_set)",
+  "tree_state": "HEAD was ee1452b for the whole window and the tracked tree was clean (only the untracked editor directory .vscode/ was present); this plan's own two code commits a7a1f35 and ee1452b were already in HEAD.",
+  "concurrency_note": "Measured while a Phase 17 session was active in the same checkout (user-approved departure from the Task 3 precondition 'no other GSD phase executing'). Each suite was started only after a process check showed no other pytest/vitest/playwright run; the script waited about 9 minutes before the experiments suite on a process match (another session's suite or a lingering Playwright helper of this run; not distinguished). No other session commit landed during the window (HEAD unchanged), so the counts are for exactly this tree.",
+  "note": "Measured one suite at a time, nothing overlapping. Counts differ from the AGENTS.md reference lines (src/ai 4918 passed vs 4783, experiments 856 vs 821) because later plans added tests; the comparison set for later plans is failing_ids, not those prose counts. wsi_ai skipped 3: test_eval_poison_guard.py:322 (no active index), test_filelock.py:133 (Linux reads /proc), test_knowledge_kg_repo.py:75 (real normalised corpus absent); the first one is a skip not listed in the AGENTS.md reference line. The 3 wsi_ai failures read the real normalised corpus under git-ignored data/knowledge/ (absent on this host); the experiments failure needs the real RAG index under git-ignored data/indexes/rag/ (absent). None was fixed."
+}

@@ -1,72 +1,89 @@
-# wsi-cancer-subtyping
+# WSI Cancer Subtyping
 
-Cancer subtyping from histopathological whole-slide images (WSI) with multiple
-instance learning — a university medical-image-processing software project.
+Đồ án nghiên cứu phân loại ung thư phổi không tế bào nhỏ từ ảnh mô bệnh học
+toàn tiêu bản (**Whole-Slide Image — WSI**), với hai phân nhóm: **LUAD**
+(ung thư biểu mô tuyến) và **LUSC** (ung thư biểu mô tế bào vảy).
 
-## Status (2026-09-23)
+Dự án ứng dụng **Multiple Instance Learning (MIL)** cho ảnh WSI, đồng thời phát triển
+nhánh **GraphRAG + LLM** để cung cấp giải thích có trích dẫn tài liệu y khoa.
+Phục vụ **học thuật, nghiên cứu**; chưa được thẩm định cho sử dụng chẩn đoán lâm sàng.
 
-| Phase | Status |
-|-------|--------|
-| 1 — WSI Viewer (OpenSlide + Deep Zoom + OpenSeadragon) | ✅ implemented |
-| 2 — Image processing (tissue detection, ROI, patch manifests) | ✅ implemented |
-| 3 — Feature extraction, ABMIL training, WSI-level inference | ✅ engineering implemented and verified on a real SVS · ⛔ real supervised training blocked (no labeled dataset; no trained checkpoint) |
-| 4 — Visualization & evaluation · 5 — Performance & packaging · 6 — Data management & usability | future |
+## Chức năng
 
-The app never shows invented predictions: without a trained checkpoint it
-reports "Model unavailable — training/checkpoint required." The bundled
-encoder is an ImageNet-pretrained engineering baseline, not a pathology
-foundation model.
+- Xem, phóng to và di chuyển trên ảnh `.svs`, `.tif`, `.tiff` bằng OpenSeadragon.
+- Phát hiện vùng mô, chọn vùng quan tâm (ROI), cắt patch theo độ phân giải của slide.
+- Trích đặc trưng bằng ResNet-50, ConvNeXtV2-T và Swin-T; phân loại bằng ABMIL hoặc MIL hợp nhất hai nhánh.
+- Hiển thị xác suất dự đoán, thông tin mô hình, heatmap attention và các patch được chú ý nhiều nhất.
 
-## Quick start
+Cohort nghiên cứu gồm **150 slide TCGA-LUAD/LUSC**; các mô hình được huấn luyện
+trên tập phát triển, tách biệt với tập kiểm thử.
+Heatmap biểu diễn attention của mô hình, không xác nhận vị trí khối u.
+Tích hợp trợ lý hỏi đáp, báo cáo PDF và đánh giá toàn hệ thống đang tiếp tục được hoàn thiện;
+xem [roadmap](.planning/ROADMAP.md) và [tiến độ](docs/TODO.md).
+
+**Công nghệ:** FastAPI · OpenSlide · PyTorch · React · TypeScript · OpenSeadragon.
+
+## Cài đặt và chạy
+
+Yêu cầu: **Python 3.11–3.14**, **Node.js 18+** và thư viện hệ thống **OpenSlide**.
+GPU NVIDIA là tùy chọn cho pipeline thị giác. Hướng dẫn hệ điều hành và cấu hình:
+[Developer Guide](docs/DEV_GUIDE.md).
+
+Các lệnh dưới đây dành cho Linux/macOS, bắt đầu từ thư mục gốc repo:
 
 ```bash
-cd src/backend
-python -m venv .venv
-.venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
-.venv/bin/python -m wsi_ai.features.weights download \
-    --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders   # optional, for AI features
-.venv/bin/uvicorn app.main:app --reload                                    # http://localhost:8000
-
-cd src/frontend && npm install && npm run dev                              # http://localhost:5173
+python3 -m venv src/backend/.venv
+src/backend/.venv/bin/python -m pip install \
+  -e "./src/ai[ml,dev,rag,rag-build]" -e "./src/backend[dev]"
+npm --prefix src/frontend ci
 ```
 
-Place WSI files (`.svs`, `.tif`, `.tiff`) in `data/raw/`.
+Mở hai terminal, mỗi terminal bắt đầu tại thư mục gốc:
 
-## Documentation
+```bash
+# Terminal 1 — backend
+cd src/backend
+.venv/bin/uvicorn app.main:app --reload
+```
 
-- [`AGENTS.md`](AGENTS.md) — entry point for contributors and AI agents
-- [`docs/PLAN.md`](docs/PLAN.md) — roadmap and phase status · [`docs/TODO.md`](docs/TODO.md) — task status
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flows, API
-- [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md) — setup, configuration, tests, troubleshooting
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — architectural decisions
-- [`experiments/README.md`](experiments/README.md) — preparing features, training, registering models
-- [`docs/dataset-tcga-nsclc.md`](docs/dataset-tcga-nsclc.md) — TCGA-NSCLC (LUAD vs LUSC) cohort runbook: freeze, draw, download, QC, acknowledgement
-- Phase reports: [`phase1-viewer.md`](docs/phase1-viewer.md), [`phase2-report.md`](docs/phase2-report.md), [`phase3-report.md`](docs/phase3-report.md)
+```bash
+# Terminal 2 — frontend
+cd src/frontend
+npm run dev
+```
+
+Truy cập **http://localhost:5173**; tài liệu API tại **http://localhost:8000/docs**.
+Đặt slide trong `data/raw/`, hoặc cấu hình `WSI_DATA_DIR` bằng đường dẫn tuyệt đối.
+
+**Quy trình:** chọn slide → phát hiện mô/chọn ROI → cắt và lưu patch → trích đặc trưng
+→ chọn mô hình và dự đoán → xem kết quả và heatmap trong tab Screening.
+
+Dữ liệu, encoder weights và checkpoint không đi kèm repo. Để chạy phân loại, cần cài
+weights và đăng ký checkpoint tương thích theo [hướng dẫn thực nghiệm](experiments/README.md).
+Nếu thiếu mô hình, ứng dụng hiển thị trạng thái chưa khả dụng.
+
+## Tài liệu
+
+- [Cài đặt, cấu hình và kiểm thử](docs/DEV_GUIDE.md)
+- [Chuẩn bị dữ liệu, huấn luyện và đăng ký mô hình](experiments/README.md)
+- [Kiến trúc hệ thống](docs/ARCHITECTURE.md) · [Quyết định kỹ thuật](docs/DECISIONS.md)
 
 ## Acknowledgements & data
 
-The v1.0 cohort is built from the **TCGA-LUAD** and **TCGA-LUSC** diagnostic
-(FFPE H&E) whole-slide images, which are open-access data distributed by the
-NCI Genomic Data Commons (GDC). Labels come from GDC metadata only. The cohort
-tooling is implemented and tested on synthetic fixtures; the real download and
-quality control are still pending, and **no classification performance exists
-yet**.
+Cohort sử dụng dữ liệu **TCGA-LUAD** và **TCGA-LUSC** qua NCI Genomic Data Commons (GDC).
+Quy trình thu thập và kiểm tra chất lượng: [TCGA-NSCLC runbook](docs/dataset-tcga-nsclc.md).
 
 > The results shown here are in whole or part based upon data generated by the TCGA Research Network: https://www.cancer.gov/tcga.
 
-GDC citation:
-
 > Grossman RL et al., N Engl J Med 2016;375:1109–1112, doi:10.1056/NEJMp1607591.
-
-Attribution (frozen release and dbGaP accession):
 
 > Slides: TCGA-LUAD and TCGA-LUSC diagnostic slides, NCI Genomic Data Commons, Data Release 46.0 (dbGaP phs000178).
 
-GDC open-access users must not attempt to identify any individual research
-participant from whom the data were obtained, and must acknowledge the dataset
-in every presentation, report or publication that uses it. This repository
-therefore never commits slides, TCGA barcodes, GDC file ids or slide file
-names; outputs refer to patients by an opaque `patient_key`.
+## Giấy phép
+
+Mã nguồn: [MIT](LICENSE). Dữ liệu và weights tuân theo giấy phép của từng nguồn.
+Weights ConvNeXtV2-T mang giấy phép **CC-BY-NC-4.0**; giới hạn phi thương mại áp dụng
+cho các checkpoint được huấn luyện từ đặc trưng của encoder này.
 
 These texts live in one place, `wsi_ai.datasets.tcga_nsclc`
 (`TCGA_ACKNOWLEDGEMENT`, `GDC_CITATION`, `attribution_text`), and

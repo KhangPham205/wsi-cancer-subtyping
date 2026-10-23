@@ -755,3 +755,221 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* ---- Phase 16 held-out block (16-18; UI-SPEC: 11/12px, weights 400/600, spacing 4/8/16, no --ok, no colour on values) ---- */
+.modelcard__grid--after-block {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.heldout-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.heldout-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.heldout-block h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+/* Count badges override the fixed Phase 10 badge height so a long VI text wraps instead of clipping. */
+.heldout-badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  border-color: var(--muted);
+}
+.heldout-badge--caution {
+  border-color: var(--caution);
+}
+.heldout-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* The label is the honesty statement: full contrast, never muted. */
+.heldout-label {
+  margin-bottom: 8px;
+  padding-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  caption-side: top;
+  color: var(--text);
+  border-left: 2px solid var(--muted);
+  overflow-wrap: anywhere;
+}
+.heldout-table th,
+.heldout-table td {
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.heldout-table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--muted);
+}
+.heldout-table thead th:first-child,
+.heldout-table tbody th {
+  text-align: left;
+}
+.heldout-table tbody th {
+  font-weight: 400;
+  color: var(--text);
+}
+.heldout-num {
+  width: 1%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.heldout-method {
+  font-size: 11px;
+  text-align: left;
+  color: var(--muted);
+}
+.heldout-note {
+  margin: 8px 0 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.heldout-note--caution {
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
+  border-left: 3px solid var(--caution);
+}
+.heldout-caption {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.heldout-muted {
+  color: var(--muted);
+}
+.heldout-note__title {
+  font-weight: 600;
+}
+/* The synthetic box and the unverifiable alert are the only two "not real / not verifiable" states (the --error roles). */
+.heldout-synthetic,
+.heldout-invalid {
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
+  border: 1px solid var(--error);
+  border-left: 3px solid var(--error);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.heldout-invalid p {
+  margin: 0;
+}
+.heldout-invalid p + p {
+  margin-top: 4px;
+  font-weight: 400;
+}
+.heldout-details {
+  margin-top: 8px;
+  font-size: 11px;
+}
+.heldout-details summary {
+  padding: 8px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.heldout-details summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.heldout-attention {
+  margin-top: 16px;
+}
+.heldout-attention p {
+  margin: 0;
+}
+.heldout-attention__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.heldout-attention__list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.heldout-attention__list li + li {
+  margin-top: 4px;
+}
+.heldout-caveat {
+  margin: 8px 0 0;
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--text);
+  border-left: 2px solid var(--muted);
+  overflow-wrap: anywhere;
+}
+/* Provenance: Caption, --mono, long run ids and prefixes wrap (no ellipsis, no clamp). */
+.heldout-prov {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.heldout-prov div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.heldout-prov dt {
+  color: var(--muted);
+}
+.heldout-prov dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* Panel held-out line (AnalysisPanel, built by 16-19): the evaluated span is block-level and un-muted, the caption follows. */
+.analysis-held-out {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.analysis-held-out-caption--caution {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text);
+  background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
+  border-left: 3px solid var(--caution);
+  overflow-wrap: anywhere;
+}

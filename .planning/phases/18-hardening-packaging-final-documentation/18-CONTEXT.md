@@ -51,7 +51,7 @@
 
 ### A. Inputs, release manifest and release freeze
 
-- **D-01 Consumed artefacts.** Paths are the ones fixed by the owning phase's CONTEXT. CONTEXT files now exist for every Phase 04–17, including 05 and 11 (both reconciled 2026-09-29). Items still marked UNVERIFIED are names a CONTEXT leaves open, and the executor takes them from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
+- **D-01 Consumed artefacts:** Paths are the ones fixed by the owning phase's CONTEXT. CONTEXT files now exist for every Phase 04–17, including 05 and 11 (both reconciled 2026-09-29). Items still marked UNVERIFIED are names a CONTEXT leaves open, and the executor takes them from that phase's `NN-SUMMARY.md`. If an artefact is missing, its triage row becomes `not_measured` or its report row BLOCKED, naming the owner phase. **Nothing is estimated in its place.**
   - **Phase 4:**
     - `experiments/benchmarks/{llm_runtime, embedder_runtime, qdrant_memory, timm_encoders, gdc_download, weasyprint_vi, estimates_ledger}.json`, plus `llm_runtime_<slug>.json` on fallback;
     - ADR-26..ADR-30. ADR-29 is the go/fallback decision that fixes `llm.tag` (Qwen2.5-7B Q4_K_M, or the R-15 fallback). ADR-28 is the external, digest-pinned Ollama runtime.
@@ -80,7 +80,7 @@
     - `docs/phase17-report.md`;
     - the `rcfg_`/`gcfg_` fingerprints from `eval_rag.py freeze` (17 D-01);
     - the reconciled SUMMARY.md "Key numbers" (17 D-48).
-- **D-02 `experiments/configs/release_v1.yaml`** (committed; schema `release/1`; IDs, digests and sha256 values only; no absolute paths; no TCGA barcodes):
+- **D-02 `experiments/configs/release_v1.yaml`:** (committed; schema `release/1`; IDs, digests and sha256 values only; no absolute paths; no TCGA barcodes):
   ```yaml
   schema_version: release/1
   release: 1.0.0
@@ -100,7 +100,7 @@
   demo: {slides: [{slide_id, role}], languages: [en, vi]}   # D-44
   ```
   18-01 T1 creates it from the registry, the index manifest and the Phase 16/17 outputs.
-- **D-03 Post-evaluation change policy (release freeze; ADR-B).**
+- **D-03 Post-evaluation change policy (release freeze; ADR-B):**
   - **Allowed after the Phase 17 freeze:** non-semantic changes only (I/O, caching, HTTP headers, process lifecycle, frontend rendering, docs, tests, packaging).
   - **Forbidden without user approval (U-7):** anything that changes an identity or an evaluated behaviour: `feature_id`, `inference_id`, `model_id`/weights, calibration, `idx_`/`vec_`, `active.json`, `knowledge/**`, prompts/texts/rules/router/glossary versions, `LLM_SPECS` or runner options, retriever config (`rcfg_`), `eval_protocol.yaml`, the test split and lock state.
   - **Enforcement:** a torch-free `src/ai/wsi_ai/release.py` (dataclasses, stdlib + PyYAML):
@@ -119,17 +119,17 @@
     - the Phase 13 modules `src/ai/wsi_ai/generation/{__init__,llm_specs,versions,router}.py` and the rule sources hashed by `RULESET_SHA256` (13 D-06/D-28/D-33/D-51; exact paths per 13-SUMMARY).
 
     The executor completes the list with every file whose content feeds an identity or an evaluated protocol.
-- **D-04 Semantic-equivalence evidence** for any fix touching a runtime path. It is stored per fix in `phase18_perf_v1.json`:
+- **D-04 Semantic-equivalence evidence:** for any fix touching a runtime path. It is stored per fix in `phase18_perf_v1.json`:
   - (a) vision: `result.json` probabilities within 1e-6 and identical argmax on 3 dev-partition TCGA slides; attention max-abs-diff ≤ 1e-6;
   - (b) retrieval: EvidencePack sha256 identical for the first 20 dev gold queries (EN+VI) via `index search`;
   - (c) generation: byte-identical FakeProvider pipeline outputs on the Phase 13 fixture set;
   - (d) PDF: `pdftotext` text identical on a fixture report (images may differ; a new `rep_` is expected, R-17).
-- **D-05 Honesty of Phase 18 outputs.** Every JSON row carries `honesty_level`:
+- **D-05 Honesty of Phase 18 outputs:** Every JSON row carries `honesty_level`:
   - REAL-VERIFIED for measurements on real artefacts;
   - SYNTHETIC-TESTED for fixture runs.
 
   System measurements are never presented as model performance (R-23).
-- **D-05a Cross-phase rules for every Phase 18 script, CLI and test.**
+- **D-05a Cross-phase rules for every Phase 18 script, CLI and test:**
   - **Paths (R-25).**
     - Directories come from `wsi_ai.runtime.paths` (05 D-01, plus Phase 11's `knowledge_dir`, `knowledge_data_dir` and `rag_indexes_dir`): the `WSI_*` env first, else the repo root from `Path(__file__).resolve()`. The CWD is never used.
     - Every `WSI_*` directory value must be absolute after `expanduser()`; a relative one raises `PathConfigError` (R-42). `reproduce_v1.py`, `doctor.py` and the other scripts therefore only ever export absolute directories. Existing backend `Settings` fields keep their CWD-relative defaults for compatibility (R-42), which is exactly what the doctor's `paths.consistent` check compares against the helpers.
@@ -148,14 +148,14 @@
 
 ### B. Profiling and bottleneck triage (DOC-01)
 
-- **D-06 `src/backend/scripts/perf_triage.py`** (torch-free).
+- **D-06 `src/backend/scripts/perf_triage.py`:** (torch-free).
   - **Inputs:** a `SOURCES` table in code: `Source(id, path, json_pointer, unit, owner_phase)`.
   - **Output:** `experiments/benchmarks/bottlenecks_v1.json`, schema `bottlenecks/1`:
     - `{schema_version, generated_at, commit, dirty, rows[]}`;
     - each row: `{id, area, metric, value, unit, n, source, pointer, budget, budget_source, status: within_budget|over_budget|not_measured, verdict: fix|accept|defer|n/a, reason, owner_phase, honesty_level}`.
   - **Exit codes:** 0, or 2 on malformed input.
   - Committed file names must not end in `.perf.json`, because `.gitignore:255` ignores that pattern.
-- **D-07 Budgets** (triage thresholds, not guarantees):
+- **D-07 Budgets:** (triage thresholds, not guarantees):
 
   | ID | Metric | Budget | Source |
   |---|---|---|---|
@@ -171,7 +171,7 @@
   | B11 | `GET /api/slides` on the real cohort layout | p95 ≤ 50 ms | Phase 18 rule |
 
   LLM decode tok/s and TTFT are reported with no budget. They are hardware-bound, and the < 2 tok/s fallback rule belongs to Phase 4 (R-15).
-- **D-08 New measurements** (only gaps no earlier phase covers):
+- **D-08 New measurements:** (only gaps no earlier phase covers):
   - **(a) API latency.** `src/backend/scripts/profile_api.py --repeats 30 [--cprofile] --out experiments/benchmarks/api_latency_v1.json`, schema `api-latency/1`, rows `{route, method, n, p50_ms, p95_ms, max_ms, status_codes}`.
     - It runs an in-process `TestClient` over the real read-only `data/` dirs, with the dispatcher off and temp `WSI_JOBS_DIR`, `WSI_ASSISTANT_DIR` and `WSI_AUDIT_DB` (D-05a).
     - Raw `.pstats` files go to `experiments/runs/<YYYYMMDD-HHMM>_profile_api/`.
@@ -182,13 +182,13 @@
     - It records job wall time, stage times and peak RSS/VRAM through Phase 17's `experiments/benchmarks/resource_sampler.py`.
     - Test-partition slides are never used here.
   - **(c)** Registry signature cost on the cohort layout (inside (a)).
-- **D-09 Tools.** Only tools that are already installed: `cProfile`/`pstats`, `python -X importtime`, `torch.profiler` (only inside a benchmark subprocess, for a flagged GPU stage, in the R-26 order), Chrome DevTools (manual notes) and the Phase 17 `ResourceSampler`. py-spy and scalene are not adopted.
-- **D-10 Fix selection.** `over_budget` rows are ranked by the user-visible seconds a fix would save.
+- **D-09 Tools:** Only tools that are already installed: `cProfile`/`pstats`, `python -X importtime`, `torch.profiler` (only inside a benchmark subprocess, for a flagged GPU stage, in the R-26 order), Chrome DevTools (manual notes) and the Phase 17 `ResourceSampler`. py-spy and scalene are not adopted.
+- **D-10 Fix selection:** `over_budget` rows are ranked by the user-visible seconds a fix would save.
   - At most **3** performance fixes are applied.
   - Each must be non-semantic (D-03), improve its target metric by ≥ 10% (median of ≥ 3 repeats), leave every other budget within 10%, and pass D-04.
   - Otherwise it is reverted, and the row gets verdict `defer` with a reason.
   - Semantic candidates get `defer` plus a written recommendation (U-10). Examples: Ollama `num_thread`/`num_ctx`/KV cache type/`keep_alive`, retriever k, the evidence budget.
-- **D-11 Pre-analysed candidates.** Apply one only if it is triaged over budget:
+- **D-11 Pre-analysed candidates:** Apply one only if it is triaged over budget:
   - **PF-1** index hydration (P8 cold): `np.load(vectors, mmap_mode="r", allow_pickle=False)` and batched upserts; equivalence (b).
   - **PF-2** torch-free job spawn: an `-X importtime` audit; move heavy top-level imports into functions (the Phase 14 torch `sys.modules` guard stays).
   - **PF-3** heatmap, overview and patch-image routes: ETag/304 and `Cache-Control` only where missing. Phase 10's endpoints already send ETags.
@@ -198,32 +198,32 @@
 
 ### C. Hardening (always applied)
 
-- **D-12 H-1 `/api/health` (verify, then extend).**
+- **D-12 H-1 `/api/health` (verify, then extend):**
   - Removing `data_dir` is Phase 4's work (HYG-03, 04 D-15), and there `test_api_slides.py::test_health` asserts `"data_dir" not in body`. Phase 18 re-verifies it and does not redo it. If `data_dir` is still served at execution time, that is a Phase 4 gap: apply the 04 D-15 change and record it as a deviation.
   - Add `app_version: str` (D-19) and `data_dir_ok: bool` to `HealthResponse` and to the TS type (`api.ts:29-34` today). `fetchHealth` (`:63-65`) has no TSX consumer (grep-verified). Playwright only waits on `r.ok` (`tests/browser/global.setup.ts:69`).
-- **D-13 H-2 Nested slide discovery.**
+- **D-13 H-2 Nested slide discovery:**
   - **Today:** the cache key is only the top-level mtime (`slide_registry.py:58, 64-70, 92`). A slide published into `data/raw/tcga_nsclc/slides/<file_id>/` is not seen until the app restarts (the Phase 6 deferral).
   - **Change:** the cache key becomes a tree signature: a hash over sorted `(relpath, st_mtime_ns)` for `data_dir` and every subdirectory, collected by `os.scandir` recursion with `follow_symlinks=False` and no file stats.
   - **Fallback:** if the real-layout cost breaks B11, use a 5 s TTL constant (no new setting).
-- **D-14 H-3 Path-leak tests** (`src/backend/tests/test_no_path_leaks.py`).
+- **D-14 H-3 Path-leak tests:** (`src/backend/tests/test_no_path_leaks.py`).
   - A synthetic app flow calls every GET route whose params the fixture can fill.
   - Fake provider and fixture retriever are used when the Phase 14 settings allow them.
   - Each body is scanned with `wsi_ai.privacy.scan_public_payload` in the API profile (R-28): opaque IDs are allowed; `PATH_LIKE`, `TCGA_BARCODE` and `GDC_UUID` are forbidden. Bodies and headers also get a literal check for `str(tmp_path)` and the repo root.
   - Error bodies (404/409/422) are checked too.
   - The test complements four existing ones: Phase 4 `test_no_filesystem_paths_in_phase2_json_responses`, Phase 6 `test_tcga_redaction.py`, Phase 10 `test_no_paths_in_responses` and Phase 14 `test_no_raw_output_in_any_response`. What it adds is route-inventory completeness: it enumerates `app.routes`, as D-15 does.
-- **D-15 H-4 ID fuzz** (`src/backend/tests/test_route_id_validation.py`).
+- **D-15 H-4 ID fuzz:** (`src/backend/tests/test_route_id_validation.py`).
   - Parametrised over the path parameters of every `APIRoute` with GET or DELETE.
   - Values: `..%2F..%2Fetc%2Fpasswd`, `slide_../../x`, `"x"*300` and `inf_0000000000000000'`.
   - Expected status ∈ {400, 404, 405, 422}; never 500; no traceback text or path in the body.
   - An `EXEMPT` dict with reasons covers typed tile converters.
   - `test_route_inventory_is_complete` fails when a new parametrised route is neither fuzzed nor exempt.
-- **D-16 H-5 `python -m wsi_ai.maintenance`** (torch-free CLI; never run at app start; not a job kind).
+- **D-16 H-5 `python -m wsi_ai.maintenance`:** (torch-free CLI; never run at app start; not a job kind).
   - **`du --data-root DIR [--json PATH]`.** Reports bytes per class: raw slides, manifests, feature caches per `encoder_id`, inference results, assistant (insights, reports), indexes, encoders, checkpoints, job logs, knowledge raw, and `.tmp-*` leftovers.
   - **`prune-tmp --data-root DIR [--min-age-hours 24] [--apply]`.**
     - **Candidates** match `^\.tmp-.+-[0-9a-f]{8}$` (`feature_store.py:330`; also Phase 11's `.tmp-idx_<16hex>-<8hex>` staging dirs, 11 D-36, whose `.lock-idx_<16hex>` sibling is the lock probed below) or `^\..+\.tmp-[0-9a-f]{8}$` (`patch_manifest.py:94`, `checkpoint.py:243`). A Phase 11 staging dir can hold a `completed` manifest after a crash; it is still only a tmp candidate, because Phase 11's public readers never treat it as an index (11 D-37, D-39).
     - **Skipped:** candidates younger than `--min-age-hours`, and any candidate whose sibling `.lock-<id>` is held, probed with a non-blocking `flock` as in `_FileLock` (`feature_store.py:259-284`).
     - **Safety:** dry-run by default; never follows symlinks; never touches non-matching names. It will not remove the leaked `data/processed/slide_5ba9d48a1b38abdf/` (U-8).
-- **D-17 H-6 Lint gate.**
+- **D-17 H-6 Lint gate:**
   - `python -m ruff check --isolated --select F,B --ignore B008 src/ai/wsi_ai src/backend/app src/backend/scripts experiments` must report 0 findings.
     - ruff 0.16.8 is installed. B008 is the FastAPI `Depends` idiom. `--isolated` keeps user-level ruff configs from changing the result.
   - **Baseline (run 2026-09-29): 14 findings, all non-semantic.**
@@ -234,22 +234,22 @@
 
 ### D. Packaging and reproducible setup (DOC-01)
 
-- **D-18 Deployment target (ADR-A).**
+- **D-18 Deployment target (ADR-A):**
   - A local, single-user Linux workstation on bare metal, with one Python 3.12 venv.
   - Uvicorn is bound to `127.0.0.1` and there is no auth (CONCERNS §Security).
   - The frontend is built with `vite build`. Demo mode serves it through `vite preview` with the `/api` proxy (`vite.config.ts:18-26`), the pattern Playwright already uses. FastAPI gets no static mount.
   - Ollama is an external, digest-pinned system runtime whose store lives outside `data/` (Q-E). ADR-A cites Phase 4's ADR-28 for this and does not restate it.
   - No container, no service manager, no cloud. This resolves `docs/DECISIONS.md:347`.
-- **D-19 Version 1.0.0.**
+- **D-19 Version 1.0.0:**
   - Files: `src/ai/pyproject.toml:7`, `src/ai/wsi_ai/__init__.py:19`, `src/backend/pyproject.toml:7`, the backend dependency `wsi-ai[…]>=1.0.0,<2` (`:22`), and `src/frontend/package.json:3` (via `npm version 1.0.0 --no-git-tag-version`, which also updates the lockfile).
   - `app/main.py:84` reads the version with `importlib.metadata.version("wsi-backend")`.
   - **Safe for identities (verified):** `wsi_ai.__version__` appears only in the `software` blocks (`extractor.py:268`, `checkpoint.py:310`). `compute_inference_id` hashes `feature_id`, `model_id`, the weights sha256 and `INFERENCE_PIPELINE_VERSION`, never `__version__` (`results.py:25, 28-30`).
-- **D-20 `requirements/constraints-linux-py312.txt`.**
+- **D-20 `requirements/constraints-linux-py312.txt`:**
   - Generated by `src/backend/scripts/freeze_constraints.py --out …` from the verified venv: `pip freeze --exclude-editable`, dropping pip, setuptools and wheel.
   - The header records the date, commit, Python 3.12.x and the regeneration command. It notes that torch 2.14.0 comes from PyPI with the CUDA 13 `nvidia-*-cu13` wheels, as verified by `pip freeze` on 2026-09-28.
   - Used as `pip install -c`. No hashes in v1.
   - The eval env keeps Phase 17's `experiments/requirements-eval.txt`.
-- **D-21 `scripts/bootstrap.sh`.**
+- **D-21 `scripts/bootstrap.sh`:**
   - **Invocation:** `bash scripts/bootstrap.sh`. Files are mode 100644 and the ntfs3 mount uses `fmask=0022`, so nothing relies on exec bits. The script uses `set -euo pipefail` and quotes every path, because the repo path contains `02. project`.
   - **Flags:**
     - `--python PATH`: the default is the first `python3.12` on PATH. The script refuses any other minor version unless `--allow-python-minor` is given, because system `python3` is miniconda 3.14.6.
@@ -263,7 +263,7 @@
     3. `pip install -c requirements/constraints-linux-py312.txt -e "src/ai[<extras>]" -e "src/backend[dev]"`.
     4. `doctor.py --scope install`.
   - It never downloads weights, models or data.
-- **D-22 `src/backend/scripts/doctor.py --scope {install,runtime,full} [--json PATH] [--release experiments/configs/release_v1.yaml]`.**
+- **D-22 `src/backend/scripts/doctor.py --scope {install,runtime,full} [--json PATH] [--release experiments/configs/release_v1.yaml]`:**
   - **Output:** schema `doctor/1`: `{schema_version, generated_at, commit, dirty, scope, checks[{id, level: required|recommended|optional, status: ok|warn|fail|skip, observed, expected, hint}], summary{ok,warn,fail,skip}, exit_code}`.
   - **Exit codes:** 0 when no required check fails, 1 otherwise, 2 on a usage error.
   - **Paths:** JSON output uses repo-relative paths only.
@@ -273,7 +273,7 @@
     - full scope adds: `cohort.labels` (sha256 == release), `cohort.slides` (verified sidecar count), `git.data_ignored`, `release.frozen_tree`.
   - **Ollama probes** use only `/api/version`, `/api/tags` and `/api/ps`, never `/api/pull|generate|chat|embed`. The doctor reuses Phase 14 `LLMStatusService` if it can be built without the app; otherwise it uses Phase 13 `OllamaProvider.status()` plus `read_active_index`.
   - It never opens or echoes `.env*` files. It does report whether `src/backend/.env` exists, because pydantic-settings loads that file (`config.py:24`) and it can change the effective values.
-- **D-23 `scripts/run_demo.sh [--no-build] [--port-ui 4173]`.** The API port stays 8000 because the `vite preview` proxy target is fixed in `vite.config.ts:18-26`.
+- **D-23 `scripts/run_demo.sh [--no-build] [--port-ui 4173]`:** The API port stays 8000 because the `vite preview` proxy target is fixed in `vite.config.ts:18-26`.
   1. Requires `doctor --scope runtime` to pass.
   2. Builds the frontend when `dist/index.html` is missing or older than `src/`.
   3. Starts `.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` (no `--reload`) in `src/backend`, and `npx vite preview --port 4173 --strictPort` in `src/frontend`.
@@ -281,7 +281,7 @@
   5. Waits for `/api/health`, prints `http://localhost:4173`, and kills both processes on exit with `trap`.
 
   It never binds to `0.0.0.0`.
-- **D-24 `src/backend/scripts/reproduce_v1.py --clone-to DIR --data-root DIR --out PATH [--fresh-weights [--accept-license LICENSE_ID]] [--pull-models] [--live-llm] [--steps …] [--dry-run]`.**
+- **D-24 `src/backend/scripts/reproduce_v1.py --clone-to DIR --data-root DIR --out PATH [--fresh-weights [--accept-license LICENSE_ID]] [--pull-models] [--live-llm] [--steps …] [--dry-run]`:**
   - **Guards:**
     - It refuses to run on a dirty working tree, so 18-01 tasks 1–5 are committed before task 6.
     - It clones with `git clone --no-hardlinks <repo> DIR` at `HEAD` and records that commit.
@@ -332,12 +332,12 @@
     - **R12** start the app against the real read-only models and index and the temp dirs above, then run `demo_smoke.py run --profile repro`. The cached-insight and PDF checks become `skipped_by_policy` unless `--live-llm` is given.
   - **Output:** schema `repro-run/1`: `{commit, started_at, machine{cpu, ram_gib, gpu, driver, os}, mode: verify|fresh, steps[{id, title, command, status: ok|failed|skipped_by_policy, duration_s, checks{}, notes}], doctor, honesty_level}`. `command` strings use the D-05a placeholders.
   - `honesty_level` is REAL-VERIFIED only when every non-skipped step is ok and R10 has `fail = 0`.
-- **D-25 Reproduction scope wording.** The run re-creates the software setup and re-derives the deterministic artefacts (selection, index, registration, feature identities). Raw slides, feature caches and training runs are **verified by hash, not regenerated**. Regenerating them would take about 127 GB of download, about 3.6 h of extraction, and the CV hours (SUMMARY Key numbers). DEV_GUIDE and the report say so explicitly.
-- **D-26 Ollama documentation.** Pull `qwen2.5:7b-instruct-q4_K_M` (or the Phase 4 fallback) and `bge-m3:567m`. The digests are verified by the doctor, and the app never pulls. Pulling is a user action. If a digest differs after a pull, the tag has moved upstream: that is a hard failure, handled under U-7 and never by silently editing `LLM_SPECS`. Server-wide settings (`OLLAMA_KV_CACHE_TYPE`, systemd `Nice=`) stay at their defaults (Q-I; U-10).
+- **D-25 Reproduction scope wording:** The run re-creates the software setup and re-derives the deterministic artefacts (selection, index, registration, feature identities). Raw slides, feature caches and training runs are **verified by hash, not regenerated**. Regenerating them would take about 127 GB of download, about 3.6 h of extraction, and the CV hours (SUMMARY Key numbers). DEV_GUIDE and the report say so explicitly.
+- **D-26 Ollama documentation:** Pull `qwen2.5:7b-instruct-q4_K_M` (or the Phase 4 fallback) and `bge-m3:567m`. The digests are verified by the doctor, and the app never pulls. Pulling is a user action. If a digest differs after a pull, the tag has moved upstream: that is a hard failure, handled under U-7 and never by silently editing `LLM_SPECS`. Server-wide settings (`OLLAMA_KV_CACHE_TYPE`, systemd `Nice=`) stay at their defaults (Q-I; U-10).
 
 ### E. Documentation (DOC-02)
 
-- **D-27 `src/backend/tests/test_docs_consistency.py`** (torch-free).
+- **D-27 `src/backend/tests/test_docs_consistency.py`:** (torch-free).
   - **Inputs:** `create_app` routes, `Settings.model_fields`, `WsiError` subclass codes (`app/errors.py:23-27`), the worker codes `wsi_ai.workers.errors.KNOWN_ERROR_CODES` (14 D-11), `reproduce_v1.STEPS`, and the markdown files.
   - **Tests:**
     - `test_every_api_route_is_documented` (ARCHITECTURE API table);
@@ -358,7 +358,7 @@
     - `test_v1_report_has_required_sections`;
     - `test_dev_guide_reproduce_section_matches_steps`: every `reproduce_v1.STEPS` id and command appears in DEV_GUIDE §14, so the guide and the script cannot drift (ROADMAP criterion 1: "a clean-venv setup following DEV_GUIDE").
   - **Scope:** `docs/*.md`, `README.md`, `AGENTS.md` and `experiments/README.md`. `.planning/` and `.env*` are never read.
-- **D-28 `docs/ARCHITECTURE.md` rewritten as the "v1.0" architecture** (today it is titled "Phases 1–3", `:1`). Sections:
+- **D-28 `docs/ARCHITECTURE.md` rewritten as the "v1.0" architecture:** (today it is titled "Phases 1–3", `:1`). Sections:
   1. system overview: processes, the lanes and job kinds `feature_extraction`, `inference`, `insight_report`, `insight_followup` and `report_pdf`, Ollama, the CLIs;
   2. components (backend services; `wsi_ai` packages with a torch column; frontend features);
   3. data flows (vision, knowledge build, assistant, report, GPU arbitration);
@@ -423,41 +423,41 @@
     - ADR numbering;
     - the docs consistency test;
   - dev commands with counts taken from `docs/test-counts.json`.
-- **D-32 `docs/PLAN.md`** becomes a pointer (its `:6-15` pointer note, committed in `72ea79c`, is kept and finalised): a v1.0 summary table (phase → status → honesty level) and links to ROADMAP and v1-report. The Phase 1–3 history stays. The FUTURE sections 4–6 are replaced by the mapping note.
-- **D-33 `docs/TODO.md`** gets a "v1.0 status (verified <date>)" section:
+- **D-32 `docs/PLAN.md`:** becomes a pointer (its `:6-15` pointer note, committed in `72ea79c`, is kept and finalised): a v1.0 summary table (phase → status → honesty level) and links to ROADMAP and v1-report. The Phase 1–3 history stays. The FUTURE sections 4–6 are replaced by the mapping note.
+- **D-33 `docs/TODO.md`:** gets a "v1.0 status (verified <date>)" section:
   - one row per requirement group, with each ID's achieved level (I/S/R/L/BLOCKED) and its evidence pointer;
   - known limitations;
   - blocked items awaiting the user;
   - a v2 pointer.
 
   The v0.3 sections are condensed to their open items. The old stub `:115-119` is replaced.
-- **D-34** `experiments/README.md` gets a "v1 reproduction" pointer to DEV_GUIDE §14; the link check covers it.
-- **D-35** `.env.example` and `src/backend/.env.example` are **user-edited** (the agent deny rule), taking the DEV_GUIDE table as their source (U-2).
+- **D-34:** `experiments/README.md` gets a "v1 reproduction" pointer to DEV_GUIDE §14; the link check covers it.
+- **D-35:** `.env.example` and `src/backend/.env.example` are **user-edited** (the agent deny rule), taking the DEV_GUIDE table as their source (U-2).
 
 ### F. ADRs
 
-- **D-36 ADR audit.**
+- **D-36 ADR audit:**
   - ADR numbers in `docs/DECISIONS.md` must be unique and contiguous from 1. ADR-25 is Phase 14's; Phases 4–17 take the next free numbers.
   - Append an "R-xx → ADR" traceability table covering R-01..R-40, including the cross-phase interface decisions R-25..R-40. Each row gives the ADR number, or "SUMMARY only" with a reason.
   - Rewrite "Not yet decided" (`:343-347`) as resolved or deferred:
     - pathology FM → v2 V2-01;
     - evaluation protocol → the Phase 5/7 ADR (R-10);
     - deployment → ADR-A.
-- **D-37 ADR-A "v1 packaging and deployment target"** (D-18..D-21, D-26). **Revisit if:** multi-user or remote access, or a second machine class.
-- **D-38 ADR-B "Post-evaluation change policy (release freeze)"** (D-03/D-04). **Revisit if:** v2 re-evaluation.
+- **D-37 ADR-A "v1 packaging and deployment target":** (D-18..D-21, D-26). **Revisit if:** multi-user or remote access, or a second machine class.
+- **D-38 ADR-B "Post-evaluation change policy (release freeze)":** (D-03/D-04). **Revisit if:** v2 re-evaluation.
 
   A perf fix that changes a contract or data format would need its own ADR. None is expected, because such fixes are forbidden by D-03.
 
 ### G. Final Vietnamese report (DOC-03)
 
-- **D-39 `docs/v1-report.md`.**
+- **D-39 `docs/v1-report.md`:**
   - Vietnamese prose; identifiers, code, commands and the honesty level names stay in English (IMPLEMENTED / SYNTHETIC-TESTED / REAL-VERIFIED / TRAINED-ON-REAL / BLOCKED).
   - **Decimal point**, stated in the header.
   - Same style as `docs/phase3-report.md`:
     - a header line, as at `:3-4` there: date, language split (Tiếng Việt; code, API and technical names in English), the decimal point, and a statement that every number comes from an artefact run on this machine;
     - then the status table first, the commands actually run, the measured tables and the explicit blockers.
   - Slides are referenced by `slide_id` and patients by `patient_key` only (R-27).
-- **D-40 Required headings** (checked by the test):
+- **D-40 Required headings:** (checked by the test):
   - `## Tóm tắt trạng thái`
   - `## 1. Mục tiêu, phạm vi và các quyết định D1–D4`
   - `## 2. Kiến trúc hệ thống`
@@ -480,7 +480,7 @@
   - `## Phụ lục B — Mức trung thực theo yêu cầu`
   - `## Phụ lục C — ADR và artefact`
   - `## Lời cảm ơn và giấy phép`
-- **D-41 Paper-vs-ours table** (§3).
+- **D-41 Paper-vs-ours table:** (§3).
   - **Columns:** `Thành phần / chỉ số | Bài báo (CT 2-D, 4 lớp) | Hệ thống này (WSI, LUAD/LUSC) | Mức trung thực | Nguồn`.
   - **Rows:** modality/data, classes, split protocol, encoders, fusion, MIL, interpretability, training config, statistics, best accuracy, CV accuracy, per-class ROC-AUC, the four Table-5 rows vs V1–V4 (+V0, V5), calibration, query formulation, embedding + Qdrant, corpus, KG, LLM, safety, outputs (web + PDF title), RAG evaluation, latency, languages.
   - **Paper values** come from the committed `experiments/configs/paper_reference_values.yaml` (16 D-31: page, modality, `comparable: false`) and are cited through `[Sxx]` IDs, like ours. PAPER.md §4 serves only as the cross-check.
@@ -491,7 +491,7 @@
   - **RAG rows** carry the truthful gold-set label (R-38: "student-authored", or "drafted with AI assistance and reviewed by the student"; always "not clinician-validated"). Every automatic-evaluator number sits next to its κ.
   - **Caveat:** every metric row says "không so sánh trực tiếp được (CT 4 lớp vs WSI 2 lớp)".
   - **Differences** are worded with the small-n rules ("no detectable difference at this sample size", with Δ and its CI; EVALUATION §3.8). Δ and CIs are read from the Phase 9, 16 and 17 artefacts; Phase 18 computes no new statistics (R-36).
-- **D-42 Number provenance.**
+- **D-42 Number provenance:**
   - **Markers:** every number in the body is followed by `[Sxx]`. Appendix A rows are `| Sxx | value | unit | artefact (repo-relative) | JSON pointer (RFC 6901) | honesty level | note |`.
   - **Module:** a torch-free `src/ai/wsi_ai/evaluation/report_sources.py`:
     - `parse_report(text) -> ParsedReport`;
@@ -511,7 +511,7 @@
     - `--verify-origins`, used for the exit criterion on this machine, re-resolves every snapshot row against its origin and its sha256.
   - **CLI:** `experiments/check_report_sources.py {check,snapshot} REPORT [--requirements .planning/REQUIREMENTS.md] [--repo-root .] [--verify-origins]`, exit 0 (ok), 1 (issues) or 2 (usage).
   - **BLOCKED rows:** value "—" and no artefact.
-- **D-43 Content rules.**
+- **D-43 Content rules:**
   - **§14** is the union of EVALUATION §8 honest reporting item 5, the Phase 16 REPORT limitations and Phase 17 D-51, plus Phase 18 items. It lists:
     - from EVALUATION §8: TCGA is not a screening population; FFPE DX only; ImageNet encoders, not pathology FMs; no external test; site effects; attention is not explanation; the VI evaluator limits; Selene's licence ambiguity;
     - the gold-set authorship label exactly as recorded (R-38, Q-J), always with "not clinician-validated";
@@ -523,12 +523,12 @@
 
 ### H. Demo
 
-- **D-44 Demo slides** (a default; the user can override, U-3). The rule reads the Phase 16 `test/predictions.jsonl`, keeping only rows with `model_id == release.deployed_model_id` (the deployed member). Confidence is `calibrated_probabilities` when present, else `probabilities`, which is the R-30 `model_confidence` rule. It picks:
+- **D-44 Demo slides:** (a default; the user can override, U-3). The rule reads the Phase 16 `test/predictions.jsonl`, keeping only rows with `model_id == release.deployed_model_id` (the deployed member). Confidence is `calibrated_probabilities` when present, else `probabilities`, which is the R-30 `model_confidence` rule. It picks:
   - for LUAD and for LUSC, the correctly predicted slide whose confidence is closest to that class's median among correct predictions (ties go to the lowest `slide_id`);
   - plus the highest-confidence misprediction, if one exists, shown as the honest failure case.
 
   Reading the stored predictions evaluates no model, so it is not a new test access. `prepare` may then run app inference on these slides. After the Phase 16 unlock this is display, not evaluation: it never touches the test lock, and `test_access_count` stays 1. The result is written to `release_v1.yaml: demo`.
-- **D-45 `src/backend/scripts/demo_smoke.py {select, prepare, run} [--base-url http://127.0.0.1:8000] [--profile demo|repro] [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]`** (schema `demo-smoke/1`). Under `--profile repro` (D-24 R12), the cached-insight and PDF checks become `skipped_by_policy` unless `--live-llm` is given.
+- **D-45 — `src/backend/scripts/demo_smoke.py {select, prepare, run} [--base-url http://127.0.0.1:8000] [--profile demo|repro] [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]`** (schema `demo-smoke/1`). Under `--profile repro` (D-24 R12), the cached-insight and PDF checks become `skipped_by_policy` unless `--live-llm` is given.
   - **`select`:** applies D-44.
   - **`prepare`:** makes sure the inference results exist, generates and caches the EN and VI insights for the demo slides through the API, renders one report PDF, and waits on the jobs.
   - **`run`:** API-level rehearsal:
@@ -540,7 +540,7 @@
     - an emergency question: the urgent block is the first block after the optional synthetic watermark (R-34), and the phrase is taken from the Phase 13 router suite;
     - with `--live-llm`, the two paper questions ("What should I do right now?", "What tests or evaluations might the doctor recommend?");
     - PDF download (checks `%PDF-` and the title "AI Screening Support Report").
-- **D-46 Demo script (report §16).** 11 steps, each with the action, the expected observation, the time and a fallback:
+- **D-46 Demo script (report §16):** 11 steps, each with the action, the expected observation, the time and a fallback:
   1. `run_demo.sh`;
   2. choose the LUAD slide and pan/zoom;
   3. saved tissue mask and patch grid;
@@ -557,7 +557,7 @@
 
 ### I. Test counts and suites (DOC-04)
 
-- **D-47 `src/backend/scripts/collect_test_counts.py [--with-live] [--out docs/test-counts.json]`.**
+- **D-47 `src/backend/scripts/collect_test_counts.py [--with-live] [--out docs/test-counts.json]`:**
   - **Runs, with machine-readable reporters:**
     - `src/ai` pytest `--junitxml`;
     - `src/backend` pytest `--junitxml`;
@@ -572,8 +572,8 @@
   - **Output:** schema `test-counts/1`: `{generated_at, commit, dirty, machine, suites[{id, command, cwd, collected, passed, failed, skipped, errors, skip_reasons{}, duration_s, conditions}]}`.
   - **Exit code:** ≠ 0 when anything fails.
   - **`--check PATH`** re-runs the suites and compares collected and passed counts with an existing record. It is used after the final commit, because at generation time the recorded `commit` is the parent and `dirty` is true.
-- **D-48 Where counts are quoted.** AGENTS.md dev commands (`:72-83`), DEV_GUIDE §Testing and the TODO header quote the passed counts of the default suites only. The optional suites appear in DEV_GUIDE with their conditions. `test_quoted_test_counts_match_record` enforces this.
-- **D-49 Baselines.** The v0.3 counts (207/88/4/16/1) are history. The Phase 18 baseline is whatever the suites count at the end of Phase 17, plus Phase 18's additions. No total is assumed in advance.
+- **D-48 Where counts are quoted:** AGENTS.md dev commands (`:72-83`), DEV_GUIDE §Testing and the TODO header quote the passed counts of the default suites only. The optional suites appear in DEV_GUIDE with their conditions. `test_quoted_test_counts_match_record` enforces this.
+- **D-49 Baselines:** The v0.3 counts (207/88/4/16/1) are history. The Phase 18 baseline is whatever the suites count at the end of Phase 17, plus Phase 18's additions. No total is assumed in advance.
 
 ### Claude's Discretion
 - Internal structure of the scripts, the table layout of doctor and triage output, and the exact wording of prose in English docs.

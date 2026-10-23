@@ -1,8 +1,41 @@
 {
-  "schema": "heatmap-overhead/1.0",
+  "schema": "heatmap-overhead/1.1",
   "baseline_p95_ms": 11.4,
   "baseline_ref": "Phase 3 report, tile latency section",
+  "method": {
+    "id": "out-of-process-paced-paired/1",
+    "amends": "Phase 10 CONTEXT D-54 (a); the three parts the user selected, user-authored 2026-10-20",
+    "amendment_parts": [
+      "separate server and client processes (uvicorn server, http.client sampler, separate traffic process)",
+      "paced viewer-like heatmap traffic with cold overviews every cycle (10-REVIEW WR-01)",
+      "at least 20 interleaved paired trials and an interval rule for the verdict"
+    ],
+    "not_amended": [
+      "the 1.10 ratio limit (both roles)",
+      "the roadmap success-criterion sentence",
+      "no absolute millisecond budget for the dense role (offered and declined)"
+    ],
+    "verdict_rule": "ratio_met when the upper 95 % bootstrap bound of the pooled p95 ratio is at most 1.10",
+    "ratio_estimator": "p95 of all traffic-phase tile latencies / p95 of all idle-phase tile latencies, pooled over the trials",
+    "percentile": "p95 = sorted(latencies)[int(0.95 * (n - 1))], as the Phase 3 sampler",
+    "bootstrap": {
+      "unit": "trial (a trial's idle and traffic samples stay together)",
+      "resamples": 2000,
+      "seed": 20261020,
+      "interval": "2.5th and 97.5th percentile of the resampled pooled ratios"
+    },
+    "trials": 20,
+    "warmup_pairs": 2,
+    "tiles_per_phase": 100,
+    "trial_design": "idle block and traffic block per trial, order alternating, tile halves swapped every second trial",
+    "server": "the app under uvicorn in its own process; a benchmark-only purge route exists only in that process",
+    "sampler": "http.client with keep-alive, one request at a time, in the harness process",
+    "traffic": "a third process walking summary, heatmap PNG, cells (gzip), heatmap and original overview and 12 patch thumbnails per cycle, cold overviews each cycle, requests started at least 1/pace apart (traffic.min_start_gap_ms records the smallest gap)",
+    "pace_hz": 15.0,
+    "per_trial_raw_latencies_stored": false
+  },
   "tiles": 100,
+  "trials": 20,
   "max_runs": 3,
   "entries": {
     "cmu1": {
@@ -10,62 +43,355 @@
       "note": "CMU-1 manifest copy with synthetic attention; real slide and tile decoding, no model output",
       "patch_count": 4524,
       "deep_zoom_level": 15,
-      "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+      "tile_sampling": "per trial one window of 2N consecutive row-major tiles (windows follow each other and wrap), alternate tiles idle and traffic, halves swapped every second trial, both shuffled with fixed seeds",
+      "tile_windows": {
+        "available": 29,
+        "used": 22,
+        "reused": false
+      },
       "tile_latency_idle": {
-        "n": 100,
-        "p50_ms": 9.92,
-        "p95_ms": 11.19,
-        "max_ms": 11.55
+        "n": 2000,
+        "p50_ms": 9.376,
+        "p95_ms": 11.651,
+        "max_ms": 19.473
       },
       "tile_latency_during_heatmap_traffic": {
-        "n": 100,
-        "p50_ms": 10.22,
-        "p95_ms": 13.61,
-        "max_ms": 18.57
+        "n": 2000,
+        "p50_ms": 9.472,
+        "p95_ms": 11.879,
+        "max_ms": 17.871
       },
+      "paired": {
+        "trials": 20,
+        "ratio": 1.0196,
+        "ratio_ci95": [
+          1.0001,
+          1.0344
+        ],
+        "ratio_upper95": 1.0344,
+        "per_trial_ratio": {
+          "median": 1.0195,
+          "q25": 0.9986,
+          "q75": 1.0421,
+          "min": 0.9428,
+          "max": 1.0826
+        },
+        "fraction_trials_ratio_le_limit": 1.0
+      },
+      "trial_rows": [
+        {
+          "trial": 1,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.039,
+          "idle_p95_ms": 9.66,
+          "traffic_p50_ms": 9.292,
+          "traffic_p95_ms": 10.14,
+          "ratio": 1.0497,
+          "traffic_requests": 13,
+          "traffic_rate_hz": 13.83,
+          "load_average_1m": 0.45
+        },
+        {
+          "trial": 2,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.122,
+          "idle_p95_ms": 9.839,
+          "traffic_p50_ms": 9.59,
+          "traffic_p95_ms": 10.046,
+          "ratio": 1.021,
+          "traffic_requests": 15,
+          "traffic_rate_hz": 15.58,
+          "load_average_1m": 0.49
+        },
+        {
+          "trial": 3,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 8.898,
+          "idle_p95_ms": 10.7,
+          "traffic_p50_ms": 9.055,
+          "traffic_p95_ms": 10.893,
+          "ratio": 1.018,
+          "traffic_requests": 13,
+          "traffic_rate_hz": 13.97,
+          "load_average_1m": 0.49
+        },
+        {
+          "trial": 4,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.415,
+          "idle_p95_ms": 11.485,
+          "traffic_p50_ms": 9.699,
+          "traffic_p95_ms": 12.224,
+          "ratio": 1.0644,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 13.79,
+          "load_average_1m": 0.49
+        },
+        {
+          "trial": 5,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.064,
+          "idle_p95_ms": 11.322,
+          "traffic_p50_ms": 9.561,
+          "traffic_p95_ms": 11.922,
+          "ratio": 1.053,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 13.97,
+          "load_average_1m": 0.53
+        },
+        {
+          "trial": 6,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.483,
+          "idle_p95_ms": 11.547,
+          "traffic_p50_ms": 9.282,
+          "traffic_p95_ms": 11.459,
+          "ratio": 0.9924,
+          "traffic_requests": 13,
+          "traffic_rate_hz": 13.44,
+          "load_average_1m": 0.53
+        },
+        {
+          "trial": 7,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.125,
+          "idle_p95_ms": 11.507,
+          "traffic_p50_ms": 9.395,
+          "traffic_p95_ms": 11.448,
+          "ratio": 0.9949,
+          "traffic_requests": 15,
+          "traffic_rate_hz": 15.21,
+          "load_average_1m": 0.53
+        },
+        {
+          "trial": 8,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.362,
+          "idle_p95_ms": 11.615,
+          "traffic_p50_ms": 9.415,
+          "traffic_p95_ms": 11.598,
+          "ratio": 0.9986,
+          "traffic_requests": 16,
+          "traffic_rate_hz": 13.89,
+          "load_average_1m": 0.65
+        },
+        {
+          "trial": 9,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.452,
+          "idle_p95_ms": 11.627,
+          "traffic_p50_ms": 9.78,
+          "traffic_p95_ms": 12.117,
+          "ratio": 1.0421,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 13.65,
+          "load_average_1m": 0.65
+        },
+        {
+          "trial": 10,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.906,
+          "idle_p95_ms": 13.208,
+          "traffic_p50_ms": 10.697,
+          "traffic_p95_ms": 13.822,
+          "ratio": 1.0465,
+          "traffic_requests": 15,
+          "traffic_rate_hz": 13.57,
+          "load_average_1m": 0.76
+        },
+        {
+          "trial": 11,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.761,
+          "idle_p95_ms": 12.35,
+          "traffic_p50_ms": 9.432,
+          "traffic_p95_ms": 11.644,
+          "ratio": 0.9428,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 14.24,
+          "load_average_1m": 0.76
+        },
+        {
+          "trial": 12,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.496,
+          "idle_p95_ms": 11.445,
+          "traffic_p50_ms": 9.393,
+          "traffic_p95_ms": 11.537,
+          "ratio": 1.0081,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 14.33,
+          "load_average_1m": 0.78
+        },
+        {
+          "trial": 13,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.58,
+          "idle_p95_ms": 11.649,
+          "traffic_p50_ms": 9.586,
+          "traffic_p95_ms": 11.988,
+          "ratio": 1.0291,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 13.93,
+          "load_average_1m": 0.78
+        },
+        {
+          "trial": 14,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.392,
+          "idle_p95_ms": 11.73,
+          "traffic_p50_ms": 9.577,
+          "traffic_p95_ms": 11.906,
+          "ratio": 1.015,
+          "traffic_requests": 16,
+          "traffic_rate_hz": 15.82,
+          "load_average_1m": 0.78
+        },
+        {
+          "trial": 15,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.341,
+          "idle_p95_ms": 11.495,
+          "traffic_p50_ms": 9.439,
+          "traffic_p95_ms": 11.735,
+          "ratio": 1.0209,
+          "traffic_requests": 15,
+          "traffic_rate_hz": 15.25,
+          "load_average_1m": 0.8
+        },
+        {
+          "trial": 16,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.308,
+          "idle_p95_ms": 11.559,
+          "traffic_p50_ms": 9.44,
+          "traffic_p95_ms": 11.69,
+          "ratio": 1.0113,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 14.28,
+          "load_average_1m": 0.8
+        },
+        {
+          "trial": 17,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.277,
+          "idle_p95_ms": 11.541,
+          "traffic_p50_ms": 9.385,
+          "traffic_p95_ms": 11.879,
+          "ratio": 1.0293,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 14.18,
+          "load_average_1m": 0.81
+        },
+        {
+          "trial": 18,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 9.236,
+          "idle_p95_ms": 11.355,
+          "traffic_p50_ms": 9.303,
+          "traffic_p95_ms": 12.292,
+          "ratio": 1.0826,
+          "traffic_requests": 13,
+          "traffic_rate_hz": 13.26,
+          "load_average_1m": 0.81
+        },
+        {
+          "trial": 19,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.236,
+          "idle_p95_ms": 11.513,
+          "traffic_p50_ms": 9.31,
+          "traffic_p95_ms": 11.638,
+          "ratio": 1.0108,
+          "traffic_requests": 14,
+          "traffic_rate_hz": 14.36,
+          "load_average_1m": 0.81
+        },
+        {
+          "trial": 20,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 9.532,
+          "idle_p95_ms": 12.035,
+          "traffic_p50_ms": 9.27,
+          "traffic_p95_ms": 11.717,
+          "ratio": 0.9736,
+          "traffic_requests": 15,
+          "traffic_rate_hz": 15.36,
+          "load_average_1m": 0.83
+        }
+      ],
       "traffic": {
-        "cycles": 10,
-        "requests": 187,
+        "target_pace_hz": 15.0,
+        "windows": 20,
+        "requests": 285,
         "errors": 0,
-        "busy_fraction": 1.0
+        "cycles": 17,
+        "control_requests": 17,
+        "mean_rate_hz": 14.29,
+        "min_start_gap_ms": 66.74,
+        "busy_fraction": 0.217
+      },
+      "load_average_1m": {
+        "start": 0.45,
+        "end": 0.83
       },
       "endpoints": {
         "attention_summary": {
-          "cold_ms": 24.173,
-          "warm_ms": 2.426
+          "cold_ms": 23.842,
+          "warm_ms": 3.35
         },
         "heatmap_png": {
-          "cold_ms": 7.796,
-          "warm_ms": 2.577,
+          "cold_ms": 9.846,
+          "warm_ms": 2.441,
           "bytes": 1128
         },
         "attention_cells": {
-          "cold_ms": 6.792,
-          "warm_ms": 2.59,
+          "cold_ms": 6.8,
+          "warm_ms": 2.588,
           "raw_bytes": 100555,
           "gzip_bytes": 20963
         },
         "overview_heatmap": {
-          "cold_ms": 233.652,
-          "warm_ms": 2.713,
+          "cold_ms": 238.684,
+          "warm_ms": 2.693,
           "bytes": 67052
         },
         "overview_original": {
-          "cold_ms": 3.874,
-          "warm_ms": 1.838,
+          "cold_ms": 3.995,
+          "warm_ms": 1.947,
           "bytes": 81711
         },
         "patch_thumbnails": {
           "n": 12,
           "cold": {
-            "p50_ms": 4.811,
-            "max_ms": 7.003,
-            "total_ms": 52.133
+            "p50_ms": 4.845,
+            "max_ms": 5.23,
+            "total_ms": 48.369
           },
           "warm": {
-            "p50_ms": 2.462,
-            "max_ms": 3.598,
-            "total_ms": 32.289
+            "p50_ms": 1.99,
+            "max_ms": 2.466,
+            "total_ms": 24.303
           },
           "mean_bytes": 4880.8
         }
@@ -81,62 +407,355 @@
       "note": "seeded dense synthetic fixture; overlapping cells, synthetic attention",
       "patch_count": 31329,
       "deep_zoom_level": 12,
-      "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+      "tile_sampling": "per trial one window of 2N consecutive row-major tiles (windows follow each other and wrap), alternate tiles idle and traffic, halves swapped every second trial, both shuffled with fixed seeds",
+      "tile_windows": {
+        "available": 1,
+        "used": 22,
+        "reused": true
+      },
       "tile_latency_idle": {
-        "n": 100,
-        "p50_ms": 2.44,
-        "p95_ms": 3.1,
-        "max_ms": 4.33
+        "n": 2000,
+        "p50_ms": 2.061,
+        "p95_ms": 2.535,
+        "max_ms": 3.15
       },
       "tile_latency_during_heatmap_traffic": {
-        "n": 100,
-        "p50_ms": 2.59,
-        "p95_ms": 4.64,
-        "max_ms": 9.73
+        "n": 2000,
+        "p50_ms": 2.098,
+        "p95_ms": 2.663,
+        "max_ms": 4.902
       },
+      "paired": {
+        "trials": 20,
+        "ratio": 1.0505,
+        "ratio_ci95": [
+          0.9912,
+          1.1113
+        ],
+        "ratio_upper95": 1.1113,
+        "per_trial_ratio": {
+          "median": 1.0865,
+          "q25": 1.0095,
+          "q75": 1.1664,
+          "min": 0.9388,
+          "max": 1.3681
+        },
+        "fraction_trials_ratio_le_limit": 0.55
+      },
+      "trial_rows": [
+        {
+          "trial": 1,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.168,
+          "idle_p95_ms": 2.531,
+          "traffic_p50_ms": 1.982,
+          "traffic_p95_ms": 2.715,
+          "ratio": 1.0728,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.93,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 2,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 1.982,
+          "idle_p95_ms": 2.374,
+          "traffic_p50_ms": 2.094,
+          "traffic_p95_ms": 2.482,
+          "ratio": 1.0454,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.1,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 3,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 1.995,
+          "idle_p95_ms": 2.141,
+          "traffic_p50_ms": 2.006,
+          "traffic_p95_ms": 2.929,
+          "ratio": 1.3681,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.78,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 4,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.059,
+          "idle_p95_ms": 2.393,
+          "traffic_p50_ms": 2.078,
+          "traffic_p95_ms": 2.741,
+          "ratio": 1.1457,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 14.97,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 5,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.238,
+          "idle_p95_ms": 2.669,
+          "traffic_p50_ms": 2.021,
+          "traffic_p95_ms": 2.652,
+          "ratio": 0.9935,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.63,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 6,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 1.94,
+          "idle_p95_ms": 2.144,
+          "traffic_p50_ms": 2.061,
+          "traffic_p95_ms": 2.593,
+          "ratio": 1.2091,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.46,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 7,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.002,
+          "idle_p95_ms": 2.142,
+          "traffic_p50_ms": 2.145,
+          "traffic_p95_ms": 2.556,
+          "ratio": 1.1929,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.11,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 8,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.245,
+          "idle_p95_ms": 2.512,
+          "traffic_p50_ms": 2.053,
+          "traffic_p95_ms": 2.628,
+          "ratio": 1.046,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.53,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 9,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.256,
+          "idle_p95_ms": 2.608,
+          "traffic_p50_ms": 2.074,
+          "traffic_p95_ms": 2.495,
+          "ratio": 0.9567,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.12,
+          "load_average_1m": 2.04
+        },
+        {
+          "trial": 10,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.018,
+          "idle_p95_ms": 2.199,
+          "traffic_p50_ms": 2.049,
+          "traffic_p95_ms": 2.481,
+          "ratio": 1.1282,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.97,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 11,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.189,
+          "idle_p95_ms": 2.405,
+          "traffic_p50_ms": 2.009,
+          "traffic_p95_ms": 2.54,
+          "ratio": 1.056,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 19.72,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 12,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 1.949,
+          "idle_p95_ms": 2.265,
+          "traffic_p50_ms": 2.229,
+          "traffic_p95_ms": 2.949,
+          "ratio": 1.3018,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.31,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 13,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.039,
+          "idle_p95_ms": 2.396,
+          "traffic_p50_ms": 2.195,
+          "traffic_p95_ms": 2.795,
+          "ratio": 1.1664,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.2,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 14,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 1.997,
+          "idle_p95_ms": 2.329,
+          "traffic_p50_ms": 2.171,
+          "traffic_p95_ms": 2.554,
+          "ratio": 1.0965,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 17.69,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 15,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.026,
+          "idle_p95_ms": 2.337,
+          "traffic_p50_ms": 2.145,
+          "traffic_p95_ms": 2.515,
+          "ratio": 1.0765,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.65,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 16,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.115,
+          "idle_p95_ms": 2.455,
+          "traffic_p50_ms": 2.208,
+          "traffic_p95_ms": 2.479,
+          "ratio": 1.0095,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.5,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 17,
+          "order": "idle_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.29,
+          "idle_p95_ms": 2.498,
+          "traffic_p50_ms": 2.265,
+          "traffic_p95_ms": 2.845,
+          "ratio": 1.1389,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 17.79,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 18,
+          "order": "traffic_first",
+          "halves_swapped": false,
+          "idle_p50_ms": 2.487,
+          "idle_p95_ms": 2.903,
+          "traffic_p50_ms": 2.075,
+          "traffic_p95_ms": 2.82,
+          "ratio": 0.9716,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.06,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 19,
+          "order": "idle_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 1.895,
+          "idle_p95_ms": 2.351,
+          "traffic_p50_ms": 2.151,
+          "traffic_p95_ms": 2.786,
+          "ratio": 1.1854,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.62,
+          "load_average_1m": 1.96
+        },
+        {
+          "trial": 20,
+          "order": "traffic_first",
+          "halves_swapped": true,
+          "idle_p50_ms": 2.271,
+          "idle_p95_ms": 2.603,
+          "traffic_p50_ms": 2.121,
+          "traffic_p95_ms": 2.443,
+          "ratio": 0.9388,
+          "traffic_requests": 4,
+          "traffic_rate_hz": 18.19,
+          "load_average_1m": 1.96
+        }
+      ],
       "traffic": {
-        "cycles": 0,
-        "requests": 16,
+        "target_pace_hz": 15.0,
+        "windows": 20,
+        "requests": 80,
         "errors": 0,
-        "busy_fraction": 1.0
+        "cycles": 5,
+        "control_requests": 5,
+        "mean_rate_hz": 18.5,
+        "min_start_gap_ms": 66.74,
+        "busy_fraction": 0.18
+      },
+      "load_average_1m": {
+        "start": 2.04,
+        "end": 1.88
       },
       "endpoints": {
         "attention_summary": {
-          "cold_ms": 38.947,
-          "warm_ms": 4.964
+          "cold_ms": 36.678,
+          "warm_ms": 4.767
         },
         "heatmap_png": {
-          "cold_ms": 9.202,
-          "warm_ms": 4.492,
+          "cold_ms": 9.596,
+          "warm_ms": 4.8,
           "bytes": 809
         },
         "attention_cells": {
-          "cold_ms": 39.072,
-          "warm_ms": 5.915,
+          "cold_ms": 36.632,
+          "warm_ms": 5.927,
           "raw_bytes": 698548,
           "gzip_bytes": 138364
         },
         "overview_heatmap": {
-          "cold_ms": 46.38,
-          "warm_ms": 5.384,
+          "cold_ms": 46.704,
+          "warm_ms": 5.27,
           "bytes": 29991
         },
         "overview_original": {
-          "cold_ms": 4.355,
-          "warm_ms": 1.764,
+          "cold_ms": 4.341,
+          "warm_ms": 1.793,
           "bytes": 36717
         },
         "patch_thumbnails": {
           "n": 12,
           "cold": {
-            "p50_ms": 7.984,
-            "max_ms": 8.241,
-            "total_ms": 95.647
+            "p50_ms": 8.016,
+            "max_ms": 8.258,
+            "total_ms": 95.991
           },
           "warm": {
-            "p50_ms": 7.646,
-            "max_ms": 8.066,
-            "total_ms": 92.131
+            "p50_ms": 7.666,
+            "max_ms": 7.808,
+            "total_ms": 91.668
           },
           "mean_bytes": 646.4
         }
@@ -150,30 +769,34 @@
   },
   "gates": {
     "cmu1": {
-      "idle_p95_ms": 11.19,
-      "traffic_p95_ms": 13.61,
-      "ratio": 1.2162645218945487,
+      "idle_p95_ms": 11.651,
+      "traffic_p95_ms": 11.879,
+      "ratio": 1.0195691356965066,
       "ratio_limit": 1.1,
-      "ratio_met": false,
       "baseline_p95_ms": 11.4,
       "comparable": true,
       "comparable_range_ms": [
         9.12,
         13.68
-      ]
+      ],
+      "ratio_rule": "upper 95 % bootstrap bound of the pooled ratio <= limit",
+      "ratio_upper95": 1.0344,
+      "ratio_met": true
     },
     "dense": {
-      "idle_p95_ms": 3.1,
-      "traffic_p95_ms": 4.64,
-      "ratio": 1.496774193548387,
+      "idle_p95_ms": 2.535,
+      "traffic_p95_ms": 2.663,
+      "ratio": 1.0504930966469426,
       "ratio_limit": 1.1,
-      "ratio_met": false,
       "baseline_p95_ms": 11.4,
       "comparable": null,
       "comparable_range_ms": [
         9.12,
         13.68
-      ]
+      ],
+      "ratio_rule": "upper 95 % bootstrap bound of the pooled ratio <= limit",
+      "ratio_upper95": 1.1113,
+      "ratio_met": false
     }
   },
   "baseline_comparable": true,
@@ -187,62 +810,355 @@
           "note": "CMU-1 manifest copy with synthetic attention; real slide and tile decoding, no model output",
           "patch_count": 4524,
           "deep_zoom_level": 15,
-          "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+          "tile_sampling": "per trial one window of 2N consecutive row-major tiles (windows follow each other and wrap), alternate tiles idle and traffic, halves swapped every second trial, both shuffled with fixed seeds",
+          "tile_windows": {
+            "available": 29,
+            "used": 22,
+            "reused": false
+          },
           "tile_latency_idle": {
-            "n": 100,
-            "p50_ms": 9.92,
-            "p95_ms": 11.19,
-            "max_ms": 11.55
+            "n": 2000,
+            "p50_ms": 9.376,
+            "p95_ms": 11.651,
+            "max_ms": 19.473
           },
           "tile_latency_during_heatmap_traffic": {
-            "n": 100,
-            "p50_ms": 10.22,
-            "p95_ms": 13.61,
-            "max_ms": 18.57
+            "n": 2000,
+            "p50_ms": 9.472,
+            "p95_ms": 11.879,
+            "max_ms": 17.871
           },
+          "paired": {
+            "trials": 20,
+            "ratio": 1.0196,
+            "ratio_ci95": [
+              1.0001,
+              1.0344
+            ],
+            "ratio_upper95": 1.0344,
+            "per_trial_ratio": {
+              "median": 1.0195,
+              "q25": 0.9986,
+              "q75": 1.0421,
+              "min": 0.9428,
+              "max": 1.0826
+            },
+            "fraction_trials_ratio_le_limit": 1.0
+          },
+          "trial_rows": [
+            {
+              "trial": 1,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.039,
+              "idle_p95_ms": 9.66,
+              "traffic_p50_ms": 9.292,
+              "traffic_p95_ms": 10.14,
+              "ratio": 1.0497,
+              "traffic_requests": 13,
+              "traffic_rate_hz": 13.83,
+              "load_average_1m": 0.45
+            },
+            {
+              "trial": 2,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.122,
+              "idle_p95_ms": 9.839,
+              "traffic_p50_ms": 9.59,
+              "traffic_p95_ms": 10.046,
+              "ratio": 1.021,
+              "traffic_requests": 15,
+              "traffic_rate_hz": 15.58,
+              "load_average_1m": 0.49
+            },
+            {
+              "trial": 3,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 8.898,
+              "idle_p95_ms": 10.7,
+              "traffic_p50_ms": 9.055,
+              "traffic_p95_ms": 10.893,
+              "ratio": 1.018,
+              "traffic_requests": 13,
+              "traffic_rate_hz": 13.97,
+              "load_average_1m": 0.49
+            },
+            {
+              "trial": 4,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.415,
+              "idle_p95_ms": 11.485,
+              "traffic_p50_ms": 9.699,
+              "traffic_p95_ms": 12.224,
+              "ratio": 1.0644,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 13.79,
+              "load_average_1m": 0.49
+            },
+            {
+              "trial": 5,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.064,
+              "idle_p95_ms": 11.322,
+              "traffic_p50_ms": 9.561,
+              "traffic_p95_ms": 11.922,
+              "ratio": 1.053,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 13.97,
+              "load_average_1m": 0.53
+            },
+            {
+              "trial": 6,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.483,
+              "idle_p95_ms": 11.547,
+              "traffic_p50_ms": 9.282,
+              "traffic_p95_ms": 11.459,
+              "ratio": 0.9924,
+              "traffic_requests": 13,
+              "traffic_rate_hz": 13.44,
+              "load_average_1m": 0.53
+            },
+            {
+              "trial": 7,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.125,
+              "idle_p95_ms": 11.507,
+              "traffic_p50_ms": 9.395,
+              "traffic_p95_ms": 11.448,
+              "ratio": 0.9949,
+              "traffic_requests": 15,
+              "traffic_rate_hz": 15.21,
+              "load_average_1m": 0.53
+            },
+            {
+              "trial": 8,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.362,
+              "idle_p95_ms": 11.615,
+              "traffic_p50_ms": 9.415,
+              "traffic_p95_ms": 11.598,
+              "ratio": 0.9986,
+              "traffic_requests": 16,
+              "traffic_rate_hz": 13.89,
+              "load_average_1m": 0.65
+            },
+            {
+              "trial": 9,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.452,
+              "idle_p95_ms": 11.627,
+              "traffic_p50_ms": 9.78,
+              "traffic_p95_ms": 12.117,
+              "ratio": 1.0421,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 13.65,
+              "load_average_1m": 0.65
+            },
+            {
+              "trial": 10,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.906,
+              "idle_p95_ms": 13.208,
+              "traffic_p50_ms": 10.697,
+              "traffic_p95_ms": 13.822,
+              "ratio": 1.0465,
+              "traffic_requests": 15,
+              "traffic_rate_hz": 13.57,
+              "load_average_1m": 0.76
+            },
+            {
+              "trial": 11,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.761,
+              "idle_p95_ms": 12.35,
+              "traffic_p50_ms": 9.432,
+              "traffic_p95_ms": 11.644,
+              "ratio": 0.9428,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 14.24,
+              "load_average_1m": 0.76
+            },
+            {
+              "trial": 12,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.496,
+              "idle_p95_ms": 11.445,
+              "traffic_p50_ms": 9.393,
+              "traffic_p95_ms": 11.537,
+              "ratio": 1.0081,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 14.33,
+              "load_average_1m": 0.78
+            },
+            {
+              "trial": 13,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.58,
+              "idle_p95_ms": 11.649,
+              "traffic_p50_ms": 9.586,
+              "traffic_p95_ms": 11.988,
+              "ratio": 1.0291,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 13.93,
+              "load_average_1m": 0.78
+            },
+            {
+              "trial": 14,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.392,
+              "idle_p95_ms": 11.73,
+              "traffic_p50_ms": 9.577,
+              "traffic_p95_ms": 11.906,
+              "ratio": 1.015,
+              "traffic_requests": 16,
+              "traffic_rate_hz": 15.82,
+              "load_average_1m": 0.78
+            },
+            {
+              "trial": 15,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.341,
+              "idle_p95_ms": 11.495,
+              "traffic_p50_ms": 9.439,
+              "traffic_p95_ms": 11.735,
+              "ratio": 1.0209,
+              "traffic_requests": 15,
+              "traffic_rate_hz": 15.25,
+              "load_average_1m": 0.8
+            },
+            {
+              "trial": 16,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.308,
+              "idle_p95_ms": 11.559,
+              "traffic_p50_ms": 9.44,
+              "traffic_p95_ms": 11.69,
+              "ratio": 1.0113,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 14.28,
+              "load_average_1m": 0.8
+            },
+            {
+              "trial": 17,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.277,
+              "idle_p95_ms": 11.541,
+              "traffic_p50_ms": 9.385,
+              "traffic_p95_ms": 11.879,
+              "ratio": 1.0293,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 14.18,
+              "load_average_1m": 0.81
+            },
+            {
+              "trial": 18,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 9.236,
+              "idle_p95_ms": 11.355,
+              "traffic_p50_ms": 9.303,
+              "traffic_p95_ms": 12.292,
+              "ratio": 1.0826,
+              "traffic_requests": 13,
+              "traffic_rate_hz": 13.26,
+              "load_average_1m": 0.81
+            },
+            {
+              "trial": 19,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.236,
+              "idle_p95_ms": 11.513,
+              "traffic_p50_ms": 9.31,
+              "traffic_p95_ms": 11.638,
+              "ratio": 1.0108,
+              "traffic_requests": 14,
+              "traffic_rate_hz": 14.36,
+              "load_average_1m": 0.81
+            },
+            {
+              "trial": 20,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 9.532,
+              "idle_p95_ms": 12.035,
+              "traffic_p50_ms": 9.27,
+              "traffic_p95_ms": 11.717,
+              "ratio": 0.9736,
+              "traffic_requests": 15,
+              "traffic_rate_hz": 15.36,
+              "load_average_1m": 0.83
+            }
+          ],
           "traffic": {
-            "cycles": 10,
-            "requests": 187,
+            "target_pace_hz": 15.0,
+            "windows": 20,
+            "requests": 285,
             "errors": 0,
-            "busy_fraction": 1.0
+            "cycles": 17,
+            "control_requests": 17,
+            "mean_rate_hz": 14.29,
+            "min_start_gap_ms": 66.74,
+            "busy_fraction": 0.217
+          },
+          "load_average_1m": {
+            "start": 0.45,
+            "end": 0.83
           },
           "endpoints": {
             "attention_summary": {
-              "cold_ms": 24.173,
-              "warm_ms": 2.426
+              "cold_ms": 23.842,
+              "warm_ms": 3.35
             },
             "heatmap_png": {
-              "cold_ms": 7.796,
-              "warm_ms": 2.577,
+              "cold_ms": 9.846,
+              "warm_ms": 2.441,
               "bytes": 1128
             },
             "attention_cells": {
-              "cold_ms": 6.792,
-              "warm_ms": 2.59,
+              "cold_ms": 6.8,
+              "warm_ms": 2.588,
               "raw_bytes": 100555,
               "gzip_bytes": 20963
             },
             "overview_heatmap": {
-              "cold_ms": 233.652,
-              "warm_ms": 2.713,
+              "cold_ms": 238.684,
+              "warm_ms": 2.693,
               "bytes": 67052
             },
             "overview_original": {
-              "cold_ms": 3.874,
-              "warm_ms": 1.838,
+              "cold_ms": 3.995,
+              "warm_ms": 1.947,
               "bytes": 81711
             },
             "patch_thumbnails": {
               "n": 12,
               "cold": {
-                "p50_ms": 4.811,
-                "max_ms": 7.003,
-                "total_ms": 52.133
+                "p50_ms": 4.845,
+                "max_ms": 5.23,
+                "total_ms": 48.369
               },
               "warm": {
-                "p50_ms": 2.462,
-                "max_ms": 3.598,
-                "total_ms": 32.289
+                "p50_ms": 1.99,
+                "max_ms": 2.466,
+                "total_ms": 24.303
               },
               "mean_bytes": 4880.8
             }
@@ -258,62 +1174,355 @@
           "note": "seeded dense synthetic fixture; overlapping cells, synthetic attention",
           "patch_count": 31329,
           "deep_zoom_level": 12,
-          "tile_sampling": "alternate tiles of the first 2N row-major tiles, shuffled with a fixed seed",
+          "tile_sampling": "per trial one window of 2N consecutive row-major tiles (windows follow each other and wrap), alternate tiles idle and traffic, halves swapped every second trial, both shuffled with fixed seeds",
+          "tile_windows": {
+            "available": 1,
+            "used": 22,
+            "reused": true
+          },
           "tile_latency_idle": {
-            "n": 100,
-            "p50_ms": 2.44,
-            "p95_ms": 3.1,
-            "max_ms": 4.33
+            "n": 2000,
+            "p50_ms": 2.061,
+            "p95_ms": 2.535,
+            "max_ms": 3.15
           },
           "tile_latency_during_heatmap_traffic": {
-            "n": 100,
-            "p50_ms": 2.59,
-            "p95_ms": 4.64,
-            "max_ms": 9.73
+            "n": 2000,
+            "p50_ms": 2.098,
+            "p95_ms": 2.663,
+            "max_ms": 4.902
           },
+          "paired": {
+            "trials": 20,
+            "ratio": 1.0505,
+            "ratio_ci95": [
+              0.9912,
+              1.1113
+            ],
+            "ratio_upper95": 1.1113,
+            "per_trial_ratio": {
+              "median": 1.0865,
+              "q25": 1.0095,
+              "q75": 1.1664,
+              "min": 0.9388,
+              "max": 1.3681
+            },
+            "fraction_trials_ratio_le_limit": 0.55
+          },
+          "trial_rows": [
+            {
+              "trial": 1,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.168,
+              "idle_p95_ms": 2.531,
+              "traffic_p50_ms": 1.982,
+              "traffic_p95_ms": 2.715,
+              "ratio": 1.0728,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.93,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 2,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 1.982,
+              "idle_p95_ms": 2.374,
+              "traffic_p50_ms": 2.094,
+              "traffic_p95_ms": 2.482,
+              "ratio": 1.0454,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.1,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 3,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 1.995,
+              "idle_p95_ms": 2.141,
+              "traffic_p50_ms": 2.006,
+              "traffic_p95_ms": 2.929,
+              "ratio": 1.3681,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.78,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 4,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.059,
+              "idle_p95_ms": 2.393,
+              "traffic_p50_ms": 2.078,
+              "traffic_p95_ms": 2.741,
+              "ratio": 1.1457,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 14.97,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 5,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.238,
+              "idle_p95_ms": 2.669,
+              "traffic_p50_ms": 2.021,
+              "traffic_p95_ms": 2.652,
+              "ratio": 0.9935,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.63,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 6,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 1.94,
+              "idle_p95_ms": 2.144,
+              "traffic_p50_ms": 2.061,
+              "traffic_p95_ms": 2.593,
+              "ratio": 1.2091,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.46,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 7,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.002,
+              "idle_p95_ms": 2.142,
+              "traffic_p50_ms": 2.145,
+              "traffic_p95_ms": 2.556,
+              "ratio": 1.1929,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.11,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 8,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.245,
+              "idle_p95_ms": 2.512,
+              "traffic_p50_ms": 2.053,
+              "traffic_p95_ms": 2.628,
+              "ratio": 1.046,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.53,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 9,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.256,
+              "idle_p95_ms": 2.608,
+              "traffic_p50_ms": 2.074,
+              "traffic_p95_ms": 2.495,
+              "ratio": 0.9567,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.12,
+              "load_average_1m": 2.04
+            },
+            {
+              "trial": 10,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.018,
+              "idle_p95_ms": 2.199,
+              "traffic_p50_ms": 2.049,
+              "traffic_p95_ms": 2.481,
+              "ratio": 1.1282,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.97,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 11,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.189,
+              "idle_p95_ms": 2.405,
+              "traffic_p50_ms": 2.009,
+              "traffic_p95_ms": 2.54,
+              "ratio": 1.056,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 19.72,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 12,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 1.949,
+              "idle_p95_ms": 2.265,
+              "traffic_p50_ms": 2.229,
+              "traffic_p95_ms": 2.949,
+              "ratio": 1.3018,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.31,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 13,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.039,
+              "idle_p95_ms": 2.396,
+              "traffic_p50_ms": 2.195,
+              "traffic_p95_ms": 2.795,
+              "ratio": 1.1664,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.2,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 14,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 1.997,
+              "idle_p95_ms": 2.329,
+              "traffic_p50_ms": 2.171,
+              "traffic_p95_ms": 2.554,
+              "ratio": 1.0965,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 17.69,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 15,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.026,
+              "idle_p95_ms": 2.337,
+              "traffic_p50_ms": 2.145,
+              "traffic_p95_ms": 2.515,
+              "ratio": 1.0765,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.65,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 16,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.115,
+              "idle_p95_ms": 2.455,
+              "traffic_p50_ms": 2.208,
+              "traffic_p95_ms": 2.479,
+              "ratio": 1.0095,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.5,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 17,
+              "order": "idle_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.29,
+              "idle_p95_ms": 2.498,
+              "traffic_p50_ms": 2.265,
+              "traffic_p95_ms": 2.845,
+              "ratio": 1.1389,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 17.79,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 18,
+              "order": "traffic_first",
+              "halves_swapped": false,
+              "idle_p50_ms": 2.487,
+              "idle_p95_ms": 2.903,
+              "traffic_p50_ms": 2.075,
+              "traffic_p95_ms": 2.82,
+              "ratio": 0.9716,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.06,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 19,
+              "order": "idle_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 1.895,
+              "idle_p95_ms": 2.351,
+              "traffic_p50_ms": 2.151,
+              "traffic_p95_ms": 2.786,
+              "ratio": 1.1854,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.62,
+              "load_average_1m": 1.96
+            },
+            {
+              "trial": 20,
+              "order": "traffic_first",
+              "halves_swapped": true,
+              "idle_p50_ms": 2.271,
+              "idle_p95_ms": 2.603,
+              "traffic_p50_ms": 2.121,
+              "traffic_p95_ms": 2.443,
+              "ratio": 0.9388,
+              "traffic_requests": 4,
+              "traffic_rate_hz": 18.19,
+              "load_average_1m": 1.96
+            }
+          ],
           "traffic": {
-            "cycles": 0,
-            "requests": 16,
+            "target_pace_hz": 15.0,
+            "windows": 20,
+            "requests": 80,
             "errors": 0,
-            "busy_fraction": 1.0
+            "cycles": 5,
+            "control_requests": 5,
+            "mean_rate_hz": 18.5,
+            "min_start_gap_ms": 66.74,
+            "busy_fraction": 0.18
+          },
+          "load_average_1m": {
+            "start": 2.04,
+            "end": 1.88
           },
           "endpoints": {
             "attention_summary": {
-              "cold_ms": 38.947,
-              "warm_ms": 4.964
+              "cold_ms": 36.678,
+              "warm_ms": 4.767
             },
             "heatmap_png": {
-              "cold_ms": 9.202,
-              "warm_ms": 4.492,
+              "cold_ms": 9.596,
+              "warm_ms": 4.8,
               "bytes": 809
             },
             "attention_cells": {
-              "cold_ms": 39.072,
-              "warm_ms": 5.915,
+              "cold_ms": 36.632,
+              "warm_ms": 5.927,
               "raw_bytes": 698548,
               "gzip_bytes": 138364
             },
             "overview_heatmap": {
-              "cold_ms": 46.38,
-              "warm_ms": 5.384,
+              "cold_ms": 46.704,
+              "warm_ms": 5.27,
               "bytes": 29991
             },
             "overview_original": {
-              "cold_ms": 4.355,
-              "warm_ms": 1.764,
+              "cold_ms": 4.341,
+              "warm_ms": 1.793,
               "bytes": 36717
             },
             "patch_thumbnails": {
               "n": 12,
               "cold": {
-                "p50_ms": 7.984,
-                "max_ms": 8.241,
-                "total_ms": 95.647
+                "p50_ms": 8.016,
+                "max_ms": 8.258,
+                "total_ms": 95.991
               },
               "warm": {
-                "p50_ms": 7.646,
-                "max_ms": 8.066,
-                "total_ms": 92.131
+                "p50_ms": 7.666,
+                "max_ms": 7.808,
+                "total_ms": 91.668
               },
               "mean_bytes": 646.4
             }
@@ -327,38 +1536,42 @@
       },
       "gates": {
         "cmu1": {
-          "idle_p95_ms": 11.19,
-          "traffic_p95_ms": 13.61,
-          "ratio": 1.2162645218945487,
+          "idle_p95_ms": 11.651,
+          "traffic_p95_ms": 11.879,
+          "ratio": 1.0195691356965066,
           "ratio_limit": 1.1,
-          "ratio_met": false,
           "baseline_p95_ms": 11.4,
           "comparable": true,
           "comparable_range_ms": [
             9.12,
             13.68
-          ]
+          ],
+          "ratio_rule": "upper 95 % bootstrap bound of the pooled ratio <= limit",
+          "ratio_upper95": 1.0344,
+          "ratio_met": true
         },
         "dense": {
-          "idle_p95_ms": 3.1,
-          "traffic_p95_ms": 4.64,
-          "ratio": 1.496774193548387,
+          "idle_p95_ms": 2.535,
+          "traffic_p95_ms": 2.663,
+          "ratio": 1.0504930966469426,
           "ratio_limit": 1.1,
-          "ratio_met": false,
           "baseline_p95_ms": 11.4,
           "comparable": null,
           "comparable_range_ms": [
             9.12,
             13.68
-          ]
+          ],
+          "ratio_rule": "upper 95 % bootstrap bound of the pooled ratio <= limit",
+          "ratio_upper95": 1.1113,
+          "ratio_met": false
         }
       },
       "competing_load": {
-        "gpu_utilization_pct": 5,
-        "gpu_memory_used_mib": 266,
+        "gpu_utilization_pct": 0,
+        "gpu_memory_used_mib": 333,
         "ollama_models_loaded": 0,
-        "load_average_1m": 0.06,
-        "load_average_5m": 0.47
+        "load_average_1m": 0.23,
+        "load_average_5m": 0.32
       }
     }
   ],
@@ -370,5 +1583,5 @@
       "NVIDIA GeForce RTX 3050 Laptop GPU"
     ]
   },
-  "measured_at": "2026-10-19T19:43:50Z"
+  "measured_at": "2026-10-20T16:09:40Z"
 }

@@ -732,3 +732,205 @@ class TestPipeline:
         result = run_slide_inference(request_for(manifest, slide_path, processed_dir, tmp_path / "models"))
         assert result["device"]["device"] == resolve_device("cpu").device
         assert result["runtime"]["mil_inference_seconds"] >= 0
+
+
+# --------------------------------------------------------------------------- #
+# Phase 16 (16-06): batch_predict scores a checkpoint through the app prediction path
+# --------------------------------------------------------------------------- #
+def _heldout_dataset(slide_ids):
+    """A synthetic labelled dataset over ``slide_ids`` (plumbing only, no real labels)."""
+    from wsi_ai.tasks.labels import LabeledDataset, LabeledSample
+    from wsi_ai.tasks.task_config import TaskConfig
+
+    task = TaskConfig(task_id="synthetic_task", task_name="Synthetic plumbing test",
+                      label_mapping={"synthetic_a": 0, "synthetic_b": 1})
+    samples = [
+        LabeledSample(slide_id=sid, slide_ref=f"synthetic/s{i}.tif", class_label=task.class_names[i % 2],
+                      label_index=i % 2, patient_id=f"P{i}", split="test")
+        for i, sid in enumerate(slide_ids)
+    ]
+    return LabeledDataset(task=task, samples=samples, source_name="synthetic", sha256="0" * 64)
+
+
+def _result_logits(result: dict, class_names: list[str]) -> np.ndarray:
+    """``result.json.class_logits`` is a dict by class name; the vector is in ``class_names`` order (RESEARCH C16)."""
+    return np.asarray([result["class_logits"][name] for name in class_names], dtype=np.float64)
+
+
+class TestBatchPredict:
+    """D-11, D-12: one torch function scores any member on a slide list through the app predictor."""
+
+    def _compare(self, dual, manifest, model_id):
+        from wsi_ai.inference.batch_predict import predict_member
+
+        result = dual.run(model_id=model_id)
+        contract = dual.models / model_id
+        [member] = predict_member(
+            contract, [manifest.slide_id], processed_dir=dual.processed_dir,
+            dataset=_heldout_dataset([manifest.slide_id]), extractions={manifest.slide_id: manifest.extraction_id},
+            device="cpu", allow_synthetic=True,
+        )
+        names = result["class_names"]
+        assert sorted(result["class_logits"]) == sorted(names)
+        assert np.max(np.abs(member.logits.astype(np.float64) - _result_logits(result, names))) <= 1e-5
+        with h5py.File(inference_dir(dual.processed_dir, manifest.slide_id, result["inference_id"])
+                       / INFERENCE_ATTENTION) as f:
+            stored = f["attention"][()]
+        assert member.attention.dtype == np.float32 and member.attention.shape == stored.shape
+        assert stored.shape == (manifest.patch_count,) and manifest.patch_count > 1
+        assert np.allclose(member.attention, stored, atol=1e-6, rtol=0)
+        assert member.slide_id == manifest.slide_id and member.patch_count == manifest.patch_count
+        assert member.bag_feature_key == result["bag_feature_key"]
+        assert member.extraction_id == manifest.extraction_id
+        return member
+
+    @pytest.mark.parametrize("shape", ["v0", "v4"])
+    def test_batch_predict_matches_run_slide_inference(self, dual, manifest, shape):
+        """Tracer (16-06): V0-shaped and dual-path V4-shaped checkpoints equal the app's stored result."""
+        if shape == "v0":
+            dual.save_single()
+            model_id = "synthetic_v0"
+        else:
+            dual.save()
+            model_id = "synthetic_dual"
+        member = self._compare(dual, manifest, model_id)
+        assert (member.channel_gate_mean is None) == (shape == "v0")
+
+    @pytest.mark.parametrize(("model_id", "fusion", "gate"), [
+        ("synthetic_v0", None, False), ("synthetic_concat", "concat", False),
+        ("synthetic_dual", "concat_channel_attention", True),
+    ])
+    def test_batch_predict_dual_path_gate_only_for_channel_attention(self, dual, manifest, model_id, fusion, gate):
+        from wsi_ai.inference.batch_predict import predict_member
+
+        if fusion is None:
+            dual.save_single(model_id)
+        else:
+            dual.save(model_id, fusion=fusion)
+        dual.precache(*dual.IDS)
+        [member] = predict_member(
+            dual.models / model_id, [manifest.slide_id], processed_dir=dual.processed_dir,
+            dataset=_heldout_dataset([manifest.slide_id]), extractions={manifest.slide_id: manifest.extraction_id},
+            device="cpu", allow_synthetic=True,
+        )
+        if gate:
+            assert member.channel_gate_mean.shape == (manifest.patch_count, 2)
+            assert member.channel_gate_mean.dtype == np.float32
+        else:
+            assert member.channel_gate_mean is None
+        assert member.attention.shape == (manifest.patch_count,)
+
+    def test_batch_predict_missing_or_misaligned_part_reason_codes(self, tmp_path, monkeypatch):
+        from test_multipart_bags import EXT_A, EXT_B, FP_B, make_dataset, write_cache
+
+        from wsi_ai.inference import batch_predict
+        from wsi_ai.inference.batch_predict import BagResolutionError, predict_member
+
+        checkpoint = _syn_member_checkpoint(tmp_path, dims=(16, 8))
+        loads: list[object] = []
+        monkeypatch.setattr(batch_predict, "load_checkpoint", lambda *a, **k: loads.append(a))
+
+        def scenario(name, parts_of_second, pins=None):
+            """Two slides; slide 0 is always complete, slide 1 gets ``parts_of_second`` (a list of write_cache kwargs)."""
+            root = tmp_path / name
+            root.mkdir()
+            dataset, ids = make_dataset(root, ["synthetic/s0.tif", "synthetic/s1.tif"])
+            for sid, parts in ((ids[0], [{}, {}]), (ids[1], parts_of_second)):
+                for (enc, dim), extra in zip((("enc_a", 16), ("enc_b", 8)), parts, strict=False):
+                    write_cache(root / "processed", sid, encoder_id=enc, dim=dim, n=20, **extra)
+            extractions = {sid: EXT_A for sid in ids} if pins is None else pins(ids)
+            return {"processed_dir": root / "processed", "dataset": dataset, "extractions": extractions}, ids
+
+        def refused(kwargs, ids, reason):
+            with pytest.raises(BagResolutionError) as excinfo:
+                predict_member(checkpoint, ids, device="cpu", allow_synthetic=True, **kwargs)
+            assert excinfo.value.reason_code == reason
+            assert excinfo.value.slide_ids == (ids[1],)  # only the broken slide is named, and none is skipped
+            assert loads == []  # nothing was scored and no weight was loaded for any slide
+
+        kwargs, ids = scenario("missing", [{}])  # slide 1 has no enc_b cache
+        refused(kwargs, ids, "missing_test_features")
+        kwargs, ids = scenario("other_extraction", [{"extraction_id": EXT_B}, {"extraction_id": EXT_B}])
+        refused(kwargs, ids, "misaligned_features")  # present, but not the pinned extraction
+        kwargs, ids = scenario("sibling_extraction", [{}, {"extraction_id": EXT_B}])
+        refused(kwargs, ids, "misaligned_features")  # parts of different extractions
+        kwargs, ids = scenario("sibling_manifest", [{}, {"fingerprint": FP_B}])
+        refused(kwargs, ids, "misaligned_features")  # same extraction id, different patch table
+        kwargs, ids = scenario("unpinned", [{}, {}], pins=lambda ids: {ids[0]: EXT_A})
+        refused(kwargs, ids, "misaligned_features")  # a slide without a pin is never scored
+        kwargs, ids = scenario("corrupt", [{}, {}])
+        from wsi_ai.features.feature_store import FEATURES_H5, list_feature_caches
+
+        part_b = next(m for m in list_feature_caches(kwargs["processed_dir"], ids[1])
+                      if m["identity"]["encoder_id"] == "enc_b")
+        (features_root(kwargs["processed_dir"], ids[1]) / part_b["feature_id"] / FEATURES_H5).unlink()
+        refused(kwargs, ids, "missing_test_features")  # an unreadable cache is a missing part, not a skipped slide
+        kwargs, ids = scenario("incompatible", [{}, {}])
+        monkeypatch.setattr(batch_predict, "check_features_compatibility", lambda contract, manifests: ["problem"])
+        with pytest.raises(BagResolutionError) as excinfo:
+            predict_member(checkpoint, ids, device="cpu", allow_synthetic=True, **kwargs)
+        assert excinfo.value.reason_code == "misaligned_features" and loads == []
+
+    def test_batch_predict_full_bag_no_subsampling(self, tmp_path):
+        from test_multipart_bags import EXT_A, make_dataset, write_cache
+
+        from wsi_ai.inference.batch_predict import predict_member
+
+        checkpoint = _syn_member_checkpoint(tmp_path, dims=(8,))
+        dataset, (sid,) = make_dataset(tmp_path, ["synthetic/big.tif"])
+        write_cache(tmp_path / "processed", sid, encoder_id="enc_a", dim=8, n=3000)
+        [member] = predict_member(
+            checkpoint, [sid], processed_dir=tmp_path / "processed", dataset=dataset, extractions={sid: EXT_A},
+            device="cpu", instance_chunk_size=512, allow_synthetic=True,
+        )
+        assert member.attention.shape == (3000,) and member.patch_count == 3000
+        assert float(member.attention.sum()) == pytest.approx(1.0, abs=1e-4)
+        [no_attention] = predict_member(
+            checkpoint, [sid], processed_dir=tmp_path / "processed", dataset=dataset, extractions={sid: EXT_A},
+            device="cpu", return_attention=False, allow_synthetic=True,
+        )
+        assert no_attention.attention is None and no_attention.patch_count == 3000
+        assert np.allclose(no_attention.logits, member.logits, atol=1e-5)  # chunk size never changes the logits
+
+    def test_batch_predict_refuses_auto_device(self, tmp_path):
+        from wsi_ai.inference.batch_predict import _checked_device, predict_member
+        from wsi_ai.runtime.device import ResolvedDevice
+
+        for bad in ("auto", "cuda", "cuda:0", "gpu"):
+            with pytest.raises(ValueError, match="device"):  # raised before the (absent) checkpoint is opened
+                predict_member(tmp_path / "no_such_checkpoint", ["slide_x"], processed_dir=tmp_path,
+                               dataset=_heldout_dataset(["slide_x"]), extractions={}, device=bad)
+        auto = ResolvedDevice(requested="auto", device="cpu", name="cpu", total_memory_bytes=None)
+        with pytest.raises(ValueError, match="auto"):
+            _checked_device(auto)
+        with pytest.raises(ValueError, match="device"):
+            _checked_device(None)
+        assert _checked_device("cpu").device == "cpu"
+        cuda = ResolvedDevice(requested="cuda", device="cuda:0", name="x", total_memory_bytes=1)
+        assert _checked_device(cuda) is cuda  # an already-resolved CUDA device from a gpu_session holder is accepted
+
+    def test_batch_predict_torch_threads(self):
+        from wsi_ai.inference.batch_predict import torch_threads
+
+        assert torch_threads() == torch.get_num_threads() >= 1
+
+
+def _syn_member_checkpoint(tmp_path, dims):
+    """A registered-looking synthetic checkpoint over ``enc_a`` (and ``enc_b``) with the test_multipart_bags identities."""
+    from test_multipart_bags import _contract, _encoder_entry
+
+    ids, roles = ("enc_a", "enc_b"), ("cnn", "transformer")
+    entries = [_encoder_entry(role, enc, dim) for role, enc, dim in zip(roles, ids, dims, strict=False)]
+    contract = _contract(entries)
+    torch.manual_seed(0)
+    if len(dims) == 1:
+        model = ABMIL(ABMILConfig(in_dim=dims[0], num_classes=2))
+    else:
+        cfg = DualPathABMILConfig(in_dim=sum(dims), num_classes=2, hidden_dim=16, attention_dim=8,
+                                  branch_roles=roles, branch_dims=tuple(dims), align_dim=8,
+                                  fusion="concat_channel_attention")
+        contract.architecture, contract.model_config = "dual_path_abmil", cfg.to_dict()
+        model = DualPathABMIL(cfg)
+    directory = tmp_path / "member"
+    save_checkpoint(directory, contract, model)
+    return directory

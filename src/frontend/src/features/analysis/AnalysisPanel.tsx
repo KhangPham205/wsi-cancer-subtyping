@@ -15,7 +15,9 @@ import type {
   PatchExtractionSummary,
 } from "../../services/api";
 import type { AnalysisSelection } from "../screening/screeningState";
-import { en, formatPercent, useLang, useT } from "../../i18n";
+import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
+import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
+import { UnverifiedMark } from "../screening/UnverifiedMark";
 import type { Lang, TranslateFn } from "../../i18n";
 
 interface AnalysisPanelProps {
@@ -564,8 +566,48 @@ function ModelQualifiers({ model }: { model: ModelInfo }) {
   );
 }
 
+/** The held-out numbers of an evaluated card that passed the client guard; null means "show the unchanged Phase 7 string". */
+interface PanelHeldOut {
+  value: number;
+  ci: [number, number];
+  nPatients: number;
+  count: number;
+}
+
+/**
+ * The panel twin of the ModelCard guard (UI-SPEC "Client guard"): numbers appear only for a TRAINED-ON-REAL card whose held-out ROC-AUC
+ * has a finite value, two finite CI bounds, at least one patient, an access count of at least 1 and the held-out label. Anything else
+ * returns null, so a malformed or absent field never becomes a number.
+ */
+function panelHeldOut(model: ModelInfo): PanelHeldOut | null {
+  const roc = model.held_out_roc_auc;
+  if (!roc) {
+    return null;
+  }
+  const count = model.held_out_test_access_count;
+  const guard = heldOutGuard(
+    { status: "evaluated", text: "", test_access_count: typeof count === "number" ? count : 0, label: roc.label, n_patients: roc.n_patients },
+    { honestyLevel: model.honesty_level, weightsPrefix: null },
+  );
+  const ci = roc.ci95;
+  if (
+    !guard.ok ||
+    typeof count !== "number" ||
+    typeof roc.n_patients !== "number" ||
+    typeof roc.value !== "number" ||
+    !Number.isFinite(roc.value) ||
+    !Array.isArray(ci) ||
+    ci.length !== 2 ||
+    !ci.every((b) => typeof b === "number" && Number.isFinite(b))
+  ) {
+    return null;
+  }
+  return { value: roc.value, ci: [ci[0], ci[1]], nPatients: roc.n_patients, count };
+}
+
 function ModelCardSummary({ model }: { model: ModelInfo }) {
   const t = useT();
+  const [lang] = useLang();
   if (!model.honesty_level) {
     return (
       <p className="processing-stat muted" data-testid="analysis-model-card-line">
@@ -575,30 +617,65 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
   }
   const cv = model.cv_estimate;
   const ci = cv?.ci95 ?? null;
-  const cvText =
-    cv && typeof cv.mean === "number" && Number.isFinite(cv.mean)
-      ? cv.mean.toFixed(3)
-      : t("analysis.na");
+  const na = t("analysis.na");
+  // The CV clause goes through the same formatter as the held-out line, so one paragraph never mixes decimal separators in VI.
+  const cvText = safeNumber(cv?.mean, lang, na);
   const ciText =
     ci && ci.length === 2 && ci.every((b) => typeof b === "number" && Number.isFinite(b))
-      ? `${t("analysis.model.ci_label")} ${(ci[0] as number).toFixed(3)}–${(ci[1] as number).toFixed(3)}`
+      ? `${t("analysis.model.ci_label")} ${safeNumber(ci[0], lang, na)}–${safeNumber(ci[1], lang, na)}`
       : t("analysis.model.ci_unavailable");
-  const heldOut =
-    model.held_out_test_status === "evaluated"
-      ? t("analysis.model.held_out_evaluated")
-      : t("analysis.model.held_out_not_evaluated");
+  const evaluated = model.held_out_test_status === "evaluated";
+  // S4: a synthetic card never shows a held-out number, whatever the backend sent (decided before the guard).
+  const synthetic = evaluated && model.honesty_level === "SYNTHETIC-TESTED";
+  const numbers = evaluated && !synthetic ? panelHeldOut(model) : null;
+  const rerunCount = model.held_out_rerun_count;
+  const showRerun = numbers !== null && typeof rerunCount === "number" && Number.isInteger(rerunCount) && rerunCount > 0;
+  const multiple = numbers !== null && numbers.count > 1;
+  const unverifiedVi = lang === "vi" && VI_REVIEW.status !== "REVIEWED";
+  const heldOut = evaluated ? t("analysis.model.held_out_evaluated") : t("analysis.model.held_out_not_evaluated");
   return (
-    <p className="processing-stat muted" data-testid="analysis-model-card-line">
-      {model.honesty_level}
-      {cv && (
-        <>
-          {" · "}
-          {t("analysis.model.cv_label")} {cvText} ({ciText}), {t("analysis.model.selection_estimate")}
-        </>
+    <>
+      <p className="processing-stat muted" data-testid="analysis-model-card-line">
+        {model.honesty_level}
+        {cv && (
+          <>
+            {" · "}
+            {t("analysis.model.cv_label")} {cvText} ({ciText}), {t("analysis.model.selection_estimate")}
+          </>
+        )}
+        {numbers ? (
+          <span className="analysis-held-out" data-testid="analysis-held-out-status">
+            {t("analysis.held_out.line", {
+              value: safeNumber(numbers.value, lang, na),
+              lo: safeNumber(numbers.ci[0], lang, na),
+              hi: safeNumber(numbers.ci[1], lang, na),
+              n_patients: safeInteger(numbers.nPatients, lang, na),
+              count: safeInteger(numbers.count, lang, na),
+            })}
+            {showRerun && ` · ${t("analysis.held_out.rerun", { count: safeInteger(rerunCount, lang, na) })}`}
+            {unverifiedVi && <UnverifiedMark />}
+          </span>
+        ) : synthetic ? (
+          <span className="analysis-held-out" data-testid="analysis-held-out-status">
+            {t("modelcard.held_out.synthetic")}
+          </span>
+        ) : (
+          <>
+            {" · "}
+            <span data-testid="analysis-held-out-status">{heldOut}</span>
+          </>
+        )}
+      </p>
+      {numbers && (
+        <p
+          className={multiple ? "processing-stat analysis-held-out-caption--caution" : "processing-stat muted"}
+          data-testid="analysis-held-out-caption"
+        >
+          {t("analysis.held_out.caption")}
+          {multiple && ` ${t("modelcard.held_out.access_multiple")}`}
+        </p>
       )}
-      {" · "}
-      <span data-testid="analysis-held-out-status">{heldOut}</span>
-    </p>
+    </>
   );
 }
 

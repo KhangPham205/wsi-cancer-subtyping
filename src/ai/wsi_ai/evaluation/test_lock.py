@@ -22,7 +22,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from wsi_ai.evaluation.run_manifest import HONESTY_LEVELS, git_state
 from wsi_ai.runtime.filelock import FileLock
@@ -178,7 +178,7 @@ class TestLock:
         sub_sha = subject_sha256(subject)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = FileLock(self.path.with_name(self.path.name + ".lock"))
-        lock.acquire(timeout_s=30)
+        lock.acquire(timeout_s=LOCK_TIMEOUT_S)
         try:
             doc = self._read() or {
                 "schema": TEST_LOCK_SCHEMA,
@@ -241,14 +241,86 @@ class TestLock:
             lock.release()
 
 
-def write_test_access_record(run_dir: Path, grant: TestAccessGrant) -> Path:
-    """Write ``<run_dir>/test/test_access.json`` (``test-access/1.0``)."""
+def _validated_access_relpath(relpath: str) -> PurePosixPath:
+    """Return *relpath* as a confined ``test/**.json`` path or raise ``ValueError`` (T-16-14)."""
+    if not isinstance(relpath, str) or not relpath or "\\" in relpath:
+        raise ValueError("relpath must be a non-empty POSIX path string")
+    rel = PurePosixPath(relpath)
+    if rel.is_absolute() or rel.anchor:
+        raise ValueError("relpath must be relative")
+    if ".." in rel.parts:
+        raise ValueError("relpath must not contain '..' segments")
+    if len(rel.parts) < 2 or rel.parts[0] != "test":
+        raise ValueError("relpath must lie under 'test/'")
+    if rel.suffix != ".json":
+        raise ValueError("relpath must end in '.json'")
+    return rel
+
+
+def write_test_access_record(
+    run_dir: Path, grant: TestAccessGrant, *, relpath: str = "test/test_access.json"
+) -> Path:
+    """Write ``<run_dir>/<relpath>`` (``test-access/1.0``); the default is ``test/test_access.json``.
+
+    *relpath* (16-07, D-07 amendment 2026-10-19) lets rerun and attention records live at
+    ``test/rerun_<n>/test_access.json`` and ``test/attention_access.json``. It must be a relative
+    POSIX path under ``test/`` without ``..`` segments, ending in ``.json``; anything else raises
+    ``ValueError`` before a directory is created. This stays the only access-record writer.
+
+    The record of an access is evidence and is never replaced: when *relpath* already holds the record of the same
+    ``access_index`` and ``subject_sha256`` (a restart after an incomplete publish), the original record is kept and the new
+    grant is appended to its ``evaluations`` list (``acquired_at``, ``is_new``, ``lock_file_sha256_after``). The file is
+    written through a temporary file and ``os.replace``, so a crash leaves the old record or the new one, never a truncated file.
+    """
+    rel = _validated_access_relpath(relpath)
     record = {"schema": TEST_ACCESS_SCHEMA, **asdict(grant)}
     assert_no_absolute_paths(record, where="test_access.json")
-    out = assert_run_dir_allowed(Path(run_dir)) / "test" / "test_access.json"
+    root = assert_run_dir_allowed(Path(run_dir))
+    test_dir = (root / "test").resolve()
+    out = (root / Path(*rel.parts)).resolve()
+    if not out.is_relative_to(test_dir) or out == test_dir:
+        raise ValueError("relpath must stay inside <run_dir>/test")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    try:
+        existing = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = None
+    if (
+        isinstance(existing, dict)
+        and existing.get("schema") == TEST_ACCESS_SCHEMA
+        and existing.get("access_index") == record["access_index"]
+        and existing.get("subject_sha256") == record["subject_sha256"]
+    ):
+        evaluations = list(existing.get("evaluations") or [])
+        evaluations.append({
+            "acquired_at": record["acquired_at"], "is_new": record["is_new"],
+            "lock_file_sha256_after": record["lock_file_sha256_after"],
+        })
+        record = {**existing, "evaluations": evaluations}
+    tmp = out.with_name(out.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
     return out
+
+
+def recorded_access_count(manifest: Mapping) -> int | None:
+    """The access count the LOCK records for the test of a held-out run manifest (read only), or ``None`` when unknown.
+
+    A run manifest carries the count of the moment its last stage ran, so after a counted second access in another run
+    directory it is stale. The card and report writers take the larger of the two, so a label can never say fewer
+    accesses than the lock holds (16-REVIEW WR-01). The lock is located by the manifest's ``test_lock`` block
+    (``task_id`` and ``test_set_sha256``); nothing is created and no lock is taken.
+    """
+    block = manifest.get("test_lock") if isinstance(manifest, Mapping) else None
+    if not isinstance(block, Mapping):
+        return None
+    try:
+        return TestLock(block.get("task_id"), block.get("test_set_sha256")).access_count()
+    except (ValueError, OSError, KeyError, TypeError):  # ValueError covers PathConfigError and bad JSON
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:

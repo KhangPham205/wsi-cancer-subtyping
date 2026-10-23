@@ -19,6 +19,7 @@ from fixtures.committed_artifact_shapes import (
     PHASE8_BENCH_CMU1,
     PHASE8_BENCH_TCGA40X,
 )
+from wsi_ai.committed_json import PHASE18_SCHEMAS, write_committed_json
 from wsi_ai.privacy import PrivacyLeakError, assert_committed_json_clean
 
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
@@ -57,12 +58,23 @@ MEASUREMENT_SCHEMAS = {
     "phase8-benchmark-ids/1.0",
     # Phase 10 (10-26, D-53, D-54): registered before 10-30 writes the two JSON files.
     "heatmap-overhead/1.0",
+    # D-54 (a) amended 2026-10-20: out-of-process paced paired trials, interval verdict, method block (debug session).
+    "heatmap-overhead/1.1",
     "heatmap-frame-time/1.0",
     # Phase 12 (12-11, D-44): the hashes-only live retrieval smoke record.
     "retrieval-real-smoke/1.0",
     # Phase 15 (15-03, D-63): role-labelled report render aggregates (refuses
     # to write unless scan_public_payload with forbid_internal_ids is empty).
     "report-render/1.0",
+    # Phase 18 (18-03): registered before any Phase 18 writer runs (F-1).
+    "bottlenecks/1",
+    "api-latency/1",
+    "inference-e2e/1",
+    "phase18-perf/1",
+    "repro-run/1",
+    "demo-smoke/1",
+    "report-sources/1",
+    "test-counts/1",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
@@ -183,7 +195,7 @@ def test_benchmark_envelope_accepts_measurement_schemas():
 
 def test_phase10_heatmap_schemas_are_registered_and_scanned():
     """10-26: the two Phase 10 measurement schemas pass the committed-JSON scan; an identifier in them still fails."""
-    overhead = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-overhead"))
+    overhead = next(name for name in sorted(MEASUREMENT_SCHEMAS, reverse=True) if name.startswith("heatmap-overhead"))
     frame_time = next(name for name in MEASUREMENT_SCHEMAS if name.startswith("heatmap-frame-time"))
     clean = {"schema": overhead, "baseline_p95_ms": 11.4, "entries": {"cmu1": {"honesty_level": "REAL-VERIFIED"}}}
     _check_benchmark("heatmap_overhead.json", clean)
@@ -192,3 +204,85 @@ def test_phase10_heatmap_schemas_are_registered_and_scanned():
     with pytest.raises(AssertionError) as err:
         _check_benchmark("heatmap_overhead.json", leaking)
     assert "inf_0123456789abcdef" not in str(err.value)
+
+
+def test_phase18_bottlenecks_written_by_helper_passes_guard(tmp_path):
+    """18-03: a bottlenecks/1 file written by the Phase 18 helper passes the Phase 4 guard and the internal-id scan."""
+    sample = {
+        "schema": "bottlenecks/1",
+        "schema_version": "bottlenecks/1",
+        "commit": "21e64fa",
+        "rows": [
+            {
+                "role": "cmu1",
+                "stage": "tile",
+                "p95_ms": 12.5,
+                "honesty_level": "REAL-VERIFIED",
+                "script": "$REPO/src/backend/scripts/perf_check.py",
+                "data": "$DATA_ROOT/knowledge",
+            }
+        ],
+    }
+    target = write_committed_json(tmp_path / "bottlenecks_v1.json", sample)
+    loaded = _load(target)
+    assert loaded == sample
+    _check_benchmark(target.name, loaded)
+    spikelib.sanitize(loaded, forbid_internal_ids=True)
+
+
+#: Leak samples of research Pitfall 1 (F-1): each must fail the committed-JSON scan without echoing its text.
+_PHASE18_LEAKS = (
+    "inf_0123456789abcdef",
+    "<data-root>/knowledge/raw",
+    "http://127.0.0.1:8000",
+    "--python /usr/bin/python3.12",
+)
+
+
+def test_phase18_schemas_are_registered_and_scanned():
+    """18-03 (F-1): every Phase 18 schema is registered; a clean $-placeholder sample passes, the four leak shapes fail."""
+    assert PHASE18_SCHEMAS <= MEASUREMENT_SCHEMAS
+    assert len(PHASE18_SCHEMAS) == 8
+    for schema in sorted(PHASE18_SCHEMAS):
+        clean = {
+            "schema": schema,
+            "rows": [{"role": "cmu1", "honesty_level": "REAL-VERIFIED", "p95_ms": 1.5}],
+            "command": "$REPO/src/backend/scripts/doctor.py --data $DATA_ROOT/knowledge",
+            "clone": "$CLONE/knowledge",
+        }
+        _check_benchmark(f"{schema.split('/')[0]}.json", copy.deepcopy(clean))
+        spikelib.sanitize(clean, forbid_internal_ids=True)
+        for leak in _PHASE18_LEAKS:
+            leaking = {**copy.deepcopy(clean), "note": leak}
+            with pytest.raises(AssertionError) as err:
+                _check_benchmark("leak.json", leaking)
+            assert leak not in str(err.value)  # the pointer is named, never the matched text
+    with pytest.raises(AssertionError, match="unknown schema"):
+        _check_benchmark("mystery.json", {"schema": "phase18-mystery/1", "rows": []})
+
+
+def test_angle_bracket_placeholder_forms_are_rejected_by_committed_scan():
+    """User decision 2: D-05a's <repo>/<clone>/<data-root> spelling fails the scan; the $ placeholders pass."""
+    for old in ("<data-root>/knowledge/raw", "<repo>/src/ai", "<clone>/knowledge/raw"):
+        with pytest.raises(PrivacyLeakError) as err:
+            assert_committed_json_clean({"schema": "bottlenecks/1", "path": old})
+        assert old not in str(err.value)
+    for new in ("$DATA_ROOT/knowledge/raw", "$REPO/src/ai", "$CLONE/knowledge", "$TMP/x", "$RUNS/r1"):
+        assert_committed_json_clean({"schema": "bottlenecks/1", "path": new})
+
+
+def test_docs_test_counts_json_is_clean():
+    """18-03 (F-1, D-47): docs/test-counts.json (outside the benchmarks glob) is scanned and carries test-counts/1."""
+    path = Path(__file__).resolve().parents[2] / "docs" / "test-counts.json"
+    if not path.exists():
+        return  # written by a later Phase 18 plan; vacuous until then
+    data = _load(path)
+    assert isinstance(data, dict) and data.get("schema") == "test-counts/1"
+    try:
+        assert_committed_json_clean(data)
+    except PrivacyLeakError as err:
+        raise AssertionError(f"{path.name}: {err}") from None
+    try:
+        spikelib.sanitize(data, forbid_internal_ids=True)
+    except spikelib.SanitizeError as err:
+        raise AssertionError(f"{path.name}: {err}") from None

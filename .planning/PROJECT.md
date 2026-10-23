@@ -8,7 +8,9 @@ They then get a lung-cancer subtype prediction (LUAD vs LUSC) from a multiple-in
 model trained on real labelled TCGA slides, along with an attention heatmap. Since Phase 7 the V0
 baseline (resnet50_trunc + gated ABMIL) is a real registered checkpoint: its site-preserved 5×3 CV
 ROC-AUC is 0.739 (corrected 95 % CI 0.624–0.855), a model-selection estimate below the 0.85–0.93
-literature context. The held-out test set has not been evaluated yet (Phase 16). The current milestone
+literature context. The site-disjoint held-out test was unlocked once in Phase 16 (30 patients, 5
+institutions): the deployed V4 reaches ROC-AUC 0.827 (95 % CI 0.653–0.960), a descriptive held-out
+estimate that cannot rank the variants. The current milestone
 adds a re-implementation of the paper *ClinicGraphRAG* (Melon et al., Discover AI 2026, 6:833,
 `docs/s44163-026-01492-w.pdf`), adapted from 2-D CT to WSI. A local LLM (Qwen2.5-7B-Instruct via
 Ollama) turns the prediction into an evidence-grounded, safety-filtered, bilingual (EN/VI) "AI
@@ -100,8 +102,23 @@ The tool supports screening and education; it does not diagnose.
   - Split-safe attention sanity checks; the CLI refuses unproven or mixed-provenance runs.
   - Real-slide UAT on V0 was user-approved, and the exit checklist was green.
   - ADR-43 (XAI-01 I,S,R · XAI-02 I,S,R · XAI-04 I,S,R · XAI-05 I,S · XAI-06 I,S) — Phase 10.
-  - XAI-03 is deferred: Phase 10 was closed by user override with the success-criterion-2 tile gate
-    not met (see Active).
+  - XAI-03 is deferred and Phase 10 stays open (reopened 2026-10-20 after a brief override closure):
+    the success-criterion-2 tile gate is not met (see Active).
+- ✓ Vision held-out evaluation and model report.
+  - The site-disjoint test was unlocked once for the frozen V0–V5 set (lock access count 1, printed on
+    every report, card and UI label). V4 (deployed) ROC-AUC 0.8267 (95 % CI 0.6533–0.9600), V0 0.7156
+    (0.5111–0.8844); 30 patients, 5 institutions; descriptive only, wide CIs, cannot rank models.
+  - Patient-cluster bootstrap CIs, Wilson intervals, calibration before and after T (T never fitted on
+    the test), strata with small levels suppressed, and an honest comparison with the paper's Tables 3–5
+    in `docs/vision-heldout-report.md`.
+  - Attention checks with the "attention is not an explanation" caveat: randomisation at the
+    pre-registered encoder_and_head level and at the attention_head level, deletion and fold stability;
+    the six evaluated model cards (model-card/1.2) and the UI show them with the 95 % CI of the
+    per-slide mean (gap closure 16-30..16-34, user-approved screenshots).
+  - A reasoned second access can be prepared after access 1 (`--new-test-access --reason`), proven on
+    synthetic worlds only; no second access of the real test exists.
+  - ADR-57, ADR-58 (EVV-01 L · EVV-02 L · EVV-03 L) — Phase 16 (held-out estimate; re-verification
+    passed 8/8 on 2026-10-22).
 
 ### Active
 
@@ -136,7 +153,7 @@ The tool supports screening and education; it does not diagnose.
   - Explain or accept the V0 re-run reproducibility flag (max |ΔAUROC| 0.021 > 0.02), which is recorded
     as a flag, not a gate.
   (emerged in Phase 9)
-- [ ] XAI-03 (deferred when Phase 10 was closed by user override on 2026-10-20). Tile p95 under heatmap
+- [ ] XAI-03 (deferred by user decision on 2026-10-20; Phase 10 stays open on it). Tile p95 under heatmap
   traffic must be ≤ 1.10× idle. 10-37 measured 1.216 on cmu1 and 1.497 on dense; the frame half is MET.
   Steps:
   - Finish the `/gsd-debug` session in `.planning/debug/`.
@@ -155,7 +172,6 @@ The tool supports screening and education; it does not diagnose.
 - [ ] Assistant jobs, GPU/CPU job lanes, status and insight/Q&A/report APIs (SVC)
 - [ ] AI Insight, evidence drawer, follow-up Q&A and PDF "AI Screening Support Report" in the UI
   (UI, RPT)
-- [ ] Vision held-out evaluation (test unlocked once) and a model report (EVV)
 - [ ] RAG, safety, provenance, KG and systems evaluation — beyond the paper (EVR)
 - [ ] Hardening, reproducible setup and final documentation (DOC)
 
@@ -258,7 +274,9 @@ The tool supports screening and education; it does not diagnose.
 | ADR-40: Inference pipeline 1.1.0. Adds a composite bag key, exact class contributions and stored logits; it is the single pipeline-version bump of v1.0 | Serves multi-encoder checkpoints with per-class attention contributions; stale 1.0.0 results stay readable, and Phase 14 refuses them through the R-47 fixture | ✓ Accepted — Phase 9; real V4 prediction verified (residual 1.46e-7, user-confirmed) |
 | ADR-41: `dual_path_abmil` adapts AGDPF-Net to WSI MIL. V1–V5 are one class (V6 refused). It is built on an ABMIL instance-encoder hook, keeps `instance_encoder.0.*` keys unchanged, and validates both branches in the torch-free checkpoint 1.1 contract | One implementation of the paper's fusion on frozen ImageNet encoders, with no new training loop | ✓ Accepted — Phase 9; synthetic behaviour tests (branch-2 signal, LayerNorm control, chunk equivalence) |
 | ADR-42: Table-5 ablation protocol. V0–V5 run on identical frozen folds and are compared with a corrected repeated-CV t-test plus Holm and a labelled paper-style column. The refit set of registered checkpoints is frozen for Phase 16 by (model_id, weights_sha256). Deployment follows pre-registration | Pairing- and fold-dependence-aware comparison under small n. The deployed model is chosen before the results | ✓ Accepted — Phase 9; H1–H3 no detectable difference; V4 deployed by pre-registration |
-| ADR-43: A server-rendered 1 px/cell heatmap PNG is drawn into the overlay canvas, with keyed DOM overlays and an `update-viewport` redraw. The 10-39 amendment moves overview and patch reads to a bounded reader-handle pool off the tile lock, makes `max_size` an upper bound snapped to 256/512/1024/2048, and puts the post-snap values into the ETag params | The heatmap must not cost frame time or tile latency, and must not depend on a client-side colour pipeline | ⚠ Accepted with a gap — Phase 10. Frame half MET; tile half NOT MET (1.216/1.497 vs 1.10); XAI-03 deferred by user override |
+| ADR-43: A server-rendered 1 px/cell heatmap PNG is drawn into the overlay canvas, with keyed DOM overlays and an `update-viewport` redraw. The 10-39 amendment moves overview and patch reads to a bounded reader-handle pool off the tile lock, makes `max_size` an upper bound snapped to 256/512/1024/2048, and puts the post-snap values into the ETag params | The heatmap must not cost frame time or tile latency, and must not depend on a client-side colour pipeline | ⚠ Accepted with a gap — Phase 10. Frame half MET; tile half NOT MET (1.216/1.497 vs 1.10); XAI-03 deferred; Phase 10 open |
+| ADR-57: Single held-out unlock with a frozen access set, an idempotent lock, versioned reruns and CPU evaluation through the app predictor; gap-closure amendment (16-35, 16-36): a reasoned second access is prepared read-only with `--new-test-access --reason` and refused for an already-accessed set | The only unbiased estimate must come from one access after every variant is frozen, and any later access must be visible as access #2 | ✓ Accepted (Phase 16; one real access, lock count 1; the second-access path is proven on synthetic worlds only) |
+| ADR-58: Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys; gap-closure amendment (16-30..16-33): the attention block names the randomisation level and carries the attention_uv rho, `held_out_roc_auc` is typed | A 30-patient test cannot rank models, and the card and UI must label each attention interval as what it is | ✓ Accepted (Phase 16; six cards re-applied with user approval, no test access) |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -276,4 +294,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-20 after Phase 10 (Explainability & screening output UI; XAI-03 deferred)*
+*Last updated: 2026-10-22 after Phase 16 (vision held-out evaluation, gap closure 16-30..16-39)*

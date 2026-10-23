@@ -48,6 +48,7 @@ from wsi_ai.visualization.heatmap import cell_indices, grid_from_manifest, load_
 from app.core.config import Settings
 from app.main import create_app
 from tests.settings_factory import assistant_tmp_kwargs
+from tests.test_phase7_real_tcga import expected_held_out_status, real_test_lock_access_count
 
 V0_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
 V4_MODEL_ID = "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1"
@@ -140,6 +141,21 @@ def _expected_patch(raw_slide: Path, processed: Path, slide_id: str, extraction_
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="JPEG", quality=85)
     return np.asarray(Image.open(io.BytesIO(buffer.getvalue())).convert("RGB"), dtype=np.int16)
+
+
+def _assert_held_out_text_follows_lock(text: str, access_count: int) -> None:
+    """The real V0 card's held-out wording follows the real lock (read only, plans 16-01 and 16-23, RESEARCH C15).
+
+    At 0 accesses the card must say exactly ``HELD_OUT_NOT_EVALUATED``. From the first counted access it must be the
+    evaluated wording: the D-01 label with the same access count, and never the "not yet evaluated" line.
+    """
+    if expected_held_out_status(access_count) == "not_yet_evaluated":
+        assert text == HELD_OUT_NOT_EVALUATED
+        return
+    assert text != HELD_OUT_NOT_EVALUATED
+    assert text.startswith("Held-out test (site-disjoint;"), text
+    assert f"test accessed {access_count} time(s)" in text, text
+    assert "ROC-AUC" in text, text
 
 
 def _assert_public(name: str, payload: object, url_fields: tuple[str, ...] = ()) -> None:
@@ -257,7 +273,8 @@ def test_real_v0_dev_slide_renders_aligned_through_every_backend_route(tmp_path:
         assert screening["synthetic"] is False
         assert screening["model_id"] == V0_MODEL_ID
         assert screening["model_card"]["available"] is True
-        assert screening["model_card"]["summary"]["held_out_test_text"] == HELD_OUT_NOT_EVALUATED
+        lock_access_count = real_test_lock_access_count()  # read only: never creates or acquires the lock
+        _assert_held_out_text_follows_lock(screening["model_card"]["summary"]["held_out_test_text"], lock_access_count)
         assert screening["heatmap"]["available"] is True
         assert screening["heatmap"]["patch_count"] == manifest.patch_count
         prediction = screening["prediction"]
@@ -272,7 +289,8 @@ def test_real_v0_dev_slide_renders_aligned_through_every_backend_route(tmp_path:
         card = card_resp.json()
         assert card["model_id"] == V0_MODEL_ID
         assert card["honesty_level"] == "TRAINED-ON-REAL"
-        assert card["metrics"]["held_out_test"]["text"] == HELD_OUT_NOT_EVALUATED
+        assert card["metrics"]["held_out_test"]["status"] == expected_held_out_status(lock_access_count)
+        _assert_held_out_text_follows_lock(card["metrics"]["held_out_test"]["text"], lock_access_count)
 
         v4_status: int | None = None
         v4_body: Any = None

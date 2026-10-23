@@ -318,6 +318,151 @@ def test_models_without_card_have_null_card_fields(client, settings):
     assert entry["status"] == "available" and all(entry[name] is None for name in CARD_FIELDS)
 
 
+# --------------------------------------------------------------------------- Phase 16: evaluated held-out block (D-35)
+def _held_out_entry(value, lo, hi, method="stratified bootstrap", reason=None) -> dict:
+    return {"value": value, "ci95": [lo, hi], "ci_method": method, "reason": reason}
+
+
+def _before_after(before, after) -> dict:
+    return {"before_t": _held_out_entry(*before), "after_t": _held_out_entry(*after)}
+
+
+def evaluated_block(weights_sha256_prefix: str, *, n_patients: int = 30, n_institutions: int = 5, access: int = 1,
+                    **overrides) -> dict:
+    """A D-33 evaluated block in the shape ``heldout.held_out_card_block`` builds it (SYNTHETIC placeholder numbers:
+    plumbing only, not the result of any model). Hashes are 12-hex prefixes and the label comes from the wording
+    module, so ``apply_held_out_results`` plus ``validate_model_card`` accept it for a card with that weights prefix."""
+    from wsi_ai.evaluation import wording
+
+    label = wording.held_out_label(n_patients, n_institutions, access)
+    block = {
+        "status": "evaluated",
+        "label": label,
+        "text": f"{label}: ROC-AUC 0.84 (95 % CI 0.62-0.96)",
+        "test_access_count": access,
+        "rerun_count": 0,
+        "evaluated_at": "2026-11-01T12:00:00Z",
+        "test_run_id": "20261101-1200_heldout_0123abcd",
+        "subject_sha256_prefix": "0123456789ab",
+        "lock_file_sha256_after_prefix": "fedcba987654",
+        "member_id": "V0",
+        "member_weights_sha256_prefix": weights_sha256_prefix,
+        "n_patients": n_patients,
+        "n_slides": 30,
+        "n_institutions": n_institutions,
+        "class_counts": {"LUAD": 15, "LUSC": 15},
+        "metrics": {
+            "roc_auc": _held_out_entry(0.84, 0.62, 0.96),
+            "balanced_accuracy": _held_out_entry(0.77, 0.58, 0.9),
+            "accuracy": {**_held_out_entry(0.77, 0.59, 0.88, "Wilson score interval"), "wilson95": [0.59, 0.88]},
+            "macro_f1": _held_out_entry(0.76, 0.55, 0.89),
+            "pr_auc": {"LUAD": _held_out_entry(0.83, 0.6, 0.95), "LUSC": _held_out_entry(0.82, 0.58, 0.95)},
+            "brier": _before_after((0.2, 0.1, 0.3), (0.19, 0.09, 0.29)),
+            "nll": _before_after((0.6, 0.4, 0.8), (0.55, 0.35, 0.75)),
+            "ece_em5": _before_after((0.12, 0.05, 0.2), (0.1, 0.04, 0.18)),
+            "ece_ew10": _before_after((0.13, 0.06, 0.21), (0.11, 0.05, 0.19)),
+        },
+        "calibration_note": "T fitted on pooled CV out-of-fold logits, never on the test",
+        "comparison_note": "Descriptive only: the held-out set is too small to rank variants.",
+        "small_n_note": "30 patients: intervals are wide; differences between variants cannot be resolved.",
+        "shortcut_review": None,
+        "attention_checks": None,
+        "attention_checks_reason": "attention checks ran on another weights file",
+    }
+    block.update(overrides)
+    return block
+
+
+def rewrite_card_evaluated(directory: Path, **block_overrides) -> dict:
+    """Replace ``directory/model_card.json`` in place (write a sibling, ``os.replace`` over the card, as
+    ``update_model_card.py`` does) with the card plus an evaluated 1.2 block. Returns the block."""
+    import json
+
+    from wsi_ai.models.model_card import apply_held_out_results
+
+    path = directory / "model_card.json"
+    card = json.loads(path.read_text())
+    block = evaluated_block(card["model"]["weights_sha256_prefix"], **block_overrides)
+    temporary = directory / ".model_card.json.tmp"
+    temporary.write_text(json.dumps(apply_held_out_results(card, block)))
+    os.replace(temporary, path)
+    return block
+
+
+def test_models_list_exposes_held_out_metrics_when_evaluated(client, settings):
+    """Tracer (EVV-03, D-35): an evaluated 1.2 card gives the AnalysisPanel its held-out fields through GET /api/models."""
+    import json
+    import re
+
+    from wsi_ai.privacy import scan_public_payload
+
+    directory = write_trained_model_dir(settings.models_dir)
+    (before,) = client.get("/api/models").json()
+    assert before["held_out_test_status"] == "not_yet_evaluated"
+    assert before["held_out_roc_auc"] is None and before["held_out_rerun_count"] is None
+
+    block = rewrite_card_evaluated(directory)
+    response = client.get("/api/models")
+    assert response.status_code == 200
+    (entry,) = response.json()
+    assert entry["status"] == "available"
+    assert entry["held_out_test_status"] == "evaluated"
+    assert entry["held_out_roc_auc"] == {
+        "value": 0.84, "ci95": [0.62, 0.96], "n_patients": 30, "n_institutions": 5, "label": block["label"],
+    }
+    assert entry["held_out_test_access_count"] == 1
+    assert entry["held_out_rerun_count"] == 0
+    body = json.dumps(response.json())
+    assert scan_public_payload(response.json(), forbid_internal_ids=True, url_fields=()) == []
+    assert re.search(r"[0-9a-fA-F]{64}", body) is None
+    assert "test_run_id" not in body and "member_weights" not in body  # named projection, never the raw block
+
+
+def test_held_out_roc_auc_is_a_typed_model(client, settings):
+    """16-31 IN-06b: ``held_out_roc_auc`` is a closed five-key model; the GET /api/models JSON keeps its shape (D-35)."""
+    from app.schemas.analysis import HeldOutRocAuc, ModelInfo
+    from pydantic import ValidationError
+
+    assert ModelInfo.model_fields["held_out_roc_auc"].annotation == (HeldOutRocAuc | None)
+    assert set(HeldOutRocAuc.model_fields) == {"value", "ci95", "n_patients", "n_institutions", "label"}
+    with pytest.raises(ValidationError):
+        HeldOutRocAuc.model_validate({"value": 0.8, "ci95": [0.6, 0.9], "n_patients": 30, "n_institutions": 5,
+                                      "label": "x", "extra": 1})
+    assert HeldOutRocAuc().model_dump() == {
+        "value": None, "ci95": None, "n_patients": None, "n_institutions": None, "label": None,
+    }
+
+    directory = write_trained_model_dir(settings.models_dir)
+    (before,) = client.get("/api/models").json()
+    assert before["held_out_roc_auc"] is None
+    block = rewrite_card_evaluated(directory)
+    (entry,) = client.get("/api/models").json()
+    assert entry["held_out_roc_auc"] == {
+        "value": 0.84, "ci95": [0.62, 0.96], "n_patients": 30, "n_institutions": 5, "label": block["label"],
+    }
+    assert list(entry["held_out_roc_auc"]) == ["value", "ci95", "n_patients", "n_institutions", "label"]
+
+
+@pytest.mark.parametrize("metrics, expected_value, expected_ci", [
+    ({"roc_auc": {"value": None, "ci95": None, "reason": "single class"}}, None, None),
+    ({"roc_auc": {"value": 0.8, "ci95": [0.6]}}, 0.8, None),
+    ({"roc_auc": {"value": float("nan"), "ci95": [0.1, float("inf")]}}, None, None),
+    ({"roc_auc": {"value": True, "ci95": ["a", "b"]}}, None, None),
+    ({"roc_auc": "0.9"}, None, None),
+    ("not a dict", None, None),
+])
+def test_held_out_fields_never_invent_numbers(metrics, expected_value, expected_ci):
+    """A malformed or undefined ROC-AUC entry projects to nulls (the panel shows n/a), never to a guess or a raise."""
+    from app.services.analysis_service import _card_public_fields
+
+    fields = _card_public_fields({"held_out_test": {"status": "evaluated", "metrics": metrics, "test_access_count": 2}})
+    assert fields["held_out_roc_auc"]["value"] == expected_value
+    assert fields["held_out_roc_auc"]["ci95"] == expected_ci
+    assert fields["held_out_test_access_count"] == 2 and fields["held_out_rerun_count"] is None
+    unevaluated = _card_public_fields({"held_out_test": {"status": "not_yet_evaluated", "test_access_count": 0}})
+    assert unevaluated["held_out_roc_auc"] is None and unevaluated["held_out_test_access_count"] == 0
+
+
 def result_payload(slide_id: str, inference_id: str, **overrides) -> dict:
     """A completed 1.0.0-shaped result.json body (SYNTHETIC numbers; plumbing only). ``overrides`` add or replace keys."""
     payload = {

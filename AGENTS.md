@@ -11,17 +11,17 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 (canonical: `docs/PLAN.md`):
 1. WSI Viewer ✅
 2. WSI Image Processing ✅ (tissue detection, ROI, patches)
-3. Feature Extraction, MIL & Inference ✅ engineering · real-data training done in Phase 7 (below), held-out test pending Phase 16
+3. Feature Extraction, MIL & Inference ✅ engineering · real-data training done in Phase 7 (below), held-out test accessed once in Phase 16 (below)
 4–18. **Milestone v1.0 "ClinicGraphRAG-WSI"** (planned 2026-09-28; Phases 4–5 done, Phase 6
    TCGA-NSCLC cohort acquired and QC-complete: 150 slides, DATA-06 Partial; Phase 7: V0 trained,
    calibrated and registered under pre-registered protocol v3, its CV model-selection estimate is
-   ROC-AUC 0.739 (corrected 95 % CI 0.624-0.855), held-out test not yet evaluated and pending Phase 16;
+   ROC-AUC 0.739 (corrected 95 % CI 0.624-0.855), held-out test then not yet evaluated (evaluated once in Phase 16);
    report `docs/phase7-report.md`, ADR-36..38; Phase 8: ConvNeXtV2-T and Swin-T features extracted for all
    150 cohort slides next to the ResNet-50 caches, N/N, no classification claim for any encoder; report
    `docs/phase8-report.md`, ADR-39; Phase 9: `dual_path_abmil` V1–V5 trained next to V0 in a Table-5 ablation on the
    identical frozen folds, V4 (ConvNeXtV2-T + Swin-T with channel attention) registered and deployed by pre-registration,
    its CV model-selection estimate is ROC-AUC 0.824 (corrected 95 % CI 0.759-0.889) against V0 0.737 and H1-H3 report
-   "no detectable difference at this sample size"; held-out test not yet evaluated and pending Phase 16; ADR-40..42;
+   "no detectable difference at this sample size"; held-out test then not yet evaluated (evaluated once in Phase 16); ADR-40..42;
    Phase 10: explainability and the Screening tab, namely an attention heatmap over the viewer, a top-k patch gallery, a screening
    payload with a scope statement and model confidence "not severity or stage", a model card, backend-owned safety texts and typed
    EN/VI i18n (VI UNVERIFIED); real-slide UAT screenshots user-approved in 10-03, images 07 and 10-14 re-captured after the ghost-label fix and
@@ -32,6 +32,13 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    norm-1.1.0, KG v1 (52 nodes, 81 active + 1 retired edges, reviewer HungPham-VNU; VI wording student-reviewed,
    not clinician-validated), real index `idx_8cf237528cb333ff` (270 chunks) built, verified and activated with
    digest-pinned bge-m3; corpus report `docs/corpus/corpus_report_2026.10.0.md`; report `docs/phase11-report.md`, ADR-49..53;
+   Phase 16 (vision held-out evaluation): the site-disjoint test (30 patients, 5 institutions) was accessed exactly once (lock count 1,
+   "test accessed 1 time(s)"); deployed V4 held-out ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), accuracy 0.7667, V0 0.7156 (0.5111-0.8844),
+   accuracy 0.6000, a held-out estimate that is descriptive only and cannot rank models; held-out attention checks for V0 and V4
+   under the same access (attention is not explanation); the six registered cards carry the evaluated block and the UI shows it
+   (EN/VI, user-approved screenshots; the attention lines re-captured at the 16-30..16-34 gap plan); report
+   `docs/vision-heldout-report.md`, EVV-01..03 at L; no open gap items (a reasoned second access can be prepared after access 1 with
+   `--new-test-access --reason`, proven on synthetic worlds only, gap plans 16-35, 16-36 and 16-38; the review-fix round was confirmed by the user at 16-39);
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,

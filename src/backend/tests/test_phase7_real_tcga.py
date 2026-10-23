@@ -37,6 +37,35 @@ CLASSES = {"LUAD", "LUSC"}
 FORBIDDEN_FINDINGS = {"TCGA_BARCODE", "GDC_UUID", "PATH_LIKE"}
 
 
+def real_split_path() -> Path:
+    """The real frozen CV split (read only). Located from ``data_root()``: the autouse fixture points
+    ``WSI_SPLITS_DIR`` at tmp, so ``splits_dir()`` would not find it."""
+    return data_root() / "splits" / TASK_ID / "cv_split_v1.json"
+
+
+def real_test_lock_access_count(*, split_path: Path | None = None, locks_root: Path | None = None) -> int:
+    """How many times the real held-out test has been accessed, read only (RESEARCH C15, T-16-44).
+
+    ``TestLock.from_cv_split_dict(...).access_count()`` reads the lock file when it exists and answers 0 otherwise; it
+    never creates the directory or the file, and nothing here acquires the lock. ``locks_root`` defaults to the real
+    ``data/eval_locks`` (``data_root()``, for the same reason as :func:`real_split_path`). A missing split means the
+    test cannot have been unlocked, so the count is 0.
+    """
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    path = real_split_path() if split_path is None else split_path
+    if not path.is_file():
+        return 0
+    root = data_root() / "eval_locks" if locks_root is None else locks_root
+    return TestLock.from_cv_split_dict(json.loads(path.read_text(encoding="utf-8")), root=root).access_count()
+
+
+def expected_held_out_status(access_count: int) -> str:
+    """The ``held_out_test_status`` the real V0 card must carry for a lock that reports ``access_count`` (RESEARCH C15):
+    not yet evaluated before the unlock, evaluated from the first counted access."""
+    return "evaluated" if access_count >= 1 else "not_yet_evaluated"
+
+
 def _real_locations() -> dict[str, Path]:
     root = data_root()
     return {
@@ -167,7 +196,9 @@ def test_real_v0_prediction_on_dev_slide(tmp_path: Path) -> None:
         assert models_resp.status_code == 200
         (entry,) = [m for m in models_resp.json() if m["model_id"] == V0_MODEL_ID]
         assert entry["honesty_level"] == "TRAINED-ON-REAL"
-        assert entry["held_out_test_status"] == "not_yet_evaluated"
+        # The card follows the real lock (read only): not_yet_evaluated before the unlock, evaluated once the lock counts
+        # an access and the card was updated (plans 16-01 and 16-23).
+        assert entry["held_out_test_status"] == expected_held_out_status(real_test_lock_access_count())
         assert entry["calibration_method"] == "temperature"
 
         _assert_public("/api/slides", slides.json())

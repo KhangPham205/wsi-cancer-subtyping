@@ -10,7 +10,7 @@ import re
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 EXTRACTION_ID_REGEX = r"^ext_[0-9a-f]{16}$"
 MODEL_ID_REGEX = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$"
@@ -68,6 +68,21 @@ class EncoderInfo(BaseModel):
     weights_size_bytes: int | None = None
 
 
+class HeldOutRocAuc(BaseModel):
+    """The held-out ROC-AUC of an evaluated model-card/1.2 card (D-35, IN-06b): a closed five-key model.
+
+    It types the former ``dict[str, Any]`` with the same keys, so the JSON of ``GET /api/models`` is unchanged. A value
+    or interval that is not finite numbers is ``None`` (the panel shows n/a, never a guess)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: float | None = None
+    ci95: list[float] | None = None
+    n_patients: int | None = None
+    n_institutions: int | None = None
+    label: str | None = None
+
+
 class ModelInfo(BaseModel):
     model_id: str
     status: Literal["available", "invalid"]
@@ -87,6 +102,11 @@ class ModelInfo(BaseModel):
     honesty_level: str | None = None
     held_out_test_status: Literal["not_yet_evaluated", "evaluated"] | None = None
     cv_estimate: dict[str, Any] | None = None  # {metric, mean, ci95, label}
+    # Phase 16 (D-35, UI-SPEC O1 default applied): the evaluated held-out block of a model-card/1.2 card, projected by
+    # name. All three stay null for a card without an evaluated block, so an older client or card keeps working.
+    held_out_roc_auc: HeldOutRocAuc | None = None
+    held_out_test_access_count: int | None = None
+    held_out_rerun_count: int | None = None
     calibration_method: str | None = None
     scope_statement: str | None = None
     # Phase 9 (D-23): fusion from the checkpoint summary, the deployed flag and the card's verbatim qualifiers.

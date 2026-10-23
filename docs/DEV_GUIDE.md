@@ -232,7 +232,7 @@ The GPU CLIs share these flags: `--gpu-lease auto|on|off` (default
 Exit codes 0 to 9: **the one table shared by every CLI of Phases 5 to 9 and 16** (the Phase 5 and Phase 6 CLIs, the
 Phase 7 batch, cross-validation, refit and registration CLIs, and the later ablation and held-out CLIs; XR-12). No
 number is reused with another meaning. A CLI uses only the rows that apply to it (the cohort CLIs of Phase 6 never
-use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are the only users of 9):
+use 4 to 9; `register_model.py` and the Phase 16 `update_model_card.py` are the only users of 7 and 8; the refit CLIs are the only users of 9):
 
 | Code | Meaning |
 |------|---------|
@@ -243,8 +243,8 @@ use 4 to 9; `register_model.py` is the only user of 7 and 8; the refit CLIs are 
 | 4 | held-out test access refused, or a test id or identifier leaked into a run directory |
 | 5 | `gpu_busy` (stderr JSON `{"error": "gpu_busy", "reason", "message"}`), in GPU-using CLIs only |
 | 6 | missing or misaligned features, including an extraction-pin mismatch (stderr JSON with a count, never ids or paths) |
-| 7 | model card invalid or registration inputs missing (`register_model.py` only) |
-| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py` only) |
+| 7 | model card invalid or registration inputs missing (`register_model.py`); `model_card_invalid` of `update_model_card.py` (Phase 16) |
+| 8 | shortcut review required: CV mean ROC-AUC above 0.95 without a review note (`register_model.py`); held-out ROC-AUC of the deployed member above 0.95 without a note, `shortcut_review_note_required` (`update_model_card.py`) |
 | 9 | refit only (`refit_model.py`, the Phase 9 refit stage): the protocol v3 chance-level guard refused the checkpoint (stderr JSON `refit_uninformative` with the failed checks); the run is kept as evidence with status `refused_uninformative` and is never registrable |
 
 Codes 5 and 6 never fall back to the CPU: a busy GPU is `gpu_busy`, and features that do not exist or do not match
@@ -275,6 +275,35 @@ src/backend/.venv/bin/python -m wsi_ai.evaluation.test_lock status --cv-split da
 ```
 
 Use `--root DIR` to read a lock directory other than `WSI_EVAL_LOCKS_DIR`.
+
+**One unlock, then a spent test (Phase 16, ADR-57).** The lock file holds `accesses[]` (each with its subject sha256, its
+reason when it is not the first, and `evaluations[{run_id, at}]`) and `refusals[]`. It is advisory: it records and gates honest
+access, it is not a tamper-proof boundary, so its sha256 is also written into the run manifest, the model card block (as a 12-hex
+prefix) and the committed report, and a mismatch shows at the next run. Only `TestLock` writes it: never edit, move or delete the
+file and never repoint `WSI_EVAL_LOCKS_DIR` to get a fresh count. The access count is `1` after the single unlock
+(`experiments/evaluate_test.py --stage run --confirm-unlock`) and stays `1` through the attention stage and every rerun; it
+becomes `2` only through a reasoned new access. Read it without side effects in any of three ways: the `status` command above,
+`<run>/test/test_access.json` (`test_access_count`, `acquired_at`, `reason`, the lock sha after the access) and
+`<run>/run_manifest.json` (`test_access_count`, `reruns[]`). Every held-out CLI also ends its stdout with
+`Held-out test accessed N time(s)`.
+
+**The rule after the unlock (D-02).** The test is spent after access 1. From then on nothing is re-selected, re-tuned,
+re-calibrated or re-registered because of what the test showed: the deployed variant stays the pre-registered V4, the
+temperature is the checkpoint's and is never fitted on the test, and no threshold is chosen on it.
+
+- A **code fix** that changes no model reruns under the same access: `--stage run --rerun --reason "<why>" --run-dir <run>`
+  (or `--stage attention --rerun ...`). Outputs go to `test/rerun_<n>/`, access-1 outputs are never overwritten, the count
+  does not move, and the rerun is disclosed with its reason, commit and changed files in `run_manifest.reruns[]`, the report
+  and the card ("test accessed N time(s); recomputed R time(s)").
+- Any **model change** is evaluated only as `--stage run --new-test-access --reason "<why>"` in a new run directory, and is
+  reported as access #2 in every report and card of that run. The reason needs at least 10 non-space characters.
+- **Second access after access 1 (gap plans 16-35 and 16-36).** After access 1, a new run directory is prepared with
+  `--new-test-access --reason "<why>"` at `--stage preflight`, `--stage seed-refits` and `--stage freeze` (the lock stays read-only)
+  and evaluated with the same flags at `--stage run` as access #2; the reason is recorded and must repeat unchanged at every stage.
+  A frozen set that is already recorded as an access is refused (exit 4 `subject_already_accessed`); the commands and every
+  refusal are in the runbook, and the capability is proven on synthetic worlds only (no second access of the real test exists).
+
+The full procedure, flags and exit codes are in `experiments/README.md`, section "Phase 16 held-out evaluation".
 
 ## Knowledge base, corpus and RAG index (Phase 11)
 
@@ -499,7 +528,10 @@ cd src/frontend && npx playwright test                        # 33 passed 2026-1
 ```
 
 Counts measured on 2026-10-22 on the reference host at the Phase 14 close
-(14-03); they are a snapshot, re-measure rather than copy them. The plan's
+(14-03); they are a snapshot, re-measure rather than copy them. (Teammate reference, 2026-10-22 after
+merging Phase 16 with the Phase 11-12 closes and the Phase 14-15 plans: wsi_ai 4783 passed, 2 skipped,
+3 gold-set failures without the real normalised corpus; backend 384; experiments 821 passed, 1 skipped,
+1 retrieval-smoke failure without the real RAG index; vitest 421.) The plan's
 `-k "not ollama"` form additionally deselects unmarked tests whose names
 contain "ollama" (49 in `src/ai`, all green individually; 2 in
 `src/backend/tests/test_assistant_settings.py`, both green): the canonical
@@ -581,8 +613,8 @@ the network-dependent rows.
 
 ### Phase 15: the AI Screening Support Report
 
-Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-57
-(renderer, fonts, fetcher, identity), ADR-58 (text-node rendering, shared texts) and ADR-59 (VI review
+Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-59
+(renderer, fonts, fetcher, identity), ADR-60 (text-node rendering, shared texts) and ADR-61 (VI review
 gate). The operator runbook (`docs/PDF-REPORT.md`) covers rendering, verification, the benchmark, the
 E2E and the VI packet. Notes for developers:
 
@@ -683,16 +715,24 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
   named reason when a prerequisite is missing. It verifies alignment and plumbing, not model quality (the slide may be in the
   refit training set). No script or app check predicts on a test-institution slide before Phase 16 (the dev-slide rule above).
 - `experiments/benchmarks/heatmap_overhead.py --manifest data/processed/<slide_id>/<extraction_id>` measures whether heatmap
-  traffic slows Deep Zoom tile serving: tile p95 under heatmap traffic must be at most 1.10 times the same-run idle p95, and the
-  idle p95 is compared with the Phase 3 value of 11.4 ms (comparable within 20 %, otherwise the run is repeated up to
-  `--max-runs` and the report may only say that the ratio was met and the absolute comparison is not comparable). Run it alone on a quiet
-  machine. The output keeps role labels and aggregates only and is refused if the privacy scan finds an identifier.
+  traffic slows Deep Zoom tile serving. Method (D-54 (a) as amended by the user on 2026-10-20, `10-CONTEXT.md`): the app runs
+  under uvicorn in its own process, the tile sampler (`http.client`) is a second process and the heatmap traffic a third, paced to at
+  most `--pace-hz` (15) requests per second with cold overviews every cycle (10-REVIEW WR-01); each role runs at least `--trials`
+  (20) interleaved paired idle/traffic trials, and the gate passes only if the **upper 95 % bootstrap bound** of the pooled
+  traffic-over-idle p95 ratio is at most 1.10 (the limit itself is unchanged). The idle p95 is compared with the Phase 3 value of
+  11.4 ms (comparable within 20 %, otherwise the run is repeated up to `--max-runs` and the report may only say that the ratio was
+  met and the absolute comparison is not comparable). Run it alone on a quiet machine (it takes about one minute); the JSON records
+  the method, the load average of every trial and the interval. The output keeps role labels and aggregates only and is refused if
+  the privacy scan finds an identifier. The old in-process TestClient instrument (back-to-back traffic, one run, point estimate) is
+  gone: a `/health` loop through one TestClient inflated the tile p95 as much as the heatmap did, so it measured the harness.
 - Overview and patch reads go through the explainability reader handle (`SlideManager.lease_reader`), not the tile lock (gap
-  closure 10-33; ADR-43 amendment). The recorded outcome is in `experiments/benchmarks/heatmap_overhead.json` (the 10-37
-  re-measurement, unchanged instrument): tile half of criterion 2 **NOT MET**, cmu1 ratio 1.216 (idle p95 11.19 ms, traffic p95
-  13.61 ms, comparable to the 11.4 ms baseline) and dense ratio 1.497 (idle p95 3.1 ms, traffic p95 4.64 ms) against the limit
-  1.10, down from 16.43 and 1.63 in 10-30. The frame half (`heatmap_frame_time.json`, p95 under 16 ms) is **MET** at DPR 1 and
-  DPR 2. The residual tile-latency tail is open (a `/gsd-debug` session is next); nothing here is a performance claim about the model.
+  closure 10-33; ADR-43 amendment). The recorded outcome is in `experiments/benchmarks/heatmap_overhead.json` (the first run
+  of the amended instrument, 20 trials per role): **cmu1 met**, ratio 1.020, 95 % interval [1.000, 1.034] (idle p95 11.65 ms,
+  traffic p95 11.88 ms, comparable to the 11.4 ms baseline); **dense not met**, ratio 1.050, interval [0.991, 1.111] (idle p95
+  2.54 ms, traffic p95 2.66 ms), so the tile half of criterion 2 is **NOT MET** and XAI-03 stays Pending. The frame half
+  (`heatmap_frame_time.json`, p95 under 16 ms) is **MET** at DPR 1 and DPR 2. A 20-trial dense verdict is noisy (with no
+  traffic at all it failed the interval rule in 2 of 4 runs); the debug session record
+  (`.planning/debug/resolved/tile-p95-heatmap-traffic.md`) holds the controls. Nothing here is a performance claim about the model.
 - `src/backend/tests/test_analysis_api.py::test_api_process_does_not_import_torch` is the torch-free guard for every route; a new
   route extends it instead of adding a second guard.
 
@@ -709,6 +749,23 @@ IDs, never filesystem paths (ADR-26).
 See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
 "TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
 analysis, refit and registration, every command run from the repository root.
+
+**Held-out evaluation (Phase 16).** The single unlock of the site-disjoint test set is the "Phase 16 held-out evaluation"
+section of `experiments/README.md`: `evaluate_test.py --stage preflight → seed-refits → freeze → run → attention`, then
+`heldout_report.py` and `update_model_card.py`, with the exit table (2 to 8; 5 is `gpu_busy`, 6 is missing or misaligned
+features) and the user approvals. The rules to keep in mind while developing:
+
+- **The test is spent after access 1.** After the unlock there is no re-selection, re-tuning, re-calibration or re-registration
+  from the test. A code fix is a `--rerun --reason` (same access, versioned in `test/rerun_<n>/`); any model change is a new,
+  reasoned, counted access (`--new-test-access --reason`, access #2) in a new run directory. See "Held-out test lock" above for
+  how to read the lock read-only.
+- **Tests never touch the real tree.** Every Phase 16 test builds a synthetic world in a temporary directory, points the
+  `WSI_*` overrides at it and uses `--allow-synthetic-fixture`, which refuses the real `data/` and `experiments/runs/`.
+  `experiments/tests/test_heldout_real_dev_rehearsal.py` is the only real-data test and is skipped unless
+  `HELDOUT_REAL_DEV_REHEARSAL=1` is set (development slides only, no metric printed).
+- **Wording.** Every held-out string (report, card block, UI) is checked by `wsi_ai.evaluation.wording`: the label is rendered from
+  the access count, and "outperform", "no difference", "equivalent", "proves", "state-of-the-art", "clinically proven",
+  "diagnostic accuracy", "evaluated once", "severity" (except in "not severity") and an unqualified "validated" are rejected.
 
 Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
 resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,
