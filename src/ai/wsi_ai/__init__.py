@@ -23,4 +23,4 @@ Imported by ``src/backend/`` (API/orchestration) and ``experiments/``
 does not import PyTorch.
 """
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -119,7 +120,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             job_service.stop()
             manager.close_all()
 
-    app = FastAPI(title="WSI Viewer API", version="0.3.0", lifespan=lifespan)
+    # D-19: one release number - the OpenAPI version, /api/health app_version and the installed metadata agree.
+    app = FastAPI(title="WSI Viewer API", version=importlib.metadata.version("wsi-backend"), lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,

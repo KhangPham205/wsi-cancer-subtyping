@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wsi-backend"
-version = "0.3.0"
+version = "1.0.0"
 description = "WSI backend: OpenSlide/Deep Zoom viewer, image processing, and background AI analysis orchestration."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -19,7 +19,7 @@ dependencies = [
     "pydantic-settings>=2.2",
     # [ml] installs PyTorch for the background worker processes; the API
     # process itself never imports it.
-    "wsi-ai[ml]>=0.2.0",
+    "wsi-ai[ml]>=1.0.0,<2",
     "h5py>=3.10",
 ]
 

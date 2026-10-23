@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wsi-ai"
-version = "0.2.0"
+version = "1.0.0"
 description = "Reusable WSI image-processing and AI package: tissue detection, patch manifests, feature extraction, MIL training and inference."
 requires-python = ">=3.11,<3.15"
 license = { text = "MIT" }
