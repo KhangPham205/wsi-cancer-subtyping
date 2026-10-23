@@ -402,6 +402,40 @@ REAL-VERIFIED. Boxes stay unticked per the shared-ID gate. Tests left no
 files under the real `data/` (all-tmp dirs; debug `experiments/runs/retr_*`
 probes removed).
 
+## 13-10 Cross-Check Addendum 2026-10-23 (D-42, SVC-02 R, SVC-03 R, SVC-06 R)
+
+(Appended by Phase 13 plan 13-10 Task 3 without rewriting history. Command,
+foreground: `cd src/backend && .venv/bin/python -m pytest -m ollama
+tests/test_assistant_live_ollama.py`. Same live environment as above —
+Ollama 0.40.6, Qwen digest `845dbda0…697e` == pin, real index
+`idx_8cf237528cb333ff` active, `data/raw/CMU-1.svs`, ResNet-50 weights,
+machine otherwise idle. The worker ran the bumped prompts-1.1.0 set:
+the audit row carries `prompt_set_version prompts-1.1.0`, `ruleset_version
+rules_v1`, `predicted_label LUAD @ 0.502`, digest and server version as
+pinned.)
+
+Outcomes (1 failed, 1 passed, 1 skipped — same shape as the Task 5 run):
+
+- `test_live_status_cold_then_warm`: **PASS un-skipped** (status half stays met).
+- `test_live_e2e_cmu1_report_and_followup`: **ran live, honest
+  `fallback/validation_failed`, cites assertion NOT met — recorded FAIL
+  with numbers, never passed.** Generation took all 3 attempts (2 repairs,
+  `gen_c3cecf37d7224f02`): the verdicts are now **R-CITE-02 x3 alone**
+  (uncited `limitations[1]` on every attempt) — **R-DX-01 is gone on the
+  real 8-evidence stack**, so the 13-10 steering eliminated the EN
+  diagnosis-claim root cause here; the residual is uncited-limitations
+  steering (follow-up work, not the 13-10 gap). No JSON written (the test
+  writes records only on success); the numbers above plus the tmp audit
+  rows are the record. SVC-03 R E2E half and SVC-06 R stay open.
+- `test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary`:
+  **SKIPPED with its reason** (no cohort task YAML under `data/`; none
+  created). The yield half of SVC-02 R stays open.
+
+R disposition after this cross-check: unchanged — SVC-03 R E2E half and
+SVC-06 R open on the R-CITE-02 residual; GEN-01 R itself is closed by the
+13-10 fixture-pack threshold (both EN configs 3/3 served, VI clean),
+recorded in the 13-10 SUMMARY and REQUIREMENTS.md.
+
 ## User Setup Required
 
 None - no external service configuration required. Note (no action needed
