@@ -1096,7 +1096,7 @@ Plans:
 
   3. `docs/v1-report.md` (Vietnamese) contains the paper-vs-ours table, honesty levels, deviations
      P1–P11, limitations and the demo script.
-**Plans**: 8/34 plans executed
+**Plans**: 11/34 plans executed
 
 Plans:
 **Wave 1**
@@ -1115,9 +1115,9 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 18-08-PLAN.md — Path-leak and malformed-ID tests over the OpenAPI inventory
-- [ ] 18-09-PLAN.md — doctor.py
-- [ ] 18-13-PLAN.md — demo_smoke select/prepare/run
+- [x] 18-08-PLAN.md — Path-leak and malformed-ID tests over the OpenAPI inventory
+- [x] 18-09-PLAN.md — doctor.py
+- [x] 18-13-PLAN.md — demo_smoke select/prepare/run
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -1229,4 +1229,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 0/3 | Not started | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
-| 18. Hardening, packaging & final docs | v1.0 | 8/34 | In Progress|  |
+| 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
