@@ -776,3 +776,13 @@ Remaining limitations and hand-offs:
 Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
 management & usability: browser upload, dataset management, history) is on
 the roadmap only.
+
+## Open after the 2026-10-24 `origin/dev` merge (not merge-caused)
+
+- [ ] `experiments/tests/test_spike_constraints.py::test_every_pin_matches_installed_distribution_metadata` fails for
+      torch, torchvision and pydantic: the venv has torch 2.14.1 / torchvision 0.29.1 while
+      `experiments/spikes/constraints-spikes.txt` pins 2.14.0 / 0.29.0 (pydantic likewise). The pin file is unchanged by
+      both merges; this predates them (in every baseline since Phase 11). Fix by re-pinning to the installed metadata
+      versions or reinstalling the pinned ones — a decision for whoever owns the spike constraints.
+- [ ] `src/ai/tests/test_timm_encoders.py::test_software_versions_reports_timm_and_safetensors` fails on the track-B host
+      because `timm`/`safetensors` are not installed there (install not approved); passes on the teammate host.

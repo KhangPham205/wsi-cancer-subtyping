@@ -49,6 +49,8 @@ Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready 
 
 Progress: [████████████████░░░░] 267/341 plans (78%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); in progress: 17 (8/48, Wave 1 complete), 18 (1/34, Wave 1 complete)
 
+**Integration (2026-10-24):** `dev` is the integration branch (user confirmed). `origin/dev` @ `5f40ea7` merged into track B (`75c87ca`, teammate side preferred on conflicts). Measured on the track-B host after the merge: backend 514 passed / 6 skipped / 3 live-deselected; src/ai 5030 passed / 12 skipped / 1 failed (timm/safetensors not installed); experiments 857 passed / 2 skipped / 3 failed (spike-constraints version drift, pin file unchanged by the merge — open for later); vitest 602, tsc clean, build ok; Playwright 33/33 (Node 20). This host lacks the TCGA cohort and trained V0/V4 models, so those real tests skip here.
+
 **Planning override (Phase 13, 2026-10-19, step 13a option 3 — re-surface at verify-phase):**
 the machine decision-coverage gate cannot parse 13-CONTEXT.md's `- **D-NN Title.**` bullets (it requires a `:`
 separator; only D-40/D-48/D-60 parse), so it reports `passed: false` with zero actionable uncovered items. Manual
