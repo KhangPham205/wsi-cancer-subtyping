@@ -47,8 +47,8 @@ from wsi_ai.visualization.heatmap import cell_indices, grid_from_manifest, load_
 
 from app.core.config import Settings
 from app.main import create_app
-from tests.settings_factory import assistant_tmp_kwargs
 from tests.test_phase7_real_tcga import expected_held_out_status, real_test_lock_access_count
+from tests.settings_factory import assistant_tmp_kwargs
 
 V0_MODEL_ID = "tcga_nsclc_v0_abmil_resnet50trunc_v1"
 V4_MODEL_ID = "tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1"

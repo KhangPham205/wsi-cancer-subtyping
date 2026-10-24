@@ -2877,6 +2877,7 @@ pre-registration).
 - **Backend typing (IN-06b, 16-31).** D-35's `held_out_roc_auc: dict[str, Any] | None` is superseded by the typed `HeldOutRocAuc`
   model (`extra="forbid"`) over the same closed five-key set `value`, `ci95`, `n_patients`, `n_institutions` and `label`. The
   field name, the keys and the `GET /api/models` JSON are unchanged. D-35 in `16-CONTEXT.md` carries a dated pointer here.
+
 ## ADR-59: AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`
 
 **Status:** Accepted (Phase 15, 15-03; implements RPT-01/RPT-02/RPT-03 at I+S; R rows wait for the real-data gate).

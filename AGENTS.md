@@ -77,7 +77,7 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: --only NAME plus processed_dir in fixture.json)
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
-src/backend/tests/      473 passed, 21 skipped, 3 live-deselected (measured on this host 2026-10-23 at the 15-03 close; real-model/real-SVS tests skip where their prerequisites are absent; 14-03 424, 14-02 387, Phase 12 close 327; Phase 10 exit 336 on the teammate's host)
+src/backend/tests/      517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`) (measured on the reference host 2026-10-23 after merging Phases 14-15 into the Phase 16-18 branch; real-SVS, real V0/V4, Phase 10 real heatmap and evaluated-card tests included; 15-03 close on the teammate host 473)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -99,7 +99,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
                         reporting/ (Phase 15: snapshot/references/formatting/parity/paths API-safe; fonts/fetcher/assets/
                         renderer/render_weasy/job worker-only; templates/ plus vendored Noto fonts; pdf_checks CLI)
-src/ai/tests/           4704 passed, 30 skipped, 1 pre-existing failure (timm/safetensors not installed) (measured on this host 2026-10-23 at the 15-03 close; real-model/real-SVS tests skip where their prerequisites are absent; 14-03 4649, Phase 12 close 4556 + 14-02 assistant files)
+src/ai/tests/           5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured on the reference host 2026-10-23 after merging Phases 14-15 into the Phase 16-18 branch, `[rag-build]` extra installed; 15-03 close on the teammate host 4704)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -230,10 +230,10 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 473 passed, 21 skipped, 3 live-deselected — real-model/real-SVS tests skip without their prerequisites
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 4704 passed, 30 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone (load-sensitive timing tests)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 640 passed, 38 skipped, 3 pre-existing failures (spike-constraints version drift; measured 2026-10-23)
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 523 passed (43 files)
+cd src/backend && .venv/bin/python -m pytest              # 517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone (load-sensitive timing tests: test_dual_path.py fails under a concurrent suite, passes alone)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # not re-measured in full after the 2026-10-23 merge (last full run 821 passed / 1 skipped / 1 failed before Phases 14-15 landed; the 14 test files touched by either branch: 333 passed, 1 skipped); about 80 min; `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed (44 files)
 cd src/frontend && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; measured 2026-10-23) — needs Node 20+ (user-space ~/.local/node20); build first: the previews serve dist/; run in the foreground
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend

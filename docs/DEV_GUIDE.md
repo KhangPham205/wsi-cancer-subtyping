@@ -518,20 +518,17 @@ only — never chunk text, question text, paths or PIDs).
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 4649 passed, 29 skipped, 1 pre-existing failure (timm/safetensors not installed); run it alone
-cd src/backend && .venv/bin/python -m pytest                  # 424 passed, 21 skipped (3 -m ollama live tests deselect by default); real-model/real-SVS tests skip without their prerequisites
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 636 passed, 39 skipped, 3 pre-existing failures (spike-constraints version drift)
-cd src/frontend && npx vitest run                             # 371 passed (24 files)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone
+cd src/backend && .venv/bin/python -m pytest                  # 517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`); real-model/real-SVS tests skip without their prerequisites
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # not re-measured in full after the 2026-10-23 merge (last full run 821 passed / 1 skipped / 1 failed before Phases 14-15 landed; the 14 test files touched by either branch: 333 passed, 1 skipped); about 80 min; `test_retrieval_smoke_script.py::test_smoke_refuses_before_gold_freeze` needs the real RAG index under git-ignored `data/indexes/rag/`
+cd src/frontend && npx vitest run                             # 602 passed (44 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # 33 passed 2026-10-23 (uses dist/: build first; ports 8000-8003, 4173-4176 free; needs Node 20+: user-space ~/.local/node20, run in the foreground)
 ```
 
-Counts measured on 2026-10-22 on the reference host at the Phase 14 close
-(14-03); they are a snapshot, re-measure rather than copy them. (Teammate reference, 2026-10-22 after
-merging Phase 16 with the Phase 11-12 closes and the Phase 14-15 plans: wsi_ai 4783 passed, 2 skipped,
-3 gold-set failures without the real normalised corpus; backend 384; experiments 821 passed, 1 skipped,
-1 retrieval-smoke failure without the real RAG index; vitest 421.) The plan's
+Counts measured on 2026-10-23 on the reference host after merging Phases 14-15 (`planning/phase13-clinicgraphrag`)
+into the Phase 16-18 branch (`planning/v1-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. The plan's
 `-k "not ollama"` form additionally deselects unmarked tests whose names
 contain "ollama" (49 in `src/ai`, all green individually; 2 in
 `src/backend/tests/test_assistant_settings.py`, both green): the canonical

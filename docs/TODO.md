@@ -709,6 +709,12 @@ Remaining limitations and hand-offs (Phase 15 stays open per D-70):
       `WSI_REPORT_TOP_K=8`, `WSI_REPORT_RENDERER=weasyprint` (agents cannot edit that file).
 - [ ] DATA-06 moves from Partial to its closing status in `15-VERIFICATION.md` once the RPT-03
       acknowledgement checks pass on the real report.
+- [x] First Playwright run of the Phase 15 specs (2026-10-23, Node 24 host, merged branch): 13 of them failed —
+      `a11y.spec.ts` (4), `assistant.spec.ts` (5), `report.spec.ts` (2) and `assistant-states.spec.ts`
+      (`llm-offline`, `index-missing`); the other 20 passed. Resolved on `planning/phase13-clinicgraphrag`
+      (2026-10-23, Node 20): 7 product fixes in `833fd38` plus spec alignment in `ce1c848`; 33/33 pass
+      (record in `15-03-SUMMARY.md`, "Playwright run on Node 20").
+
 ## Phase 16 — Vision held-out evaluation (milestone v1.0)
 
 Closed at L by plans 16-01, 16-28, 16-02 and 16-29 (held-out estimate, site-disjoint test; 30 patients, 5 institutions; **test accessed 1 time(s)**).

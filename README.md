@@ -118,3 +118,8 @@ The AI Screening Support Report (Phase 15) embeds the Noto Sans families
 renders through WeasyPrint 70 (BSD-3-Clause, installed via the `wsi-ai[report]`
 extra with user approval). The accessibility gates use `axe-core` plus
 `@axe-core/playwright` 4.13.0 (MPL-2.0, dev-only test dependencies).
+
+Báo cáo AI Screening Support Report (Phase 15) nhúng font Noto Sans (OFL-1.1, đặt trong
+`src/ai/wsi_ai/reporting/fonts/` kèm `OFL.txt`) và render bằng WeasyPrint 70 (BSD-3-Clause,
+cài qua extra `wsi-ai[report]`). Kiểm thử accessibility dùng `axe-core` và
+`@axe-core/playwright` 4.13.0 (MPL-2.0, chỉ dùng khi phát triển).

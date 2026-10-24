@@ -27,6 +27,7 @@ import pytest
 from app.core.config import Settings
 from app.main import create_app
 from fastapi.testclient import TestClient
+from tests.settings_factory import assistant_tmp_kwargs
 from tests.test_phase7_real_tcga import (
     V0_MODEL_ID,
     expected_held_out_status,
@@ -106,6 +107,7 @@ def _copied_registry_settings(tmp_path: Path) -> Settings:
     return Settings(
         data_dir=raw, processed_dir=tmp_path / "processed", models_dir=models, encoder_weights_dir=tmp_path / "encoders",
         jobs_dir=tmp_path / "jobs", ai_worker_enabled=False, max_open_slides=2, openslide_cache_bytes=0,
+        **assistant_tmp_kwargs(tmp_path),
     )
 
 
