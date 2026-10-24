@@ -13,7 +13,7 @@ import type { Download } from "@playwright/test";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const REPO = resolve(__dirname, "../../../..");
+const REPO = resolve(__dirname, "../../../../..");
 const BACKEND = join(REPO, "src/backend");
 const VENV_PY = join(BACKEND, ".venv/bin/python");
 

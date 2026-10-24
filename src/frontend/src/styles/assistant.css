@@ -541,3 +541,12 @@
   margin: 4px 0;
   padding-left: 16px;
 }
+
+/* Report download links render in --accent text per the 15-UI-SPEC ReportPanel
+ * contract. Unstyled anchors fall back to browser-default blue (#0000ee),
+ * which fails WCAG 2.1 AA contrast on the dark --bg-elev surface (Playwright
+ * a11y report-history gate); --accent (#4aa3df) passes on both themes. */
+.report-panel__download,
+.report-panel__download:visited {
+  color: var(--accent);
+}

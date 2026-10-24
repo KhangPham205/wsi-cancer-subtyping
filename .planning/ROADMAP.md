@@ -118,11 +118,15 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (completed 2026-10-22)
   expansion + RRF, provenance checks, EvidencePack, gold set
 
-- [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
-  router, EN/VI rule engine, repair/fallback, renderer, audit
+- [x] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
+  router, EN/VI rule engine, repair/fallback, renderer, audit (executed 2026-10-23, 9/9; live suite
+  5 passed, smoke exit 0, quiet-window note; EN-fallback finding open so GEN-01 stays open;
+  verification deferred to another model per user choice)
 
 - [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
-  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S, live R deferred)
+  Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S; 14-01 live R
+  closed 2026-10-23 REAL-VERIFIED, 14-03 Task 5 run live 2026-10-23: status cold-then-warm passed,
+  E2E honest fallback with cites unmet, yield skipped, no live JSON, R parts open)
 
 - [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
   chat, "AI Screening Support Report", E2E and a11y, VI review
@@ -724,7 +728,7 @@ SAFE-06
 
   4. The GroundedInput contract test shows that no forbidden field can be serialised. Importing
      `wsi_ai.generation` does not import torch.
-**Plans**: 8/9 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
+**Plans**: 10/10 plans executed (fine granularity; the four CONTEXT plans split by context budget — 13-01 keeps the foundation identity, 13-09 is the R-level human checkpoint; numeric IDs only, since alpha suffixes break plan-index parsing)
 
 Plans:
 
@@ -759,7 +763,8 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion; R-gated on 11-31 Ollama install + 04-03 model pull)*:
 
-- [ ] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R)
+- [x] 13-09-PLAN.md — HUMAN CHECKPOINT: CLI + fp-report + live `-m ollama` suite + smoke + quiet-window re-measure (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped, smoke exit 0 with 3/3 generated VI, subset note with swap 0 pages; EN insight/follow-up served fallback via R-DX-01 — recorded FAIL, GEN-01 stays open; trained-result smoke skipped, no registered model)
+- [x] 13-10-PLAN.md — Gap closure: offline prompt/repair tuning (prompts-1.1.0, fingerprint-only ruleset, `qwen_live_dx` scenarios) + HUMAN CHECKPOINT live re-run + ADR-62 + Phase 14 CMU-1 cross-check (GEN-01 R; executed live 2026-10-23: suite 5 passed un-skipped with EN insight served clean, EN smokes 3/3 + 3/3 served exceeding the 2-of-3 threshold, VI clean — GEN-01 R MET and closed; E2E cross-check honest fallback on R-CITE-02 x3 alone with R-DX-01 gone, recorded in the 14-03 addendum)
 
 ### Phase 14: Assistant service integration
 
@@ -1226,8 +1231,8 @@ Plans:
 | 10. Explainability & screening output UI | v1.0 | 39/39 | In Progress (XAI-03 deferred) | - |
 | 11. Knowledge base, corpus & KG | v1.0 | 32/32 | Executed (verification pending) | - |
 | 12. GraphRAG retrieval | v1.0 | 12/12 | Executed (verification pending) | - |
-| 13. Grounded generation & safety engine | v1.0 | 8/9 | In Progress | - |
-| 14. Assistant service integration | v1.0 | 3/3 | In Progress | - |
+| 13. Grounded generation & safety engine | v1.0 | 10/10 | Executed (verification pending) | - |
+| 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |

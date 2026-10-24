@@ -59,7 +59,7 @@ def _general_route() -> RouteDecision:
 
 def test_prompt_set_ids_and_shas() -> None:
     prompt_set = load_prompt_set()
-    assert prompt_set.version == PROMPT_SET_VERSION == "prompts-1.0.0"
+    assert prompt_set.version == PROMPT_SET_VERSION == "prompts-1.1.0"
     assert tuple(prompt_set.texts) == PROMPT_IDS
     assert set(prompt_set.shas) == set(PROMPT_IDS)
     for prompt_id in PROMPT_IDS:

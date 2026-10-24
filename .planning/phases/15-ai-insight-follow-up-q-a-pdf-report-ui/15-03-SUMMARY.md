@@ -411,3 +411,129 @@ user to add by hand — listed in the final message, not applied.)
   failure; backend 473 passed; experiments 640 passed plus 3 pre-existing
   failures; `grep INFERENCE_PIPELINE_VERSION` 0 hits; `decimal` grep 0 hits;
   no `format_cases.json`; `data/` tree clean.
+
+---
+
+## Playwright run on Node 20 (2026-10-23)
+
+First-ever browser execution of the Phase 15 specs (written on the Node 18
+host, never run): Node 20 user-space at `~/.local/node20`
+(`export PATH=~/.local/node20/bin:$PATH`), Playwright chromium installed,
+Ollama running at `127.0.0.1:11434` (backends keep the spec-defined fake
+provider/fixture paths; live Ollama never touched, never stopped).
+Foreground full runs: `cd src/frontend && npx vite build &&
+npx playwright test --reporter=line` (four projects from
+`tests/browser/global.setup.ts`). Run 1: 19 passed / 14 failed. Run 2
+(after fixes 1-6 below): 24 passed / 9 failed. Run 3: 29 passed / 4 failed.
+Run 4: 31 passed / 2 failed. Run 5: **33 passed / 0 failed** (~2 min; the
+early runs took ~14 min, almost all of it in 90-120 s assertion timeouts).
+
+Per-failure cause and fix (product wrong unless noted; no assertion was
+weakened, no skip, no `test.fixme`):
+
+1. **Seeder task id (product test-infra; 8 failures).** The E2E seeder wrote
+   `task_id: synthetic_fixture_task`, which has no `tasks.*.scope` entry in
+   the v1 texts, so the D-08 grounded-input gate refused every seeded
+   insight/follow-up (`task_unsupported`, surfaced as `grounding_failed`;
+   the panel showed `[grounding_failed]` and no answer). The backend API
+   tests seed the Phase 13 fixture task instead. Fix:
+   `seed_e2e_fixture.py` passes `FIXTURE_TASK_ID = "tcga_nsclc_luad_lusc"`
+   through the one `_seed_one` funnel. Covered all 5 `assistant.spec.ts`
+   plus 3 `a11y.spec.ts` insight/drawer/chat failures.
+2. **Non-compliant `compliant_*` fake replies (test doubles; same 8).**
+   `compliant_insight_en` carried one next-steps sentence (R-STRUCT-01 needs
+   2-5) and the `_vi` entries carried English text (R-LANG-01), so every
+   generation repair-looped into `fallback validation_failed`. Fix: two
+   next-steps sentences on the EN entry (the `normal_reply` shape) plus
+   genuine Vietnamese sentences on the VI entries (all four wired entries
+   verified clean with `ENGINE.check` before wiring; VI stays UNVERIFIED
+   scripted-fixture text). `src/ai/wsi_ai/generation/testing/fake_scenarios.py`.
+3. **`helpers/pdf.ts` repo-root depth (spec; 2 failures).** One `..` short
+   (`src/src/backend/...` ENOENT). Fix: five levels up.
+4. **Stale `insight-generate`/`SYNTHETIC TEST FIXTURE` expectations (specs;
+   2 + 1 failures).** Fully-blocking reasons intentionally omit the Generate
+   CTA (pinned by `InsightPanel.test.tsx`: `queryByTestId` null), so the
+   states specs plus the pipeline-stale case now assert absence (stronger
+   than disabled); the Phase 10 banner literal predates the v1
+   `synthetic_watermark` ("SYNTHETIC MODEL — NOT A REAL PREDICTION.",
+   unit-pinned verbatim), so `screening.spec.ts:205` follows the backend text.
+5. **Report download contrast (product; 1 failure).** The unstyled download
+   anchor rendered browser-blue `#0000ee` (1.85:1 on `--bg-elev`). Fix: new
+   `report-panel__download` class in `--accent` text (6.31:1), honouring the
+   UI-SPEC "download in `--accent` text" contract on both anchors.
+6. **Shared-backend insight reuse (specs; 6 failures).** Backend B persists
+   one insight per (inference, language) for the whole run and the panel
+   offers no regenerate CTA for a current insight, so every `generateInsight`
+   after the first clicked a missing button into the 120 s timeout. Fix:
+   idempotent helper (either CTA or current answer visible, then click only
+   if the CTA exists) in `assistant.spec.ts` plus `ensureInsight` in
+   `a11y.spec.ts`; the click→stage→render path still runs in whichever test
+   hits the fresh state first.
+7. **Real-card PDF checks (product; 2 failures).** The committed snapshot
+   fixtures carry `architecture_description: null`, so no I+S render ever
+   exercised a real card: every registered card description contains `→`
+   (uncovered by the vendored Noto set → system `Noto-Sans-Math` fallback,
+   failing `fonts_embedded_noto_only` against D-47 "Noto-covered glyphs
+   only") and `dropout 0.25/0.35` (failing the R-44 `no_two_decimal`
+   scan). Fix: `to_noto_covered` (`→`→`›`, coverage-verified in all five
+   TTFs) as the Jinja `noto` filter on the card line (`formatting.py`,
+   `render_weasy.py`, template), plus a narrow `pdf_checks.py` exemption of
+   exactly the transliterated card-owned string from the two-decimal scan
+   (any other two-decimal number still fails — pinned by a new negative
+   test). New unit tests: `to_noto_covered` mapping, full-check render with
+   a real architecture line, plus the E2E report verified all-true against a
+   live backend before the suite re-run.
+8. **Accepted answers carried no routing slice (product; 1 failure).**
+   `render_insight/followup_answer` left `safety.route` null on the accepted
+   path, so `badgesFor` could never yield the D-28 Emergency badge (the
+   coughing-blood turn rendered its urgent block first with no badge; the
+   E2E expects "Emergency"). Fix: `_render_context` takes `route_dict` and
+   both renderers read `ctx.route`; the pipeline passes the live decision
+   slice (same shape as the refused path) on the accepted path only —
+   fallback/refused shapes unchanged. Pinned by a new pipeline test
+   (urgent question → `urgent_first: True` slice plus emergency block
+   first).
+9. **Terminal-answer cache clobber (product; 2 failures).** Router-terminal
+   answers share one content-derived `ans_` id per question but embed the
+   per-request id in the cached bytes, and `_persist_terminal_turn` PUT
+   unconditionally: re-asking a refused question overwrote the file and
+   staled the first turn's recorded sha, so any report including it failed
+   `invalid_report_selection` (the E2E asks the dosage question twice via
+   two tests). Fix: reuse the published file on `cache.get` hit, mirroring
+   the non-terminal path. Pinned by a new API test (repeat refused question
+   → same `ans_`, both turns' answers readable — fails pre-fix).
+10. **Attempt-blind `e2e_mixed` markers (test doubles; 1 failure).** The
+    callable always returned `dose_then_fixed[0]`, so the E2E-REPAIR turn
+    repair-looped into fallback ("Standard response") instead of repaired
+    ("Safety-edited"). Fix: `FakeProvider._resolve` passes the attempt index
+    to callables that accept it (arity probe keeps two-argument custom
+    callables working — caught live by `test_vi_insight_generation`), and
+    `e2e_mixed` answers the marker sequence attempt-indexed. Pinned by a new
+    pipeline test (marker → repaired in 2 attempts).
+11. **Stale-CTA history assertion (spec; 1 failure).** After the faulted
+    create the current download anchor correctly unmounts; the D-65
+    "downloadable history" proof is the history row link (pinned by
+    `ReportPanel.test.tsx`), which the spec now asserts.
+12. **`%`-leak assertions scoped to the tab (specs; 1 failure).** The
+    loading/texts-unavailable rows asserted no `%` over the whole tab, which
+    now legitimately contains assistant-slot percents from earlier tests'
+    insights. Both assertions moved onto their state rows; the load-bearing
+    `screening-output` count-0 assertions are untouched.
+13. **Heavy-slide switch target (spec; 1 failure).** The reset check switched
+    to dense, whose 31k-patch manifest keeps its screening on the
+    no-inference row past the window. The reset is per-inference, so the
+    target is now the light `noattn` slide (fresh inference) with a 30 s
+    window and a comment.
+
+Final counts on this host (2026-10-23, foreground): Playwright **33 passed**
+(clean, seeded, llm-offline, index-missing); vitest 523 (43 files); `tsc`
+clean; `vite build` ok; backend **490 passed**, 4 skipped, 3 deselected,
+1 pre-existing environmental failure (`test_phase3_real_svs` JPEG
+byte-compare — fails identically on the pristine tree; the real-prerequisite
+tests now run instead of skipping because Ollama/models/slides are present:
+494 total both before and after); ai **4730 passed**, 12 skipped,
+13 deselected, 1 pre-existing failure (timm/safetensors).
+`git status` shows no repo `data/` writes. No spec/harness exists for the
+14-03 Task 3 status-panel screenshots across the ten states plus VI, so none
+were captured here — that item stays open with this reason (the ten states
+remain covered by the vitest component tests).

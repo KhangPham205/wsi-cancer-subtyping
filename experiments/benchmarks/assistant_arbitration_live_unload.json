@@ -1,0 +1,16 @@
+{
+  "commit": "f93487e164191be604f083533a781f2dd28a110e",
+  "honesty_level": "REAL-VERIFIED",
+  "lease_wait_s": 0.0,
+  "model": "qwen2.5:7b-instruct-q4_K_M",
+  "oom_count": 0,
+  "rss_kb": 538916,
+  "rss_kb_before": 538912,
+  "schema": "assistant-arbitration-live-unload/1",
+  "swap_free_kb_after": 20280820,
+  "swap_free_kb_before": 20280820,
+  "test": "test_live_feature_job_unloads_loaded_qwen",
+  "unload_ms": 104.1,
+  "vram_used_mib_after": 4,
+  "vram_used_mib_before": 2731
+}

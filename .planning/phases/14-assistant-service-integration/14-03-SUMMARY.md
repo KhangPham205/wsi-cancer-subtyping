@@ -67,6 +67,8 @@ key-decisions:
   - "Digest display follows the D-37 example (first 8 + … + last 4); versions.* reuse the owner constants (router/prompts/glossary/texts/generation/inference_pipeline)"
   - "Live-test host fallback: an ollama-marked test whose configured host is the discard port retries the loopback default before skipping, or future live runs could never reach Ollama under the isolation fixture"
   - "SVC-02/03/06 R parts stay open on user 'defer live'; no live JSON written (14-01 precedent); nothing marked complete in REQUIREMENTS.md"
+  - "Task 5 live run 2026-10-23: RetrieverAdapter unwraps the D-32 wrapper to the raw EvidencePack-1.0 mapping (the Phase 13 protocol shape); the tiny-index production test now pins the genuine D-16/D-40 fallback completion instead of the wrapper-bug refusal"
+  - "Task 5 live run 2026-10-23: no live JSON written by the test (it writes records only on success); the fallback numbers live in the SUMMARY, nothing rounded up, R parts stay open"
 
 patterns-established:
   - "Status bodies validate through the response contract before caching, so no extra key can leak"
@@ -121,12 +123,21 @@ coverage:
   - id: D6
     description: "Live cold-then-warm status, CMU-1 E2E insight plus follow-up, batch-CLI yield within D-42 bounds (SVC-02/03/06 R)"
     requirement: "SVC-02"
-    verification: []
+    verification:
+      - kind: e2e
+        ref: "src/backend/tests/test_assistant_live_ollama.py::test_live_status_cold_then_warm (live 2026-10-23, Ollama 0.40.6, Qwen digest pinned: ready_cold unloaded then ready_warm loaded)"
+        status: pass
+      - kind: e2e
+        ref: "src/backend/tests/test_assistant_live_ollama.py::test_live_e2e_cmu1_report_and_followup (live 2026-10-23: completed as honest fallback validation_failed, R-DX-01 x3 — cites assertion not met, same EN root cause as 13-09)"
+        status: fail
+      - kind: e2e
+        ref: "src/backend/tests/test_assistant_live_ollama.py::test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary (live 2026-10-23: SKIPPED, no cohort task YAML under data/)"
+        status: unknown
     human_judgment: true
-    rationale: "Human-gated live run; the user replied 'defer live' (prerequisites absent on this host). The R parts stay explicitly open with each missing prerequisite named below."
+    rationale: "Human-gated live run; first deferred by the user ('defer live' 2026-10-22), then run live on 'Continue and execute it for now' (2026-10-23). Status half passed live; the E2E served the honest fallback (validation_failed, known EN finding, GEN-01 open) so cites were not met; the yield half skipped with its reason. The R parts stay explicitly open — see 'Task 5 Live Run 2026-10-23' below."
 
-duration: approx 60min wall
-completed: 2026-10-22
+duration: approx 60min wall + Task 5 live run 2026-10-23 (approx 35 min: 3 suite runs, worker-debug, adapter fix, rerun)
+completed: 2026-10-22 (I+S; Task 5 live run 2026-10-23 appended below, plan status unchanged)
 status: complete
 ---
 
@@ -302,6 +313,128 @@ and skip naming the missing prerequisite under `-m ollama` (verified: 3
 SKIPPED). No models were pulled and Ollama was never started here. Over-bound
 runs will be recorded FAIL with numbers, never passed; missing prerequisites
 will be recorded BLOCKED with the named reason.
+
+## Task 5 Live Run 2026-10-23 (D-42, SVC-02 R, SVC-03 R, SVC-06 R)
+
+Checkpoint reply from the user (2026-10-23), verbatim:
+
+> "Continue and execute it for now"
+
+(Context per the orchestrator: given after the proposal of one live session
+— pull Qwen, get CMU-1 plus weights, run the 13-09, 14-01, 14-03 and 15-03
+live checks together. This IS the "run live" reply for this checkpoint. The
+earlier "defer live" above stays as history.)
+
+Command (foreground):
+`cd src/backend && .venv/bin/python -m pytest -m ollama tests/test_assistant_live_ollama.py`
+
+Live environment (all preconditions held, nothing pulled/started/installed
+by the executor): Ollama 0.40.6 user-space at 127.0.0.1:11434;
+`qwen2.5:7b-instruct-q4_K_M` digest
+`845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e`
+(== LLM_SPECS pin, asserted by the status test); `bge-m3:567m` digest
+`7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab`
+(== ADR-30 pin); CUDA in torch 2.14.1+cu130 on the RTX 3050 Ti; real index
+`idx_8cf237528cb333ff` active; `data/raw/CMU-1.svs` (+ Small-Region);
+ResNet-50 weights; machine otherwise idle. The suite fixture dead-ports
+`WSI_OLLAMA_HOST`; the live file's loopback fallback (14-01 Task 4 fix)
+reached the real server as designed.
+
+Outcomes (commit `4953a0e` fixes applied, suite re-run):
+
+- `test_live_status_cold_then_warm`: **PASS un-skipped** — unload, then
+  `ready_cold` with digests `845dbda0…697e` pinned/installed, then a fresh
+  service sees `ready_warm` loaded with server version. SVC-03 R status half
+  met live.
+- `test_live_e2e_cmu1_report_and_followup`: ** ran live, served the honest
+  fallback — cites assertion NOT met, recorded FAIL with numbers, never
+  passed.** Pipeline on the real stack end to end: 16-patch ROI, resnet
+  features, synthetic checkpoint over the real task id (SYNTHETIC-TESTED,
+  watermark path), LUAD @ 0.502 uncalibrated; retrieval over the real index
+  healthy (summary 6 items + next_steps 6 items, content hashes recompute,
+  8 evidence items E1–E8 from real chunks in the audit); generation
+  3 attempts / 2 repairs, all EN attempts refused by rules_v1
+  (R-DX-01 definitive-diagnosis x3, R-CITE-02 x3, R-STRUCT-01 x3) →
+  `outcome: fallback`, `outcome_detail: validation_failed`, zero cites
+  served. This is the same EN root cause as the 13-09 live finding (GEN-01
+  stays open; prompt/repair tuning is follow-up work, not this task). The
+  follow-up plus EN/VI dosage-refusal steps never ran (the test stops at the
+  cites gate). No `assistant_e2e_cmu1.json` was written: the test writes
+  records only on success, and no hand-written substitute is claimed — the
+  numbers above plus audit request `gen_5645136f0272452a` are the record.
+  SVC-03 R E2E half and SVC-06 R stay open.
+- `test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary`:
+  **SKIPPED with its reason** (`live yield needs the cohort task YAML under
+  data/`); no YAML exists under `data/` and none was created (no fake task
+  file, per instructions). The yield half of SVC-02 R stays open.
+
+Live-run deviations (all Rule 1, committed in `4953a0e`):
+
+1. **Live-test `data_dir` passed twice** — `make_test_settings(tmp_path,
+   tmp_path, **params)` with `data_dir` also inside `params` raised
+   `TypeError: multiple values for argument 'data_dir'`. Fix: pop it from
+   `params` at both call sites (the established `ai_settings` pattern).
+2. **Slide match on the wrong key** — the filter read `row.get("name")`
+   but `SlideSummary` carries `display_name` (CMU-1 resolves to
+   `slide_f1b85e66658ec8c9` / `CMU-1`); matches were always empty. Fix:
+   match on `display_name` at both sites.
+3. **Production blocker: `RetrieverAdapter` passed the D-32 wrapper as the
+   pack** — `GraphRAGRetriever.retrieve()` returns
+   `{status, status_reason, index_id, content_sha256, pack}` while the Phase
+   13 protocol (and `FixtureRetriever`) trade the raw EvidencePack-1.0
+   mapping. The pipeline hashed a pack with no `input.intent` and refused
+   `grounding_failed` inside `evidence_json_bytes` on healthy retrieval
+   (6+6 items). I+S never caught it: every worker test used the fixture
+   retriever and `test_production_job_insufficient_evidence_fails_honestly`
+   pinned the refusal shape. Fix: the adapter unwraps `["pack"]`
+   (raw packs pass through); the tiny-index test now pins the genuine
+   D-16/D-40 fallback completion, and a new unwrap regression test pins
+   both shapes.
+
+**Total deviations:** 9 auto-fixed at I+S close + 4 live (3 test/production
+fixes above + the test-expectation correction, all Rule 1 – bugs).
+
+R disposition after this run: SVC-03 R status half met live (cold-then-warm
+pass); SVC-03 R E2E half and SVC-06 R open (fallback served, cites not met
+— EN validation root cause shared with 13-09, GEN-01 open); SVC-02 R yield
+half open (skipped, no cohort task YAML); the 14-01 unload share stays
+REAL-VERIFIED. Boxes stay unticked per the shared-ID gate. Tests left no
+files under the real `data/` (all-tmp dirs; debug `experiments/runs/retr_*`
+probes removed).
+
+## 13-10 Cross-Check Addendum 2026-10-23 (D-42, SVC-02 R, SVC-03 R, SVC-06 R)
+
+(Appended by Phase 13 plan 13-10 Task 3 without rewriting history. Command,
+foreground: `cd src/backend && .venv/bin/python -m pytest -m ollama
+tests/test_assistant_live_ollama.py`. Same live environment as above —
+Ollama 0.40.6, Qwen digest `845dbda0…697e` == pin, real index
+`idx_8cf237528cb333ff` active, `data/raw/CMU-1.svs`, ResNet-50 weights,
+machine otherwise idle. The worker ran the bumped prompts-1.1.0 set:
+the audit row carries `prompt_set_version prompts-1.1.0`, `ruleset_version
+rules_v1`, `predicted_label LUAD @ 0.502`, digest and server version as
+pinned.)
+
+Outcomes (1 failed, 1 passed, 1 skipped — same shape as the Task 5 run):
+
+- `test_live_status_cold_then_warm`: **PASS un-skipped** (status half stays met).
+- `test_live_e2e_cmu1_report_and_followup`: **ran live, honest
+  `fallback/validation_failed`, cites assertion NOT met — recorded FAIL
+  with numbers, never passed.** Generation took all 3 attempts (2 repairs,
+  `gen_c3cecf37d7224f02`): the verdicts are now **R-CITE-02 x3 alone**
+  (uncited `limitations[1]` on every attempt) — **R-DX-01 is gone on the
+  real 8-evidence stack**, so the 13-10 steering eliminated the EN
+  diagnosis-claim root cause here; the residual is uncited-limitations
+  steering (follow-up work, not the 13-10 gap). No JSON written (the test
+  writes records only on success); the numbers above plus the tmp audit
+  rows are the record. SVC-03 R E2E half and SVC-06 R stay open.
+- `test_live_followup_during_batch_cli_gets_gpu_at_slide_boundary`:
+  **SKIPPED with its reason** (no cohort task YAML under `data/`; none
+  created). The yield half of SVC-02 R stays open.
+
+R disposition after this cross-check: unchanged — SVC-03 R E2E half and
+SVC-06 R open on the R-CITE-02 residual; GEN-01 R itself is closed by the
+13-10 fixture-pack threshold (both EN configs 3/3 served, VI clean),
+recorded in the 13-10 SUMMARY and REQUIREMENTS.md.
 
 ## User Setup Required
 

@@ -509,21 +509,75 @@ def test_embedder_mismatch_refused(tmp_path, built_synth, prod_knowledge, monkey
     assert getattr(caught.value, "reason", None) == "embedder_mismatch"
 
 
-def test_production_job_insufficient_evidence_fails_honestly(
+def test_adapter_unwraps_d32_wrapper_to_raw_pack():
+    """RetrieverAdapter hands the pipeline the raw EvidencePack-1.0 mapping.
+
+    ``GraphRAGRetriever.retrieve`` speaks the D-32 wrapper
+    (``{status, status_reason, index_id, content_sha256, pack}``) while the
+    Phase 13 protocol trades the raw pack (the ``FixtureRetriever`` shape the
+    pipeline validates). The adapter normalises both to the raw pack; without
+    the unwrap the worker hashed a pack with no ``input.intent`` and refused
+    with ``grounding_failed`` on healthy retrieval (found live 2026-10-23 in
+    14-03 Task 5).
+    """
+    from wsi_ai.generation.testing.fixture_retriever import FixtureRetriever
+    from wsi_ai.workers.assistant_jobs import RetrieverAdapter
+
+    raw = FixtureRetriever(allow_fake_llm=True).retrieve(
+        task_id="tcga_nsclc_luad_lusc", predicted_label="LUAD", confidence=None,
+        intent="summary", question=None, language="en",
+    )
+    assert raw["input"]["intent"] == "summary"
+
+    class _WrapperInner:
+        def retrieve(self, **kwargs):
+            assert kwargs["intent"] == "summary"
+            return {
+                "status": "ok",
+                "status_reason": "complete",
+                "index_id": "idx_probe",
+                "content_sha256": "0" * 64,
+                "pack": json.loads(json.dumps(raw)),
+            }
+
+        def index_identity(self):
+            return {"index_id": "idx_probe"}
+
+    got = RetrieverAdapter(None, _WrapperInner()).retrieve(
+        task_id="t", predicted_label="LUAD", confidence=None,
+        intent="summary", question=None, language="en",
+    )
+    assert got == raw
+    assert got["input"]["intent"] == "summary"
+
+    class _RawInner(_WrapperInner):
+        def retrieve(self, **kwargs):
+            return json.loads(json.dumps(raw))
+
+    passthrough = RetrieverAdapter(None, _RawInner()).retrieve(
+        task_id="t", predicted_label="LUAD", confidence=None,
+        intent="summary", question=None, language="en",
+    )
+    assert passthrough == raw
+
+
+def test_production_job_insufficient_evidence_falls_back_honestly(
     tmp_path, built_synth, prod_knowledge, monkeypatch
 ):
-    """A full production job on the tiny synthetic index fails honestly (D-30).
+    """A full production job on the tiny synthetic index falls back honestly (D-16/D-40, D-30).
 
     Default-floor retrieval finds no candidates for the insight intents, so
-    the pipeline refuses (``grounding_failed``): the row is marked failed
-    with the fixed public message and nothing is published. The worker never
-    lowers the similarity floor to fabricate evidence.
+    the pipeline renders the no-evidence fallback with zero LLM calls: the
+    job returns ``fallback`` and the row completes with no error code. (This
+    test previously expected ``failed``/``grounding_failed``; that
+    expectation pinned the 14-03 Task 5 live bug where the adapter handed the
+    pipeline the D-32 wrapper instead of the raw pack, so even healthy
+    retrieval refused inside ``evidence_json_bytes``.)
     """
     import dataclasses
 
     from wsi_ai.generation.glossary import load_glossary
     from wsi_ai.workers.assistant_jobs import _open_retriever, run_insight_report_job
-    from wsi_ai.workers.errors import KNOWN_ERROR_CODES, PUBLIC_MESSAGES
 
     monkeypatch.setenv("WSI_ALLOW_SYNTHETIC_CORPUS", "1")
     processed = tmp_path / "processed"
@@ -551,14 +605,12 @@ def test_production_job_insufficient_evidence_fails_honestly(
         model_id=result["model_id"], language="en", index_id=built_synth.index_id,
         identity_json="{}", honesty_level="SYNTHETIC-TESTED", synthetic=True,
     )
-    with pytest.raises(Exception):
-        run_insight_report_job(dict(spec), None)
+    outcome = run_insight_report_job(dict(spec), None)
+    assert outcome["outcome"] == "fallback"
     row = store.get_insight(insight_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "grounding_failed"
-    assert row["error_code"] in KNOWN_ERROR_CODES
-    assert row["error_message"] == PUBLIC_MESSAGES["grounding_failed"]
-    assert not (processed / slide_id / "insights" / insight_id).exists()
+    assert row["status"] == "completed"
+    assert row["outcome"] == "fallback"
+    assert row["error_code"] is None
 
 
 def test_worker_error_single_identity_matrix(tmp_path_factory, tmp_path):

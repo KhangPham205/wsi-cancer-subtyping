@@ -268,6 +268,7 @@ export function ReportPanel(props: ReportPanelProps) {
         <a
           href={creating.download_url}
           download
+          className="report-panel__download"
           data-testid="report-download"
         >
           {t("report.ui.download")}
@@ -286,7 +287,12 @@ export function ReportPanel(props: ReportPanelProps) {
                 <span>{t(REPORT_STATUS_KEYS[entry.status] ?? "report.ui.status.queued")}</span>{" "}
                 <span>{entry.honesty_level ?? ""}</span>{" "}
                 {entry.status === "completed" && entry.download_url !== null ? (
-                  <a href={entry.download_url} download data-testid={`report-download-${entry.report_id}`}>
+                  <a
+                    href={entry.download_url}
+                    download
+                    className="report-panel__download"
+                    data-testid={`report-download-${entry.report_id}`}
+                  >
                     {t("report.ui.download")}
                   </a>
                 ) : null}{" "}

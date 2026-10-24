@@ -35,7 +35,10 @@ test("disabled insight and Q&A with the LLM reason while PDF stays allowed @llm-
     "language model service",
     { timeout: 30_000 },
   );
-  await expect(page.getByTestId("insight-generate")).toBeDisabled();
+  // Fully-blocking reasons omit the Generate CTA by design (InsightPanel
+  // renders the reason line only; pinned by InsightPanel.test.tsx) — so
+  // absence, not a disabled button, proves insight cannot run.
+  await expect(page.getByTestId("insight-generate")).toHaveCount(0);
   await expect(page.getByTestId("qa-ask")).toBeDisabled();
   await expect(page.getByTestId("report-panel")).toBeVisible();
   await expect(page.getByTestId("report-create")).toBeEnabled();
@@ -49,7 +52,10 @@ test("disabled insight and Q&A with the index reason while PDF stays allowed @in
     "Evidence index not built",
     { timeout: 30_000 },
   );
-  await expect(page.getByTestId("insight-generate")).toBeDisabled();
+  // Fully-blocking reasons omit the Generate CTA by design (InsightPanel
+  // renders the reason line only; pinned by InsightPanel.test.tsx) — so
+  // absence, not a disabled button, proves insight cannot run.
+  await expect(page.getByTestId("insight-generate")).toHaveCount(0);
   await expect(page.getByTestId("qa-ask")).toBeDisabled();
   await expect(page.getByTestId("report-panel")).toBeVisible();
   await expect(page.getByTestId("report-create")).toBeEnabled();

@@ -27,7 +27,7 @@ from typing import Any
 
 from wsi_ai.reporting.fetcher import make_url_fetcher
 from wsi_ai.reporting.fonts import font_face_css, verify_fonts
-from wsi_ai.reporting.formatting import format_percent
+from wsi_ai.reporting.formatting import format_percent, to_noto_covered
 from wsi_ai.reporting.renderer import RenderedPdf, ReportAssets, ReportMeta
 from wsi_ai.reporting.snapshot import ReportSnapshot
 from wsi_ai.workers.errors import ReportAssetRefusedError, ReportRenderFailedError
@@ -194,6 +194,7 @@ class WeasyPrintRenderer:
                 undefined=StrictUndefined,
             )
             environment.filters["percent"] = lambda value: format_percent(value, doc.language)
+            environment.filters["noto"] = to_noto_covered
             template = environment.get_template("report.html.j2")
             font_set = verify_fonts()
             snapshot = doc.model_dump(mode="json")

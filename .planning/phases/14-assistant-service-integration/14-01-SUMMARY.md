@@ -133,9 +133,11 @@ coverage:
   - id: D6
     description: "Live unload arbitration proof on the RTX 3050 Ti host (D-42, SVC-02 R)"
     requirement: "SVC-02"
-    verification: []
-    human_judgment: true
-    rationale: "Human-gated live run; the user replied 'defer live' (prerequisites absent on this host). The R part of SVC-02 stays explicitly open."
+    verification:
+      - kind: other
+        ref: "tests/test_gpu_arbitration_live.py::test_live_feature_job_unloads_loaded_qwen -m ollama (1 passed un-skipped 2026-10-23; VRAM 2731 MiB -> 4 MiB, unload 104.1 ms, oom 0)"
+        status: pass
+    human_judgment: false
 
 duration: approx 5h wall
 completed: 2026-10-22
@@ -228,9 +230,17 @@ See frontmatter `key-files` (12 created, 16 modified across the four commits abo
 
 Test-only corrections (no production impact): requeue FIFO expectation, explicit `priority=` in deferral submits (the store is lane-agnostic by design), `_final_summary` tail, `already_yielded` assertion, `lock_path` getattr fallback, finisher thread for the 3600 s production poll window in tests.
 
+**5. [Rule 3 - Blocking] Live test could never reach Ollama under the isolation fixture (2026-10-23 live run)**
+- **Found during:** Task 4 live run (first `-m ollama` attempt skipped at the discard port)
+- **Issue:** The live test read `WSI_OLLAMA_HOST`, which the suite fixture always dead-ports, so the D-42 proof always skipped and R could never close
+- **Fix:** Retry the loopback default when the configured host is the discard port (`DEAD_PORT_HOST`), the exact 14-03 `test_assistant_live_ollama.py` shape
+- **Files modified:** `src/ai/tests/test_gpu_arbitration_live.py`
+- **Verification:** live test 1 passed un-skipped; neighbouring suites 66 passed / 1 pre-existing env skip
+- **Committed in:** (live-run commit, see Task 4 live run section)
+
 ---
 
-**Total deviations:** 4 auto-fixed (1 missing critical, 2 blocking, 1 bug)
+**Total deviations:** 5 auto-fixed (1 missing critical, 3 blocking, 1 bug)
 **Impact on plan:** All four were required for correctness or testability; no scope creep. No architectural changes.
 
 ## Issues Encountered
@@ -271,14 +281,36 @@ Reason/prerequisites missing on this host: pinned Qwen qwen2.5:7b-instruct-q4_K_
 
 Disposition: **I+S closed; the R part of SVC-02 remains explicitly open** with the prerequisites named above. No live unload JSON was written (no `assistant_arbitration_live_unload.json`); nothing is recorded as REAL-VERIFIED for D-42. The live test file deselects by default and skips with the named prerequisite under `-m ollama` (verified: `SKIPPED ... live-unload needs a running Ollama at http://127.0.0.1:9`).
 
+## Task 4 live run 2026-10-23 (D-42, SVC-02 R)
+
+Checkpoint reply from the user (2026-10-23), verbatim:
+
+> "Continue and execute it for now"
+
+Context (orchestrator): given after the orchestrator proposed one live session (pull Qwen, get CMU-1 + weights, run the 13-09, 14-01, 14-03, 15-03 live checks together). This IS the "run live" reply for this checkpoint. Standing instruction also applies: "Every phase need my sign: use HungPham-VNU with auto approval".
+
+Preconditions verified before the run (orchestrator-prepared live environment, re-checked by the executor): Ollama 0.40.6 user-space at 127.0.0.1:11434 (never started/stopped by the executor); `qwen2.5:7b-instruct-q4_K_M` digest `845dbda0ea48...` matching the LLM_SPECS pin; `bge-m3:567m` digest `79076464...` matching the ADR-30 pin; CUDA available (torch 2.14.1+cu130, RTX 3050 Ti Laptop 4 GB); real lock holder `None` and `nvidia-smi` 2 MiB used (idle); `data/raw/CMU-1.svs` present; `data/models/encoders` present (ResNet-50). No package installs, no downloads.
+
+Blocking deviation found and fixed (Rule 3, follows the 14-03 key-decision precedent): the live test read `WSI_OLLAMA_HOST`, which the suite fixture always dead-ports to `http://127.0.0.1:9`, so the proof could never reach the real server (first run: `SKIPPED ... needs a running Ollama at http://127.0.0.1:9`). Fixed to retry the loopback default when the configured host is the discard port (`DEAD_PORT_HOST` from `wsi_ai.testing.fake_ollama`), exactly the 14-03 `test_assistant_live_ollama.py` shape. File: `src/ai/tests/test_gpu_arbitration_live.py`. Neighbouring suites re-run green after the fix (`test_gpu_arbitration.py` + `test_job_kinds_and_lanes.py` + `test_worker.py`: 66 passed, 1 pre-existing env skip for absent ConvNeXtV2/Swin weights).
+
+Outcome: **PASS** — `test_live_feature_job_unloads_loaded_qwen` passed un-skipped under `-m ollama` (4.38 s, no OOM, no hang). The test loaded Qwen via `/api/generate` (keep_alive 10m), acquired the lease, ran the central unload order, and asserted `QWEN_TAG in report.unloaded`.
+
+Record written atomically to `experiments/benchmarks/assistant_arbitration_live_unload.json` (honesty_level REAL-VERIFIED, runtime mechanics only):
+
+- `vram_used_mib_before` 2731 → `vram_used_mib_after` 4 (bound `after <= before` met; `/api/ps` empty and `nvidia-smi` back to 2 MiB after the run)
+- `unload_ms` 104.1, `lease_wait_s` 0.0, `oom_count` 0
+- `swap_free_kb_before` == `swap_free_kb_after` 20280820, `commit` f93487e (run HEAD)
+
+Disposition: **14-01's share of the SVC-02 R part (D-42) is now closed REAL-VERIFIED.** SVC-02 as a whole stays open per the shared-ID gate: 14-03's R share (status/E2E, SVC-03/SVC-06) is still deferred on its own "defer live" checkpoint. No files left under the real `data/` (test lease used tmp; `git status data/` clean).
+
 ## User Setup Required
 
 None - no external service configuration required. Note (no action needed now): the four new backend keys (`ollama_host`, `gpu_lease_wait_s`, `ai_max_concurrent_cpu_jobs`, `gpu_lock_path`) are code-defaulted; `.env.example` stays untouched per the agent deny rule — a user may add them there in 14-02 if desired. Live prerequisites for a later run: pull the pinned Qwen (user approval), start user-space Ollama, provide CMU-1 plus encoder weights, idle machine.
 
 ## Next Phase Readiness
 
-- 14-02 rides this plan directly: the registry (kinds, runners, `_job_id`), lane-aware `JobService`, central lease, `settings_factory.py`, and the Task 0 symbol table above. Shared requirements SVC-01 (with 14-02) and SVC-05 (with 14-02) plus SVC-02 (with 14-03) stay open per the shared-ID gate — nothing marked complete in REQUIREMENTS.md.
-- SVC-02 R (D-42 live unload) stays open until the user runs all live checks together; the 14-03 live E2E is the natural companion run.
+- 14-02 rides this plan directly: the registry (kinds, runners, `_job_id`), lane-aware `JobService`, central lease, `settings_factory.py`, and the Task 0 symbol table above. Shared requirements SVC-01 (with 14-02) and SVC-05 (with 14-02) plus SVC-02 (with 14-03) stay open per the shared-ID gate — nothing ticked complete in REQUIREMENTS.md (SVC-02 row text notes the landed 14-01 R evidence).
+- SVC-02 R, 14-01 share (D-42 live unload): CLOSED 2026-10-23, REAL-VERIFIED (`assistant_arbitration_live_unload.json`). SVC-02 R, 14-03 share (status/E2E) plus SVC-03/SVC-06 R stay open on 14-03's "defer live" checkpoint; the 14-03 live E2E is the natural companion run.
 - No blockers or concerns.
 
 ---

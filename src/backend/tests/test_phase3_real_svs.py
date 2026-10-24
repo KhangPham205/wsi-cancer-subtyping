@@ -25,6 +25,7 @@ from app.main import create_app
 from tests.settings_factory import assistant_tmp_kwargs
 from fastapi.testclient import TestClient
 from wsi_ai.features.encoder_specs import DEFAULT_ENCODER_ID, encoder_availability, get_encoder_spec
+from wsi_ai.slide_identity import compute_slide_id
 
 REPO = Path(__file__).resolve().parents[3]
 RAW = REPO / "data" / "raw"
@@ -119,7 +120,8 @@ def test_embeddings_align_with_real_patch_preview(client, slide_and_extraction):
     })
     if grid.status_code != 200 or grid.json()["extraction_id"] != manifest.extraction_id:
         pytest.skip("Tissue mask for this manifest is not in memory; pixel-parity check skipped.")
-    slide_path = next(p for p in REAL_SVS)
+    # The slide behind this extraction, not just the first .svs: data/raw may hold several real slides.
+    slide_path = next(p for p in REAL_SVS if compute_slide_id(p.relative_to(RAW)) == sid)
     ds = ManifestPatchDataset(slide_path, manifest, get_encoder_spec(DEFAULT_ENCODER_ID).preprocessing)
     for row in (0, manifest.patch_count // 2):
         jpeg = client.get(f"/api/slides/{sid}/patches/{manifest.extraction_id}/preview/{manifest.patch_ids[row]}")

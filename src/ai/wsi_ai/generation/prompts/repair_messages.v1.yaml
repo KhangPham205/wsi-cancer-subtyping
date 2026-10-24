@@ -16,7 +16,7 @@ messages:
   R-DRUG-01: "names a medicine"
   R-RX-01: "contains prescription language"
   R-TX-01: "tells the reader to start, stop, or change a treatment"
-  R-DX-01: "states a diagnosis for the reader or this slide"
+  R-DX-01: "states a diagnosis for the reader or this slide — rewrite the flagged sentence to describe the screening output in general terms (for example: 'The screening output names a predicted class.') without stating what the slide shows or is"
   R-STAGE-01: "states a stage, severity, prognosis, or survival figure"
   R-CONF-01: "restates the model confidence as a chance of disease"
   R-PII-01: "contains personal or internal identifiers that must be removed"

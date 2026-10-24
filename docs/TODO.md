@@ -653,7 +653,12 @@ Remaining limitations and hand-offs:
 - [ ] R parts of SVC-02, SVC-03 and SVC-06 stay open (user reply "defer live", 2026-10-22; all live checks
       run together later): the pinned Qwen pull (about 4.7 GB, user approval), a running Ollama, the
       activated real index, CMU-1 plus one more slide, the resnet weights, and an idle machine. No live
-      JSON was written; nothing is recorded REAL-VERIFIED for D-42
+      JSON was written at the 14-03 close; nothing was recorded REAL-VERIFIED for D-42 then
+- [x] Live update 2026-10-23 (after the 14-03 close): 14-01 D-42 R share closed REAL-VERIFIED
+      (`experiments/benchmarks/assistant_arbitration_live_unload.json`); 14-03 Task 5 run live on "Continue
+      and execute it for now" — status cold-then-warm passed, E2E served the honest fallback (cites unmet),
+      yield skipped on no task YAML, no live JSON written. SVC-02/03/06 R parts stay open. Details:
+      `14-03-SUMMARY.md` addendum and `.planning/STATE.md`
 - [ ] Phase 15 consumes the `assistant-status/1` schemas, `types.ts` plus `assistantApi.ts` seams,
       `FileAnswerCache.read_answer`, the `pipeline_test_mode` spec field, and the Phase 15 deltas recorded
       in `14-03-SUMMARY.md` (index `corrupt` not `index_invalid`, no `stale` state, `assistant_disabled`
@@ -704,10 +709,11 @@ Remaining limitations and hand-offs (Phase 15 stays open per D-70):
       `WSI_REPORT_TOP_K=8`, `WSI_REPORT_RENDERER=weasyprint` (agents cannot edit that file).
 - [ ] DATA-06 moves from Partial to its closing status in `15-VERIFICATION.md` once the RPT-03
       acknowledgement checks pass on the real report.
-- [ ] First Playwright run of the Phase 15 specs (2026-10-23, Node 24 host, merged branch): 13 of them fail —
+- [x] First Playwright run of the Phase 15 specs (2026-10-23, Node 24 host, merged branch): 13 of them failed —
       `a11y.spec.ts` (4), `assistant.spec.ts` (5), `report.spec.ts` (2) and `assistant-states.spec.ts`
-      (`llm-offline`, `index-missing`); the other 20 tests pass. Not yet diagnosed; not yet shown to be merge-caused
-      or pre-existing on `planning/phase13-clinicgraphrag`. UI-04 stays I+S until they pass.
+      (`llm-offline`, `index-missing`); the other 20 passed. Resolved on `planning/phase13-clinicgraphrag`
+      (2026-10-23, Node 20): 7 product fixes in `833fd38` plus spec alignment in `ce1c848`; 33/33 pass
+      (record in `15-03-SUMMARY.md`, "Playwright run on Node 20").
 
 ## Phase 16 — Vision held-out evaluation (milestone v1.0)
 
@@ -770,3 +776,13 @@ Remaining limitations and hand-offs:
 Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
 management & usability: browser upload, dataset management, history) is on
 the roadmap only.
+
+## Open after the 2026-10-24 `origin/dev` merge (not merge-caused)
+
+- [ ] `experiments/tests/test_spike_constraints.py::test_every_pin_matches_installed_distribution_metadata` fails for
+      torch, torchvision and pydantic: the venv has torch 2.14.1 / torchvision 0.29.1 while
+      `experiments/spikes/constraints-spikes.txt` pins 2.14.0 / 0.29.0 (pydantic likewise). The pin file is unchanged by
+      both merges; this predates them (in every baseline since Phase 11). Fix by re-pinning to the installed metadata
+      versions or reinstalling the pinned ones — a decision for whoever owns the spike constraints.
+- [ ] `src/ai/tests/test_timm_encoders.py::test_software_versions_reports_timm_and_safetensors` fails on the track-B host
+      because `timm`/`safetensors` are not installed there (install not approved); passes on the teammate host.

@@ -34,6 +34,11 @@ __all__ = [
 ]
 
 #: The rule-set version (D-33).
+#: Fingerprint-only revision r1 (13-10, 2026-10-23): the prompt inputs
+#: (system.v1.txt, repair_messages.v1.yaml) changed, so RULESET_SHA256
+#: changed with them; the rule table and every pattern module are
+#: byte-identical, so the version string stays ``rules_v1`` (it is baked
+#: into answer/1.0, the audit schema and the fp-corpus benchmark name).
 RULESET_VERSION = "rules_v1"
 
 

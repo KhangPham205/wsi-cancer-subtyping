@@ -10,7 +10,7 @@ import ast
 import json
 from pathlib import Path
 
-from wsi_ai.reporting.formatting import format_percent
+from wsi_ai.reporting.formatting import NOTO_GLYPH_FALLBACKS, format_percent, to_noto_covered
 
 _SHARED_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "confidence_format_cases.json"
 _RETIRED_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "reporting" / "format_cases.json"
@@ -49,3 +49,15 @@ def test_format_percent_is_a_pure_delegate() -> None:
 
 def test_no_reporting_format_cases_file() -> None:
     assert not _RETIRED_FIXTURE.exists()
+
+
+def test_noto_fallback_table_maps_the_card_arrow_only() -> None:
+    assert NOTO_GLYPH_FALLBACKS == {"→": "›"}
+
+
+def test_to_noto_covered_maps_arrows_and_keeps_covered_text() -> None:
+    arch = "resnet50_trunc_imagenet (frozen) → gated ABMIL (16/8, dropout 0.25) → linear head"
+    assert to_noto_covered(arch) == arch.replace("→", "›")
+    assert "→" not in to_noto_covered(arch)
+    covered = "Model confidence (not severity or stage): 85,8% · — • – … ×"
+    assert to_noto_covered(covered) == covered

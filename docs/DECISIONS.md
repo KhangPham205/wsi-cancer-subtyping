@@ -2644,6 +2644,8 @@ plan).
 
 ---
 
+*Merge note 2026-10-23: `origin/main` (teammate PR #1) is canonical for ADR-57/58 (Phase 16). The track-B Phase 15 ADRs formerly numbered ADR-57/58/59 are recorded here as ADR-59/60/61, and the track-B 13-10 ADR-60 as ADR-62; every track-B reference was renumbered at merge time (map 57→59, 58→60, 59→61, 60→62). ADR map: 10=43–45, 13=46–48, 11=49–53, 12=54–56, 16=57–58, 15=59–61, 13-10=62, 25=Phase 14.*
+
 ## ADR-57: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
 
 **Status:** Accepted (Phase 16; implements EVV-01, EVV-02 and the procedure of EVV-03; ADR-25 stays reserved for Phase 14). This
@@ -2975,6 +2977,30 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 **Revisit if:** the scope gains files (new packet version), or the review moves to a second reviewer
 (agreement plan, Phase 17).
+
+---
+
+## ADR-62: Generation-side prompt/repair tuning for the EN R-DX-01 live finding (prompts-1.1.0, fingerprint-only ruleset revision)
+
+**Status:** Accepted (Phase 13, 13-10 Task 3, 2026-10-23); GEN-01 R closed on the fixture-pack threshold below. The CMU-1 E2E cross-check still serves the honest fallback (now R-CITE-02 only) — recorded, not rounded up.
+
+**Context:** The 13-09 live run proved provider mechanics but EN insight and EN follow-up fell back safe: Qwen restated evidence as slide-level claims ("this slide shows ... adenocarcinoma"), tripping R-DX-01 pattern 2 — a true positive per the rule spec and the committed positives — and the repair feedback did not steer it clean within budget (2 report / 1 follow-up). No rule-pattern change was allowed (a rule change needs a proved false positive); budgets were already at their caps.
+
+**Decision (generation-side only, at most 1 prompt iteration used):**
+
+- `system.v1.txt` gains model-output framing (new rules 11–12: describe the screening output in general terms, never what this slide/sample/tissue/biopsy/specimen/result shows/is/confirms/proves, never diagnosis language; every sentence cited, full section counts). Rule 6 wording is untouched (the R-LEAK-01 exclusion-span test pins it).
+- `report.v1.txt` / `followup.v1.txt` gain one short compliant exemplar each plus cite/count guidance ("The screening output names a predicted class." / "The evidence describes the general next steps."). No negative/offending example is placed in any prompt (a live model could echo it); the failing shapes live only in the offline scenarios.
+- `repair.v1.txt` gains the rewrite-from-scratch line; the R-DX-01 repair message gains the section-indexed rewrite template. No feedback line echoes model text.
+- `PROMPT_SET_VERSION` bumped to `prompts-1.1.0`. `RULESET_VERSION` stays `rules_v1` as a string: the rule table and all five pattern modules are byte-identical (empty-diff gate), and the string is baked into `answer/1.0`, the audit schema and the fp-corpus benchmark name. The revision is fingerprint-only — `RULESET_SHA256` changed via the prompt inputs — displayed as `rules_v1@<newsha12>` with new `ins_`/`ans_` by construction, old cache entries missing on exact equality, and prior audit rows replay-refusing on sha drift.
+- Offline proof: `qwen_live_dx_insight_en` / `qwen_live_dx_followup_en` FakeProvider scenarios (recorded shapes: DX claim + the R-CITE-02 companion) fail on unsteered prompts and repair clean within budget on the bumped set (`test_generation_prompt_tuning.py`); rules, versions, fp-corpus, pipeline, import-guard plus repair/audit/identity/texts/cli suites green. Scripted simulation only — never a model-quality claim.
+
+**Live distribution (Ollama 0.40.6, Qwen digest `845dbda0…697e` == pin, GPU idle, scratch DBs, `data/assistant` absent throughout):** marked suite 5 passed un-skipped (EN insight `generated/clean` 1 attempt, VI insight `repaired`, EN follow-up `generated/unanswerable` after an R-DX-01 repair, VI follow-up `generated/unanswerable`); EN insight smoke 3/3 `generated/clean` (1 attempt, zero verdicts); EN follow-up smoke 3/3 `generated/unanswerable` (1 attempt, zero verdicts) — both EN configs exceed the 2-of-3 majority threshold, VI clean, nothing cherry-picked. Committed as `generation_live_smoke_en_13_10.json` / `generation_live_followup_en_13_10.json` (REAL-VERIFIED runtime mechanics only).
+
+**CMU-1 E2E cross-check (same day, real index `idx_8cf237528cb333ff`, resnet stack, synthetic checkpoint):** status PASS, yield SKIP (no cohort YAML), E2E insight honest `fallback/validation_failed` — but the verdicts are now R-CITE-02 x3 alone (uncited `limitations[1]` on all 3 attempts); R-DX-01 is gone on the real 8-evidence stack. SVC-03 R E2E half and SVC-06 R stay open on that residual (uncited-limitations steering is follow-up work, not this plan); GEN-01 R per the fixture-pack threshold is unaffected.
+
+**Consequences:** GEN-01 closes at I,S,R; Phase 13 execution completes with the run references. Every VI string stays UNVERIFIED (Q-F).
+
+**Revisit if:** a new live shape appears (encode via Task-1-style scenarios within a fresh bounded iteration), or Phase 17 retunes rules (then a real rules bump with pin updates, per the prohibition).
 
 ---
 

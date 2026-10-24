@@ -527,7 +527,9 @@ def render_insight_answer(output: InsightOutput, ctx: RenderContext) -> AnswerCo
     if ctx.kind != "insight":
         raise ValueError(f"insight render needs kind 'insight', got {ctx.kind!r}.")
     question: QuestionEcho | None = None
-    route: dict[str, Any] | None = None
+    # The routing slice comes from the pipeline context (the live decision on
+    # the accepted path; None for insights, which carry no question).
+    route: dict[str, Any] | None = ctx.route
     try:
         evidence = _build_evidence(ctx)
         blocks: list[Block] = []
@@ -594,7 +596,7 @@ def render_followup_answer(
         if question is not None
         else None
     )
-    route: dict[str, Any] | None = None
+    route: dict[str, Any] | None = ctx.route
     try:
         evidence = _build_evidence(ctx)
         blocks: list[Block] = []
