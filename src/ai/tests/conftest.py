@@ -177,6 +177,44 @@ requires_real_encoder = pytest.mark.skipif(
     reason="ResNet-50 ImageNet weights not installed (python -m wsi_ai.features.weights download ...)",
 )
 
+# Phase 17 NLI evaluator (17-16): the pinned mDeBERTa files live in data/models/evaluators and transformers/torch exist
+# only in the isolated eval env (experiments/.venv-eval, 17-17), never in the backend venv (D-28).
+EVALUATOR_WEIGHTS_DIR = Path(
+    os.environ.get("WSI_TEST_EVALUATOR_WEIGHTS_DIR", REPO_ROOT / "data" / "models" / "evaluators")
+)
+
+
+def _eval_runtime_importable() -> bool:
+    return importlib.util.find_spec("transformers") is not None and importlib.util.find_spec("torch") is not None
+
+
+def _nli_files_verify(weights_dir: Path) -> bool:
+    from wsi_ai.evaluation.evaluator_specs import get_evaluator_spec
+    from wsi_ai.evaluation.evaluator_weights import evaluator_dir, verify_evaluator_dir
+
+    spec = get_evaluator_spec("nli_mdeberta_v3_xnli")
+    return verify_evaluator_dir(spec, evaluator_dir(spec, weights_dir)).status == "verified"
+
+
+def nli_model_available(weights_dir: Path | None = None) -> bool:
+    """True only when transformers and torch import AND every pinned mDeBERTa file re-hashes clean.
+
+    The runtime is tested first, so the backend venv (no transformers) never re-hashes the 557 MB weights.
+    """
+    if not _eval_runtime_importable():
+        return False
+    return _nli_files_verify(EVALUATOR_WEIGHTS_DIR if weights_dir is None else weights_dir)
+
+
+requires_nli_model = pytest.mark.skipif(
+    not nli_model_available(),
+    reason=(
+        "mDeBERTa NLI evaluator unavailable: needs transformers and torch (eval env experiments/.venv-eval, built in "
+        "17-17) and the verified pinned weights in data/models/evaluators "
+        "(python -m wsi_ai.evaluation.evaluator_weights status)"
+    ),
+)
+
 
 def _cuda_available() -> bool:
     try:
