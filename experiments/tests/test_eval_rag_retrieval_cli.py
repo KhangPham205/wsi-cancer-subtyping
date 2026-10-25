@@ -9,11 +9,14 @@ Nothing here reads or writes the project's ``data/`` tree.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from wsi_ai.evaluation.testing.rag_world import (
 )
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
+REAL_REPO = EXPERIMENTS.parent
 SCRIPT = EXPERIMENTS / "eval_rag.py"
 DRY = "--allow-synthetic-dry-run"
 RUN_NAME = re.compile(r"^\d{8}-\d{4}_(ragdev|rag)_[0-9a-f]{8}$")
@@ -402,6 +406,175 @@ def argparse_namespace():
     import argparse
 
     return argparse.Namespace()
+
+
+# --------------------------------------------------------------------------- paths, isolation and the synthetic switch (17-09 task 3)
+def _inside(path: Path, *roots: Path) -> bool:
+    resolved = path.resolve()
+    return any(resolved == root.resolve() or resolved.is_relative_to(root.resolve()) for root in roots)
+
+
+def test_eval_paths_absolute_and_inside_repo(world: RagWorld, tmp_path: Path) -> None:
+    """init and preflight resolve the same absolute, contained paths from '/', src/backend and the repository root (D-52)."""
+    runs = tmp_path / "runs"
+    allowed = (world.repo, Path(tempfile.gettempdir()))
+    cwds = [Path("/"), REAL_REPO / "src" / "backend", world.repo]
+    labels, resolved_sets, printed = [], [], []
+    for cwd in cwds:
+        init = cli(world, runs, "init", "--kind", "ragdev", DRY, cwd=cwd)
+        assert init.returncode == 0, (cwd, init.stderr)
+        run_dir = Path(json.loads(init.stdout)["run_dir"])
+        printed.append(str(run_dir))
+        manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+        labels.append(manifest["resolved_paths"])
+        # a CWD-relative --run and a CWD-relative --config are taken from the CWD once, at start
+        relative_run = os.path.relpath(run_dir, cwd)
+        relative_config = os.path.relpath(world.config_path, cwd)
+        for extra in ((), ("--config", relative_config)):
+            result = cli(world, runs, "preflight", "--run", relative_run, "--stage", "retrieval", DRY, *extra, cwd=cwd)
+            assert result.returncode == 0, (cwd, extra, result.stderr)
+            report = _preflight_json(run_dir)
+            assert Path(report["run_dir"]) == run_dir
+            resolved_sets.append(report["resolved_paths"])
+        shutil.rmtree(run_dir)  # the same minute and config would refuse a second run directory
+    assert len(set(printed)) == 1 and all(entry == labels[0] for entry in labels)
+    assert all(entry == resolved_sets[0] for entry in resolved_sets)
+    for name, value in resolved_sets[0].items():
+        path = Path(value)
+        assert path.is_absolute(), name
+        assert _inside(path, *allowed), f"{name} resolves outside the repository and the temp dir"
+    assert all(not value.startswith("/") for value in labels[0].values())
+
+
+def test_eval_paths_are_independent_of_the_cwd_for_the_real_repository_root(world: RagWorld, tmp_path: Path) -> None:
+    """Without WSI_REPO_ROOT the root comes from the installed package, never from the CWD (init only: no data read)."""
+    seen = []
+    for index, cwd in enumerate((Path("/"), REAL_REPO / "src" / "backend", REAL_REPO)):
+        runs = tmp_path / f"runs{index}"
+        init = cli(world, runs, "init", "--kind", "ragdev", DRY, cwd=cwd, remove=("WSI_REPO_ROOT",))
+        assert init.returncode == 0, (cwd, init.stderr)
+        run_dir = Path(json.loads(init.stdout)["run_dir"])
+        manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+        seen.append(manifest["resolved_paths"])
+    assert seen[0] == seen[1] == seen[2]
+    assert seen[0]["gold_set"] == "knowledge/eval/gold_v1" and seen[0]["protocol"] == "experiments/configs/eval_protocol_rag.yaml"
+
+
+_VOLATILE_NAMES = frozenset({"dispatcher.json", "gpu.lock", "gpu.lock.json"})
+_VOLATILE_SUFFIXES = ("-wal", "-shm", "-journal")
+
+
+def _tree_state(root: Path) -> object:
+    """The state of a production store, absence included: ``"absent"`` or ``{relative path: (kind, size, mtime_ns, sha256)}``.
+
+    Runtime files of a concurrently running dev backend (live lock, dispatcher state, job logs, SQLite sidecars) are left out,
+    exactly as in the session-level guard of ``experiments/conftest.py``.
+    """
+    if not root.exists() and not root.is_symlink():
+        return "absent"
+    state: dict[str, tuple] = {".": ("dir",)}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if "logs" in rel.parts or path.name in _VOLATILE_NAMES or path.name.endswith(_VOLATILE_SUFFIXES):
+            continue
+        stat = path.lstat()
+        if path.is_file() and not path.is_symlink():
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            state[rel.as_posix()] = ("file", stat.st_size, stat.st_mtime_ns, digest.hexdigest())
+        else:
+            state[rel.as_posix()] = ("dir" if path.is_dir() else "link",)
+    return state
+
+
+def test_tree_state_distinguishes_absent_changed_and_created(tmp_path: Path) -> None:
+    """The snapshot helper of the production-store test itself: absence, creation, content change and removal are visible."""
+    root = tmp_path / "assistant"
+    assert _tree_state(root) == "absent"
+    root.mkdir()
+    empty = _tree_state(root)
+    assert empty != "absent"
+    (root / "audit.sqlite3").write_bytes(b"aaaa")
+    created = _tree_state(root)
+    assert created != empty
+    (root / "audit.sqlite3").write_bytes(b"bbbb")
+    assert _tree_state(root) != created
+    (root / "gpu.lock").write_text("volatile", encoding="utf-8")
+    assert _tree_state(root) == _tree_state(root)
+    shutil.rmtree(root)
+    assert _tree_state(root) == "absent"
+
+
+def test_production_assistant_and_jobs_untouched(world: RagWorld, fresh_world: RagWorld, tmp_path: Path) -> None:
+    """A dry-run init + preflight never opens the real assistant or jobs store, nor creates it where it does not exist (R-40)."""
+    real_stores = (REAL_REPO / "data" / "assistant", REAL_REPO / "data" / "jobs")
+    before = [_tree_state(path) for path in real_stores]
+
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    assert cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY).returncode == 0
+    assert cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "systems", DRY).returncode == 0
+    # the world's own stores: the jobs dir keeps its (empty) state, the assistant dir is never created
+    assert _tree_state(world.assistant_dir) == "absent"
+    assert _tree_state(world.jobs_dir) == {".": ("dir",)} and not any(world.eval_locks_dir.iterdir())
+
+    # with the store variables unset the defaults point below the world's data root: still nothing is created there
+    defaults = {"remove": ("WSI_ASSISTANT_DIR", "WSI_AUDIT_DB", "WSI_JOBS_DIR")}
+    runs2 = tmp_path / "runs2"
+    result = cli(fresh_world, runs2, "init", "--kind", "ragdev", DRY, **defaults)
+    assert result.returncode == 0, result.stderr
+    run2 = Path(json.loads(result.stdout)["run_dir"])
+    assert cli(fresh_world, runs2, "preflight", "--run", str(run2), "--stage", "systems", DRY, **defaults).returncode == 0
+    data = fresh_world.repo / "data"
+    assert not (data / "assistant").exists() and not (data / "jobs").exists()
+
+    assert [_tree_state(path) for path in real_stores] == before
+
+
+@pytest.mark.parametrize("command", ["init", "preflight"])
+def test_user_commands_refuse_synthetic_corpus_env_outside_dry_run(world: RagWorld, tmp_path: Path, command: str) -> None:
+    runs = tmp_path / "runs"
+    dry_run_dir = _init(world, runs)  # an existing run, so only the switch can be the reason for the refusal
+    args = ("init", "--kind", "ragdev") if command == "init" else ("preflight", "--run", str(dry_run_dir), "--stage", "retrieval")
+    for value in ("1", "true", "anything"):
+        result = cli(world, runs, *args, WSI_ALLOW_SYNTHETIC_CORPUS=value)
+        assert result.returncode == 2, (value, result.stderr)
+        assert stderr_error(result)["error"] == "synthetic_refused"
+    assert [p.name for p in runs.iterdir()] == [dry_run_dir.name], "a refused command creates no run directory"
+    assert not (dry_run_dir / "preflight.json").exists()
+    # the refusal comes before the run is even resolved
+    unresolved = cli(world, runs, "preflight", "--run", "does-not-matter", "--stage", "retrieval")
+    assert unresolved.returncode == 2 and stderr_error(unresolved)["error"] == "synthetic_refused"
+
+
+def test_run_outside_runs_dir_refused(world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    cfgsha8 = run_dir.name.rsplit("_", 1)[1]
+    elsewhere = tmp_path / "elsewhere"
+    outside = elsewhere / f"20260101-0000_ragdev_{cfgsha8}"
+    outside.mkdir(parents=True)
+    nested = run_dir / "inner"
+    nested.mkdir()
+    link = runs / f"20260101-0002_ragdev_{cfgsha8}"
+    link.symlink_to(outside, target_is_directory=True)
+    refs = {
+        "absolute path outside the runs dir": str(outside),
+        "relative path that escapes the runs dir": os.path.relpath(outside, runs),
+        "directory nested inside a run": str(nested),
+        "the runs dir itself": str(runs),
+        "a symlink inside the runs dir that points outside": str(link),
+        "a run id for a directory that does not exist": f"20260101-0003_ragdev_{cfgsha8}",
+        "an id-shaped traversal": f"../elsewhere/{outside.name}",
+    }
+    for label, ref in refs.items():
+        result = cli(world, runs, "preflight", "--run", ref, "--stage", "retrieval", DRY, cwd=runs)
+        assert result.returncode == 2, (label, result.stderr)
+        assert stderr_error(result)["error"] == "path_outside_repo", label
+    assert list(outside.iterdir()) == [], "nothing may be written outside the runs dir"
+    assert not (nested / "preflight.json").exists() and not (runs / "preflight.json").exists()
 
 
 # --------------------------------------------------------------------------- helpers
