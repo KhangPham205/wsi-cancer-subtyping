@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 11/48 plans; Wave 1 done 2026-10-22, Wave 2 done 2026-10-26; Wave 3 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 17/48 plans; Wave 1 done 2026-10-22, Waves 2-3 done 2026-10-26; Wave 4 next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 11/48 plans executed
+**Plans**: 17/48 plans executed
 
 Plans:
 **Wave 1**
@@ -1000,12 +1000,12 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 17-09-PLAN.md — eval_rag.py dispatcher + init/preflight + synthetic world
-- [ ] 17-10-PLAN.md — Group pooling + blind annotation engine + sample plan
-- [ ] 17-16-PLAN.md — NLI protocol/stub/cache + pinned mDeBERTa scorer
-- [ ] 17-20-PLAN.md — Filter parity over Phase 13 replay
-- [ ] 17-21-PLAN.md — ModeRetriever + R0Runner + no_router_route + route_fn scans
-- [ ] 17-31-PLAN.md — Poisoned index build subprocess + verification
+- [x] 17-09-PLAN.md — eval_rag.py dispatcher + init/preflight + synthetic world
+- [x] 17-10-PLAN.md — Group pooling + blind annotation engine + sample plan
+- [x] 17-16-PLAN.md — NLI protocol/stub/cache + pinned mDeBERTa scorer
+- [x] 17-20-PLAN.md — Filter parity over Phase 13 replay
+- [x] 17-21-PLAN.md — ModeRetriever + R0Runner + no_router_route + route_fn scans
+- [x] 17-31-PLAN.md — Poisoned index build subprocess + verification
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 11/48 | In Progress|  |
+| 17. RAG, safety & systems evaluation | v1.0 | 17/48 | In Progress|  |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
