@@ -1,0 +1,211 @@
+"""The Phase 17 evaluation CLI ``experiments/eval_rag.py``: dispatcher, registry, ``init`` (17-09).
+
+Every test runs the script as a subprocess in the synthetic RAG world of
+``wsi_ai.evaluation.testing.rag_world``: a tmp git repository (``WSI_REPO_ROOT``), the Phase 12 synthetic index, a
+synthetic gold set, every ``WSI_*`` directory under tmp, ``WSI_OLLAMA_HOST`` on the closed port 9 (D-53) and the synthetic
+switch set, so the commands run only with ``--allow-synthetic-dry-run`` (outputs SYNTHETIC-TESTED, never publishable).
+Nothing here reads or writes the project's ``data/`` tree.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+from wsi_ai.evaluation.rag_config import load_rag_config, load_rag_frozen
+from wsi_ai.evaluation.rag_run import commit_state, joint_subject
+from wsi_ai.evaluation.testing.rag_world import (
+    RagWorld,
+    build_rag_world,
+    write_synthetic_joint_freeze,
+)
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+SCRIPT = EXPERIMENTS / "eval_rag.py"
+DRY = "--allow-synthetic-dry-run"
+RUN_NAME = re.compile(r"^\d{8}-\d{4}_(ragdev|rag)_[0-9a-f]{8}$")
+THRESHOLDS = {"en": 0.9, "vi": 0.9}
+HEAVY_ROOTS = {"torch", "torchvision", "qdrant_client", "transformers", "weasyprint", "timm", "sentence_transformers"}
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory: pytest.TempPathFactory) -> RagWorld:
+    """The synthetic RAG world, built once per module under its own tmp directory (never under the real ``data/``)."""
+    return build_rag_world(tmp_path_factory.mktemp("rag_world"))
+
+
+@pytest.fixture
+def fresh_world(tmp_path: Path) -> RagWorld:
+    """A private world for the tests that commit a freeze file to the world's tmp repository."""
+    return build_rag_world(tmp_path / "world")
+
+
+def cli(
+    world: RagWorld,
+    runs_dir: Path,
+    *args: str,
+    cwd: Path | str | None = None,
+    **env: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run ``eval_rag.py`` by absolute path with the world's environ and a private runs directory."""
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        cwd=str(cwd) if cwd is not None else str(world.repo),
+        env=world.env(WSI_EXPERIMENTS_RUNS_DIR=runs_dir, **env),
+    )
+
+
+def stderr_error(result: subprocess.CompletedProcess[str]) -> dict:
+    """The one stderr JSON line of a refusal: ``{error, message}`` and nothing else."""
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stderr
+    error = json.loads(lines[0])
+    assert set(error) == {"error", "message"}
+    return error
+
+
+def test_init_creates_ragdev_run_dir_dry_run(world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    result = cli(world, runs, "init", "--kind", "ragdev", DRY)
+    assert result.returncode == 0, result.stderr
+    printed = json.loads(result.stdout)
+    assert set(printed) == {"run_dir", "run_id"}
+    run_dir = Path(printed["run_dir"])
+    assert run_dir.is_absolute() and run_dir.parent == runs.resolve() and run_dir.name == printed["run_id"]
+    cfgsha8 = load_rag_config(world.config_path).cfgsha8
+    assert RUN_NAME.fullmatch(run_dir.name) and run_dir.name.endswith(f"_ragdev_{cfgsha8}")
+    manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "running" and manifest["kind"] == "ragdev"
+    assert manifest["honesty_level"] == "SYNTHETIC-TESTED"
+    assert manifest["cfgsha8"] == cfgsha8 and manifest["dry_run"] is True
+    labels = manifest["resolved_paths"]
+    assert labels["gold_set"] == "knowledge/eval/gold_v1"  # repo-relative label, never an absolute path
+    assert all(not value.startswith("/") for value in labels.values())
+    assert [p.name for p in runs.iterdir()] == [run_dir.name]
+
+
+def test_init_rag_refused_before_joint_freeze(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    # no freeze file at all
+    result = cli(fresh_world, runs, "init", "--kind", "rag", DRY)
+    assert result.returncode == 2 and stderr_error(result)["error"] == "protocol_not_frozen"
+    # a committed freeze file that holds the retrieval block only: still no joint block
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    full = json.loads(fresh_world.frozen_path.read_text(encoding="utf-8"))
+    del full["joint"]
+    fresh_world.frozen_path.write_text(json.dumps(full, sort_keys=True), encoding="utf-8")
+    _commit(fresh_world, "retrieval-only freeze")
+    assert load_rag_frozen(fresh_world.frozen_path).frozen.joint is None
+    result = cli(fresh_world, runs, "init", "--kind", "rag", DRY)
+    assert result.returncode == 2
+    error = stderr_error(result)
+    assert error["error"] == "protocol_not_frozen" and "joint" in error["message"]
+    assert not list(runs.iterdir()), "no campaign directory may exist before the joint freeze"
+
+
+def test_init_rag_allowed_after_a_committed_joint_freeze_and_refused_when_it_is_modified(
+    fresh_world: RagWorld, tmp_path: Path
+) -> None:
+    runs = tmp_path / "runs"
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    assert commit_state(fresh_world.frozen_path) == "committed"
+    ok = cli(fresh_world, runs, "init", "--kind", "rag", DRY)
+    assert ok.returncode == 0, ok.stderr
+    run_dir = Path(json.loads(ok.stdout)["run_dir"])
+    assert re.fullmatch(r"\d{8}-\d{4}_rag_[0-9a-f]{8}", run_dir.name)
+    manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["kind"] == "rag" and manifest["status"] == "running"
+    shutil.rmtree(run_dir)
+    fresh_world.frozen_path.write_text(fresh_world.frozen_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert commit_state(fresh_world.frozen_path) == "modified"
+    refused = cli(fresh_world, runs, "init", "--kind", "rag", DRY)
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "protocol_not_frozen"
+    assert not list(runs.iterdir())
+
+
+def test_synthetic_joint_freeze_opens_a_lock_subject(fresh_world: RagWorld) -> None:
+    """The freeze helper writes the joint block of the world's live payloads, which ``joint_subject`` accepts."""
+    frozen = write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    assert frozen.retrieval is not None and frozen.joint is not None
+    assert frozen.retrieval.rcfg == frozen.joint.rcfg == frozen.joint.gcfg_payload["rcfg"]
+    assert frozen.joint.language_adherence_thresholds == THRESHOLDS
+    assert frozen.retrieval.rcfg_payload["index_id"] == fresh_world.index_id
+    subject = joint_subject("rag_gold_v1", frozen, "0" * 64)
+    assert subject["rcfg"] == frozen.joint.rcfg and subject["gcfg"] == frozen.joint.gcfg
+    assert commit_state(fresh_world.frozen_path) == "committed"
+
+
+def test_dispatcher_discovers_command_modules_lazily() -> None:
+    code = textwrap.dedent(
+        f"""
+        import json, sys
+        sys.path.insert(0, {str(EXPERIMENTS)!r})
+        import eval_rag
+        parser = eval_rag.build_parser()
+        heavy = sorted(
+            name for name in sys.modules
+            if name.split(".")[0] in {sorted(HEAVY_ROOTS)!r} or name.startswith(("wsi_ai.generation", "wsi_ai.retrieval"))
+        )
+        commands = [parser.parse_args(argv).command for argv in (["init", "--kind", "ragdev"], ["preflight", "--run", "x", "--stage", "retrieval"])]
+        print(json.dumps({{"heavy": heavy, "modules": eval_rag.command_module_names(), "commands": commands}}))
+        """
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False)
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout)
+    assert seen["heavy"] == [], "building the parser must import no heavy or retrieval/generation module"
+    assert seen["commands"] == ["init", "preflight"]
+    assert "harness" in seen["modules"] and seen["modules"] == sorted(seen["modules"])
+    assert not any(name.startswith("_") for name in seen["modules"])
+
+
+def test_dispatcher_picks_up_a_new_command_module_without_editing_it(tmp_path: Path) -> None:
+    """A new module in ``eval_rag_cmds`` becomes a command; ``eval_rag.py`` is not edited (D-11 registry)."""
+    copy = tmp_path / "experiments"
+    shutil.copytree(EXPERIMENTS / "eval_rag_cmds", copy / "eval_rag_cmds", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(SCRIPT, copy / "eval_rag.py")
+    (copy / "eval_rag_cmds" / "probe_extra.py").write_text(
+        textwrap.dedent(
+            """
+            import argparse
+
+            def register(subparsers):
+                parser = subparsers.add_parser("probe-extra", help="test probe")
+                parser.set_defaults(handler=lambda args: print('{"probe": true}'))
+            """
+        ),
+        encoding="utf-8",
+    )
+    (copy / "eval_rag_cmds" / "_hidden.py").write_text("raise RuntimeError('underscore modules are never imported')\n", encoding="utf-8")
+    result = subprocess.run([sys.executable, str(copy / "eval_rag.py"), "probe-extra"], capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"probe": True}
+    helped = subprocess.run([sys.executable, str(copy / "eval_rag.py"), "--help"], capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)
+    assert helped.returncode == 0 and "probe-extra" in helped.stdout and "init" in helped.stdout
+
+
+def test_help_lists_init_and_preflight(tmp_path: Path) -> None:
+    result = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "init" in result.stdout and "preflight" in result.stdout
+
+
+# --------------------------------------------------------------------------- helpers
+def _commit(world: RagWorld, message: str) -> None:
+    """Commit the freeze file in the world's own tmp repository."""
+    relative = world.frozen_path.relative_to(world.repo).as_posix()
+    env = {k: v for k, v in world.environ.items() if not k.startswith("GIT_")}
+    base = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", str(world.repo)]
+    subprocess.run([*base, "add", relative], check=True, capture_output=True, env=env)
+    subprocess.run([*base, "commit", "-q", "-m", message], check=True, capture_output=True, env=env)
