@@ -976,7 +976,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 8/48 plans executed
+**Plans**: 11/48 plans executed
 
 Plans:
 **Wave 1**
@@ -992,9 +992,9 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 17-08-PLAN.md — rag_config + eval_rag_v1.yaml + rag_run (run dir, manifest, JSONL, protocol gate, joint-subject lock, lease/yield)
-- [ ] 17-36-PLAN.md — viewer_responsiveness --load (P5) + report_e2e (P4)
-- [ ] 17-38-PLAN.md — report.py (render, per-family guard, leak scans)
+- [x] 17-08-PLAN.md — rag_config + eval_rag_v1.yaml + rag_run (run dir, manifest, JSONL, protocol gate, joint-subject lock, lease/yield)
+- [x] 17-36-PLAN.md — viewer_responsiveness --load (P5) + report_e2e (P4)
+- [x] 17-38-PLAN.md — report.py (render, per-family guard, leak scans)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -1235,5 +1235,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 8/48 | In Progress|  |
+| 17. RAG, safety & systems evaluation | v1.0 | 11/48 | In Progress|  |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
