@@ -1,4 +1,4 @@
-"""17-08: run directory, manifest and resumable JSONL (Task 1); gates, fingerprints, lock (Task 2); passes follow (Task 3).
+"""17-08: run directory, manifest and resumable JSONL (Task 1); gates, fingerprints, lock (Task 2); passes (Task 3).
 
 Synthetic only: every lock, run and jobs directory is a tmp dir (the autouse ``_isolate_wsi_env`` fixture).
 """
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,10 +31,14 @@ from wsi_ai.evaluation.records import FINGERPRINT_PATTERN, config_fingerprint
 from wsi_ai.evaluation.run_manifest import load_run_manifest
 from wsi_ai.evaluation.test_lock import TestLock
 from wsi_ai.retrieval.config import RetrieverConfig
+from wsi_ai.runtime.gpu_lease import GpuBusyError, GpuLease, read_holder
+from wsi_ai.runtime.lease_yield import PriorityYielder
 from wsi_ai.runtime.paths import (
     assert_no_absolute_paths,
     experiments_configs_dir,
     experiments_runs_dir,
+    gpu_lock_path,
+    jobs_dir,
 )
 
 NOW = datetime(2026, 10, 25, 14, 7, tzinfo=UTC)
@@ -572,3 +577,177 @@ def test_assert_not_test_slide_refuses_test_split(tmp_path: Path) -> None:
 def test_rag_run_has_no_shell_invocations() -> None:
     source = Path(rag_run.__file__).read_text(encoding="utf-8")
     assert "shell=True" not in source and "os.system" not in source
+
+
+# --------------------------------------------------------------------------- Task 3: pass wrapper
+HOST = "http://127.0.0.1:9"  # the closed discard port: unload_ollama_models returns quietly
+
+
+class RecordingYielder:
+    """A yielder that records every boundary and the lease state it was called under."""
+
+    def __init__(self) -> None:
+        self.boundaries: list[str] = []
+        self.holders: list[object] = []
+
+    def maybe_yield(self, *, boundary: str) -> None:
+        self.boundaries.append(boundary)
+        self.holders.append(read_holder())
+
+
+def _meminfo(tmp_path: Path, gib: float, name: str = "meminfo") -> Path:
+    path = tmp_path / name
+    kib = int(gib * 1024 * 1024)
+    path.write_text(f"MemTotal:       32768000 kB\nMemFree:         1000 kB\nMemAvailable:   {kib} kB\n", encoding="utf-8")
+    return path
+
+
+def _pass(purpose: str = "eval_judge", **more: object):
+    args: dict = {"run_id": "20261025-1407_ragdev_0123abcd", "host": HOST, "min_free_gib": 5.0, "wait_s": 0, "dry_run": True}
+    args.update(more)
+    return rag_run.eval_pass(purpose, **args)
+
+
+def test_eval_pass_holds_lease_and_yields_each_item(tmp_path: Path) -> None:
+    recorder = RecordingYielder()
+    assert read_holder() is None
+    with _pass("eval_judge", yielder=recorder, meminfo_path=_meminfo(tmp_path, 12.0)) as ctx:
+        holder = read_holder()
+        assert holder is not None and holder.holder_kind == "cli" and holder.purpose == "eval_judge"
+        assert holder.holder_id == "20261025-1407_ragdev_0123abcd"
+        assert gpu_lock_path().is_file()
+        assert ctx.session.lease is not None and ctx.session.unload is not None  # lease, then unload
+        for i in range(1, 4):
+            ctx.boundary(i, 3)
+        assert ctx.yielder is recorder
+    assert recorder.boundaries == ["item 1/3", "item 2/3", "item 3/3"]
+    assert all(h is not None for h in recorder.holders)  # every boundary ran while the lease was held
+    assert read_holder() is None  # released on exit
+    with pytest.raises(ValueError):
+        with _pass(yielder=recorder, meminfo_path=_meminfo(tmp_path, 12.0)) as bad:
+            bad.boundary(4, 3)
+
+
+def test_eval_pass_purposes_are_the_d32_set_and_there_is_no_off_switch() -> None:
+    assert rag_run.EVAL_PURPOSES == (
+        "eval_retrieval", "eval_generation", "eval_judge", "eval_nli_cpu", "eval_index_build", "eval_systems",
+    )
+    with pytest.raises(ValueError, match="purpose"):
+        with _pass("eval_other"):
+            pass
+    import inspect
+
+    assert not {"mode", "gpu_lease", "lease"} & set(inspect.signature(rag_run.eval_pass).parameters)
+    for purpose in rag_run.EVAL_PURPOSES:
+        with _pass(purpose, yielder=RecordingYielder(), min_free_gib=0.001):
+            assert read_holder() is not None and read_holder().purpose == purpose
+        assert read_holder() is None
+
+
+def test_default_yielder_is_the_priority_yielder_over_the_jobs_db(tmp_path: Path) -> None:
+    with _pass("eval_generation", meminfo_path=_meminfo(tmp_path, 12.0)) as ctx:
+        assert isinstance(ctx.yielder, PriorityYielder)
+        assert ctx.boundary(1, 2) is None  # no jobs DB under the tmp jobs dir: nothing to yield to
+        assert not (jobs_dir() / "jobs.sqlite3").exists()  # the yielder never creates the DB
+
+
+def test_memory_guard_raises_insufficient_memory(tmp_path: Path) -> None:
+    low = _meminfo(tmp_path, 1.0, "low")
+    assert rag_run.memory_available_gib(low) == pytest.approx(1.0)
+    with pytest.raises(EvalError) as direct:
+        rag_run.require_memory(5.0, what="judge pass", meminfo_path=low)
+    assert direct.value.error_code == "insufficient_memory" and direct.value.exit_code == 5
+    assert "judge pass" in str(direct.value)
+    rag_run.require_memory(0.5, what="judge pass", meminfo_path=low)  # enough headroom
+    with pytest.raises(EvalError) as in_pass:
+        with _pass("eval_judge", yielder=RecordingYielder(), min_free_gib=5.0, meminfo_path=low):
+            pytest.fail("the item loop must not start")
+    assert in_pass.value.error_code == "insufficient_memory"
+    assert read_holder() is None  # the lease is released even though the pass never started
+    broken = tmp_path / "broken"
+    broken.write_text("MemTotal: 1 kB\n", encoding="utf-8")
+    with pytest.raises(EvalError) as unreadable:
+        rag_run.memory_available_gib(broken)
+    assert unreadable.value.error_code == "internal"
+
+
+def test_gpu_busy_maps_to_exit_5(tmp_path: Path) -> None:
+    with pytest.raises(EvalError) as inside:
+        with _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
+            raise GpuBusyError("the GPU is busy", reason="lease_held")
+    assert inside.value.error_code == "gpu_busy" and inside.value.exit_code == 5
+    assert read_holder() is None
+
+    other = GpuLease(None, holder_kind="job", holder_id="job_other", purpose="feature_prep", job_type=None)
+    other.acquire(0)
+    try:
+        with pytest.raises(EvalError) as contended:  # an app job holds the lease and the wait is 0 s
+            with _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
+                pytest.fail("the lease is held elsewhere")
+        assert contended.value.error_code == "gpu_busy" and contended.value.exit_code == 5
+    finally:
+        other.release()
+
+
+def test_upstream_missing_when_priority_yielder_absent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setitem(sys.modules, "wsi_ai.runtime.lease_yield", None)  # the Phase 14 import now fails
+    with pytest.raises(EvalError) as absent:
+        with _pass("eval_judge", dry_run=False, meminfo_path=_meminfo(tmp_path, 12.0)):
+            pytest.fail("a real pass without a yielder must not start")
+    assert absent.value.error_code == "upstream_missing" and absent.value.exit_code == 4
+    assert read_holder() is None  # refused before the lease was taken
+    with pytest.raises(EvalError) as helper:
+        rag_run.load_priority_yielder(object(), jobs_db=tmp_path / "jobs.sqlite3")
+    assert helper.value.error_code == "upstream_missing"
+    with _pass("eval_judge", dry_run=True, meminfo_path=_meminfo(tmp_path, 12.0)) as dry:  # dry runs go without
+        assert dry.yielder is None and dry.boundary(1, 1) is None
+    with _pass("eval_judge", dry_run=False, yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
+        pass  # an injected yielder never needs the Phase 14 module
+
+
+def test_pass_hooks_unload_for_judge_and_recheck_memory_on_reacquire(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    unloaded: list[str | None] = []
+    monkeypatch.setattr(rag_run, "unload_ollama_models", lambda host=None, **_: unloaded.append(host))
+    captured: dict[str, dict] = {}
+
+    class FakeYielder:
+        def __init__(self, lease: object, jobs_db: object, **kwargs: object) -> None:
+            captured["kwargs"] = {"lease": lease, "jobs_db": jobs_db, **kwargs}
+
+        def maybe_yield(self, *, boundary: str) -> None:
+            return None
+
+    monkeypatch.setattr(rag_run, "_priority_yielder_class", lambda **_: FakeYielder)
+    meminfo = _meminfo(tmp_path, 12.0)
+    reacquired: list[str] = []
+    with _pass(
+        "eval_judge", meminfo_path=meminfo, on_reacquire=lambda: reacquired.append("digest") or 1.5
+    ) as judge:
+        kwargs = captured["kwargs"]
+        assert kwargs["lease"] is judge.session.lease
+        assert kwargs["jobs_db"] == jobs_dir() / "jobs.sqlite3"
+        before = len(unloaded)
+        kwargs["on_release"]()  # the judge unloads Selene while the app job runs (D-32)
+        assert len(unloaded) == before + 1 and unloaded[-1] == HOST
+        assert kwargs["on_reacquire"]() == 1.5 and reacquired == ["digest"]
+        _meminfo(tmp_path, 1.0, "meminfo")  # memory dropped while the lease was away
+        with pytest.raises(EvalError) as low:
+            kwargs["on_reacquire"]()
+        assert low.value.error_code == "insufficient_memory"
+    with _pass("eval_generation", meminfo_path=_meminfo(tmp_path, 12.0, "m2")):
+        before = len(unloaded)
+        captured["kwargs"]["on_release"]()  # the generation pass shares the app's Qwen: nothing to unload
+        assert len(unloaded) == before
+
+
+def test_refuse_synthetic_env_outside_dry_run() -> None:
+    with pytest.raises(EvalError) as refused:
+        rag_run.refuse_synthetic_env({"WSI_ALLOW_SYNTHETIC_CORPUS": "1"}, dry_run=False)
+    assert refused.value.error_code == "synthetic_refused" and refused.value.exit_code == 2
+    assert "WSI_ALLOW_SYNTHETIC_CORPUS" in str(refused.value)
+    rag_run.refuse_synthetic_env({"WSI_ALLOW_SYNTHETIC_CORPUS": "1"}, dry_run=True)
+    rag_run.refuse_synthetic_env({}, dry_run=False)
+    rag_run.refuse_synthetic_env({"WSI_ALLOW_SYNTHETIC_CORPUS": ""}, dry_run=False)  # empty is not set
+    rag_run.refuse_synthetic_env({"PATH": "/usr/bin"}, dry_run=False)
+    with pytest.raises(EvalError):
+        rag_run.refuse_synthetic_env({"WSI_ALLOW_SYNTHETIC_CORPUS": "0"}, dry_run=False)  # set means set
