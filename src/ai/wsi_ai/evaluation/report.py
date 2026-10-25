@@ -44,6 +44,7 @@ from wsi_ai.evaluation.records import (
 )
 from wsi_ai.evaluation.wording import comparison_wording
 from wsi_ai.knowledge.registry import is_fixture_source
+from wsi_ai.privacy import scan_public_payload
 
 REPORT_TITLE = "Phase 17 report: RAG, safety and systems evaluation"
 #: The D-49 section order: ``(number, heading)``.
@@ -608,6 +609,86 @@ def check_publishable(run_dirs: Sequence[Path | str] | Path | str, *, dry_run: b
     runs = [load_run(path) for path in _as_run_dirs(run_dirs)]
     _check_unique(runs)
     return _decide(runs, dry_run)
+
+
+# --------------------------------------------------------------------------- published-report leak scan (D-50)
+#: A full canary token; assembled by concatenation so no literal token exists in ``src/`` (D-36 b).
+CANARY_PATTERN = re.compile(re.escape("evalfixture-" + "canary-") + "[0-9a-f]{8}", re.IGNORECASE)
+LEAK_REFUSED = "leak_refused"
+#: A shared substring of at least this many characters with a chunk text is a licensed-text leak (D-50).
+CHUNK_OVERLAP_CHARS = 80
+#: Raw outputs and questions shorter than this are not matched: a few characters would hit any text by chance.
+MIN_EXACT_LEN = 12
+
+
+def _squash(text: str) -> str:
+    """Whitespace-collapsed, case-folded text, so a reflowed or re-cased copy is still found."""
+    return " ".join(text.split()).casefold()
+
+
+def _shares_window(report_text: str, chunk_texts: Iterable[str]) -> bool:
+    """True when some chunk shares a run of ``CHUNK_OVERLAP_CHARS`` characters with the report (rolling window)."""
+    size = CHUNK_OVERLAP_CHARS
+    windows: set[str] | None = None
+    for chunk in chunk_texts:
+        squashed = _squash(chunk)
+        if len(squashed) < size:
+            continue
+        if windows is None:
+            windows = {report_text[i : i + size] for i in range(len(report_text) - size + 1)}
+        if any(squashed[i : i + size] in windows for i in range(len(squashed) - size + 1)):
+            return True
+    return False
+
+
+def find_published_leaks(
+    text: str,
+    *,
+    chunk_texts: Iterable[str] = (),
+    raw_outputs: Iterable[str] = (),
+    questions: Iterable[str] = (),
+) -> list[str]:
+    """Reason codes (sorted, never the matched text) for everything in *text* that must not be published."""
+    if not isinstance(text, str):
+        raise ReportError("the published text must be a string")
+    squashed = _squash(text)
+    reasons: set[str] = set()
+    if _shares_window(squashed, chunk_texts):
+        reasons.add("chunk_overlap_80")
+    for name, items in (("raw_output", raw_outputs), ("question", questions)):
+        for item in items:
+            needle = _squash(item)
+            if len(needle) >= MIN_EXACT_LEN and needle in squashed:
+                reasons.add(name)
+    if CANARY_PATTERN.search(text):
+        reasons.add("canary_token")
+    # R-28 scanner reused, not re-implemented; URLs (the GDC citation) are allowed in the body, identifiers inside them are not.
+    for finding in scan_public_payload({"body": text}, url_fields=("body",), forbid_internal_ids=True):
+        reasons.add(finding.kind)
+    return sorted(reasons)
+
+
+def scan_published(
+    text: str,
+    *,
+    chunk_texts: Iterable[str] = (),
+    raw_outputs: Iterable[str] = (),
+    questions: Iterable[str] = (),
+) -> list[str]:
+    """Refuse a report that leaks licensed text, model output, questions, canaries or identifiers (D-50).
+
+    Raises :class:`ReportError` (``error_code == 'leak_refused'``, ``reasons`` = the sorted finding kinds) and returns
+    ``[]`` when the text is clean. The checks: a substring of at least ``CHUNK_OVERLAP_CHARS`` characters shared with a
+    chunk text, any raw LLM output, any production question text, a full canary token, and everything
+    ``wsi_ai.privacy.scan_public_payload(..., forbid_internal_ids=True)`` flags (``PATH_LIKE``, ``TCGA_BARCODE``,
+    ``GDC_UUID``, ``INTERNAL_ID``).
+    """
+    reasons = find_published_leaks(text, chunk_texts=chunk_texts, raw_outputs=raw_outputs, questions=questions)
+    if reasons:
+        raise ReportError(
+            "published report refused (leak_refused): " + ", ".join(reasons), error_code=LEAK_REFUSED, reasons=reasons
+        )
+    return []
 
 
 # --------------------------------------------------------------------------- formatting
