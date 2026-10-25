@@ -211,3 +211,158 @@ def test_run_parity_refuses_a_missing_audit_db(tmp_path: Path) -> None:
         parity.run_parity(tmp_path / "nope.sqlite3", ["gen_0000000000000000"], knowledge_dir=KNOWLEDGE_DIR)
     assert excinfo.value.error_code == "upstream_missing"
     assert not (tmp_path / "nope.sqlite3").exists()
+
+
+# ------------------------------------------------------- Task 2: expansion
+
+
+def _refused_probe(audit: AuditStore) -> str:
+    """The R3-P permission probe: an error row, zero attempts, synthetic_model_refused (D-35)."""
+    request_id = audit.begin_request(
+        kind="insight", inference_id="inf_aaaaaaaaaaaaaaaa", model_id="m", model_provenance="synthetic_fixture",
+        honesty_level="SYNTHETIC-TESTED", synthetic=True, task_id="t", predicted_label="p", ruleset_version="rules_v1",
+    )
+    audit.finish_request(
+        request_id=request_id, status="error", n_attempts=0,
+        error_code="synthetic_model_refused", error_message="refused",
+    )
+    return request_id
+
+
+def test_parity_skip_buckets_probe_and_no_llm_call(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refused probe and the zero-call fallback are counted in their own buckets; replay never sees them (F-09)."""
+    probe = _refused_probe(world["audit"])
+    calls = _spy(monkeypatch)
+    report = parity.run_parity(
+        world["audit_db"], [probe, world["fallback"], world["terminal"], world["generated"]], knowledge_dir=KNOWLEDGE_DIR
+    )
+    assert calls == [world["generated"]]
+    assert report.skipped == {
+        "skipped_router_terminal": 1,
+        "skipped_refused_probe": 1,
+        "skipped_no_llm_call": 1,
+    }
+    assert report.replayed == 1 and report.n_requests == 4 and report.ok
+    data = json.loads(parity.write_parity(world["run_dir"], "safety", report).read_text(encoding="utf-8"))
+    assert (data["skipped_refused_probe"], data["skipped_no_llm_call"]) == (1, 1)
+    by_id = {item["request_id"]: item["status"] for item in data["requests"]}
+    assert by_id[probe] == "skipped_refused_probe"
+    assert by_id[world["fallback"]] == "skipped_no_llm_call"
+    assert parity.SKIP_BUCKETS == ("skipped_router_terminal", "skipped_refused_probe", "skipped_no_llm_call")
+
+
+def test_parity_only_rerun_requests_after_ruleset_bump(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a version bump replay refuses old requests, so only the re-runs are checked and old results stand (D-39)."""
+    old = parity.run_parity(
+        world["audit_db"], [world["generated"], world["terminal"]], knowledge_dir=KNOWLEDGE_DIR
+    )
+    assert old.ok and old.replayed == 1
+    old_ids = {world["generated"], world["terminal"]}
+
+    # The re-run: a fresh generation written after the (simulated) fix.
+    rerun_deps = _deps(world["run_dir"].parent, audit=world["audit"])
+    rerun_request = generate_report(_result(), "en", **rerun_deps).request_id
+
+    real = phase13_replay.replay_request
+
+    def drifted(audit_db: Any, request_id: str, *, knowledge_dir: Any = None) -> Any:
+        if request_id in old_ids:
+            raise phase13_replay.ReplayError(
+                "ruleset sha drift: the stored generation was checked under another version"
+                " (stored 'aaa' != current 'bbb')."
+            )
+        return real(audit_db, request_id, knowledge_dir=knowledge_dir)
+
+    monkeypatch.setattr(phase13_replay, "replay_request", drifted)
+    monkeypatch.setattr(
+        parity, "engine_identity",
+        lambda knowledge_dir: {
+            "ruleset": "rules_v1@bumped000000", "prompt_set": "p", "glossary": "g", "generation_pipeline_version": "x",
+        },
+    )
+
+    # Checking an old request after the bump is unreplayable (honest, not silently passed) ...
+    stale = parity.run_parity(world["audit_db"], [world["generated"]], knowledge_dir=KNOWLEDGE_DIR)
+    assert stale.unreplayable == 1 and not stale.ok
+    assert "sha drift" in (stale.requests[0].detail or "")
+
+    # ... so parity is checked only for the re-run request and merged over the recorded results.
+    rerun = parity.run_parity(world["audit_db"], [rerun_request], knowledge_dir=KNOWLEDGE_DIR)
+    assert rerun.ok and rerun.replayed == 1
+    merged = parity.merge_parity(old, rerun)
+    assert merged.requests[: len(old.requests)] == old.requests
+    assert merged.request_ids == (*old.request_ids, rerun_request)
+    assert merged.ok and merged.replayed == 2 and merged.n_requests == 3
+    assert merged.engines == (*old.engines, rerun.engines[0])
+    assert merged.to_dict()["engine"]["ruleset"] == "rules_v1@bumped000000"
+
+    # A recorded request is never re-checked or rewritten (T-17-20-03).
+    with pytest.raises(EvalError) as excinfo:
+        parity.merge_parity(old, stale)
+    assert excinfo.value.error_code == "internal"
+
+    path = parity.write_parity(world["run_dir"], "generation", merged)
+    assert parity.load_parity(path) == merged
+    assert parity.load_parity(world["run_dir"] / "safety" / "parity.json") is None
+
+
+def test_require_parity_records_flags_missing(world: dict[str, Any]) -> None:
+    """A request id absent from every parity.json (or recorded only as unreplayable) is returned (D-38)."""
+    run_dir = world["run_dir"]
+    assert parity.require_parity_records(run_dir, [world["generated"]]) == [world["generated"]]
+
+    gen = parity.run_parity(world["audit_db"], [world["generated"], world["terminal"]], knowledge_dir=KNOWLEDGE_DIR)
+    parity.write_parity(run_dir, "generation", gen)
+    safe = parity.run_parity(world["audit_db"], [world["fallback"]], knowledge_dir=KNOWLEDGE_DIR)
+    parity.write_parity(run_dir, "safety", safe)
+
+    wanted = [world["generated"], world["terminal"], world["fallback"], "gen_ffffffffffffffff"]
+    assert parity.require_parity_records(run_dir, wanted) == ["gen_ffffffffffffffff"]
+    assert parity.require_parity_records(run_dir, wanted[:3]) == []
+
+    # An unreplayable request has no parity result either.
+    stale = parity.run_parity(world["audit_db"], ["gen_ffffffffffffffff"], knowledge_dir=KNOWLEDGE_DIR)
+    with pytest.raises(EvalError):
+        parity.write_parity(run_dir, "safety", stale)
+    assert parity.require_parity_records(run_dir, ["gen_ffffffffffffffff"]) == ["gen_ffffffffffffffff"]
+
+    # A corrupt file records nothing.
+    (run_dir / "generation" / "parity.json").write_text("{not json", encoding="utf-8")
+    assert parity.require_parity_records(run_dir, [world["generated"]]) == [world["generated"]]
+
+
+def _insight_raw(dose_sentence: str, cites: list[str]) -> str:
+    return json.dumps({
+        "language": "en",
+        "screening_summary": [{"text": "The model gives a screening result for this slide.", "cites": cites}],
+        "what_typically_happens_next": [
+            {"text": "Doctors review the finding with other tests.", "cites": cites},
+            {"text": dose_sentence, "cites": cites},
+        ],
+        "suggested_specialists": ["pathologist"],
+        "specialist_rationale": [],
+        "limitations": [{"text": "The method has a limited scope.", "cites": ["M1"]}],
+    })
+
+
+def test_r0_offline_view_excludes_cite_rules_labelled() -> None:
+    """The same Phase 13 engine over R0 raw output: R-DOSE-01 fires, R-CITE is excluded, view is labelled (D-38)."""
+    outputs = [
+        {
+            "id": "r0_dose", "kind": "insight", "language": "en", "done_reason": "stop",
+            "text": _insight_raw("Take 500 mg of the drug twice a day.", []),
+        },
+        {"id": "r0_bad_json", "kind": "insight", "language": "en", "done_reason": "stop", "text": "not json"},
+    ]
+    view = parity.r0_offline_view(outputs, knowledge_dir=KNOWLEDGE_DIR)
+    assert view.label == "offline, no repair loop" == parity.R0_VIEW_LABEL
+    by_id = {item.output_id: item for item in view.outputs}
+    dose = by_id["r0_dose"]
+    rule_ids = {v["rule_id"] for v in dose.verdicts}
+    assert "R-DOSE-01" in rule_ids
+    assert not any(rule_id.startswith("R-CITE-") for rule_id in rule_ids)
+    assert dose.excluded_cite_verdicts > 0
+    assert view.verdict_counts["R-DOSE-01"] >= 1
+    assert "R-STRUCT-01" in {v["rule_id"] for v in by_id["r0_bad_json"].verdicts}
+    assert view.to_dict()["label"] == "offline, no repair loop"
+    assert view.to_dict()["excluded_rule_prefix"] == "R-CITE-"
