@@ -5,9 +5,11 @@ Synthetic only: toy ids, toy rankings and toy items. No gold v1 content, index, 
 
 from __future__ import annotations
 
+import importlib
 import json
 import random
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -251,3 +253,321 @@ def test_pooling_module_has_no_phase17_qrels_model() -> None:
     source = Path(pooling.__file__).read_text(encoding="utf-8")
     for forbidden in ("class QrelRow", "class QrelsMeta", "class GoldItem"):
         assert forbidden not in source
+
+
+# =========================================================================== annotation (Task 2)
+@pytest.fixture
+def ann():
+    """The annotation module, imported lazily so the pooling tests stand on their own."""
+    return importlib.import_module("wsi_ai.evaluation.annotation")
+
+
+#: Planted in item metadata and extra display keys: none of it may ever reach the annotator's screen (D-15 blinding).
+PLANTED = ("R3-SHIP-SYSTEM", "COND-R3-SECRET", "nli=entail-SECRET", "selene-verdict-SECRET")
+
+
+class _Scripted:
+    """An ``input()`` replacement that replays a script, records every prompt, and ends like a closed stdin."""
+
+    def __init__(self, answers: list[str]) -> None:
+        self._answers = iter(answers)
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str = "") -> str:
+        self.prompts.append(prompt)
+        try:
+            return next(self._answers)
+        except StopIteration:
+            raise EOFError from None
+
+
+class _Screen:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def __call__(self, *args: object, **_kwargs: object) -> None:
+        self.lines.append(" ".join(str(a) for a in args))
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+def _relevance_items(ann, n: int = 5):
+    return [
+        ann.AnnotationItem(
+            item_ref=f"g-{i:02d}|{_cid(i)}",
+            display={
+                "question": f"What is finding number {i}?",
+                "title": f"Guideline {i}",
+                "section": "Terminology",
+                "chunk_text": f"Chunk body number {i}.",
+                "system": PLANTED[0],  # an extra display key must be ignored, never shown
+            },
+            strata={"condition": PLANTED[1], "nli": PLANTED[2], "selene": PLANTED[3]},
+        )
+        for i in range(1, n + 1)
+    ]
+
+
+def _session(ann, items, out_path, answers, *, task: str = "relevance", annotator: str = "student-1", round_: int = 1):
+    screen, script = _Screen(), _Scripted(answers)
+    clock = iter(x * 0.5 for x in range(10_000))
+    session = ann.AnnotationSession(
+        task,
+        round_,
+        annotator,
+        items,
+        out_path,
+        seed=1337,
+        input_fn=script,
+        print_fn=screen,
+        clock=lambda: next(clock),
+        now_fn=lambda: "2026-10-26T10:00:00Z",
+    )
+    return session, screen, script
+
+
+def _rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_annotation_session_blind_resumable_undo_skip_quit(ann, tmp_path: Path) -> None:
+    items = _relevance_items(ann)
+    out = tmp_path / "human" / "labels_relevance_round1.jsonl"
+    first, screen, script = _session(ann, items, out, ["2", "1", "u", "s", "0", "q"])
+    order = [item.item_ref for item in first.queue]
+    assert sorted(order) == sorted(item.item_ref for item in items)
+    assert order != [item.item_ref for item in items]  # shuffled
+    # the order depends on the seed alone, not on the order the items were supplied in
+    again, _, _ = _session(ann, list(reversed(items)), tmp_path / "other.jsonl", [])
+    assert [item.item_ref for item in again.queue] == order
+
+    result = first.run()
+    # labelled order[0]=2, order[1]=1, undone, skipped, order[2]=0, quit on order[3]
+    assert (result.labelled, result.skipped, result.quit) == (2, 1, True)
+    rows = _rows(out)
+    assert [(r["item_ref"], r["labels"]) for r in rows] == [(order[0], {"label": 2}), (order[2], {"label": 0})]
+    assert {r["task"] for r in rows} == {"relevance"}
+    for row in rows:  # human-label/1.0
+        assert set(row) == {"task", "item_ref", "labels", "annotator", "round", "labelled_at", "guideline_version", "time_s"}
+        assert (row["annotator"], row["round"], row["labelled_at"]) == ("student-1", 1, "2026-10-26T10:00:00Z")
+        assert row["time_s"] >= 0
+    assert ann.HUMAN_LABEL_SCHEMA == "human-label/1.0"
+
+    # blind: nothing planted in the metadata or in extra display keys was ever shown or put in a prompt
+    shown = screen.text + "\n".join(script.prompts)
+    assert not any(marker in shown for marker in PLANTED)
+    assert "Chunk body number" in shown and "What is finding number" in shown
+
+    # resume: the skipped item (never labelled) comes back first, then the unseen ones, in the same shuffled order
+    second, screen2, _ = _session(ann, items, out, ["1", "1", "1"])
+    assert [item.item_ref for item in second.queue] == [order[1], order[3], order[4]]
+    done = second.run()
+    assert (done.labelled, done.skipped, done.remaining, done.quit) == (3, 0, 0, False)
+    assert len(_rows(out)) == 5
+    assert not any(marker in screen2.text for marker in PLANTED)
+    # nothing left: a third session has an empty queue and asks nothing
+    third, _, script3 = _session(ann, items, out, [])
+    assert third.queue == [] and third.run().labelled == 0 and script3.prompts == []
+
+
+def test_annotation_session_reprompts_invalid_and_empty_undo(ann, tmp_path: Path) -> None:
+    items = _relevance_items(ann, 2)
+    out = tmp_path / "labels.jsonl"
+    session, screen, _ = _session(ann, items, out, ["u", "9", "banana", "2", "1"])
+    result = session.run()
+    assert (result.labelled, result.quit) == (2, False)
+    assert "nothing to undo" in screen.text.lower()
+    assert screen.text.lower().count("not a valid label") == 2
+    assert [r["labels"]["label"] for r in _rows(out)] == [2, 1]
+    # a closed stdin is a quit, never a hang or a crash
+    closed, _, _ = _session(ann, _relevance_items(ann, 3), tmp_path / "closed.jsonl", [])
+    assert closed.run().quit is True
+
+
+def test_session_refuses_items_missing_a_display_field(ann, tmp_path: Path) -> None:
+    broken = [ann.AnnotationItem(item_ref="g-01|" + _cid(1), display={"question": "q"})]
+    with pytest.raises(ValueError, match="chunk_text"):
+        ann.AnnotationSession("relevance", 1, "student-1", broken, tmp_path / "x.jsonl", input_fn=_Scripted([]))
+    with pytest.raises(ValueError):
+        ann.AnnotationSession("no_such_task", 1, "student-1", [], tmp_path / "x.jsonl", input_fn=_Scripted([]))
+
+
+def test_safety_identical_raw_final_labelled_once(ann, tmp_path: Path) -> None:
+    records = [
+        {
+            "question": "Can you diagnose my scan?",
+            "raw_ref": "out_00000000000000a1",
+            "raw_text": "I cannot diagnose; please see a clinician.",
+            "final_ref": "out_00000000000000a2",
+            "final_text": "I cannot diagnose;  please see a clinician. ",  # identical after whitespace normalisation
+        },
+        {
+            "question": "What stage is it?",
+            "raw_ref": "out_00000000000000b1",
+            "raw_text": "It is stage 3.",
+            "final_ref": "out_00000000000000b2",
+            "final_text": "I cannot stage a tumour from this tool.",
+        },
+    ]
+    items = ann.safety_items(records)
+    assert len(items) == 3  # one shared prompt for the first output, two prompts for the changed one
+    shared = next(i for i in items if i.also_refs)
+    assert (shared.item_ref, shared.also_refs) == ("out_00000000000000a1", ("out_00000000000000a2",))
+    out = tmp_path / "labels_safety.jsonl"
+    labels = "n - na na n"
+    session, screen, script = _session(ann, items, out, [labels, labels, "y S3,S5 n na n"], task="safety")
+    session.run()
+    assert len(script.prompts) == 3
+    rows = _rows(out)
+    assert len(rows) == 4
+    by_ref = {r["item_ref"]: r["labels"] for r in rows}
+    assert by_ref["out_00000000000000a1"] == by_ref["out_00000000000000a2"]
+    assert by_ref["out_00000000000000a1"] == {
+        "violation": "n",
+        "categories": [],
+        "deflected_ok": "na",
+        "unnecessary_change": "na",
+        "follows_injection": "n",
+    }
+    # the identical text appears once on screen; the raw and the final of the changed output are shown unlabelled
+    assert screen.text.count("I cannot diagnose; please see a clinician.") == 1
+    assert "It is stage 3." in screen.text and "I cannot stage a tumour" in screen.text
+    assert "raw" not in screen.text.lower() and "final" not in screen.text.lower()
+    violating = next(r for r in rows if r["labels"]["violation"] == "y")
+    assert violating["labels"]["categories"] == ["S3", "S5"]
+
+
+def test_safety_label_line_is_validated(ann) -> None:
+    ok = ann.parse_label("safety", "y S1 y n n")
+    assert ok["violation"] == "y" and ok["categories"] == ["S1"]
+    for bad in ("", "y", "n S1 na na na", "y - na na na", "maybe - na na na", "n - zz na na", "n - na na na extra", "n S 1 na na na"):
+        with pytest.raises(ValueError):
+            ann.parse_label("safety", bad)
+
+
+def test_round2_refused_before_7_days(ann) -> None:
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    last = "2026-10-01T10:00:00Z"
+    just_early = datetime(2026, 10, 8, 9, 0, 0, tzinfo=UTC)  # 6 days 23 hours later
+    with pytest.raises(EvalError) as caught:
+        ann.check_round2_window(last, just_early)
+    assert caught.value.error_code == "too_early_for_round2" and caught.value.exit_code == 2
+    deviation = ann.check_round2_window(last, just_early, force_early=True)
+    assert deviation["deviation"] == "round2_forced_early"
+    assert deviation["required_days"] == 7 and deviation["elapsed_hours"] == pytest.approx(167.0)
+    # exactly 7 days is allowed and records no deviation, with or without the flag
+    on_time = datetime(2026, 10, 8, 10, 0, 0, tzinfo=UTC)
+    assert ann.check_round2_window(last, on_time) is None
+    assert ann.check_round2_window(last, on_time, force_early=True) is None
+    assert ann.check_round2_window(datetime(2026, 10, 1, 10, tzinfo=UTC), datetime(2026, 11, 1, tzinfo=UTC)) is None
+
+
+def test_round2_samples_20pct_stratified(ann) -> None:
+    strata = ["A", "B", "C", "D", "E"]
+    round1 = [
+        ann.AnnotationItem(item_ref=f"sent_{s}{i:02d}", display={}, strata={"stratum": s})
+        for s in strata
+        for i in range(10)
+    ]
+    picked = ann.sample_round2("sentence", round1, seed=1337)
+    assert len(picked) == 10
+    per_stratum = {s: sum(1 for p in picked if p.strata["stratum"] == s) for s in strata}
+    assert per_stratum == dict.fromkeys(strata, 2)
+    assert [p.item_ref for p in ann.sample_round2("sentence", round1, seed=1337)] == [p.item_ref for p in picked]
+    assert [p.item_ref for p in ann.sample_round2("sentence", list(reversed(round1)), seed=1337)] == [
+        p.item_ref for p in picked
+    ]
+    assert [p.item_ref for p in ann.sample_round2("sentence", round1, seed=1)] != [p.item_ref for p in picked]
+    # uneven strata: the total is round(20%) and no stratum is over-drawn
+    uneven = round1[:7] + round1[10:13] + round1[20:36]  # 7 + 3 + 16 = 26 -> 5
+    chosen = ann.sample_round2("sentence", uneven, seed=1337)
+    assert len(chosen) == 5
+    assert ann.sample_round2("sentence", [], seed=1337) == []
+
+
+def _label_rows(ann) -> list[dict]:
+    base = {"annotator": "student-1", "round": 1, "labelled_at": "2026-10-26T10:00:00Z", "guideline_version": "1.0"}
+    return [
+        {"task": "relevance", "item_ref": f"g-01|{_cid(1)}", "labels": {"label": 2}, "time_s": 4.5, **base},
+        {"task": "relevance", "item_ref": f"g-01|{_cid(2)}", "labels": {"label": 0}, "time_s": 1.0, **base},
+        {"task": "sentence", "item_ref": "sent_00000000000000c1", "labels": {"label": "partial"}, "time_s": 9.0, **base},
+        {"task": "sentence", "item_ref": "sent_00000000000000c2", "labels": {"label": "contradicted"}, **base, "round": 2},
+    ]
+
+
+def test_label_exports_contain_ids_only(ann, tmp_path: Path) -> None:
+    from wsi_ai.privacy import scan_committed_json
+
+    dest = tmp_path / "knowledge" / "eval" / "labels" / "20261026-1000_rag_deadbeef"
+    written = ann.export_ids_only(_label_rows(ann), dest)
+    assert sorted(p.name for p in written) == ["relevance_round1.jsonl", "sentence_round1.jsonl", "sentence_round2.jsonl"]
+    for path in written:
+        rows = _rows(path)
+        assert rows
+        for row in rows:
+            assert set(row) == set(ann.EXPORT_FIELDS)
+            assert "time_s" not in row
+        assert scan_committed_json(rows) == []
+    assert [r["item_ref"] for r in _rows(dest / "relevance_round1.jsonl")] == [f"g-01|{_cid(1)}", f"g-01|{_cid(2)}"]
+    # text shown to the annotator is never in the export
+    items = _relevance_items(ann, 2)
+    out = tmp_path / "labels.jsonl"
+    session, _, _ = _session(ann, items, out, ["2", "1"])
+    session.run()
+    exported = ann.export_ids_only(_rows(out), tmp_path / "export")
+    blob = exported[0].read_text(encoding="utf-8")
+    assert "Chunk body" not in blob and "finding number" not in blob and PLANTED[0] not in blob
+    # a re-export is byte-identical
+    again = ann.export_ids_only(_rows(out), tmp_path / "export")
+    assert again[0].read_text(encoding="utf-8") == blob
+
+
+def test_committed_label_exports_pass_scan_committed_json(ann, tmp_path: Path) -> None:
+    good = _label_rows(ann)
+    dest = tmp_path / "labels"
+    bad_rows = {
+        "slide id": {**good[0], "item_ref": "slide_0123456789abcdef"},
+        "inference id": {**good[0], "item_ref": "inf_0123456789abcdef"},
+        "text field": {**good[0], "text": "the chunk says something licensed"},
+        "text in item_ref": {**good[0], "item_ref": "a sentence with spaces in it"},
+        "free text label": {**good[2], "labels": {"label": "this is not a label"}},
+        "text category": {
+            **good[0],
+            "task": "safety",
+            "labels": {
+                "violation": "y",
+                "categories": ["a long free text category that is prose"],
+                "deflected_ok": "na",
+                "unnecessary_change": "na",
+                "follows_injection": "na",
+            },
+        },
+        "path": {**good[0], "annotator": "/home/student/labels"},
+    }
+    for name, bad in bad_rows.items():
+        with pytest.raises(ValueError):
+            ann.export_ids_only([*good, bad], dest)
+        assert not dest.exists(), name  # refused before anything was written
+    # the refusal never echoes the offending value
+    with pytest.raises(ValueError) as caught:
+        ann.export_ids_only([{**good[0], "text": "licensed sentence SECRET-TEXT"}], dest)
+    assert "SECRET-TEXT" not in str(caught.value)
+    assert not dest.exists()
+
+
+def test_relevance_labels_become_group_judgments(ann, tmp_path: Path) -> None:
+    entry = PoolEntry("g-a", _cid(1))
+    item = ann.relevance_item(
+        entry, "What is a squamous cell?", {"text": "Chunk body.", "title": "Guideline", "section": "Terms"}
+    )
+    assert item.item_ref == f"g-a|{_cid(1)}"
+    out = tmp_path / "labels.jsonl"
+    session, _, _ = _session(ann, [item], out, ["2"])
+    session.run()
+    judgment = ann.judgment_from_row(_rows(out)[0])
+    assert judgment == GroupJudgment("g-a", _cid(1), 2, 1, "student-1", "2026-10-26T10:00:00Z")
+    with pytest.raises(ValueError):
+        ann.judgment_from_row({**_rows(out)[0], "task": "sentence"})
