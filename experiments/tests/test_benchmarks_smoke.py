@@ -944,7 +944,9 @@ def e2e(_benchmarks_on_path):
 
 def _p4_world(tmp_path: Path) -> dict[str, Any]:
     """A synthetic dev slide with a synthetic inference in a SOURCE processed tree (the real one is never touched)."""
-    from wsi_ai.inference.synthetic_fixture import write_synthetic_inference_for_manifest
+    from wsi_ai.inference.synthetic_fixture import (
+        write_synthetic_inference_for_manifest,
+    )
 
     data_dir, manifest_dir, slide_id = _synthetic_slide(tmp_path)
     src_processed, models = tmp_path / "src_processed", tmp_path / "real_models"
@@ -1017,6 +1019,7 @@ def test_report_e2e_refuses_a_test_split_slide_before_anything_is_created(e2e, t
     assert e2e.main(_p4_argv(tmp_path, world, "--repeats", "1")) == 2
     assert "usage" in capsys.readouterr().out
     assert not (tmp_path / "run36").exists()  # no systems directory, no store, no lease file
+    (tmp_path / "second").mkdir()
     unlisted = _p4_world(tmp_path / "second")
     unlisted["labels"].write_text("slide_id,split\nsomebody_else,train\n", encoding="utf-8")
     assert e2e.main(_p4_argv(tmp_path / "second", unlisted, "--repeats", "1")) == 2  # not in the CSV and not CMU-1: refused too
