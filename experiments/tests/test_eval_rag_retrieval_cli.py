@@ -201,6 +201,185 @@ def test_help_lists_init_and_preflight(tmp_path: Path) -> None:
     assert "init" in result.stdout and "preflight" in result.stdout
 
 
+# --------------------------------------------------------------------------- preflight (17-09 task 2)
+SWAPPED_CHECKS = ("llm_digest", "bge_m3_digest", "selene_digest")
+
+
+def _init(world: RagWorld, runs: Path, kind: str = "ragdev") -> Path:
+    """``init --kind <kind>`` in dry-run mode; returns the absolute run directory."""
+    result = cli(world, runs, "init", "--kind", kind, DRY)
+    assert result.returncode == 0, result.stderr
+    return Path(json.loads(result.stdout)["run_dir"])
+
+
+def _preflight_json(run_dir: Path) -> dict:
+    return json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))
+
+
+def test_preflight_dry_run_writes_preflight_json_with_absolute_paths(world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    result = cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY)
+    assert result.returncode == 0, result.stderr
+    printed = json.loads(result.stdout)
+    assert printed["ok"] is True and printed["stage"] == "retrieval" and printed["split"] == "dev"
+    assert printed["preflight"] == str(run_dir / "preflight.json")
+
+    report = _preflight_json(run_dir)
+    assert report["schema"] == "rag-preflight/1.0"
+    assert report["stage"] == "retrieval" and report["split"] == "dev" and report["dry_run"] is True
+    assert report["run_id"] == run_dir.name and report["ok"] is True
+    checks = report["checks"]
+    for name in ("index", "gold", "protocol"):
+        assert checks[name]["ok"] is True and checks[name]["status"] == "ok", (name, checks[name])
+        assert name in report["required"]
+    # the digest checks of a dry run are recorded as skipped and never pass silently as ok
+    for name in SWAPPED_CHECKS:
+        entry = checks[name]
+        assert entry["ok"] is False and entry["status"] == "skipped" and "skipped: dry run" in entry["detail"], (name, entry)
+        assert name not in report["required"]
+    assert checks["index_fixture_free"]["status"] == "skipped"
+    assert all(set(entry) >= {"ok", "detail", "status", "error_code"} for entry in checks.values())
+
+    machine = report["machine"]
+    assert machine["mem_available_gib"] > 0 and machine["swap_free_gib"] >= 0
+    top = machine["top_rss"]
+    assert 1 <= len(top) <= 5 and top == sorted(top, key=lambda row: -row["rss_mib"])
+    assert all(isinstance(row["pid"], int) and isinstance(row["name"], str) and row["rss_mib"] >= 0 for row in top)
+
+    resolved = report["resolved_paths"]
+    assert {"gold_set", "indexes_dir", "runs_dir", "assistant_dir", "jobs_dir", "audit_db", "frozen"} <= set(resolved)
+    assert all(Path(value).is_absolute() for value in resolved.values())
+    assert Path(resolved["runs_dir"]) == runs.resolve() and Path(resolved["gold_set"]) == world.gold_dir
+    assert Path(report["run_dir"]) == run_dir
+
+
+def test_preflight_json_is_git_ignored() -> None:
+    probe = "experiments/runs/20260101-0000_ragdev_00000000/preflight.json"
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", probe], capture_output=True, check=False, cwd=str(EXPERIMENTS.parent)
+    )
+    assert result.returncode == 0, "preflight.json holds absolute paths and must stay git-ignored"
+
+
+def test_preflight_refuses_unverified_index(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = _init(fresh_world, runs)
+    chunks = fresh_world.indexes_dir / fresh_world.index_id / "chunks.jsonl"
+    chunks.write_bytes(chunks.read_bytes() + b"\n")
+    result = cli(fresh_world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY)
+    assert result.returncode == 4, result.stderr
+    assert stderr_error(result)["error"] == "index_unavailable"
+    report = _preflight_json(run_dir)  # the file is still written, with every check recorded
+    assert report["ok"] is False
+    assert report["checks"]["index"]["ok"] is False and report["checks"]["index"]["error_code"] == "index_unavailable"
+    assert report["checks"]["gold"]["ok"] is True
+
+
+def test_preflight_test_split_requires_frozen_joint(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = _init(fresh_world, runs)
+    args = ("preflight", "--run", str(run_dir), "--stage", "retrieval", "--split", "test", DRY)
+    refused = cli(fresh_world, runs, *args)
+    assert refused.returncode == 2, refused.stderr
+    assert stderr_error(refused)["error"] == "protocol_not_frozen"
+    assert _preflight_json(run_dir)["checks"]["frozen_joint"]["ok"] is False
+    # the dev split never needs the freeze file
+    dev = cli(fresh_world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY)
+    assert dev.returncode == 0, dev.stderr
+    assert _preflight_json(run_dir)["checks"]["frozen_joint"]["status"] == "not_required"
+    # a committed joint block opens the test split
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    allowed = cli(fresh_world, runs, *args)
+    assert allowed.returncode == 0, allowed.stderr
+    report = _preflight_json(run_dir)
+    assert report["split"] == "test" and report["checks"]["frozen_joint"]["ok"] is True
+    assert "frozen_joint" in report["required"]
+
+
+def test_preflight_stage_required_sets(world: RagWorld, tmp_path: Path) -> None:
+    """Stages differ in what they require: a failing optional check is recorded but does not fail the command."""
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    seen: dict[str, list[str]] = {}
+    for stage in ("retrieval", "generation", "judge", "nli", "safety", "audit", "systems"):
+        result = cli(world, runs, "preflight", "--run", str(run_dir), "--stage", stage, DRY)
+        report = _preflight_json(run_dir)
+        seen[stage] = report["required"]
+        assert report["stage"] == stage
+        if result.returncode != 0:  # only a required dry-run check may fail the synthetic world
+            assert stderr_error(result)["error"] in {report["checks"][name]["error_code"] for name in report["required"]}
+    assert {"index", "gold", "protocol"} <= set(seen["retrieval"])
+    assert {"index", "gold", "protocol", "upstream_symbols"} <= set(seen["generation"])
+    assert "safety_suite" in seen["safety"] and "safety_suite" not in seen["retrieval"]
+    assert "upstream_symbols" in seen["systems"]
+
+
+def test_cli_errors_are_json_on_stderr_with_d11_exit_codes(world: RagWorld, fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    cfgsha8 = load_rag_config(world.config_path).cfgsha8
+    # an unknown run directory (a valid run id that does not exist)
+    unknown = cli(world, runs, "preflight", "--run", f"20260101-0000_ragdev_{cfgsha8}", "--stage", "retrieval", DRY)
+    assert unknown.returncode == 2 and stderr_error(unknown)["error"] == "path_outside_repo"
+    # a well-named run directory outside the runs root
+    elsewhere = tmp_path / "elsewhere" / f"20260101-0000_ragdev_{cfgsha8}"
+    elsewhere.mkdir(parents=True)
+    outside = cli(world, runs, "preflight", "--run", str(elsewhere), "--stage", "retrieval", DRY)
+    assert outside.returncode == 2 and stderr_error(outside)["error"] == "path_outside_repo"
+    # a guard refusal: the synthetic switch is set and the dry-run flag is absent
+    refused = cli(world, runs, "preflight", "--run", "x", "--stage", "retrieval")
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "synthetic_refused"
+    # runtime missing: a published index that no longer verifies
+    run_dir = _init(fresh_world, tmp_path / "runs2")
+    chunks = fresh_world.indexes_dir / fresh_world.index_id / "chunks.jsonl"
+    chunks.write_bytes(chunks.read_bytes() + b"\n")
+    missing = cli(fresh_world, tmp_path / "runs2", "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY)
+    assert missing.returncode == 4 and stderr_error(missing)["error"] == "index_unavailable"
+    # internal: an unreadable evaluation config
+    broken = world.repo / "broken_eval_config.yaml"
+    broken.write_text("schema_version: [unterminated\n", encoding="utf-8")
+    internal = cli(world, runs, "init", "--kind", "ragdev", "--config", str(broken), DRY)
+    assert internal.returncode == 6 and stderr_error(internal)["error"] == "internal"
+    # a usage error: the same one-line JSON object, exit 2
+    usage = cli(world, runs, "preflight", "--run", "x", "--stage", "no-such-stage", DRY)
+    assert usage.returncode == 2
+    last = [line for line in usage.stderr.splitlines() if line.strip()][-1]
+    assert json.loads(last)["error"] == "usage"
+
+
+def test_run_command_maps_every_failure_to_its_d11_exit_code(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds._common import run_command
+    from wsi_ai.evaluation.rag_config import EXIT_BY_CODE
+    from wsi_ai.evaluation.rag_run import EvalError
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+    from wsi_ai.runtime.paths import PathConfigError
+
+    def raising(exc: BaseException):
+        def handler(_args: object) -> int:
+            raise exc
+
+        return handler
+
+    for code, exit_code in EXIT_BY_CODE.items():
+        assert run_command(raising(EvalError(code, "m")), argparse_namespace()) == exit_code
+        assert json.loads(capsys.readouterr().err) == {"error": code, "message": "m"}
+    assert run_command(raising(GpuBusyError("held", reason="lease_held")), argparse_namespace()) == 5
+    assert json.loads(capsys.readouterr().err)["error"] == "gpu_busy"
+    assert run_command(raising(PathConfigError("bad")), argparse_namespace()) == 2
+    assert json.loads(capsys.readouterr().err)["error"] == "path_outside_repo"
+    assert run_command(raising(RuntimeError("x" * 500)), argparse_namespace()) == 6
+    internal = json.loads(capsys.readouterr().err)
+    assert internal["error"] == "internal" and internal["message"].startswith("unexpected RuntimeError") and len(internal["message"]) < 260
+    assert run_command(lambda _args: None, argparse_namespace()) == 0
+
+
+def argparse_namespace():
+    import argparse
+
+    return argparse.Namespace()
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
