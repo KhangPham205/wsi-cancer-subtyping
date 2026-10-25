@@ -1,13 +1,17 @@
-"""17-08: run directory, manifest and resumable JSONL (Task 1); gates, fingerprints, lock and passes follow (Tasks 2-3).
+"""17-08: run directory, manifest and resumable JSONL (Task 1); gates, fingerprints, lock (Task 2); passes follow (Task 3).
 
 Synthetic only: every lock, run and jobs directory is a tmp dir (the autouse ``_isolate_wsi_env`` fixture).
 """
 
 from __future__ import annotations
 
+import csv
+import dataclasses
+import hashlib
 import json
 import os
 import re
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,12 +20,16 @@ import pytest
 from wsi_ai.evaluation import rag_run
 from wsi_ai.evaluation.rag_config import (
     LoadedConfig,
+    RagFrozen,
     ResolvedPaths,
     load_rag_config,
     resolve_paths,
 )
 from wsi_ai.evaluation.rag_run import EvalError, JsonlTable, RagEvalRun
+from wsi_ai.evaluation.records import FINGERPRINT_PATTERN, config_fingerprint
 from wsi_ai.evaluation.run_manifest import load_run_manifest
+from wsi_ai.evaluation.test_lock import TestLock
+from wsi_ai.retrieval.config import RetrieverConfig
 from wsi_ai.runtime.paths import (
     assert_no_absolute_paths,
     experiments_configs_dir,
@@ -192,3 +200,374 @@ def test_jsonl_row_without_a_key_field_is_refused_and_custom_keys_work(tmp_path:
     with pytest.raises(ValueError):  # NaN is not valid JSON; a row must never poison the file
         custom.append({"qid": "n", "x": float("nan")})
     assert len(custom) == 1
+
+
+# --------------------------------------------------------------------------- Task 2: protocol commit gate
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_protocol_commit_state_untracked_staged_modified_committed(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "experiments" / "configs").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    target = repo / "experiments" / "configs" / "eval_protocol_rag.yaml"
+    target.write_text("schema: eval-protocol-rag/1.0\n", encoding="utf-8")
+
+    assert rag_run.commit_state(target) == "untracked"
+    with pytest.raises(EvalError) as untracked:
+        rag_run.require_committed(target, what="protocol")
+    assert untracked.value.error_code == "protocol_not_frozen" and untracked.value.exit_code == 2
+
+    _git(repo, "add", "experiments/configs/eval_protocol_rag.yaml")
+    assert rag_run.commit_state(target) == "staged_only"  # a plain `git diff --quiet` would call this clean
+    with pytest.raises(EvalError, match="staged_only"):
+        rag_run.require_committed(target, what="protocol")
+
+    _git(repo, "commit", "-q", "-m", "freeze")
+    assert rag_run.commit_state(target) == "committed"
+    rag_run.require_committed(target, what="protocol")
+    recorded = hashlib.sha256(target.read_bytes()).hexdigest()
+    rag_run.require_unchanged(target, recorded, what="protocol")
+
+    target.write_text("schema: eval-protocol-rag/1.0\nstatus: frozen\n", encoding="utf-8")
+    assert rag_run.commit_state(target) == "modified"
+    with pytest.raises(EvalError, match="modified"):
+        rag_run.require_committed(target, what="protocol")
+    with pytest.raises(EvalError) as changed:
+        rag_run.require_unchanged(target, recorded, what="protocol")
+    assert changed.value.error_code == "protocol_changed" and changed.value.exit_code == 2
+
+    _git(repo, "add", "experiments/configs/eval_protocol_rag.yaml")  # staged edit, still not at HEAD
+    assert rag_run.commit_state(target) == "modified"
+
+
+def test_commit_state_outside_a_repository_and_missing_file_are_not_frozen(tmp_path: Path) -> None:
+    loose = tmp_path / "loose.yaml"
+    loose.write_text("a: 1\n", encoding="utf-8")
+    assert rag_run.commit_state(loose) == "untracked"
+    with pytest.raises(EvalError) as missing:
+        rag_run.commit_state(tmp_path / "absent.yaml")
+    assert missing.value.error_code == "protocol_not_frozen"
+    with pytest.raises(ValueError):
+        rag_run.require_unchanged(loose, "not-a-sha", what="protocol")
+
+
+# --------------------------------------------------------------------------- Task 2: fingerprints and drift
+def _rcfg_identity(**override: object) -> dict:
+    base: dict = {
+        "index_id": "idx_" + "1" * 16,
+        "vectors_id": "vec_" + "2" * 16,
+        "corpus_version": "corpus-v1",
+        "kg_version": "kg-v1",
+        "embedder": {"model": "qwen3-embedding:4b", "digest": "sha256:" + "3" * 64},
+        "qf_version": "qf-1",
+        "retriever_version": "retriever-1",
+        "retriever_config": RetrieverConfig(),
+    }
+    base.update(override)
+    return base
+
+
+def _generation(**override: object) -> dict:
+    base: dict = {
+        "llm_model": "qwen3:8b-q4_K_M",
+        "llm_digest": "sha256:" + "4" * 64,
+        "ollama_version": "0.12.3",
+        "options_hash": {"insight": "5" * 64, "followup": "6" * 64},
+        "prompt_set": "prompts-1@" + "7" * 64,
+        "ruleset": "ruleset-1@" + "8" * 64,
+        "router_version": "router-1@" + "9" * 64,
+        "glossary": "glossary-1@" + "a" * 64,
+        "texts": "texts-1@" + "b" * 64,
+        "generation_pipeline_version": "gen-1",
+        "answer_schema": "answer/1",
+    }
+    base.update(override)
+    return base
+
+
+def test_fingerprint_drift_config_drift() -> None:
+    rcfg_pl = rag_run.rcfg_payload(**_rcfg_identity())
+    rcfg = config_fingerprint("rcfg", rcfg_pl)
+    gcfg_pl = rag_run.gcfg_payload(rcfg, **_generation())
+    gcfg = config_fingerprint("gcfg", gcfg_pl)
+    scfg_pl = rag_run.scfg_payload(gcfg, suite_sha256="c" * 64)
+    scfg = config_fingerprint("scfg", scfg_pl)
+    for value in (rcfg, gcfg, scfg):
+        assert FINGERPRINT_PATTERN.fullmatch(value)
+    assert gcfg_pl["rcfg"] == rcfg and scfg_pl["gcfg"] == gcfg
+    assert rcfg_pl["retriever_config"] == dataclasses.asdict(RetrieverConfig())  # tau is similarity_floor (F-20)
+    assert rcfg_pl["retriever_config"]["similarity_floor"] == 0.40
+
+    live = rag_run.live_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation(), suite_sha256="c" * 64)
+    assert live == {"rcfg": rcfg, "gcfg": gcfg, "scfg": scfg}
+    rag_run.check_drift(live, dict(live))  # identical: no error
+    assert set(rag_run.live_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation())) == {"rcfg", "gcfg"}
+
+    heavier = _rcfg_identity(retriever_config=dataclasses.replace(RetrieverConfig(), w_kg=0.5))
+    drifted = rag_run.live_fingerprints(rcfg_identity=heavier, generation=_generation(), suite_sha256="c" * 64)
+    assert drifted["rcfg"] != rcfg and drifted["gcfg"] != gcfg and drifted["scfg"] != scfg  # rcfg is embedded downstream
+    with pytest.raises(EvalError) as w_kg:
+        rag_run.check_drift(live, drifted)
+    assert w_kg.value.error_code == "config_drift" and w_kg.value.exit_code == 2
+    assert "rcfg" in str(w_kg.value)
+
+    new_prompt = rag_run.live_fingerprints(
+        rcfg_identity=_rcfg_identity(), generation=_generation(prompt_set="prompts-1@" + "0" * 64), suite_sha256="c" * 64
+    )
+    assert new_prompt["rcfg"] == rcfg and new_prompt["gcfg"] != gcfg
+    with pytest.raises(EvalError) as prompt:
+        rag_run.check_drift(live, new_prompt)
+    assert prompt.value.error_code == "config_drift"
+    assert "gcfg" in str(prompt.value) and "rcfg" not in str(prompt.value).replace("rcfg_", "")
+
+    with pytest.raises(EvalError):  # a fingerprint recorded but not computable live is drift too
+        rag_run.check_drift(live, {"rcfg": rcfg})
+    rag_run.check_drift({"rcfg": rcfg}, live)  # only the recorded keys are compared
+
+
+def test_payload_builders_refuse_incomplete_identities() -> None:
+    with pytest.raises(ValueError, match="index_id"):
+        rag_run.rcfg_payload(**_rcfg_identity(index_id=""))
+    with pytest.raises(ValueError, match="digest"):
+        rag_run.rcfg_payload(**_rcfg_identity(embedder={"model": "m"}))
+    with pytest.raises(ValueError, match="retriever_config"):
+        rag_run.rcfg_payload(**_rcfg_identity(retriever_config=None))
+    with pytest.raises(ValueError, match="rcfg"):
+        rag_run.gcfg_payload("gcfg_" + "a" * 16, **_generation())
+    with pytest.raises(ValueError, match="ruleset"):
+        rag_run.gcfg_payload("rcfg_" + "a" * 16, **_generation(ruleset=" "))
+    with pytest.raises(ValueError, match="suite_sha256"):
+        rag_run.scfg_payload("gcfg_" + "a" * 16, suite_sha256="short")
+    with pytest.raises(ValueError, match="gcfg"):
+        rag_run.scfg_payload("rcfg_" + "a" * 16, suite_sha256="c" * 64)
+
+
+def test_live_generation_identity_reads_the_shipped_pins() -> None:
+    from wsi_ai.generation.config import GenerationSettings
+
+    first = rag_run.live_generation_identity(GenerationSettings(), ollama_version="0.12.3")
+    again = rag_run.live_generation_identity(GenerationSettings(), ollama_version="0.12.3")
+    assert first == again
+    assert set(first) == set(_generation())
+    assert first["llm_digest"] and first["ruleset"].count("@") == 1 and first["prompt_set"].count("@") == 1
+    assert set(first["options_hash"]) == {"insight", "followup"}
+    other = rag_run.live_generation_identity(GenerationSettings(num_ctx=4096), ollama_version="0.12.3")
+    assert other["options_hash"] != first["options_hash"]  # runner options are part of gcfg
+    assert rag_run.gcfg_payload("rcfg_" + "a" * 16, **first)["ollama_version"] == "0.12.3"
+
+
+# --------------------------------------------------------------------------- Task 2: joint-subject test access
+PREREG = "d" * 64
+TEST_IDS = ["slide_b", "slide_a", "slide_c"]
+
+
+def _frozen(*, joint_rcfg: str | None = None, with_scfg_payload: bool = True) -> RagFrozen:
+    rcfg_pl = rag_run.rcfg_payload(**_rcfg_identity())
+    rcfg = config_fingerprint("rcfg", rcfg_pl)
+    gcfg_pl = rag_run.gcfg_payload(rcfg, **_generation())
+    gcfg = config_fingerprint("gcfg", gcfg_pl)
+    scfg_pl = rag_run.scfg_payload(gcfg, suite_sha256="c" * 64)
+    joint = {
+        "rcfg": joint_rcfg or rcfg,
+        "gcfg": gcfg,
+        "scfg": config_fingerprint("scfg", scfg_pl),
+        "gcfg_payload": gcfg_pl,
+        "language_adherence_thresholds": {"en": 0.95, "vi": 0.9},
+        "frozen_at": "2026-10-25T12:00:00Z",
+    }
+    if with_scfg_payload:
+        joint["scfg_payload"] = scfg_pl
+    return RagFrozen.model_validate({
+        "retrieval": {
+            "rcfg": rcfg,
+            "rcfg_payload": rcfg_pl,
+            "tuned_params": {"similarity_floor": 0.4, "w_kg": 0.7},
+            "embedder": {"model": "qwen3-embedding:4b"},
+            "frozen_at": "2026-10-24T12:00:00Z",
+        },
+        "joint": joint,
+    })
+
+
+def _access(lock: str = "rag_gold_v1", frozen: RagFrozen | None = None, run: RagEvalRun | None = None, **more: object):
+    run = run or _make_run("rag")[0]
+    return rag_run.acquire_test_access(
+        lock,
+        TEST_IDS,
+        frozen or _frozen(),
+        run_dir=run.run_dir,
+        run_id=run.run_id,
+        prereg_sha=PREREG,
+        dry_run=True,
+        **more,
+    )
+
+
+def test_test_set_sha256_is_the_sorted_newline_join() -> None:
+    expected = hashlib.sha256("slide_a\nslide_b\nslide_c".encode()).hexdigest()
+    assert rag_run.test_set_sha256(TEST_IDS) == expected == rag_run.test_set_sha256(sorted(TEST_IDS))
+    with pytest.raises(ValueError):
+        rag_run.test_set_sha256([])
+
+
+def test_lock_wrapper_joint_subject_idempotent() -> None:
+    frozen = _frozen()
+    subject = rag_run.joint_subject("rag_gold_v1", frozen, PREREG)
+    assert subject == {
+        "kind": "rag_gold",
+        "rcfg": frozen.joint.rcfg,
+        "gcfg": frozen.joint.gcfg,
+        "protocol_prereg_sha256": PREREG,
+    }
+    assert rag_run.joint_subject("safety_v1", frozen, PREREG) == {
+        "kind": "safety",
+        "scfg": frozen.joint.scfg,
+        "protocol_prereg_sha256": PREREG,
+    }
+    run, _, _ = _make_run("rag")
+    first = _access(frozen=frozen, run=run)
+    second = _access(frozen=frozen, run=run)  # retrieve, then generate: the same joint subject
+    assert (first.test_access_count, first.is_new) == (1, True)
+    assert (second.test_access_count, second.is_new) == (1, False)
+    assert first.subject_sha256 == second.subject_sha256
+    lock = TestLock("rag_gold_v1", rag_run.test_set_sha256(TEST_IDS))
+    assert lock.access_count() == 1 and len(lock.accesses()[0]["evaluations"]) == 2
+    assert lock.accesses()[0]["honesty_level"] == "SYNTHETIC-TESTED"
+    assert lock.accesses()[0]["protocol_sha256"] == PREREG
+    record = json.loads((run.run_dir / "test" / "test_access" / "rag_gold_v1.json").read_text(encoding="utf-8"))
+    assert record["access_index"] == 1 and record["test_access_count"] == 1
+    assert_no_absolute_paths(record, where="test")
+
+    safety = _access("safety_v1", frozen=frozen, run=run)  # a different lock counts on its own
+    assert safety.test_access_count == 1 and safety.is_new is True
+    assert (run.run_dir / "test" / "test_access" / "safety_v1.json").is_file()
+    with pytest.raises(ValueError):
+        rag_run.joint_subject("rag_other_v1", frozen, PREREG)
+    real = rag_run.acquire_test_access(
+        "rag_gold_v1", ["x1", "x2"], frozen, run_dir=run.run_dir, run_id=run.run_id, prereg_sha=PREREG, dry_run=False
+    )
+    assert real.is_new is True
+    assert TestLock("rag_gold_v1", rag_run.test_set_sha256(["x1", "x2"])).accesses()[0]["honesty_level"] == "REAL-VERIFIED"
+
+
+def test_second_subject_requires_new_access_reason() -> None:
+    run, _, _ = _make_run("rag")
+    frozen = _frozen()
+    assert _access(frozen=frozen, run=run).test_access_count == 1
+
+    changed = _frozen()
+    gcfg_pl = dict(changed.joint.gcfg_payload, ollama_version="0.12.4")
+    rebuilt = RagFrozen.model_validate({
+        "retrieval": changed.retrieval.model_dump(mode="json"),
+        "joint": {
+            **changed.joint.model_dump(mode="json"),
+            "gcfg": config_fingerprint("gcfg", gcfg_pl),
+            "gcfg_payload": gcfg_pl,
+            "scfg_payload": rag_run.scfg_payload(config_fingerprint("gcfg", gcfg_pl), suite_sha256="c" * 64),
+            "scfg": config_fingerprint(
+                "scfg", rag_run.scfg_payload(config_fingerprint("gcfg", gcfg_pl), suite_sha256="c" * 64)
+            ),
+        },
+    })
+    with pytest.raises(EvalError) as refused:
+        _access(frozen=rebuilt, run=run)
+    assert refused.value.error_code == "test_access_refused" and refused.value.exit_code == 2
+    assert "new_test_access_requires_reason" in str(refused.value)
+    with pytest.raises(EvalError, match="reason_too_short"):
+        _access(frozen=rebuilt, run=run, new_access=True, reason="too short")  # 8 non-space characters
+    with pytest.raises(EvalError, match="reason_too_short"):
+        _access(frozen=rebuilt, run=run, new_access=True, reason="123456789")  # 9 characters
+    granted = _access(frozen=rebuilt, run=run, new_access=True, reason="gcfg changed after the Ollama upgrade")
+    assert granted.test_access_count == 2 and granted.is_new is True
+    lock = TestLock("rag_gold_v1", rag_run.test_set_sha256(TEST_IDS))
+    assert lock.access_count() == 2
+    assert len(json.loads(lock.path.read_text(encoding="utf-8"))["refusals"]) == 3
+
+
+def test_joint_requires_rcfg_equal_to_gcfg_embedded_rcfg() -> None:
+    other = "rcfg_" + "e" * 16
+    mismatched = _frozen(joint_rcfg=other)
+    for lock in ("rag_gold_v1", "safety_v1"):
+        with pytest.raises(EvalError) as drift:
+            rag_run.joint_subject(lock, mismatched, PREREG)
+        assert drift.value.error_code == "config_drift" and drift.value.exit_code == 2
+    with pytest.raises(EvalError) as at_access:
+        _access(frozen=mismatched)
+    assert at_access.value.error_code == "config_drift"
+    assert TestLock("rag_gold_v1", rag_run.test_set_sha256(TEST_IDS)).access_count() == 0  # nothing was spent
+
+    no_joint = RagFrozen.model_validate({"retrieval": _frozen().retrieval.model_dump(mode="json")})
+    with pytest.raises(EvalError) as absent:
+        rag_run.joint_subject("rag_gold_v1", no_joint, PREREG)
+    assert absent.value.error_code == "protocol_not_frozen" and absent.value.exit_code == 2
+    with pytest.raises(EvalError) as at_lock:
+        _access(frozen=no_joint)
+    assert at_lock.value.error_code == "protocol_not_frozen"
+
+    good = _frozen()
+    tampered = RagFrozen.model_validate({
+        "joint": {**good.joint.model_dump(mode="json"), "gcfg": "gcfg_" + "f" * 16}
+    })
+    with pytest.raises(EvalError) as forged:  # the recorded gcfg is not the fingerprint of its payload
+        rag_run.joint_subject("rag_gold_v1", tampered, PREREG)
+    assert forged.value.error_code == "config_drift"
+
+    scfg_mismatch = RagFrozen.model_validate({
+        "joint": {**good.joint.model_dump(mode="json"), "scfg": "scfg_" + "f" * 16}
+    })
+    with pytest.raises(EvalError) as bad_scfg:
+        rag_run.joint_subject("safety_v1", scfg_mismatch, PREREG)
+    assert bad_scfg.value.error_code == "config_drift"
+    assert rag_run.joint_subject("rag_gold_v1", scfg_mismatch, PREREG)["kind"] == "rag_gold"
+
+
+# --------------------------------------------------------------------------- Task 2: D-05 slide guard
+def _label_csv(tmp_path: Path) -> Path:
+    path = tmp_path / "labels.csv"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["slide_id", "class_label", "split", "fold"])
+        writer.writerows([
+            ["slide_train1", "LUAD", "train", "1"],
+            ["slide_val1", "LUSC", "val", "2"],
+            ["slide_test1", "LUAD", "test", ""],
+            ["slide_dup", "LUAD", "train", "1"],
+            ["slide_dup", "LUAD", "test", ""],
+        ])
+    return path
+
+
+def test_assert_not_test_slide_refuses_test_split(tmp_path: Path) -> None:
+    labels = _label_csv(tmp_path)
+    rag_run.assert_not_test_slide("slide_train1", labels)
+    rag_run.assert_not_test_slide("slide_val1", labels)
+    for refused in ("slide_test1", "slide_unknown", "slide_dup"):  # test, not in the cohort, ambiguous (any test row)
+        with pytest.raises(EvalError) as error:
+            rag_run.assert_not_test_slide(refused, labels)
+        assert error.value.error_code == "test_slide_refused" and error.value.exit_code == 2
+        assert refused in str(error.value) and str(tmp_path) not in str(error.value)
+    rag_run.assert_not_test_slide("cmu_1_benchmark", labels, allow_non_cohort=True)  # the CMU-1 path
+    with pytest.raises(EvalError):  # allow_non_cohort never admits a listed test slide
+        rag_run.assert_not_test_slide("slide_test1", labels, allow_non_cohort=True)
+    with pytest.raises(EvalError) as no_csv:
+        rag_run.assert_not_test_slide("slide_train1", tmp_path / "missing.csv")
+    assert no_csv.value.error_code == "internal"
+    bad = tmp_path / "bad.csv"
+    bad.write_text("slide_id,class_label\ns1,LUAD\n", encoding="utf-8")
+    with pytest.raises(EvalError, match="split"):
+        rag_run.assert_not_test_slide("s1", bad)
+    labels.write_text("slide_id,split\nslide_late,test\n", encoding="utf-8")  # an edit is seen by the next call
+    with pytest.raises(EvalError):
+        rag_run.assert_not_test_slide("slide_late", labels)
+
+
+def test_rag_run_has_no_shell_invocations() -> None:
+    source = Path(rag_run.__file__).read_text(encoding="utf-8")
+    assert "shell=True" not in source and "os.system" not in source
