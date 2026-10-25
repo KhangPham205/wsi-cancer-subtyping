@@ -536,53 +536,65 @@ class _Reply:
 
 
 class StubTileClient:
-    """A TestClient stand-in: a 1024 x 1024 slide, tile answers, and (optionally) one scripted job.
+    """A TestClient stand-in: a 1024 x 1024 slide, tile answers, and scripted jobs.
 
-    ``tile_log`` records ``(level, col, row, job_state)`` for every tile request, where ``job_state`` is the state the
-    scripted job had at that moment (``None`` before it was submitted). The job advances one entry of ``states`` on every
+    ``states`` is one sequence (used by whichever job the run submits) or a mapping ``{"job" | "insight" | "qa": states}``.
+    ``tile_log`` records ``(level, col, row, snapshot)`` for every tile request, where ``snapshot`` maps each submitted
+    job kind to the state it had at that moment (empty before any submit). A job advances one entry of its sequence on every
     status GET and stays on the last one.
     """
 
     WIDTH = HEIGHT = 1024
+    QUESTIONS = [{"key": "what_next", "text": "What should be done next?", "unverified": False}]
 
-    def __init__(self, *, states: Sequence[str] = (), failing: dict[tuple[int, int, int], int] | None = None) -> None:
-        self.states = list(states)
+    def __init__(self, *, states: Sequence[str] | dict[str, Sequence[str]] = (), failing: dict[tuple[int, int, int], int] | None = None) -> None:
+        self.states = states
         self.failing = failing or {}
-        self.cursor = -1
-        self.submitted = False
-        self.tile_log: list[tuple[int, int, int, str | None]] = []
+        self.cursor: dict[str, int] = {}
+        self.tile_log: list[tuple[int, int, int, dict[str, str]]] = []
         self.posts: list[tuple[str, Any]] = []
+        self.gets: list[str] = []
 
-    @property
-    def job_state(self) -> str | None:
-        if not self.submitted or not self.states:
-            return None
-        return self.states[min(max(self.cursor, 0), len(self.states) - 1)]
+    def _script(self, kind: str) -> list[str]:
+        script = self.states.get(kind, ()) if isinstance(self.states, dict) else self.states
+        return list(script)
 
-    def _advance(self) -> dict[str, Any]:
-        self.cursor = min(self.cursor + 1, len(self.states) - 1)
-        state = self.states[self.cursor]
+    def snapshot(self) -> dict[str, str]:
+        return {kind: self._script(kind)[max(cursor, 0)] for kind, cursor in self.cursor.items() if self._script(kind)}
+
+    def _advance(self, kind: str) -> dict[str, Any]:
+        script = self._script(kind)
+        self.cursor[kind] = min(self.cursor.get(kind, -1) + 1, len(script) - 1)
+        state = script[self.cursor[kind]]
         status = state if state in ("completed", "failed") else "running"
         return {"stage": state, "status": status, "result": {"runtime": {"wall_s": 1.0}}}
 
     def get(self, url: str) -> _Reply:
+        self.gets.append(url)
         if "/slide_files/" in url:
             level, name = url.split("/slide_files/")[1].split(".jpeg")[0].split("/")
             col, row = (int(part) for part in name.split("_"))
-            self.tile_log.append((int(level), col, row, self.job_state))
+            self.tile_log.append((int(level), col, row, self.snapshot()))
             return _Reply(self.failing.get((int(level), col, row), 200))
         if url.endswith("/slide.dzi"):
             return _Reply(text="<Image/>")
-        if url.startswith("/api/jobs/") or "/insights/" in url or "/qa/" in url:
-            return _Reply(200, self._advance())
+        if url.endswith("/suggested-questions"):
+            return _Reply(200, self.QUESTIONS)
+        for kind, marker in (("job", "/api/jobs/"), ("insight", "/api/insights/"), ("qa", "/api/qa/")):
+            if marker in url:
+                return _Reply(200, self._advance(kind))
         return _Reply(200, {"width": self.WIDTH, "height": self.HEIGHT})
 
     def post(self, url: str, json: Any = None) -> _Reply:
         self.posts.append((url, json))
-        self.submitted = True
+        for kind, marker in (("job", "/features/extract"), ("insight", "/insight"), ("qa", "/followups")):
+            if url.endswith(marker):
+                self.cursor.setdefault(kind, -1)
         if url.endswith("/features/extract"):
             return _Reply(200, {"job": {"job_id": "job-1"}})
-        return _Reply(200, {"insight_id": "ins_1", "qa_id": "qa_1", "status": "queued", "stage": "queued"})
+        if url.endswith("/followups"):
+            return _Reply(202, {"qa_id": "qa_1", "status": "queued", "stage": "queued"})
+        return _Reply(202, {"insight_id": "ins_1", "status": "queued", "stage": "queued"})
 
 
 def test_viewer_load_flag_default_unchanged(vr, tmp_path: Path) -> None:
@@ -703,3 +715,107 @@ def test_tracer_real_app_serves_tiles_over_a_temp_store(vr, tmp_path: Path) -> N
     assert block["n"] == len(coords) > 0 and block["failed_tiles"]["count"] == 0
     assert (store / "assistant" / "assistant.sqlite3").is_file()  # the lifespan migrated the temporary assistant store
     assert not (tmp_path / "assistant").exists()
+
+
+# ------------------------------------------------------------------------------------------------ 17-36 Task 2: LLM loads
+def _busy_log(client: StubTileClient) -> list[tuple[int, int, int, dict[str, str]]]:
+    return [entry for entry in client.tile_log if entry[3]]
+
+
+def test_viewer_llm_load_waits_for_generating_stage(vr) -> None:
+    states = ("queued", "loading_model", "generating", "generating", "generating", "completed")
+    client = StubTileClient(states=states)
+    report = vr.run_load(client, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", language="en", poll_s=0.0)
+    assert ("/api/inference/inf_x/insight", {"language": "en"}) in client.posts
+    busy = _busy_log(client)
+    assert busy, "the busy phase must have sampled tiles"
+    assert {snapshot["insight"] for *_, snapshot in busy} == {"generating"}  # never during queued/loading_model, never after completed
+    assert len(client.tile_log) - len(busy) == 4  # exactly the idle sample ran before the job existed
+    assert client.cursor["insight"] == len(states) - 1  # polled until the job was terminal
+    assert report["jobs"] == [{"kind": "llm_report", "status": "completed", "trigger_stage": "generating", "trigger_reached": True}]
+    assert report["status"] == "ok" and report["tile_latency_busy"]["n"] == len(busy)
+
+
+def test_viewer_llm_qa_load_posts_a_suggested_follow_up(vr) -> None:
+    client = StubTileClient(states=("queued", "generating", "generating", "completed"))
+    report = vr.run_load(client, "llm_qa", slide_id="slide_x", tiles=4, inference_id="inf_x", language="vi", poll_s=0.0)
+    assert ("/api/inference/inf_x/followups", {"question": "What should be done next?", "language": "vi", "suggested_key": "what_next"}) in client.posts
+    assert {snapshot["qa"] for *_, snapshot in _busy_log(client)} == {"generating"}
+    assert report["jobs"][0]["kind"] == "llm_qa" and report["jobs"][0]["trigger_reached"] is True
+
+
+def test_viewer_extraction_plus_llm_waits_for_both_stages(vr) -> None:
+    client = StubTileClient(states={
+        "job": ("queued", "feature_extraction", "feature_extraction", "feature_extraction", "completed"),
+        "insight": ("queued", "loading_model", "generating", "generating", "generating", "completed"),
+    })
+    report = vr.run_load(
+        client, "extraction+llm", slide_id="slide_x", tiles=4, inference_id="inf_x", extraction_id="ext_x", language="en", poll_s=0.0
+    )
+    assert ("/api/slides/slide_x/features/extract", {"extraction_id": "ext_x"}) in client.posts
+    assert ("/api/inference/inf_x/insight", {"language": "en"}) in client.posts
+    busy = _busy_log(client)
+    assert busy and busy[0][3] == {"job": "feature_extraction", "insight": "generating"}  # sampling starts when both loads run
+    assert client.cursor == {"job": 4, "insight": 5}  # both polled to a terminal state
+    assert [job["kind"] for job in report["jobs"]] == ["feature_extraction", "llm_report"]
+    assert all(job["trigger_reached"] for job in report["jobs"]) and report["status"] == "ok"
+
+
+def test_viewer_load_that_never_generates_is_not_measured(vr) -> None:
+    """A job that fails before the generating stage leaves an honest not_measured report, never a made-up busy phase."""
+    client = StubTileClient(states=("queued", "retrieving", "failed"))
+    report = vr.run_load(client, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0)
+    assert report["status"] == "not_measured" and report["jobs"][0]["trigger_reached"] is False
+    assert report["jobs"][0]["status"] == "failed" and report["tile_latency_busy"]["n"] == 0
+
+
+def test_tile_reuse_recorded(vr) -> None:
+    states = ("queued", "generating") + ("generating",) * 40 + ("completed",)
+    client = StubTileClient(states=states)
+    report = vr.run_load(client, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0)
+    seen: set[tuple[int, int, int]] = set()
+    reused = 0
+    busy_levels = set()
+    for level, col, row, snapshot in client.tile_log:
+        if (level, col, row) in seen:
+            reused += 1
+        seen.add((level, col, row))
+        if snapshot:
+            busy_levels.add(level)
+    assert report["tile_reuse"] is True and report["tile_reuse_count"] == reused > 0
+    assert busy_levels == {9, 8}  # the 1024 px slide: max level 10; the coordinates cycle through max-1 and max-2
+    assert report["deep_zoom_level"] == 9 and report["failed_tiles"] == {"count": 0, "status_codes": {}}
+
+    short = StubTileClient(states=("queued", "generating", "generating", "completed"))
+    quiet = vr.run_load(short, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0)
+    assert quiet["tile_reuse"] is False and quiet["tile_reuse_count"] == 0
+
+
+def test_viewer_llm_load_counts_failed_tiles_in_the_report(vr) -> None:
+    client = StubTileClient(states=("queued", "generating", "generating", "completed"), failing={(9, 0, 0): 500})
+    report = vr.run_load(client, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0)
+    assert report["failed_tiles"] == {"count": 1, "status_codes": {"500": 1}}
+    assert report["tile_latency_idle"]["failed_tiles"]["count"] == 1
+
+
+def test_llm_load_report_is_written_under_the_run_systems_dir(vr, tmp_path: Path) -> None:
+    client = StubTileClient(states=("queued", "generating", "completed"))
+    report = vr.run_load(client, "llm_qa", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0)
+    path = vr.write_load_report(tmp_path / "systems", "llm_qa", report, honesty_level="SYNTHETIC-TESTED", llm_options={"num_thread": 8})
+    assert path == tmp_path / "systems" / "tile_latency_llm_qa.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["schema"] == "viewer-load/1.0" and data["load"] == "llm_qa" and data["llm_options"] == {"num_thread": 8}
+    assert data["honesty_level"] == "SYNTHETIC-TESTED" and "slide_x" not in json.dumps(data) and "inf_x" not in json.dumps(data)
+    assert {"tile_latency_idle", "tile_latency_busy", "failed_tiles", "tile_reuse", "tile_reuse_count", "jobs", "status"} <= set(data)
+
+
+def test_llm_load_refuses_a_test_split_slide_and_a_stale_store(vr, tmp_path: Path) -> None:
+    labels = tmp_path / "labels.csv"
+    labels.write_text("slide_id,split\nslide_dev,train\nslide_held,test\n", encoding="utf-8")
+    vr.check_slide_allowed("slide_dev", labels, cmu1=False)
+    vr.check_slide_allowed("cmu_1", labels, cmu1=True)
+    for refused, cmu1 in (("slide_held", False), ("slide_held", True), ("cmu_1", False)):
+        with pytest.raises(vr.UsageProblem):
+            vr.check_slide_allowed(refused, labels, cmu1=cmu1)
+    with pytest.raises(vr.UsageProblem):
+        vr.check_slide_allowed("slide_dev", None, cmu1=False)
