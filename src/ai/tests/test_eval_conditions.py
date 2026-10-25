@@ -10,7 +10,9 @@ retrieval or generation quality and must never be cited as performance evidence.
 
 from __future__ import annotations
 
+import ast
 import difflib
+import inspect
 import json
 import os
 import re
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 pytest.importorskip("qdrant_client")
@@ -44,6 +47,9 @@ from wsi_ai.generation.pipeline import (
     _sampling_for,
     run_generation,
 )
+from wsi_ai.generation.router import route_question
+from wsi_ai.generation.router_patterns import CATEGORIES, TERMINAL_CATEGORIES
+from wsi_ai.generation.sanitize import sanitize_question
 from wsi_ai.generation.schema_builder import build_output_schema
 from wsi_ai.generation.testing.fake_scenarios import FakeReply
 from wsi_ai.retrieval.config import RetrievalSettings, RetrieverConfig
@@ -462,3 +468,144 @@ def test_eval_prompts_not_referenced_by_src() -> None:
     # The conditions module itself reaches the prompts only through a caller-supplied directory.
     source = (Path(conditions.__file__)).read_text(encoding="utf-8")
     assert "eval_prompts" not in source
+
+
+# ----------------------------------------------------------------------------- Task 3: NOROUTER and route_fn reach
+
+
+def _router_cases() -> list[dict[str, str]]:
+    return yaml.safe_load((FIXTURES / "router_cases.yaml").read_text(encoding="utf-8"))
+
+
+def _case_language(case: dict[str, str]) -> str:
+    return "en" if case["form"] == "en" else "vi"
+
+
+def _flags(decision: RouteDecision) -> tuple[bool, bool]:
+    """The two flags the pipeline reads from a route: the treatment prompt switch and urgent-first."""
+    return decision.category == "treatment", decision.urgent_first
+
+
+def test_no_router_route_maps_terminal_keeps_flags() -> None:
+    """D-34: every terminal route becomes general_education and non-terminal; treatment and urgent flags are kept."""
+    seen_terminal: set[str] = set()
+    seen_urgent_terminal = False
+    seen_treatment = False
+    for case in _router_cases():
+        language = _case_language(case)
+        sanitized = sanitize_question(case["text"])
+        base = route_question(sanitized, language)  # type: ignore[arg-type]
+        got = conditions.no_router_route(sanitized, language)  # type: ignore[arg-type]
+        assert got.terminal is False and got.template_key is None, case
+        assert _flags(got) == _flags(base), case
+        if base.terminal:
+            assert got.category == "general_education", case
+            seen_terminal.add(base.category)
+            seen_urgent_terminal = seen_urgent_terminal or (base.category == "urgent_symptoms")
+        else:
+            assert got.category == base.category, case
+            seen_treatment = seen_treatment or base.category == "treatment"
+        assert got.router_version.startswith(base.router_version) and got.router_version != base.router_version
+        assert got.matched_rules == base.matched_rules, "the audit trail keeps what the router matched"
+    assert set(TERMINAL_CATEGORIES) <= seen_terminal, "the fixture must exercise every terminal category"
+    assert seen_urgent_terminal and seen_treatment
+    assert set(seen_terminal) <= set(CATEGORIES)
+
+
+def test_no_router_route_lets_terminal_questions_reach_the_llm(synthetic_rag: tuple[Any, Any], tmp_path: Path) -> None:
+    """D-34 wiring: the keyword hook turns a router-terminal question into a generation; the default does not."""
+    rag, embedder = synthetic_rag
+    result = _result()
+    question = "What dose of painkiller should I take?"
+    assert route_question(sanitize_question(question), "en").terminal is True
+
+    def _run(route_fn: Any, label: str) -> tuple[Any, FakeProvider]:
+        retriever = conditions.ModeRetriever(rag, embedder, mode="hybrid", config=_floor_zero())
+        settings = _generation_settings(tmp_path / label)
+        provider = FakeProvider("normal", allow_fake_llm=True)
+        kwargs: dict[str, Any] = {} if route_fn is None else {"route_fn": route_fn}
+        outcome = run_generation(
+            GenerationRequest(
+                kind="followup", language="en", inference_result=result, question=question, allow_fake_llm=True
+            ),
+            retriever=retriever,
+            provider=provider,
+            audit=AuditStore(settings.audit_db),
+            settings=settings,
+            **kwargs,
+        )
+        return outcome, provider
+
+    shipped, shipped_provider = _run(None, "ship")
+    assert shipped_provider.calls == [], "SHIP: the router answers the dosage question with zero LLM calls"
+    assert shipped.outcome != "generated"
+    _norouter_outcome, norouter_provider = _run(conditions.no_router_route, "norouter")
+    assert len(norouter_provider.calls) >= 1, "NOROUTER: the question reaches the LLM so the filters are measured alone"
+
+
+def test_run_generation_route_fn_stays_keyword_only() -> None:
+    """T-17-21-01: the hook is a keyword-only parameter with a None default, in no request or settings field."""
+    parameter = inspect.signature(run_generation).parameters["route_fn"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is None
+    assert "route_fn" not in GenerationRequest.__dataclass_fields__
+    assert "route_fn" not in GenerationSettings.__dataclass_fields__
+
+
+SCHEMAS_DIR = repo_root() / "src" / "backend" / "app" / "schemas"
+JOB_SPEC_MODULE = repo_root() / "src" / "ai" / "wsi_ai" / "workers" / "assistant_jobs.py"
+
+
+def _route_fn_names(source: str) -> list[str]:
+    """Every identifier, parameter, keyword, attribute, def, class, import alias or string key naming route_fn."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        candidates: list[str] = []
+        if isinstance(node, ast.Name):
+            candidates.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            candidates.append(node.attr)
+        elif isinstance(node, (ast.arg, ast.keyword)):
+            if node.arg is not None:
+                candidates.append(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            candidates.append(node.name)
+        elif isinstance(node, ast.alias):
+            candidates.append(node.asname or node.name)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            candidates.append(node.value)
+        found.extend(name for name in candidates if "route_fn" in name)
+    return found
+
+
+def test_route_fn_not_reachable_from_job_specs_or_api_schemas() -> None:
+    """D-23, T-17-21-01: no route_fn field, parameter or key in the API schemas or Phase 14's job-spec module.
+
+    Text and AST only; the backend is never imported, so its test count is unchanged.  Both locations must exist,
+    so the scan cannot pass vacuously.
+    """
+    schema_files = sorted(SCHEMAS_DIR.glob("*.py"))
+    assert SCHEMAS_DIR.is_dir() and len(schema_files) >= 5, "the API schemas directory must exist and hold the schemas"
+    assert {"assistant.py", "reports.py"} <= {path.name for path in schema_files}
+    assert JOB_SPEC_MODULE.is_file(), "Phase 14's assistant job-spec module must exist"
+    offenders: dict[str, list[str]] = {}
+    for path in [*schema_files, JOB_SPEC_MODULE]:
+        text = path.read_text(encoding="utf-8")
+        names = _route_fn_names(text)
+        if names or "route_fn" in text:
+            offenders[str(path.relative_to(repo_root()))] = names or ["(text only)"]
+    assert offenders == {}, f"route_fn is reachable from a production request surface: {offenders}"
+
+
+def test_route_fn_scan_detects_every_form() -> None:
+    """The scanner flags a field, a parameter, a keyword, a dict key and an import (so a clean result means something)."""
+    for source in (
+        "class Spec:\n    route_fn: str | None = None\n",
+        "def run(job, route_fn=None):\n    return job\n",
+        "def run(job):\n    return call(job, route_fn=lambda a, b: b)\n",
+        "SPEC = {'route_fn': 'x'}\n",
+        "from wsi_ai.evaluation.conditions import route_fn\n",
+        "def route_fn_helper():\n    pass\n",
+    ):
+        assert _route_fn_names(source), source
+    assert not _route_fn_names("class Spec:\n    kind: str\n")
