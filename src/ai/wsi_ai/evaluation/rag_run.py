@@ -2,7 +2,7 @@
 
 Torch-free: the standard library plus ``wsi_ai.evaluation.{rag_config, run_manifest, records, test_lock}`` and
 ``wsi_ai.runtime.paths``. ``live_generation_identity`` imports ``wsi_ai.generation.identity`` lazily (still torch-free, and
-never the safety filter modules). The pass wrapper is added by the next task of the same plan.
+never the safety filter modules).
 
 * **Run directory (D-07).** ``RagEvalRun.create(kind, ...)`` makes ``<YYYYMMDD-HHMM>_ragdev_<cfgsha8>/`` (development) or
   ``<YYYYMMDD-HHMM>_rag_<cfgsha8>/`` (test campaign) as a direct child of ``experiments_runs_dir()``, through
@@ -25,6 +25,9 @@ never the safety filter modules). The pass wrapper is added by the next task of 
   only from ``frozen.joint``: ``rag_gold_v1`` is ``{kind: rag_gold, rcfg, gcfg, protocol_prereg_sha256}`` and ``safety_v1`` is
   ``{kind: safety, scfg, protocol_prereg_sha256}``. A different subject needs ``new_access`` with a reason (Phase 5 rule 3).
 * **Slide guard (D-05).** ``assert_not_test_slide`` reads the label CSV and refuses a test slide (``test_slide_refused``).
+* **Passes (D-32).** ``eval_pass`` enters the Phase 5 ``gpu_session`` (lease, then unload every Ollama model), then checks
+  ``MemAvailable``; the item loop calls ``PassContext.boundary(i, n)``, which calls the yielder (Phase 14's
+  ``PriorityYielder``) with ``boundary="item i/n"``. There is no lease-off switch; ``GpuBusyError`` is ``gpu_busy`` (exit 5).
 """
 
 from __future__ import annotations
@@ -36,12 +39,13 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from wsi_ai.evaluation.rag_config import (  # noqa: F401 - re-exported: rag_run.EvalError is rag_config.EvalError
     EXIT_BY_CODE,
@@ -59,6 +63,8 @@ from wsi_ai.evaluation.test_lock import (
     write_test_access_record,
 )
 from wsi_ai.runtime import paths as rt_paths
+from wsi_ai.runtime.gpu_lease import GpuBusyError, unload_ollama_models
+from wsi_ai.runtime.gpu_session import GpuSession, gpu_session
 
 RUN_KINDS = ("ragdev", "rag")
 _RUN_NAME_PATTERN = re.compile(r"^(\d{8}-\d{4})_(ragdev|rag)_([0-9a-f]{8})$")
@@ -653,3 +659,181 @@ def assert_not_test_slide(slide_id: str, label_csv: Path | str, *, allow_non_coh
         raise EvalError("test_slide_refused", f"slide {slide_id} is not in the label CSV; only development slides reach M1")
     if "test" in splits:
         raise EvalError("test_slide_refused", f"slide {slide_id} belongs to the held-out test split and never reaches M1")
+
+
+# --------------------------------------------------------------------------- memory guard and pass wrapper (D-32)
+#: The purposes of an evaluation pass (D-32, D-45); each is a ``gpu_session`` purpose.
+EVAL_PURPOSES = (
+    "eval_retrieval",
+    "eval_generation",
+    "eval_judge",
+    "eval_nli_cpu",
+    "eval_index_build",
+    "eval_systems",
+)
+MEMINFO_PATH = Path("/proc/meminfo")
+SYNTHETIC_CORPUS_ENV = "WSI_ALLOW_SYNTHETIC_CORPUS"
+_MEM_AVAILABLE = re.compile(r"^MemAvailable:\s+(\d+)\s+kB\s*$", re.MULTILINE)
+
+
+def memory_available_gib(meminfo_path: Path | str = MEMINFO_PATH) -> float:
+    """``MemAvailable`` of *meminfo_path* in GiB; an unreadable file or a missing field is ``internal``."""
+    try:
+        text = Path(meminfo_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise EvalError("internal", "the memory information cannot be read") from exc
+    match = _MEM_AVAILABLE.search(text)
+    if match is None:
+        raise EvalError("internal", "the memory information has no MemAvailable entry")
+    return int(match.group(1)) / (1024 * 1024)
+
+
+def require_memory(min_free_gib: float, *, what: str, meminfo_path: Path | str = MEMINFO_PATH) -> float:
+    """Refuse (``insufficient_memory``, exit 5) when ``MemAvailable`` is below *min_free_gib*; returns the available GiB."""
+    available = memory_available_gib(meminfo_path)
+    if available < min_free_gib:
+        raise EvalError(
+            "insufficient_memory",
+            f"{what} needs at least {min_free_gib:.1f} GiB of available memory, {available:.1f} GiB is available",
+        )
+    return available
+
+
+class Yielder(Protocol):
+    """What a pass needs of a yielder: Phase 14's ``PriorityYielder`` satisfies it (D-16)."""
+
+    def maybe_yield(self, *, boundary: str) -> object | None: ...
+
+
+def _priority_yielder_class(*, required: bool = True) -> type | None:
+    """Phase 14's ``PriorityYielder`` (``wsi_ai.runtime.lease_yield``), imported lazily; absent is ``upstream_missing``."""
+    try:
+        from wsi_ai.runtime.lease_yield import PriorityYielder
+    except ImportError as exc:
+        if required:
+            raise EvalError(
+                "upstream_missing",
+                "Phase 14's PriorityYielder (wsi_ai.runtime.lease_yield) is not importable; a real pass cannot yield",
+            ) from exc
+        return None
+    return PriorityYielder
+
+
+def load_priority_yielder(
+    session: GpuSession | Any,
+    *,
+    jobs_db: Path | str,
+    on_release: Callable[[], Mapping[str, Any] | None] | None = None,
+    on_reacquire: Callable[[], float | None] | None = None,
+) -> Yielder:
+    """Build Phase 14's ``PriorityYielder`` over the session's lease and the production jobs DB (D-16, D-32)."""
+    cls = _priority_yielder_class(required=True)
+    assert cls is not None
+    lease = getattr(session, "lease", None)
+    if lease is None:
+        raise EvalError("internal", "the pass holds no lease to yield")
+    return cls(lease, Path(jobs_db), on_release=on_release, on_reacquire=on_reacquire)
+
+
+@dataclass
+class PassContext:
+    """What an evaluation pass hands to its item loop: the held session and the boundary hook."""
+
+    purpose: str
+    run_id: str
+    session: GpuSession
+    yielder: Yielder | None
+    min_free_gib: float
+    boundaries: list[str] = field(default_factory=list)
+
+    def boundary(self, i: int, n: int) -> object | None:
+        """Call ``yielder.maybe_yield(boundary=f"item {i}/{n}")`` after item *i* of *n*; returns the yielder's event (or None)."""
+        if not (isinstance(i, int) and isinstance(n, int) and 1 <= i <= n):
+            raise ValueError("boundary needs 1 <= i <= n")
+        label = f"item {i}/{n}"
+        self.boundaries.append(label)
+        if self.yielder is None:
+            return None
+        return self.yielder.maybe_yield(boundary=label)
+
+
+@contextmanager
+def eval_pass(
+    purpose: str,
+    *,
+    run_id: str,
+    host: str | None,
+    min_free_gib: float,
+    wait_s: float,
+    yielder: Yielder | None = None,
+    dry_run: bool,
+    jobs_db: Path | str | None = None,
+    on_release: Callable[[], Mapping[str, Any] | None] | None = None,
+    on_reacquire: Callable[[], float | None] | None = None,
+    meminfo_path: Path | str = MEMINFO_PATH,
+) -> Iterator[PassContext]:
+    """One model pass: lease, then unload Ollama, then the memory guard, then the item loop with boundary yields (D-32, R-26).
+
+    ``gpu_session(device="cpu", mode="on", holder_kind="cli", holder_id=run_id, purpose=purpose, wait_s=wait_s)`` takes the
+    shared lease and unloads every Ollama model (Phase 5 unloads all of them, F-14); ``MemAvailable >= min_free_gib`` is
+    checked next (``insufficient_memory``, exit 5). There is no lease-off switch, and ``GpuBusyError`` (a held lease, a busy
+    GPU) is ``gpu_busy`` (exit 5).
+
+    *yielder* defaults to Phase 14's ``PriorityYielder`` over *jobs_db* (default ``<jobs_dir>/jobs.sqlite3``). Its absence
+    refuses a real pass (``upstream_missing``, exit 4) before the lease is taken; a dry run goes without. *on_release* defaults
+    to the D-32 behaviour (the judge pass unloads Ollama so Selene does not stay resident next to the app's Qwen; the generation
+    and NLI passes release nothing here). *on_reacquire* runs after the default memory re-check of the reacquired lease; a
+    caller adds its ``/api/ps`` and digest checks there.
+    """
+    if purpose not in EVAL_PURPOSES:
+        raise ValueError(f"purpose must be one of {list(EVAL_PURPOSES)}")
+    if not (isinstance(min_free_gib, (int, float)) and min_free_gib > 0):
+        raise ValueError("min_free_gib must be positive")
+    yielder_cls = _priority_yielder_class(required=not dry_run) if yielder is None else None
+    try:
+        with gpu_session(
+            device="cpu",
+            mode="on",
+            holder_kind="cli",
+            holder_id=run_id,
+            purpose=purpose,
+            wait_s=wait_s,
+            ollama_host=host,
+        ) as session:
+            require_memory(min_free_gib, what=f"the {purpose} pass", meminfo_path=meminfo_path)
+            active = yielder
+            if active is None and yielder_cls is not None:
+
+                def _release() -> Mapping[str, Any] | None:
+                    if on_release is not None:
+                        return on_release()
+                    if purpose == "eval_judge":
+                        unload_ollama_models(host)
+                    return None
+
+                def _reacquire() -> float | None:
+                    require_memory(min_free_gib, what=f"the {purpose} pass", meminfo_path=meminfo_path)
+                    return on_reacquire() if on_reacquire is not None else None
+
+                database = Path(jobs_db) if jobs_db is not None else rt_paths.jobs_dir() / "jobs.sqlite3"
+                active = yielder_cls(session.lease, database, on_release=_release, on_reacquire=_reacquire)
+            yield PassContext(
+                purpose=purpose, run_id=run_id, session=session, yielder=active, min_free_gib=float(min_free_gib)
+            )
+    except GpuBusyError as exc:
+        raise EvalError("gpu_busy", f"the GPU is busy ({exc.reason}): {exc}") from exc
+
+
+def refuse_synthetic_env(environ: Mapping[str, str], *, dry_run: bool) -> None:
+    """Refuse (``synthetic_refused``, exit 2) a real command whose environment sets ``WSI_ALLOW_SYNTHETIC_CORPUS`` (D-11, D-35).
+
+    Any non-empty value counts as set; only ``--allow-synthetic-dry-run`` (the synthetic tests) lifts the refusal.
+    """
+    if dry_run:
+        return
+    if environ.get(SYNTHETIC_CORPUS_ENV):
+        raise EvalError(
+            "synthetic_refused",
+            f"{SYNTHETIC_CORPUS_ENV} is set in the environment; unset it, or run with --allow-synthetic-dry-run "
+            "(SYNTHETIC-TESTED output, never publishable)",
+        )

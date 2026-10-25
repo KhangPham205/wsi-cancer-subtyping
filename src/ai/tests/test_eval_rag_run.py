@@ -623,18 +623,16 @@ def test_eval_pass_holds_lease_and_yields_each_item(tmp_path: Path) -> None:
     assert recorder.boundaries == ["item 1/3", "item 2/3", "item 3/3"]
     assert all(h is not None for h in recorder.holders)  # every boundary ran while the lease was held
     assert read_holder() is None  # released on exit
-    with pytest.raises(ValueError):
-        with _pass(yielder=recorder, meminfo_path=_meminfo(tmp_path, 12.0)) as bad:
-            bad.boundary(4, 3)
+    with pytest.raises(ValueError), _pass(yielder=recorder, meminfo_path=_meminfo(tmp_path, 12.0)) as bad:
+        bad.boundary(4, 3)
 
 
 def test_eval_pass_purposes_are_the_d32_set_and_there_is_no_off_switch() -> None:
     assert rag_run.EVAL_PURPOSES == (
         "eval_retrieval", "eval_generation", "eval_judge", "eval_nli_cpu", "eval_index_build", "eval_systems",
     )
-    with pytest.raises(ValueError, match="purpose"):
-        with _pass("eval_other"):
-            pass
+    with pytest.raises(ValueError, match="purpose"), _pass("eval_other"):
+        pass
     import inspect
 
     assert not {"mode", "gpu_lease", "lease"} & set(inspect.signature(rag_run.eval_pass).parameters)
@@ -659,9 +657,8 @@ def test_memory_guard_raises_insufficient_memory(tmp_path: Path) -> None:
     assert direct.value.error_code == "insufficient_memory" and direct.value.exit_code == 5
     assert "judge pass" in str(direct.value)
     rag_run.require_memory(0.5, what="judge pass", meminfo_path=low)  # enough headroom
-    with pytest.raises(EvalError) as in_pass:
-        with _pass("eval_judge", yielder=RecordingYielder(), min_free_gib=5.0, meminfo_path=low):
-            pytest.fail("the item loop must not start")
+    with pytest.raises(EvalError) as in_pass, _pass("eval_judge", yielder=RecordingYielder(), min_free_gib=5.0, meminfo_path=low):
+        pytest.fail("the item loop must not start")
     assert in_pass.value.error_code == "insufficient_memory"
     assert read_holder() is None  # the lease is released even though the pass never started
     broken = tmp_path / "broken"
@@ -672,18 +669,16 @@ def test_memory_guard_raises_insufficient_memory(tmp_path: Path) -> None:
 
 
 def test_gpu_busy_maps_to_exit_5(tmp_path: Path) -> None:
-    with pytest.raises(EvalError) as inside:
-        with _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
-            raise GpuBusyError("the GPU is busy", reason="lease_held")
+    with pytest.raises(EvalError) as inside, _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
+        raise GpuBusyError("the GPU is busy", reason="lease_held")
     assert inside.value.error_code == "gpu_busy" and inside.value.exit_code == 5
     assert read_holder() is None
 
     other = GpuLease(None, holder_kind="job", holder_id="job_other", purpose="feature_prep", job_type=None)
     other.acquire(0)
     try:
-        with pytest.raises(EvalError) as contended:  # an app job holds the lease and the wait is 0 s
-            with _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):
-                pytest.fail("the lease is held elsewhere")
+        with pytest.raises(EvalError) as contended, _pass("eval_generation", yielder=RecordingYielder(), meminfo_path=_meminfo(tmp_path, 12.0)):  # an app job holds the lease and the wait is 0 s
+            pytest.fail("the lease is held elsewhere")
         assert contended.value.error_code == "gpu_busy" and contended.value.exit_code == 5
     finally:
         other.release()
@@ -691,9 +686,8 @@ def test_gpu_busy_maps_to_exit_5(tmp_path: Path) -> None:
 
 def test_upstream_missing_when_priority_yielder_absent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setitem(sys.modules, "wsi_ai.runtime.lease_yield", None)  # the Phase 14 import now fails
-    with pytest.raises(EvalError) as absent:
-        with _pass("eval_judge", dry_run=False, meminfo_path=_meminfo(tmp_path, 12.0)):
-            pytest.fail("a real pass without a yielder must not start")
+    with pytest.raises(EvalError) as absent, _pass("eval_judge", dry_run=False, meminfo_path=_meminfo(tmp_path, 12.0)):
+        pytest.fail("a real pass without a yielder must not start")
     assert absent.value.error_code == "upstream_missing" and absent.value.exit_code == 4
     assert read_holder() is None  # refused before the lease was taken
     with pytest.raises(EvalError) as helper:
