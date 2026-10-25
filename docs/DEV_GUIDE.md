@@ -518,17 +518,16 @@ only — never chunk text, question text, paths or PIDs).
 ## Testing
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone (2026-10-24, track-B host after the origin/dev merge: 5030 passed, 12 skipped, 1 failed: timm/safetensors)
-cd src/backend && .venv/bin/python -m pytest                  # 517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`); real-model/real-SVS tests skip without their prerequisites (2026-10-24, track-B host after the origin/dev merge: 514 passed, 6 skipped)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 857 passed, 2 skipped, 3 pre-existing spike-constraints version-drift failures (measured 2026-10-24 on the track-B host after the origin/dev merge, 70 min; the gold-set and retrieval-smoke tests pass here because the real corpus and index are present)
-cd src/frontend && npx vitest run                             # 602 passed (44 files) (re-measured 2026-10-24, track-B host after the origin/dev merge)
+cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 5133 passed, 28 skipped (real-data prerequisites absent), 0 failed (the gold-set tests pass on the restored data/knowledge/); run it alone
+cd src/backend && .venv/bin/python -m pytest                  # 859 passed, 23 skipped (real .svs, encoder weights and registered V0/V4 absent), 3 live-deselected (`-m ollama`); real-model/real-SVS tests skip without their prerequisites
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 839 passed, 40 skipped, 1 failed — `test_vi_review_packet.py::test_packet_lists_every_scoped_vi_string` hit ENOSPC (inotify watch limit 65536 exhausted by open editors; passed on this host 2026-10-23), about 82 min
+cd src/frontend && npx vitest run                             # 602 passed (44 files)
 cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
 cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
 cd src/frontend && npx playwright test                        # 33 passed 2026-10-23 (uses dist/: build first; ports 8000-8003, 4173-4176 free; needs Node 20+: user-space ~/.local/node20, run in the foreground)
 ```
 
-Counts measured on 2026-10-23 on the reference host after merging Phases 14-15 (`planning/phase13-clinicgraphrag`)
-into the Phase 16-18 branch (`planning/v1-clinicgraphrag`); they are a snapshot, re-measure rather than copy them. Track-B host re-measure 2026-10-24 after the origin/dev merge: backend 514 passed / 6 skipped; wsi_ai 5030 passed / 12 skipped / 1 failed (timm/safetensors); experiments 857 passed / 2 skipped / 3 spike-constraints drift failures; vitest 602; Playwright 33 (Node 20). The plan's
+Counts measured 2026-10-25 on the reference host after the origin/dev merge; the real data/ tree was lost that day, so every real-data test skips; they are a snapshot, re-measure rather than copy them. Track-B host re-measure 2026-10-24 after the origin/dev merge: backend 514 passed / 6 skipped; wsi_ai 5030 passed / 12 skipped / 1 failed (timm/safetensors); experiments 857 passed / 2 skipped / 3 spike-constraints drift failures; vitest 602; Playwright 33 (Node 20). The plan's
 `-k "not ollama"` form additionally deselects unmarked tests whose names
 contain "ollama" (49 in `src/ai`, all green individually; 2 in
 `src/backend/tests/test_assistant_settings.py`, both green): the canonical

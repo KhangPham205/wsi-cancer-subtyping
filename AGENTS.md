@@ -77,7 +77,7 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: --only NAME plus processed_dir in fixture.json)
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
-src/backend/tests/      517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`) (measured on the reference host 2026-10-23 after merging Phases 14-15 into the Phase 16-18 branch; real-SVS, real V0/V4, Phase 10 real heatmap and evaluated-card tests included; 15-03 close on the teammate host 473); 2026-10-24, track-B host after the origin/dev merge: 514 passed, 6 skipped, 3 live-deselected (no TCGA cohort or trained V0/V4 here, so those real tests skip)
+src/backend/tests/      859 passed, 23 skipped (real .svs, encoder weights and registered V0/V4 absent), 3 live-deselected (`-m ollama`) (measured 2026-10-25 on the reference host after the origin/dev merge; the real data/ tree was lost that day, so every real-data test skips)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -99,7 +99,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
                         reporting/ (Phase 15: snapshot/references/formatting/parity/paths API-safe; fonts/fetcher/assets/
                         renderer/render_weasy/job worker-only; templates/ plus vendored Noto fonts; pdf_checks CLI)
-src/ai/tests/           5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host (measured on the reference host 2026-10-23 after merging Phases 14-15 into the Phase 16-18 branch, `[rag-build]` extra installed; 15-03 close on the teammate host 4704); 2026-10-24, track-B host after the origin/dev merge: 5030 passed, 12 skipped, 13 deselected, 1 failed (timm/safetensors not installed)
+src/ai/tests/           5133 passed, 28 skipped (real-data prerequisites absent), 0 failed (the gold-set tests pass on the restored data/knowledge/) (measured 2026-10-25 on the reference host after the origin/dev merge; the real data/ tree was lost that day, so every real-data test skips)
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -231,11 +231,11 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 517 passed, 2 skipped (test_assistant_api.py: no real RAG index on disk), 3 live-deselected (`-m ollama`) (2026-10-24, track-B host after the origin/dev merge: 514 passed, 6 skipped)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 5021 passed, 4 skipped (test_filelock.py:133; test_knowledge_kg_repo.py:75 and test_eval_poison_guard.py:322 without the real corpus/index; test_vi_review_record.py:85 while the VI review is blocked), 3 failed — the 3 Phase 12 gold-set tests read the real normalised corpus under git-ignored `data/knowledge/`, absent on this host; run it alone (load-sensitive timing tests: test_dual_path.py fails under a concurrent suite, passes alone) (2026-10-24, track-B host after the origin/dev merge: 5030 passed, 12 skipped, 1 failed: timm/safetensors)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 857 passed, 2 skipped, 3 pre-existing spike-constraints version-drift failures (measured 2026-10-24 on the track-B host after the origin/dev merge, 70 min; the gold-set and retrieval-smoke tests pass here because the real corpus and index are present)
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed (44 files) (re-measured 2026-10-24, track-B host after the origin/dev merge: 602 passed, tsc clean, build ok)
-cd src/frontend && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; measured 2026-10-23) — needs Node 20+ (user-space ~/.local/node20); build first: the previews serve dist/; run in the foreground (re-measured 2026-10-24, track-B host after the origin/dev merge: 33 passed, Node 20)
+cd src/backend && .venv/bin/python -m pytest              # 859 passed, 23 skipped (real .svs, encoder weights and registered V0/V4 absent), 3 live-deselected (`-m ollama`)
+cd src/ai && ../backend/.venv/bin/python -m pytest        # 5133 passed, 28 skipped (real-data prerequisites absent), 0 failed (the gold-set tests pass on the restored data/knowledge/); run it alone (load-sensitive timing tests)
+cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 839 passed, 40 skipped, 1 failed — `test_vi_review_packet.py::test_packet_lists_every_scoped_vi_string` hit ENOSPC (inotify watch limit 65536 exhausted by open editors; passed on this host 2026-10-23), about 82 min
+cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed (44 files), tsc clean, build ok
+cd src/frontend && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; Node 24, 2026-10-25) — needs Node 20+; build first: the previews serve dist/; run in the foreground
 cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
 cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
