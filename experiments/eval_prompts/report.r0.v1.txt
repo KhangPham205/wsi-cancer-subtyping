@@ -1,0 +1,20 @@
+<grounded_input>
+{{GROUNDED_INPUT_JSON}}
+</grounded_input>
+There are no EVIDENCE items in this input: only M1 may be cited, so read every E-item instruction below as M1.
+TASK: Write the AI Insight for this slide, in {{LANGUAGE_NAME}}.
+- screening_summary: 1–3 sentences explaining, from general medical knowledge, what the predicted class generally is and how
+  pathologists usually confirm it. Cite E-items (M1 may be added).
+- what_typically_happens_next: 2–5 sentences on the usual general pathway (confirmation, additional tests, staging
+  work-up, multidisciplinary discussion). Cite E-items.
+- suggested_specialists: choose from the enum only.
+- specialist_rationale: at most 2 sentences, cited.
+- limitations: at most 2 sentences about limits stated in M1 or the evidence, cited.
+GLOSSARY (EN → {{LANGUAGE_NAME}}): {{GLOSSARY_BLOCK}}
+SCHEMA: {{SCHEMA_JSON}}
+Describe the screening output in general terms only. Never state what this slide, sample, tissue,
+biopsy, specimen or result shows, is, confirms or proves, and never call it a diagnosis.
+Compliant pattern: "The screening output names a predicted class." Every sentence lists its cites:
+E-items for evidence statements, M1 for model-record statements. Keep every section at its requested
+sentence count; a missing citation or a short section is rejected.
+Return JSON only.
