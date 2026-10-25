@@ -969,8 +969,15 @@ def check_env_unknown_wsi_keys(ctx: Context) -> Outcome:
 
 
 def check_env_test_doubles_off(ctx: Context) -> Outcome:
+    from pydantic import ValidationError
+
     active = set(active_test_doubles(ctx.environ))
-    allowed = bool(backend_settings(ctx).allow_synthetic_models)
+    try:
+        allowed: bool | None = bool(backend_settings(ctx).allow_synthetic_models)
+    except ValidationError:
+        # 14-02's Settings validators refuse some doubles outright (WSI_LLM_PROVIDER=fake without WSI_ALLOW_FAKE_LLM, ...);
+        # the switches are still active and must still be named, so the check fails with them instead of raising.
+        allowed = None
     if allowed:
         active.add("WSI_ALLOW_SYNTHETIC_MODELS")  # pydantic accepts spellings (t, y) the shared definition does not
     names = sorted(active)
