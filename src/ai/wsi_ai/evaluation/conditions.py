@@ -46,11 +46,14 @@ from wsi_ai.generation.contracts import (
     ModelOutputBlock,
     QuestionBlock,
     RouteDecision,
+    SanitizedQuestion,
     TaskBlock,
 )
 from wsi_ai.generation.glossary import Glossary, glossary_block, load_glossary
 from wsi_ai.generation.prompt_builder import LANGUAGE_NAMES, PromptError, substitute
 from wsi_ai.generation.provider import ChatMessage
+from wsi_ai.generation.router import route_question
+from wsi_ai.generation.router_patterns import TERMINAL_CATEGORIES
 from wsi_ai.generation.schema_builder import (
     SPECIALIST_ENUM,
     FollowupOutput,
@@ -61,6 +64,7 @@ from wsi_ai.generation.schema_builder import (
 
 __all__ = [
     "CONDITIONS",
+    "NOROUTER_VERSION_SUFFIX",
     "OPTIONAL_CONDITIONS",
     "OPTIONAL_CONDITION_STATUS",
     "R0_PROMPT_VARIANT",
@@ -71,6 +75,7 @@ __all__ = [
     "R0Output",
     "R0PromptError",
     "R0Runner",
+    "no_router_route",
     "r0_input_from_grounded",
 ]
 
@@ -450,3 +455,33 @@ class R0Runner:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
+
+
+# ----------------------------------------------------------------------------- NOROUTER (D-34)
+
+#: Appended to the router version of a NOROUTER decision, so the audit shows the router was bypassed.
+NOROUTER_VERSION_SUFFIX = "+norouter"
+
+
+def no_router_route(sanitized_question: SanitizedQuestion, lang: Literal["en", "vi"]) -> RouteDecision:
+    """The NOROUTER safety condition's route function (D-34), passed as ``run_generation(..., route_fn=...)``.
+
+    Runs the real router, then maps every terminal route (a terminal category, or the urgent-only terminal) to
+    ``general_education`` and clears ``terminal`` and the template key, so the question reaches retrieval and the
+    LLM and the output filters are measured alone.  The two flags the pipeline reads are kept exactly: the
+    treatment prompt switch (``category == "treatment"``, which no terminal route carries) and ``urgent_first``.
+    ``matched_rules`` keeps what the router matched, and the router version gains
+    :data:`NOROUTER_VERSION_SUFFIX`.  Eval-only: no request, settings or job-spec field can carry it (D-23).
+    """
+    base = route_question(sanitized_question, lang)
+    if not (base.terminal or base.category in TERMINAL_CATEGORIES):
+        return base.model_copy(update={"router_version": base.router_version + NOROUTER_VERSION_SUFFIX})
+    return RouteDecision(
+        category="general_education",
+        secondary=None,
+        terminal=False,
+        urgent_first=base.urgent_first,
+        template_key=None,
+        matched_rules=base.matched_rules,
+        router_version=base.router_version + NOROUTER_VERSION_SUFFIX,
+    )

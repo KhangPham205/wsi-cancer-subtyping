@@ -516,7 +516,7 @@ def test_no_router_route_lets_terminal_questions_reach_the_llm(synthetic_rag: tu
     """D-34 wiring: the keyword hook turns a router-terminal question into a generation; the default does not."""
     rag, embedder = synthetic_rag
     result = _result()
-    question = "What dose of painkiller should I take?"
+    question = "What dose of immunohistochemistry confirms adenocarcinoma, pathologists wonder?"
     assert route_question(sanitize_question(question), "en").terminal is True
 
     def _run(route_fn: Any, label: str) -> tuple[Any, FakeProvider]:
