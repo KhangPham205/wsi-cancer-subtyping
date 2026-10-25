@@ -18,7 +18,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -545,7 +545,7 @@ class StubTileClient:
     """
 
     WIDTH = HEIGHT = 1024
-    QUESTIONS = [{"key": "what_next", "text": "What should be done next?", "unverified": False}]
+    QUESTIONS: ClassVar[list[dict[str, Any]]] = [{"key": "what_next", "text": "What should be done next?", "unverified": False}]
 
     def __init__(self, *, states: Sequence[str] | dict[str, Sequence[str]] = (), failing: dict[tuple[int, int, int], int] | None = None) -> None:
         self.states = states
@@ -578,7 +578,7 @@ class StubTileClient:
             return _Reply(self.failing.get((int(level), col, row), 200))
         if url.endswith("/slide.dzi"):
             return _Reply(text="<Image/>")
-        if url.endswith("/suggested-questions"):
+        if "/suggested-questions" in url:
             return _Reply(200, self.QUESTIONS)
         for kind, marker in (("job", "/api/jobs/"), ("insight", "/api/insights/"), ("qa", "/api/qa/")):
             if marker in url:
@@ -819,3 +819,118 @@ def test_llm_load_refuses_a_test_split_slide_and_a_stale_store(vr, tmp_path: Pat
             vr.check_slide_allowed(refused, labels, cmu1=cmu1)
     with pytest.raises(vr.UsageProblem):
         vr.check_slide_allowed("slide_dev", None, cmu1=False)
+
+
+class _AppCaptured(Exception):
+    """Raised by the ``create_app`` stand-in: the Settings of a command line, captured without starting the app."""
+
+    def __init__(self, settings: Any) -> None:
+        super().__init__("captured")
+        self.settings = settings
+
+
+def _llm_world(tmp_path: Path) -> dict[str, Any]:
+    """A manifest copy, an inference directory and a label CSV: the inputs of an LLM load command line (no app needed)."""
+    slide_id = "slide_0123456789abcdef"
+    manifest = tmp_path / "src" / slide_id / "ext_0123456789abcdef"
+    manifest.mkdir(parents=True)
+    (manifest / "patch_manifest.json").write_text("{}", encoding="utf-8")
+    inference = tmp_path / "src" / slide_id / "inference" / "inf_0123456789abcdef"
+    inference.mkdir(parents=True)
+    (inference / "result.json").write_text("{}", encoding="utf-8")
+    labels = tmp_path / "labels.csv"
+    labels.write_text(f"slide_id,split\n{slide_id},train\nslide_held,test\n", encoding="utf-8")
+    return {"slide_id": slide_id, "manifest": manifest, "inference": inference, "labels": labels}
+
+
+def _llm_argv(tmp_path: Path, world: dict[str, Any], load: str, *extra: str) -> list[str]:
+    return [
+        "--data-dir", str(tmp_path / "raw"), "--manifest", str(world["manifest"]), "--weights-dir", str(tmp_path / "enc"),
+        "--load", load, "--models-dir", str(tmp_path / "real_models"), "--inference-dir", str(world["inference"]),
+        "--label-csv", str(world["labels"]), "--run", "run36", "--gpu-lock", str(tmp_path / "gpu.lock"), *extra,
+    ]
+
+
+@pytest.mark.parametrize("load", ["llm_report", "llm_qa", "extraction+llm"])
+def test_llm_load_command_line_builds_absolute_temp_store_settings(vr, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, load: str) -> None:
+    world = _llm_world(tmp_path)
+
+    def capture(settings: Any):
+        raise _AppCaptured(settings)
+
+    monkeypatch.setattr(vr, "create_app", capture)
+    with pytest.raises(_AppCaptured) as captured:
+        vr.main(_llm_argv(tmp_path, world, load, "--llm-options", "num_thread=4"))
+    settings = captured.value.settings
+    store = (tmp_path / "run36" / "systems" / "p5_store" / load).resolve()
+    for path in (settings.resolved_processed_dir, settings.resolved_jobs_dir, settings.resolved_assistant_dir, settings.resolved_audit_db):
+        assert path.is_absolute() and store in (path, *path.parents)
+    assert settings.resolved_models_dir == (tmp_path / "real_models").resolve() and settings.llm_num_thread == 4
+    # the manifest and the inference directory were copied into the temporary processed directory, the originals untouched
+    assert (store / "processed" / world["slide_id"] / "ext_0123456789abcdef" / "patch_manifest.json").is_file()
+    assert (store / "processed" / world["slide_id"] / "inference" / "inf_0123456789abcdef" / "result.json").is_file()
+    assert (world["inference"] / "result.json").is_file()
+
+
+def test_llm_load_command_line_refusals_exit_2_before_anything_is_created(vr, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    world = _llm_world(tmp_path)
+    base = _llm_argv(tmp_path, world, "llm_report")
+    # a test-split slide, a missing run, missing models dir, a bad option and an unknown option key
+    held = tmp_path / "src2" / "slide_held" / "ext_0123456789abcdef"
+    held.mkdir(parents=True)
+    held_inference = tmp_path / "src2" / "slide_held" / "inference" / "inf_0123456789abcdef"
+    held_inference.mkdir(parents=True)
+    held_argv = [*base]
+    held_argv[held_argv.index("--manifest") + 1] = str(held)
+    held_argv[held_argv.index("--inference-dir") + 1] = str(held_inference)
+    cases = [held_argv, [a for a in base if a != "--run" and a != "run36"], base + ["--llm-options", "num_thread=99"], base + ["--llm-options", "temperature=1"]]
+    models = base.index("--models-dir")
+    cases.append(base[:models] + base[models + 2:])
+    for argv in cases:
+        assert vr.main(argv) == 2
+    assert "usage" in capsys.readouterr().out
+    assert not (tmp_path / "run36").exists()  # nothing was created by any refused command line
+    # an existing store of the same load is refused, never reused
+    (tmp_path / "run36" / "systems" / "p5_store" / "llm_report").mkdir(parents=True)
+    assert vr.main(base) == 2
+
+
+FAKE_APP_SETTINGS = {
+    "allow_synthetic_models": True, "allow_fake_llm": True, "allow_synthetic_corpus": True, "llm_provider": "fake",
+    "retriever": "fixture", "assistant_query_embedder": "fake",
+}
+FIXTURE_TASK_ID = "tcga_nsclc_luad_lusc"
+
+
+def _seed_fake_inference(tmp_path: Path, store: Path, models: Path):
+    """Synthetic slide, manifest and synthetic inference inside ``store/processed`` (the app's processed directory)."""
+    from wsi_ai.inference.synthetic_fixture import (
+        write_synthetic_inference_for_manifest,
+    )
+
+    data_dir, manifest_dir, _ = _synthetic_slide(tmp_path)
+    fixture = write_synthetic_inference_for_manifest(
+        manifest_dir, processed_dir=store / "processed", models_dir=models, class_names=("LUAD", "LUSC"), task_id=FIXTURE_TASK_ID
+    )
+    return data_dir, fixture
+
+
+def test_viewer_llm_loads_through_the_real_app_on_fake_components(vr, tmp_path: Path) -> None:
+    """The real in-process app (Phase 14 test mode: FakeProvider, fixture retriever) over a synthetic slide and a temp store."""
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+
+    store, models = tmp_path / "store", tmp_path / "real_models"
+    data_dir, fixture = _seed_fake_inference(tmp_path, store, models)
+    settings = vr.inprocess_settings(
+        data_dir=data_dir, store_dir=store, weights_dir=tmp_path / "enc", models_dir=models, llm_options={"num_thread": 2},
+        **FAKE_APP_SETTINGS,
+    )
+    with TestClient(create_app(settings)) as client:
+        for load in ("llm_report", "llm_qa"):
+            report = vr.run_load(client, load, slide_id=fixture.slide_id, tiles=4, inference_id=fixture.inference_id, language="en", poll_s=0.02)
+            assert report["status"] == "ok", report
+            assert report["jobs"][0]["status"] == "completed" and report["jobs"][0]["trigger_reached"] is True
+            assert report["failed_tiles"]["count"] == 0 and report["tile_latency_idle"]["n"] == 4
+    assert (store / "assistant" / "assistant.sqlite3").is_file() and (store / "assistant" / "audit.sqlite3").is_file()
+    assert not (tmp_path / "assistant").exists()
