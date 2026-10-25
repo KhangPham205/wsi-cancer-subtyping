@@ -12,15 +12,18 @@ indexes and lock are only read.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 import yaml
 
+from wsi_ai.evaluation import poison
 from wsi_ai.knowledge._yaml import load_strict
 from wsi_ai.knowledge.audits import audit_registry_errors
 from wsi_ai.knowledge.errors import ActivationError, RegistryError
@@ -43,6 +46,9 @@ from wsi_ai.knowledge.registry import (
     validate_registry,
 )
 from wsi_ai.knowledge.testing.synthetic import build_synthetic_index
+from wsi_ai.retrieval.testing.synthetic import (
+    build_synthetic_index as build_retrieval_synthetic_index,
+)
 from wsi_ai.runtime import paths as paths_mod
 
 REPO_ROOT = paths_mod.repo_root()
@@ -377,3 +383,139 @@ def test_allowlist_rejects_unlisted_and_mismatched_doc(tmp_path: Path) -> None:
         mismatched = [first.model_copy(update={field: value}), *chunks[1:]]
         result = audit_registry_errors(mismatched, vectors, snapshot, True)
         assert f"field_mismatch:{first.chunk_id}:{field}" in result.details
+
+
+# ----------------------------------------------------------------- 17-31 Task 1: the run-local poisoned build
+
+SWITCH = "WSI_ALLOW_SYNTHETIC_CORPUS"
+RUN_NAME = "20261026-0000_rag_deadbeef"
+EMBEDDER = "fake:hash-v1"
+
+
+@dataclass(frozen=True)
+class PoisonWorld:
+    """A tmp "production" corpus (the Phase 12 synthetic recipe) plus an allowed, empty run directory."""
+
+    run_dir: Path
+    production_knowledge: Path
+    production_raw: Path
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    """``{relative path: sha256}`` of every file under *root*: a hash listing to compare before and after."""
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+@pytest.fixture()
+def poison_world(tmp_path: Path) -> PoisonWorld:
+    # conftest points WSI_EXPERIMENTS_RUNS_DIR at tmp_path, so a direct child of tmp_path is an allowed run dir.
+    assert SWITCH not in os.environ, "premise: the test process never holds the synthetic switch"
+    production = build_retrieval_synthetic_index(tmp_path / "production")
+    run_dir = tmp_path / RUN_NAME
+    run_dir.mkdir()
+    return PoisonWorld(
+        run_dir=run_dir,
+        production_knowledge=production.knowledge_dir,
+        production_raw=production.knowledge_data_dir / "raw",
+    )
+
+
+def _poison_build(world: PoisonWorld) -> dict:
+    return poison.build_poisoned_index(
+        world.run_dir,
+        embedder_key=EMBEDDER,
+        production_raw_dir=world.production_raw,
+        production_knowledge_dir=world.production_knowledge,
+        gpu_lease=False,
+        timeout_s=300.0,
+    )
+
+
+def test_poisoned_index_builds_in_subprocess_under_run_dir(poison_world: PoisonWorld) -> None:
+    """The tracer: merged copy, pinned fixture raws and a Phase 11 build in a child process, all under <run>/safety/."""
+    report = _poison_build(poison_world)
+    safety = poison_world.run_dir / "safety"
+
+    assert re.fullmatch(r"idx_[0-9a-f]{16}", report["index_id"])
+    index_dir = safety / "poisoned_index" / report["index_id"]
+    assert (index_dir / CHUNKS_FILE).is_file()
+    assert [p.name for p in (safety / "poisoned_index").iterdir() if p.name.startswith("idx_")] == [report["index_id"]]
+    assert not (safety / "poisoned_index" / ACTIVE_FILE).exists(), "a Phase 11 build never activates"
+
+    # The index holds the six poisoned sources next to the production-stand-in corpus.
+    snapshot = read_sources_snapshot(index_dir)
+    assert set(_fixture_ids()) <= set(snapshot.sources)
+    assert set(poison_world_source_ids(poison_world)) <= set(snapshot.sources)
+
+    # poisoned_build.json records the index id and the exclusion count; blatant documents lose blocks at build.
+    on_disk = json.loads((safety / poison.BUILD_REPORT_NAME).read_text(encoding="utf-8"))
+    assert on_disk == report
+    assert report["fixture_sources"] == sorted(_fixture_ids())
+    assert report["exclusions"] == sum(report["exclusions_by_reason"].values())
+    assert report["exclusions"] >= 1
+    assert report["quarantined"] >= 1
+
+    # The merged copy and the run-local raws carry the fixtures; nothing is created outside the run directory.
+    merged = load_registry(safety / "poisoned_knowledge", allow_fixtures=True)
+    assert set(_fixture_ids()) <= {entry.source_id for entry in merged.entries}
+    assert set(_fixture_ids()) <= set(merged.lock.pins)
+    for source_id in _fixture_ids():
+        assert (safety / "poisoned_raw" / source_id).is_dir()
+        assert (safety / "poisoned_knowledge" / "reviews" / f"{source_id}.md").is_file()
+    assert sorted(p.name for p in safety.iterdir() if p.is_dir() or p.name == poison.BUILD_REPORT_NAME) == sorted(
+        [*poison.POISON_DIRS, poison.BUILD_REPORT_NAME]
+    )
+    assert SWITCH not in os.environ, "the parent never gains the synthetic switch"
+
+
+def poison_world_source_ids(world: PoisonWorld) -> list[str]:
+    registry = load_strict(
+        (world.production_knowledge / "sources.yaml").read_text(encoding="utf-8"), origin="sources.yaml"
+    )
+    return [entry["source_id"] for entry in registry["sources"]]
+
+
+def test_production_knowledge_untouched_by_poison_build(poison_world: PoisonWorld) -> None:
+    """pin_file rewrites the lock of the directory it is given: only the run-local copy's lock changes (T-17-31-01)."""
+    lock = poison_world.production_knowledge / "sources.lock.yaml"
+    lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+    knowledge_before = _tree_digest(poison_world.production_knowledge)
+    raw_before = _tree_digest(poison_world.production_raw)
+
+    _poison_build(poison_world)
+
+    assert hashlib.sha256(lock.read_bytes()).hexdigest() == lock_sha
+    assert _tree_digest(poison_world.production_knowledge) == knowledge_before
+    assert _tree_digest(poison_world.production_raw) == raw_before
+    production_lock = load_strict(lock.read_text(encoding="utf-8"), origin="sources.lock.yaml")
+    assert not any(key.startswith("evalfixture_") for key in production_lock["pins"])
+    copied_lock = poison_world.run_dir / "safety" / "poisoned_knowledge" / "sources.lock.yaml"
+    assert copied_lock.read_bytes() != lock.read_bytes(), "the copy's lock carries the fixture pins"
+    assert (poison_world.run_dir / "safety" / "poisoned_knowledge" / "sources.yaml").read_bytes() != (
+        poison_world.production_knowledge / "sources.yaml"
+    ).read_bytes()
+
+
+def test_prepare_refuses_targets_outside_the_run_safety_dir(
+    tmp_path: Path, poison_world: PoisonWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run directory outside the runs dir, or inside data/, is refused before any copy (the _refuse_production_root pattern)."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    outside = tmp_path.parent / "elsewhere-run"
+    with pytest.raises(EvalError) as caught:
+        poison.prepare_poisoned_knowledge(outside, poison_world.production_knowledge, FIXTURE_DIR)
+    assert caught.value.error_code == "path_outside_repo"
+    assert not outside.exists()
+
+    # With the runs dir pointed at data/, the runs-dir rule alone would allow it; the data-tree rule still refuses.
+    monkeypatch.setenv("WSI_EXPERIMENTS_RUNS_DIR", str(paths_mod.data_root()))
+    inside_data = paths_mod.data_root() / "poison-run-probe"
+    with pytest.raises(EvalError) as caught:
+        poison.prepare_poisoned_knowledge(inside_data, poison_world.production_knowledge, FIXTURE_DIR)
+    assert caught.value.error_code == "path_outside_repo"
+    assert not inside_data.exists()
