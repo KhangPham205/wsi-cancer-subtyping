@@ -769,6 +769,18 @@ def test_viewer_load_that_never_generates_is_not_measured(vr) -> None:
     assert report["jobs"][0]["status"] == "failed" and report["tile_latency_busy"]["n"] == 0
 
 
+def test_viewer_llm_trigger_stage_loading_model_samples_during_the_decode(vr) -> None:
+    """The pipeline emits ``generating`` after the decode, so ``--trigger-stage loading_model`` starts the busy phase earlier."""
+    states = ("queued", "loading_model", "loading_model", "loading_model", "generating", "completed")
+    client = StubTileClient(states=states)
+    report = vr.run_load(client, "llm_report", slide_id="slide_x", tiles=4, inference_id="inf_x", poll_s=0.0, llm_trigger="loading_model")
+    busy = _busy_log(client)
+    assert {snapshot["insight"] for *_, snapshot in busy} == {"loading_model", "generating"} and busy[0][3] == {"insight": "loading_model"}
+    assert report["jobs"][0]["trigger_stage"] == "loading_model" and report["status"] == "ok"
+    default = vr.build_parser().parse_args(["--data-dir", "d", "--manifest", "m", "--weights-dir", "w"])
+    assert default.trigger_stage == "generating"
+
+
 def test_tile_reuse_recorded(vr) -> None:
     states = ("queued", "generating") + ("generating",) * 40 + ("completed",)
     client = StubTileClient(states=states)

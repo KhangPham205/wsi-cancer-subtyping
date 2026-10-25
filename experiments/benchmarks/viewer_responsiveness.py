@@ -258,6 +258,9 @@ TERMINAL_STATUSES = ("completed", "failed")
 #: The stages of a Phase 14 insight / follow-up job in order; the busy phase starts at ``generating`` (or later).
 LLM_STAGES = ("queued", "starting", "retrieving", "loading_model", "generating", "validating", "persisting")
 LLM_TRIGGER = "generating"
+#: Stages that may start the busy phase of an LLM job. The Phase 13 pipeline emits ``generating`` only after ``chat()`` returned,
+#: so the decode itself runs inside ``loading_model``: ``--trigger-stage loading_model`` samples while the model loads and decodes.
+LLM_TRIGGER_STAGES = (LLM_TRIGGER, "loading_model")
 EXTRACTION_TRIGGER = "feature_extraction"
 #: ``--load`` value to the jobs it submits, in submission order.
 LOAD_JOBS: dict[str, tuple[str, ...]] = {
@@ -277,10 +280,10 @@ class LoadSubmitError(RuntimeError):
 class LoadJob:
     """One background job being polled: its status URL, trigger stage and whether the trigger was reached."""
 
-    def __init__(self, kind: str, url: str) -> None:
+    def __init__(self, kind: str, url: str, llm_trigger: str = LLM_TRIGGER) -> None:
         self.kind = kind
         self.url = url
-        self.trigger = EXTRACTION_TRIGGER if kind == "feature_extraction" else LLM_TRIGGER
+        self.trigger = EXTRACTION_TRIGGER if kind == "feature_extraction" else llm_trigger
         self.stage: str | None = None
         self.status: str | None = None
         self.reached = False
@@ -295,7 +298,7 @@ class LoadJob:
         if self.kind == "feature_extraction":
             seen_trigger = self.stage == EXTRACTION_TRIGGER
         else:
-            seen_trigger = self.stage in LLM_STAGES and LLM_STAGES.index(self.stage) >= LLM_STAGES.index(LLM_TRIGGER)
+            seen_trigger = self.stage in LLM_STAGES and LLM_STAGES.index(self.stage) >= LLM_STAGES.index(self.trigger)
         if seen_trigger or self.status == "completed":
             self.reached = True  # a job that completed ran through its trigger even when the poll missed it
 
@@ -303,7 +306,10 @@ class LoadJob:
         return {"kind": self.kind, "status": self.status, "trigger_stage": self.trigger, "trigger_reached": self.reached}
 
 
-def _submit(client: Any, kind: str, *, slide_id: str, inference_id: str | None, extraction_id: str | None, language: str) -> LoadJob:
+def _submit(
+    client: Any, kind: str, *, slide_id: str, inference_id: str | None, extraction_id: str | None, language: str,
+    llm_trigger: str = LLM_TRIGGER,
+) -> LoadJob:
     """Submit one background job through the application's own endpoints (Phase 14 insight and follow-up routes)."""
     if kind == "feature_extraction":
         if not extraction_id:
@@ -331,7 +337,7 @@ def _submit(client: Any, kind: str, *, slide_id: str, inference_id: str | None, 
         raise LoadSubmitError(f"the {kind} job was refused with HTTP {reply.status_code}")
     body = reply.json()
     identifier = body["job"]["job_id"] if key == "job" else body[key]
-    return LoadJob(kind, route.format(identifier))
+    return LoadJob(kind, route.format(identifier), llm_trigger)
 
 
 def busy_requests(width: int, height: int, max_level: int, skip: int) -> Iterator[tuple[int, int, int]]:
@@ -377,6 +383,7 @@ def run_load(
     language: str = "en",
     poll_s: float = 0.05,
     max_wait_s: float = 3600.0,
+    llm_trigger: str = LLM_TRIGGER,
 ) -> dict[str, Any]:
     """Tile latency idle, then while the load's job(s) run (D-46): the busy phase starts at the first ``generating`` stage.
 
@@ -384,7 +391,7 @@ def run_load(
     stage (``generating`` for the LLM jobs, ``feature_extraction`` for the extraction) and runs until all of them are terminal.
     When the coordinates of level max-1 run out the sampler continues over levels max-1 and max-2 and the report says so
     (``tile_reuse`` with ``tile_reuse_count``). A job that ends before its trigger stage leaves ``status: not_measured`` and
-    no busy phase.
+    no busy phase. ``llm_trigger`` (``generating`` by default, D-46) may be ``loading_model``: see ``LLM_TRIGGER_STAGES``.
     """
     if load not in LOAD_JOBS:
         raise ValueError(f"run_load handles {', '.join(LOAD_JOBS)}; the default load is run_default_load")
@@ -397,7 +404,10 @@ def run_load(
     idle = sample_requests(client, slide_id, ((level, col, row) for col, row in coords[:tiles]), seen=seen)
 
     jobs = [
-        _submit(client, kind, slide_id=slide_id, inference_id=inference_id, extraction_id=extraction_id, language=language)
+        _submit(
+            client, kind, slide_id=slide_id, inference_id=inference_id, extraction_id=extraction_id, language=language,
+            llm_trigger=llm_trigger,
+        )
         for kind in LOAD_JOBS[load]
     ]
     _wait_until(client, jobs, poll_s=poll_s, max_wait_s=max_wait_s, stop=lambda job: job.reached or job.terminal)
@@ -484,6 +494,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--llm-options", nargs="*", default=[], metavar="KEY=VALUE",
                     help="LLM runner options for the loads that use the model (num_thread=N for P9)")
     ap.add_argument("--language", choices=("en", "vi"), default="en")
+    ap.add_argument("--trigger-stage", choices=LLM_TRIGGER_STAGES, default=LLM_TRIGGER,
+                    help="stage at which the busy phase of an LLM job starts (default generating; the pipeline emits it after the "
+                         "decode, so loading_model samples while the model loads and decodes)")
     ap.add_argument("--label-csv", type=Path, default=None, help="label CSV: refuses a test-split slide (LLM loads)")
     ap.add_argument("--cmu1", action="store_true", help="the slide is the CMU-1 benchmark slide (not in the label CSV)")
     ap.add_argument("--gpu-lock", type=Path, default=None, help="lease path (default: the production gpu_lock_path())")
@@ -562,7 +575,7 @@ def _run_llm(args: argparse.Namespace, options: Mapping[str, Any]) -> int:
     with rs.eval_systems_lease(args.gpu_lock, timeout_s=args.lease_wait_s), TestClient(create_app(settings)) as client:
         report = run_load(
             client, args.load, slide_id=slide_id, tiles=args.tiles, inference_id=inference_id,
-            extraction_id=args.manifest.name, language=args.language,
+            extraction_id=args.manifest.name, language=args.language, llm_trigger=args.trigger_stage,
         )
     honesty = HONESTY_SYNTHETIC if settings.allow_fake_llm else HONESTY_REAL
     from wsi_ai.runtime import paths
