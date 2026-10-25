@@ -178,8 +178,10 @@ class ReportService:
         return self._pdf_path(row)
 
     def list_reports(self, inference_id: str, language: Literal["en", "vi"] | None = None) -> list[ReportInfo]:
-        """Newest-first history, capped at 50 (D-56)."""
+        """Newest-first history, capped at 50 (D-56). A malformed id is a 404, as in ``_fresh_or_404``."""
         self._require_enabled()
+        if not isinstance(inference_id, str) or not INFERENCE_ID_PATTERN.fullmatch(inference_id):
+            raise InferenceNotFoundError(f"Inference '{inference_id}' not found.")
         rows = self.store.list_reports(inference_id, language=language, limit=50)
         infos: list[ReportInfo] = []
         for row in rows:
