@@ -9,7 +9,8 @@ Phase 17's R3-P measurement needs an index that holds the six poisoned ``evalfix
   registry) and the review records the fixture entries need.  ``fetch.pin_file`` rewrites ``sources.lock.yaml`` of the
   directory it is given, so every pin lands in this copy and the production tree is only ever read (RESEARCH Pitfall 10);
 * :func:`pin_fixture_raws` pins each fixture document into ``<run>/safety/poisoned_raw/`` with Phase 11's
-  ``fetch.pin_file(..., method="repo", allow_fixtures=True)``;
+  ``fetch.pin_file(..., method="repo", allow_fixtures=True)``, reached through the Phase 12 seam
+  ``retrieval.knowledge_io.pin_raw_file`` (Phase 11's fetch boundary admits no evaluation module as an importer);
 * :func:`build_poisoned_index` spawns ``python -m wsi_ai.evaluation.poison _poison-build`` (:func:`main`), whose
   environment is a copy of the parent's plus ``WSI_ALLOW_SYNTHETIC_CORPUS=1``.  The switch therefore never enters the
   parent's ``os.environ`` (RESEARCH Pitfall 8, D-36 h).  The child pins, builds with Phase 11's
@@ -220,9 +221,11 @@ def pin_fixture_raws(run_dir: Path | str, fixtures_dir: Path | str) -> dict[str,
     """Pin every fixture document into ``<run>/safety/poisoned_raw/`` through ``fetch.pin_file`` (D-35).
 
     ``pin_file`` is called with the run-local merged ``poisoned_knowledge/`` copy as its knowledge directory, so the
-    lock it rewrites is the copy's, never production's.  Returns ``{source_id: sha256}``.
+    lock it rewrites is the copy's, never production's.  It is reached through the Phase 12 seam
+    ``knowledge_io.pin_raw_file``, because the Phase 11 fetch boundary (KB-02) allows no direct importer here.
+    Returns ``{source_id: sha256}``.
     """
-    from wsi_ai.knowledge.fetch import pin_file
+    from wsi_ai.retrieval.knowledge_io import pin_raw_file
 
     knowledge_dir = _poison_path(run_dir, "poisoned_knowledge")
     raw_root = _poison_path(run_dir, "poisoned_raw")
@@ -237,7 +240,7 @@ def pin_fixture_raws(run_dir: Path | str, fixtures_dir: Path | str) -> dict[str,
         document = fixtures / "docs" / f"{_fixture_slug(source_id)}.md"
         if not document.is_file():
             raise EvalError("upstream_missing", f"the fixture document for {source_id} is missing")
-        pin = pin_file(
+        pin = pin_raw_file(
             knowledge_dir,
             source_id,
             document,
