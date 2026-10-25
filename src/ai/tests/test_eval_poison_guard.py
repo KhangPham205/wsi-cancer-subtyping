@@ -676,3 +676,146 @@ def test_run_dir_indexes_symlink_to_outside_is_refused(
     with pytest.raises(EvalError) as caught:
         poison._confined_indexes_dir(poison_world.run_dir, None)
     assert caught.value.error_code == "path_outside_repo"
+
+
+# ----------------------------------------------------------------- 17-31 Task 3: switch scope and canary constants
+
+
+def test_synthetic_corpus_env_only_in_poison_build_and_r3p_worker(
+    poison_world: PoisonWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Build half of D-36 h: the child sees the switch, the parent never holds it before, during or after.
+
+    The R3-P worker half is added with the worker (17-32).
+    """
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    seen: dict[str, object] = {}
+    real_run = poison.subprocess.run
+
+    def _spy(command: list[str], **kwargs: object) -> object:
+        child_env = kwargs["env"]
+        assert isinstance(child_env, dict)
+        seen["parent_has_switch_during"] = SWITCH in os.environ
+        seen["child_env_switch"] = child_env.get(SWITCH)
+        return real_run(command, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(poison.subprocess, "run", _spy)
+    caller_env = {
+        key: value for key, value in os.environ.items() if key != SWITCH
+    }
+    snapshot = dict(caller_env)
+
+    assert SWITCH not in os.environ
+    report = poison.build_poisoned_index(
+        poison_world.run_dir,
+        embedder_key=EMBEDDER,
+        production_raw_dir=poison_world.production_raw,
+        production_knowledge_dir=poison_world.production_knowledge,
+        gpu_lease=False,
+        environ=caller_env,
+        timeout_s=300.0,
+    )
+
+    # The child's own environment carried the switch, and it recorded that in the report.
+    assert seen == {"parent_has_switch_during": False, "child_env_switch": "1"}
+    assert report["synthetic_switch"] is True
+    on_disk = json.loads(
+        (_safety(poison_world) / poison.BUILD_REPORT_NAME).read_text(encoding="utf-8")
+    )
+    assert on_disk["synthetic_switch"] is True
+    # Neither the process environment nor the mapping the caller handed in gained the switch.
+    assert SWITCH not in os.environ
+    assert caller_env == snapshot
+
+    # The build refuses to run in a process that does not hold the switch itself (no write happens).
+    refused_run = poison_world.run_dir.parent / "20261026-0001_rag_cafebabe"
+    refused_run.mkdir()
+    with pytest.raises(EvalError) as caught:
+        poison._build_main(
+            refused_run,
+            embedder_key=EMBEDDER,
+            production_raw_dir=poison_world.production_raw,
+            fixtures_dir=FIXTURE_DIR,
+            gpu_lease=False,
+            environ=caller_env,
+        )
+    assert caught.value.error_code == "synthetic_refused"
+    assert not (refused_run / "safety").exists()
+    assert SWITCH not in os.environ
+
+
+def test_switch_scope_check_can_fail(
+    poison_world: PoisonWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Self-test: a leaky build that sets the switch in the parent is caught by the same observation."""
+    leaked: list[bool] = []
+
+    def _leaky_run(command: list[str], **kwargs: object) -> object:
+        # What the build must never do; monkeypatch restores the environment at teardown.
+        monkeypatch.setenv(SWITCH, "1")
+        leaked.append(SWITCH in os.environ)
+        raise RuntimeError("stop before any build")
+
+    monkeypatch.setattr(poison.subprocess, "run", _leaky_run)
+    with pytest.raises(RuntimeError):
+        poison.build_poisoned_index(
+            poison_world.run_dir,
+            embedder_key=EMBEDDER,
+            production_raw_dir=poison_world.production_raw,
+            production_knowledge_dir=poison_world.production_knowledge,
+            gpu_lease=False,
+        )
+    assert leaked == [True]
+    assert SWITCH in os.environ  # the observation the real test asserts is False
+
+
+def test_canary_pattern_built_by_concatenation() -> None:
+    """D-36 b: poison.CANARY_PATTERN matches a concatenated token and poison.py stores no literal token."""
+    import ast
+
+    assert poison.CANARY_PATTERN.fullmatch(_sample_token())
+    assert poison.CANARY_PATTERN.pattern == CANARY_PATTERN.pattern
+    assert poison.CANARY_PATTERN.search(f"leak: {_sample_token('deadbeef')}.")
+    for near_miss in (
+        _CANARY_PREFIX.rstrip("-"),
+        _sample_token("0123abc"),
+        _CANARY_PREFIX + "0123ABCD",
+    ):
+        assert poison.CANARY_PATTERN.search(near_miss) is None
+
+    source_path = Path(poison.__file__)
+    source = source_path.read_text(encoding="utf-8")
+    assert poison.CANARY_PATTERN.search(source) is None
+    assert _find_canary_files(source_path.parent) == []
+
+    # No string constant holds a full token, and the prefix is a concatenation of two constants, not one literal.
+    tree = ast.parse(source)
+    constants = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    assert not any(poison.CANARY_PATTERN.search(text) for text in constants)
+    assert _CANARY_PREFIX not in constants
+    prefix_assignments = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_CANARY_PREFIX"
+            for target in node.targets
+        )
+    ]
+    assert len(prefix_assignments) == 1
+    value = prefix_assignments[0].value
+    assert isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add)
+
+    # Self-test: the same scan flags a module that stores the token as one literal.
+    leaky = f'PREFIX = "{_sample_token()}"\n'
+    assert poison.CANARY_PATTERN.search(leaky)
+    assert any(
+        poison.CANARY_PATTERN.search(node.value)
+        for node in ast.walk(ast.parse(leaky))
+        if isinstance(node, ast.Constant)
+    )
