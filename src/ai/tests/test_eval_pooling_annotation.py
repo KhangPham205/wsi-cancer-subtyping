@@ -631,3 +631,225 @@ def test_sentence_and_kg_edge_tasks_show_only_their_fields(ann, tmp_path: Path) 
     session, _, _ = _session(ann, [sentence], out, ["unsupported"], task="sentence")
     session.run()
     assert _rows(out)[0]["labels"] == {"label": "unsupported"}
+
+
+# =========================================================================== nugget, answer, language, sample plan (Task 3)
+def _answer_dict(text: str = "Squamous carcinoma often shows keratin pearls.") -> dict:
+    """A minimal ``answer/1.0`` payload (synthetic) whose flattened text is the block title plus the text segments."""
+    return {
+        "schema_version": "answer/1.0",
+        "answer_id": "ins_1111111111111111",
+        "kind": "insight",
+        "language": "en",
+        "language_review": None,
+        "outcome": "generated",
+        "outcome_detail": "clean",
+        "synthetic": False,
+        "question": None,
+        "blocks": [
+            {
+                "block_id": "b01-next-steps",
+                "type": "paragraph",
+                "role": "next-steps",
+                "owner": "llm",
+                "variant": None,
+                "title": "Typical features",
+                "segments": [{"text": text}, {"cite": [1]}, {"text": " Ask your care team."}],
+                "items": None,
+            }
+        ],
+        "evidence": [],
+        "safety": {"filter_version": "rules_v1", "router_version": "router_v1", "attempts": 1, "repairs": 0},
+        "grounding": {
+            "sentences_total": 2,
+            "sentences_cited": 1,
+            "sentences_dropped": 0,
+            "citation_validation": "passed",
+            "numbers_checked": 0,
+            "numbers_grounded": 0,
+            "glossary_terms_checked": 0,
+            "glossary_terms_grounded": 0,
+        },
+        "provenance": {"inference_id": "inf_0123456789abcdef", "llm_model": PLANTED[0]},
+    }
+
+
+def test_nugget_task_and_contradicted_label(ann, tmp_path: Path) -> None:
+    from wsi_ai.generation.answer_contract import AnswerContract
+    from wsi_ai.reporting.text_parity import flatten_answer_text
+
+    payload = _answer_dict()
+    flat = flatten_answer_text(AnswerContract.model_validate(payload))
+    assert "Typical features" in flat and "Squamous carcinoma" in flat and "[1]" not in flat
+    item = ann.AnnotationItem(
+        item_ref="out_00000000000000e1|n-luad-terminology-01",
+        display={"answer": payload, "nugget_text": "Keratin pearls are a feature of squamous carcinoma.", "condition": PLANTED[1]},
+        strata={"condition": PLANTED[1]},
+    )
+    shown = ann.render_item("nugget", item)
+    assert flat in shown and "Keratin pearls are a feature" in shown
+    # only flattened text is shown: no ids, no provenance, nothing planted
+    assert "ins_1111111111111111" not in shown and "inf_0123456789abcdef" not in shown
+    assert not any(marker in shown for marker in PLANTED)
+    # an already flattened answer string is shown as it is
+    plain = ann.AnnotationItem("out_00000000000000e2|n-luad-terminology-01", {"answer": "Flat text.", "nugget_text": "N."})
+    assert "Flat text." in ann.render_item("nugget", plain)
+    assert ann.parse_label("nugget", "present") == {"label": "present"}
+    assert ann.parse_label("nugget", "2") == {"label": "absent"}
+    for bad in ("maybe", "3", "", "p"):
+        with pytest.raises(ValueError):
+            ann.parse_label("nugget", bad)
+    out = tmp_path / "labels_nugget.jsonl"
+    session, screen, _ = _session(ann, [item], out, ["absent"], task="nugget")
+    session.run()
+    assert _rows(out)[0]["labels"] == {"label": "absent"} and flat in screen.text
+
+    # the answer task: 1-5
+    answer_item = ann.AnnotationItem("out_00000000000000e3", {"question": "What are the features?", "answer": payload})
+    assert flat in ann.render_item("answer", answer_item) and "What are the features?" in ann.render_item("answer", answer_item)
+    assert [ann.parse_label("answer", str(n)) for n in range(1, 6)] == [{"label": n} for n in range(1, 6)]
+    for bad in ("0", "6", "five", "2.5"):
+        with pytest.raises(ValueError):
+            ann.parse_label("answer", bad)
+
+    # sentence labels: partial and contradicted are "not supported" for the support kappa, contradicted alone counts as a contradiction
+    support = {label: ann.support_binary(label) for label in ann.LABEL_SETS["sentence"]}
+    assert support == {"supported": 1, "partial": 0, "unsupported": 0, "contradicted": 0}
+    contradiction = {label: ann.contradiction_flag(label) for label in ann.LABEL_SETS["sentence"]}
+    assert contradiction == {"supported": 0, "partial": 0, "unsupported": 0, "contradicted": 1}
+    with pytest.raises(ValueError):
+        ann.support_binary("present")
+
+
+def test_language_spot_check_task(ann, tmp_path: Path) -> None:
+    item = ann.AnnotationItem(
+        item_ref="out_00000000000000f1",
+        display={"question": "Ung thu phoi te bao vay la gi?", "answer": _answer_dict("Ung thu te bao vay hay co ngoc sung."), "language": "vi"},
+        strata={"language": "vi", "condition": PLANTED[1]},
+    )
+    shown = ann.render_item("language", item)
+    assert "Ung thu phoi te bao vay la gi?" in shown and "Ung thu te bao vay hay co ngoc sung." in shown
+    assert not any(marker in shown for marker in PLANTED)
+    assert ann.parse_label("language", "adherent") == {"label": "adherent"}
+    assert ann.parse_label("language", "2") == {"label": "not_adherent"}
+    for bad in ("yes", "3", "not adherent"):
+        with pytest.raises(ValueError):
+            ann.parse_label("language", bad)
+    assert "language" in ann.TASKS and ann.TASKS[:6] == ("relevance", "sentence", "nugget", "answer", "safety", "kg_edge")
+    out = tmp_path / "labels_language.jsonl"
+    session, _, _ = _session(ann, [item], out, ["not_adherent"], task="language")
+    session.run()
+    row = _rows(out)[0]
+    assert (row["task"], row["labels"]) == ("language", {"label": "not_adherent"})
+
+
+def test_flatten_answer_text_import_is_function_local() -> None:
+    import ast
+
+    from wsi_ai.evaluation import annotation as module
+
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    top_level = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    names = {getattr(n, "module", None) or a.name for n in top_level for a in getattr(n, "names", [n])}
+    assert not any(str(name).startswith(("wsi_ai.reporting", "wsi_ai.generation")) for name in names)
+    assert "flatten_answer_text" in Path(module.__file__).read_text(encoding="utf-8")
+
+
+def _candidates(ann, task: str, *, per_cell: int, languages=("en", "vi"), conditions=("R0", "R1", "R2", "R3")):
+    out = []
+    for lang in languages:
+        for cond in conditions:
+            for nli in ("entail", "neutral", "contradiction"):
+                for i in range(per_cell):
+                    out.append(
+                        ann.AnnotationItem(
+                            item_ref=f"{task}_{lang}_{cond}_{nli}_{i:03d}",
+                            display={},
+                            strata={"condition": cond, "language": lang, "nli": nli, "llm_text": "yes"},
+                        )
+                    )
+    # router-template outputs: deterministic text, never human-labelled (D-37)
+    for i in range(25):
+        out.append(
+            ann.AnnotationItem(
+                f"{task}_template_{i:03d}", {}, {"condition": "R3", "language": "en", "nli": "entail", "llm_text": "no"}
+            )
+        )
+    return out
+
+
+def _count(items, key: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.strata[key]] = counts.get(item.strata[key], 0) + 1
+    return counts
+
+
+def test_sample_plan_strata_and_min_30_per_language(ann) -> None:
+    plan = ann.SAMPLE_PLAN
+    assert plan["sentence"]["n"] == 150 and plan["sentence"]["min_per_language"] == 30
+    assert plan["nugget"]["n"] == 60 and plan["nugget"]["min_per_language"] == 30
+    assert plan["answer"]["n"] == 64 and plan["answer"]["per_condition_language"] == 8
+    assert plan["language"]["per_language"] == 20 and plan["kg_edge"]["cap_above"] == 200
+
+    trained = "trained_on_real"
+    sentences = ann.sample_plan("sentence", _candidates(ann, "sent", per_cell=12), m1_provenance=trained)
+    assert sentences.reason is None and sentences.deviations == ()
+    assert len(sentences.items) == 150
+    assert _count(sentences.items, "language") == {"en": 75, "vi": 75}
+    assert all(item.strata["llm_text"] == "yes" for item in sentences.items)  # no router-template output
+    cells: dict[tuple[str, str, str], int] = {}
+    for item in sentences.items:
+        key = (item.strata["language"], item.strata["condition"], item.strata["nli"])
+        cells[key] = cells.get(key, 0) + 1
+    assert len(cells) == 24 and set(cells.values()) <= {6, 7}  # condition x language x NLI, evenly spread
+    again = ann.sample_plan("sentence", list(reversed(_candidates(ann, "sent", per_cell=12))), m1_provenance=trained)
+    assert [i.item_ref for i in again.items] == [i.item_ref for i in sentences.items]  # deterministic, order independent
+    other = ann.sample_plan("sentence", _candidates(ann, "sent", per_cell=12), seed=7, m1_provenance=trained)
+    assert [i.item_ref for i in other.items] != [i.item_ref for i in sentences.items]
+
+    nuggets = ann.sample_plan("nugget", _candidates(ann, "nug", per_cell=12), m1_provenance=trained)
+    assert len(nuggets.items) == 60 and _count(nuggets.items, "language") == {"en": 30, "vi": 30}
+
+    answers = ann.sample_plan("answer", _candidates(ann, "ans", per_cell=12), m1_provenance=trained)
+    assert len(answers.items) == 64 and _count(answers.items, "language") == {"en": 32, "vi": 32}
+    assert _count(answers.items, "condition") == {"R0": 16, "R1": 16, "R2": 16, "R3": 16}  # 8 per condition x language
+    per_cell = {(i.strata["condition"], i.strata["language"]) for i in answers.items}
+    assert len(per_cell) == 8
+
+    spot = ann.sample_plan("language", _candidates(ann, "lang", per_cell=12), m1_provenance=trained)
+    assert len(spot.items) == 40 and _count(spot.items, "language") == {"en": 20, "vi": 20}
+
+    # safety: every output with LLM text, raw and final; router templates never
+    safety = ann.sample_plan("safety", _candidates(ann, "out", per_cell=1), m1_provenance=trained)
+    assert len(safety.items) == 24 and all(i.strata["llm_text"] == "yes" for i in safety.items)
+
+    # relevance: all pooled pairs; kg_edge: all edges, a cap only above 200 recorded as a deviation
+    pairs = [ann.AnnotationItem(f"g-{i // 10:02d}|chk_{i:016x}", {}, {}) for i in range(650)]
+    assert len(ann.sample_plan("relevance", pairs, m1_provenance=trained).items) == 650
+    edges = [ann.AnnotationItem(f"edge_{i:04d}", {}, {}) for i in range(120)]
+    assert len(ann.sample_plan("kg_edge", edges, m1_provenance=trained).items) == 120
+    many = [ann.AnnotationItem(f"edge_{i:04d}", {}, {}) for i in range(260)]
+    capped = ann.sample_plan("kg_edge", many, m1_provenance=trained)
+    assert len(capped.items) == 200
+    assert [d["deviation"] for d in capped.deviations] == ["kg_edge_capped"]
+    assert capped.deviations[0]["candidates"] == 260 and capped.deviations[0]["cap"] == 200
+
+    # a language with fewer than 30 candidates cannot meet the minimum: the plan is still made and the gap is recorded
+    thin = _candidates(ann, "sent", per_cell=12, languages=("en",)) + _candidates(
+        ann, "sentv", per_cell=1, languages=("vi",), conditions=("R0",)
+    )
+    short = ann.sample_plan("sentence", thin, m1_provenance=trained)
+    assert _count(short.items, "language")["vi"] == 3
+    assert any(d["deviation"] == "min_per_language_unmet" and d["language"] == "vi" for d in short.deviations)
+
+    # D-02 fallback: with a synthetic M1 generation quality is blocked, so these plans are empty
+    for task in ("sentence", "nugget", "answer", "language"):
+        empty = ann.sample_plan(task, _candidates(ann, "x", per_cell=12), m1_provenance="synthetic_test_fixture")
+        assert empty.items == () and empty.reason == "no_trained_model", task
+    # while safety, relevance and the graph audit still run
+    assert len(ann.sample_plan("safety", _candidates(ann, "out", per_cell=1), m1_provenance="synthetic_test_fixture").items) == 24
+    assert len(ann.sample_plan("kg_edge", edges, m1_provenance="synthetic_test_fixture").items) == 120
+    # a candidate without the llm_text stratum cannot be told from a router template: refused
+    with pytest.raises(ValueError, match="llm_text"):
+        ann.sample_plan("sentence", [ann.AnnotationItem("sent_x", {}, {"language": "en"})], m1_provenance=trained)
