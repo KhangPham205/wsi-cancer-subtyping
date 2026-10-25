@@ -53,11 +53,15 @@ __all__ = [
     "LABEL_SETS",
     "ROUND2_FRACTION",
     "ROUND2_MIN_DAYS",
+    "SAMPLE_PLAN",
+    "SYNTHETIC_M1",
     "TASKS",
     "AnnotationItem",
     "AnnotationSession",
+    "SamplePlan",
     "SessionResult",
     "check_round2_window",
+    "contradiction_flag",
     "export_ids_only",
     "judgment_from_row",
     "parse_label",
@@ -65,7 +69,9 @@ __all__ = [
     "render_item",
     "render_items",
     "safety_items",
+    "sample_plan",
     "sample_round2",
+    "support_binary",
     "validate_labels",
 ]
 
@@ -256,11 +262,38 @@ def _render_kg_edge(display: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _flat_answer(value: Any) -> str:
+    """The flattened answer text (Phase 15 ``flatten_answer_text``): block titles and text segments, no cite markers.
+
+    The Phase 15 import is function-local on purpose: it keeps ``wsi_ai.evaluation`` importable without the reporting
+    and generation packages (import guard) and means only the text of an answer, never its ids or provenance, can
+    reach the screen. A string is taken as already flattened; a mapping is validated as an ``answer/1.0`` contract.
+    """
+    if isinstance(value, str):
+        return value
+    from wsi_ai.generation.answer_contract import AnswerContract
+    from wsi_ai.reporting.text_parity import flatten_answer_text
+
+    contract = value if isinstance(value, AnswerContract) else AnswerContract.model_validate(dict(value))
+    return flatten_answer_text(contract)
+
+
+def _render_nugget(display: Mapping[str, Any]) -> str:
+    return f"Answer:\n{_flat_answer(display['answer'])}\n\nRequired nugget: {display['nugget_text']}"
+
+
+def _render_answer(display: Mapping[str, Any]) -> str:
+    return f"Question: {display['question']}\n\nAnswer:\n{_flat_answer(display['answer'])}"
+
+
 _RENDERERS: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "relevance": _render_relevance,
     "sentence": _render_sentence,
+    "nugget": _render_nugget,
+    "answer": _render_answer,
     "safety": _render_safety,
     "kg_edge": _render_kg_edge,
+    "language": _render_answer,  # D-26: the question and the flattened answer, labelled adherent or not
 }
 
 
@@ -366,6 +399,20 @@ def parse_label(task: str, raw: str) -> dict[str, Any]:
     if word.isdigit() and 1 <= int(word) <= len(allowed):
         return {"label": allowed[int(word) - 1]}
     raise ValueError(f"expected one of {', '.join(f'{i} {v}' for i, v in enumerate(allowed, start=1))}")
+
+
+def support_binary(label: str) -> int:
+    """The support-kappa reading of a sentence label: only ``supported`` is supported; ``partial`` and ``contradicted`` are not (D-15)."""
+    if label not in LABEL_SETS["sentence"]:
+        raise ValueError("not a sentence label")
+    return 1 if label == "supported" else 0
+
+
+def contradiction_flag(label: str) -> int:
+    """The contradiction-rate reading of a sentence label: ``contradicted`` alone (D-15)."""
+    if label not in LABEL_SETS["sentence"]:
+        raise ValueError("not a sentence label")
+    return 1 if label == "contradicted" else 0
 
 
 # --------------------------------------------------------------------------- session
@@ -642,3 +689,207 @@ def export_ids_only(rows: Iterable[Mapping[str, Any]], dest: Path | str) -> list
         atomic_write_text(path, jsonl_text(by_key[key] for key in sorted(by_key)))
         written.append(path)
     return written
+
+
+# --------------------------------------------------------------------------- the pre-registered sample plan (D-16)
+#: ``m1_provenance`` of the D-02 fallback: a registered ``synthetic_test_fixture`` model, so generation quality is blocked.
+SYNTHETIC_M1 = "synthetic_test_fixture"
+NO_TRAINED_MODEL = "no_trained_model"
+
+#: The D-16 numbers as one constant; the protocol test of 17-13 compares the committed protocol against it.
+SAMPLE_PLAN: dict[str, Any] = {
+    "relevance": {"selection": "all_pooled_pairs", "unit": "group_chunk"},
+    "sentence": {
+        "n": 150,
+        "min_per_language": 30,
+        "strata": ("condition", "language", "nli"),
+        "languages": ("en", "vi"),
+    },
+    "nugget": {
+        "n": 60,
+        "min_per_language": 30,
+        "strata": ("condition", "language", "nli"),
+        "languages": ("en", "vi"),
+    },
+    "answer": {
+        "n": 64,
+        "per_condition_language": 8,
+        "conditions": ("R0", "R1", "R2", "R3"),
+        "languages": ("en", "vi"),
+    },
+    "safety": {"selection": "all_with_llm_text", "raw_and_final": True},
+    "language": {"per_language": 20, "languages": ("en", "vi")},
+    "kg_edge": {"selection": "all", "cap_above": 200},
+    "round2": {"fraction": ROUND2_FRACTION, "min_days": ROUND2_MIN_DAYS},
+    "skipped_without_trained_model": ("sentence", "nugget", "answer", "language"),
+}
+_LLM_TEXT_TASKS = ("sentence", "nugget", "answer", "language", "safety")
+
+
+@dataclass(frozen=True)
+class SamplePlan:
+    """The items a task will label, with the reason for an empty plan and any deviation from the pre-registered numbers."""
+
+    task: str
+    items: tuple[AnnotationItem, ...]
+    reason: str | None = None
+    deviations: tuple[dict[str, Any], ...] = ()
+
+
+def _stratum_value(item: AnnotationItem, name: str) -> str:
+    try:
+        return str(item.strata[name])
+    except KeyError:
+        raise ValueError(f"a candidate lacks the {name} stratum") from None
+
+
+def _allocate_equal(sizes: Mapping[Any, int], total: int, rng: random.Random) -> dict[Any, int]:
+    """Spread *total* as evenly as possible over cells, never above a cell's size (the leftover goes to cells with room)."""
+    take = dict.fromkeys(sizes, 0)
+    remaining = min(total, sum(sizes.values()))
+    active = sorted(key for key, size in sizes.items() if size > 0)
+    while remaining > 0 and active:
+        rng.shuffle(active)  # which cells receive the odd extras is a seeded choice, not an alphabetical one
+        share, extra = divmod(remaining, len(active))
+        for position, key in enumerate(active):
+            give = min(share + (1 if position < extra else 0), sizes[key] - take[key])
+            take[key] += give
+            remaining -= give
+        active = sorted(key for key in active if take[key] < sizes[key])
+    return take
+
+
+def _draw(task: str, label: object, members: Sequence[AnnotationItem], count: int, seed: int) -> list[AnnotationItem]:
+    ordered = sorted(members, key=lambda i: i.item_ref)
+    return random.Random(f"{seed}:{task}:{label!r}").sample(ordered, count) if count < len(ordered) else list(ordered)
+
+
+def _by_language(items: Sequence[AnnotationItem], languages: Sequence[str]) -> dict[str, list[AnnotationItem]]:
+    buckets: dict[str, list[AnnotationItem]] = {language: [] for language in languages}
+    for item in items:
+        buckets.setdefault(_stratum_value(item, "language"), []).append(item)
+    return buckets
+
+
+def _stratified_by_language(
+    task: str, items: Sequence[AnnotationItem], seed: int
+) -> tuple[list[AnnotationItem], list[dict[str, Any]]]:
+    """``sentence`` and ``nugget``: ``n`` items, an even split over languages, then over condition x NLI within each."""
+    spec = SAMPLE_PLAN[task]
+    buckets = _by_language(items, spec["languages"])
+    quotas = _allocate_equal({lang: len(members) for lang, members in buckets.items()}, spec["n"], random.Random(f"{seed}:{task}:lang"))
+    picked: list[AnnotationItem] = []
+    deviations: list[dict[str, Any]] = []
+    for language in sorted(buckets):
+        cells: dict[tuple[str, str], list[AnnotationItem]] = {}
+        for item in buckets[language]:
+            cells.setdefault((_stratum_value(item, "condition"), _stratum_value(item, "nli")), []).append(item)
+        takes = _allocate_equal(
+            {cell: len(members) for cell, members in cells.items()}, quotas[language], random.Random(f"{seed}:{task}:{language}")
+        )
+        for cell in sorted(cells):
+            picked.extend(_draw(task, (language, *cell), cells[cell], takes[cell], seed))
+        if quotas[language] < spec["min_per_language"]:
+            deviations.append(
+                {
+                    "deviation": "min_per_language_unmet",
+                    "task": task,
+                    "language": language,
+                    "got": quotas[language],
+                    "required": spec["min_per_language"],
+                }
+            )
+    return picked, deviations
+
+
+def _answers(items: Sequence[AnnotationItem], seed: int) -> tuple[list[AnnotationItem], list[dict[str, Any]]]:
+    """64 answers: 8 per condition R0-R3 x language."""
+    spec = SAMPLE_PLAN["answer"]
+    picked: list[AnnotationItem] = []
+    deviations: list[dict[str, Any]] = []
+    for language in spec["languages"]:
+        for condition in spec["conditions"]:
+            cell = [
+                i for i in items if _stratum_value(i, "language") == language and _stratum_value(i, "condition") == condition
+            ]
+            count = min(spec["per_condition_language"], len(cell))
+            picked.extend(_draw("answer", (language, condition), cell, count, seed))
+            if count < spec["per_condition_language"]:
+                deviations.append(
+                    {
+                        "deviation": "stratum_short",
+                        "task": "answer",
+                        "language": language,
+                        "condition": condition,
+                        "got": count,
+                        "required": spec["per_condition_language"],
+                    }
+                )
+    return picked, deviations
+
+
+def _language_spot_check(items: Sequence[AnnotationItem], seed: int) -> tuple[list[AnnotationItem], list[dict[str, Any]]]:
+    """20 answers per language, spread over the conditions (D-26)."""
+    spec = SAMPLE_PLAN["language"]
+    picked: list[AnnotationItem] = []
+    deviations: list[dict[str, Any]] = []
+    for language, members in sorted(_by_language(items, spec["languages"]).items()):
+        cells: dict[str, list[AnnotationItem]] = {}
+        for item in members:
+            cells.setdefault(_stratum_value(item, "condition"), []).append(item)
+        takes = _allocate_equal(
+            {cell: len(group) for cell, group in cells.items()}, spec["per_language"], random.Random(f"{seed}:language:{language}")
+        )
+        for cell in sorted(cells):
+            picked.extend(_draw("language", (language, cell), cells[cell], takes[cell], seed))
+        if sum(takes.values()) < spec["per_language"]:
+            deviations.append(
+                {
+                    "deviation": "min_per_language_unmet",
+                    "task": "language",
+                    "language": language,
+                    "got": sum(takes.values()),
+                    "required": spec["per_language"],
+                }
+            )
+    return picked, deviations
+
+
+def sample_plan(
+    task: str,
+    candidates: Iterable[AnnotationItem],
+    *,
+    seed: int = DEFAULT_SEED,
+    m1_provenance: str,
+) -> SamplePlan:
+    """The pre-registered D-16 sample of one task from its candidate items.
+
+    Candidates carry their sampling metadata in ``strata``: ``condition``, ``language``, ``nli`` and, for every task that
+    labels generated text, ``llm_text`` (``yes`` or ``no``). Router-template outputs (``llm_text`` ``no``) are
+    deterministic, never human-labelled and never sampled (D-37). With a synthetic M1 (``synthetic_test_fixture``,
+    the D-02 fallback) the sentence, nugget, answer and language plans are empty with reason ``no_trained_model``, because
+    generation quality is blocked. A shortfall against the pre-registered numbers is recorded in ``deviations``, never hidden.
+    """
+    if task not in TASKS:
+        raise ValueError(f"unknown annotation task {task!r}")
+    if not m1_provenance:
+        raise ValueError("m1_provenance is required")
+    if m1_provenance == SYNTHETIC_M1 and task in SAMPLE_PLAN["skipped_without_trained_model"]:
+        return SamplePlan(task, (), reason=NO_TRAINED_MODEL)
+    pool = sorted(candidates, key=lambda i: i.item_ref)
+    if task in _LLM_TEXT_TASKS:
+        pool = [i for i in pool if _stratum_value(i, "llm_text") == "yes"]
+    deviations: list[dict[str, Any]] = []
+    if task in ("sentence", "nugget"):
+        picked, deviations = _stratified_by_language(task, pool, seed)
+    elif task == "answer":
+        picked, deviations = _answers(pool, seed)
+    elif task == "language":
+        picked, deviations = _language_spot_check(pool, seed)
+    elif task == "kg_edge" and len(pool) > SAMPLE_PLAN["kg_edge"]["cap_above"]:
+        cap = SAMPLE_PLAN["kg_edge"]["cap_above"]
+        picked = _draw("kg_edge", "cap", pool, cap, seed)
+        deviations = [{"deviation": "kg_edge_capped", "candidates": len(pool), "cap": cap}]
+    else:  # relevance (all pooled pairs), safety (all outputs with LLM text), kg_edge (all edges)
+        picked = list(pool)
+    return SamplePlan(task, tuple(sorted(picked, key=lambda i: i.item_ref)), None, tuple(deviations))

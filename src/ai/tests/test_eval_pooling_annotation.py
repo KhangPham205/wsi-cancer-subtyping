@@ -648,7 +648,7 @@ def _answer_dict(text: str = "Squamous carcinoma often shows keratin pearls.") -
         "question": None,
         "blocks": [
             {
-                "block_id": "b01-next-steps",
+                "block_id": "b00-next-steps",
                 "type": "paragraph",
                 "role": "next-steps",
                 "owner": "llm",
