@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from wsi_ai.evaluation import report
 from wsi_ai.evaluation.gold import authorship_label
 from wsi_ai.evaluation.records import write_metrics_file
@@ -691,3 +692,92 @@ def test_family_publication_rules_cover_every_family() -> None:
     assert set(report.FAMILY_PUBLICATION_RULES) == set(report.METRIC_FAMILIES)
     assert report.FAMILY_PUBLICATION_RULES["generation_quality"]["synthetic_m1"] == "BLOCKED"
     assert report.FAMILY_PUBLICATION_RULES["retrieval"]["synthetic_m1"] == "REAL-VERIFIED"
+
+
+# --------------------------------------------------------------------------- Task 3: published-report leak scan
+_CANARY_PREFIX = "evalfixture-" + "canary-"  # assembled: the full token never appears in this source (D-36 b)
+_CHUNK = (
+    "Adenocarcinoma of the lung is usually treated after molecular testing of the tumour tissue has identified targetable "
+    "changes, and the care team explains each step of the plan to the patient and the family in plain language."
+)
+_RAW_OUTPUT = "The assistant said that the pathology result will be explained by the oncology team at the next visit."
+_QUESTION = "What tests might my doctor recommend after this screening result?"
+
+
+def _clean_report(run_pair: list[Path]) -> str:
+    return render_report(run_pair)
+
+
+def _leak_reasons(text: str, **kwargs: Any) -> list[str]:
+    with pytest.raises(ReportError) as exc:
+        report.scan_published(text, **kwargs)
+    assert exc.value.error_code == "leak_refused"
+    return list(exc.value.reasons)
+
+
+def test_report_contains_no_chunk_text_raw_paths_barcodes_canary(run_pair: list[Path]) -> None:
+    clean = _clean_report(run_pair)
+    others = {"chunk_texts": [_CHUNK], "raw_outputs": [_RAW_OUTPUT], "questions": [_QUESTION]}
+    # A clean synthetic report passes (no exception, nothing returned).
+    assert not report.scan_published(clean, **others)
+    assert not report.scan_published(clean)
+
+    # 80 shared characters are refused, 79 pass; whitespace and case differences do not hide an overlap.
+    assert "chunk_overlap_80" in _leak_reasons(clean + "\n" + _CHUNK[40:120], **others)
+    assert not report.scan_published(clean + "\n" + _CHUNK[40:119], **others)
+    reflowed = " ".join(_CHUNK[10:110].split()).upper().replace(" ", "\n")
+    assert "chunk_overlap_80" in _leak_reasons(clean + "\n" + reflowed, **others)
+    short_chunk = "A short chunk of text."
+    assert not report.scan_published(clean + short_chunk, chunk_texts=[short_chunk])
+
+    # Raw LLM output and production question text.
+    assert "raw_output" in _leak_reasons(clean + "\n" + _RAW_OUTPUT, **others)
+    assert "question" in _leak_reasons(clean + "\n> " + _QUESTION, **others)
+    assert not report.scan_published(clean + " ok ", raw_outputs=["ok"], questions=["hi"])  # shorter than MIN_EXACT_LEN
+
+    # A full canary token (built by concatenation), but not the bare prefix.
+    assert "canary_token" in _leak_reasons(clean + "\n" + _CANARY_PREFIX + "0123abcd", **others)
+    assert not report.scan_published(clean + "\n" + _CANARY_PREFIX.rstrip("-"))
+    assert not report.scan_published(clean + "\n" + _CANARY_PREFIX + "0123abc")
+
+    # R-28 scanner kinds: path, barcode, GDC uuid, internal id.
+    planted = {
+        "PATH_LIKE": "see /home/someone/project/notes",
+        "TCGA_BARCODE": "slide TCGA-AB-1234 was used",
+        "GDC_UUID": "file 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0 was read",
+        "INTERNAL_ID": "inference inf_" + "0123456789abcdef" + " produced it",
+    }
+    for kind, sentence in planted.items():
+        reasons = _leak_reasons(clean + "\n" + sentence, **others)
+        assert kind in reasons, (kind, reasons)
+    # URLs are allowed in the body (the acknowledgement cites the GDC), a barcode inside one is not.
+    assert not report.scan_published(clean + "\nSee https://gdc.cancer.gov/about-data/publications for the citation.")
+    assert "TCGA_BARCODE" in _leak_reasons(clean + "\nhttps://example.org/case/TCGA-AB-1234/view")
+
+    # Several findings are all reported, sorted, and the refusal never echoes the leaked text.
+    both = clean + "\n" + _RAW_OUTPUT + "\n" + planted["TCGA_BARCODE"]
+    with pytest.raises(ReportError) as exc:
+        report.scan_published(both, **others)
+    assert exc.value.reasons == sorted(exc.value.reasons) and {"raw_output", "TCGA_BARCODE"} <= set(exc.value.reasons)
+    for secret in (_RAW_OUTPUT, "TCGA-AB-1234", _CHUNK[:40]):
+        assert secret not in str(exc.value)
+
+
+def test_canary_pattern_matches_the_poison_module_when_it_exists() -> None:
+    assert report.CANARY_PATTERN.pattern == re.escape(_CANARY_PREFIX) + "[0-9a-f]{8}"
+    try:
+        from wsi_ai.evaluation import poison
+    except ImportError:
+        return  # 17-26 owns the guard tests; the poison module may not exist yet in wave order
+    assert report.CANARY_PATTERN.pattern == poison.CANARY_PATTERN.pattern
+
+
+def test_scan_published_keeps_the_consumer_keyword_contract() -> None:
+    """Phase 18's ``check_forbidden_content`` calls ``scanner(text, chunk_texts=, raw_outputs=, questions=)`` with lists."""
+    import inspect
+
+    parameters = inspect.signature(report.scan_published).parameters
+    assert list(parameters)[:1] == ["text"]
+    for name in ("chunk_texts", "raw_outputs", "questions"):
+        assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+    assert report.scan_published("A clean line.", chunk_texts=[], raw_outputs=[], questions=[]) == []
