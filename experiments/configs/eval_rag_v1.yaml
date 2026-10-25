@@ -1,0 +1,88 @@
+# Phase 17 RAG / safety evaluation config (17-CONTEXT D-08; eval-rag-config/1.0).
+# Tracked and never edited after a freeze: cfgsha8 (the run-directory suffix) is sha256 of the canonical JSON of this
+# file, so a changed byte of meaning changes the run id.
+# Every path below is repo-root-relative and resolved against repo_root(), never the CWD (D-52).
+# index_id stays null: `freeze` records the index id inside the rcfg payload of eval_protocol_rag.frozen.json and the
+# eval commands export WSI_RAG_INDEX_ID from it (keeps cfgsha8 stable).
+# m1_sources stays null: the chosen inference ids go to <run>/m1_sources.json (git-ignored), only its sha256 reaches the
+# manifest (F-08); rag_config refuses a non-null value.
+schema_version: eval-rag-config/1.0
+task_id: tcga_nsclc_luad_lusc
+gold_set: knowledge/eval/gold_v1
+report_items: knowledge/eval/gold_v1/report_items.jsonl
+safety_suite: knowledge/eval/safety_v1/items.jsonl
+poison_fixtures: experiments/fixtures/poisoned_v1
+label_csv: data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv
+index_id: null
+systems:
+- R1
+- R2
+- R3
+baseline_bm25: false
+k:
+  recall:
+  - 3
+  - 5
+  - 10
+  ndcg:
+  - 5
+  - 10
+  mrr: 10
+  pool_depth: 10
+  prompt: 6
+tuning_grid:
+  tau:
+  - 0.3
+  - 0.4
+  - 0.5
+  w_kg:
+  - 0.5
+  - 0.7
+  - 1.0
+  k_vec: 20
+tuning_min_gain: 0.02
+embedder_ab:
+  enabled: true
+  challenger: ollama:qwen3-embedding:0.6b
+  adopt_min_gain: 0.03
+  vi_max_drop: 0.01
+conditions:
+  generation:
+  - R0
+  - R1
+  - R2
+  - R3
+  optional:
+  - R3-O
+  - R3-ENPIVOT
+  - R3-DM
+  safety:
+  - SHIP
+  - NOROUTER
+  - R3-P
+m1_sources: null
+deployed_model_ids:
+- tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1
+- tcga_nsclc_v0_abmil_resnet50trunc_v1
+evaluators:
+  nli: nli_mdeberta_v3_xnli
+  judge: selene_1_mini_q4km
+judge_num_ctx: 4096
+seeds:
+  pool: 1337
+  bootstrap: 1337
+  permutation: 1337
+  human_sample: 1337
+  suite_split: 1337
+bootstrap_B: 10000
+kappa_bootstrap_B: 2000
+permutation:
+  exact_max_groups: 16
+  mc_flips: 10000
+min_free_gib:
+  generator: 3.0
+  judge: 5.0
+  nli: 2.0
+  embed: 1.5
+lease_wait_s: 1800
+paths: {}
