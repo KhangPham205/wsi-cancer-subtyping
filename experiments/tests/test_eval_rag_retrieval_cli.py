@@ -23,11 +23,14 @@ from pathlib import Path
 import pytest
 from wsi_ai.evaluation.rag_config import load_rag_config, load_rag_frozen
 from wsi_ai.evaluation.rag_run import commit_state, joint_subject
+from wsi_ai.evaluation.records import read_metrics_file
 from wsi_ai.evaluation.testing.rag_world import (
     RagWorld,
     build_rag_world,
     write_synthetic_joint_freeze,
+    write_synthetic_m1_sources,
 )
+from wsi_ai.retrieval.config import RetrieverConfig
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 REAL_REPO = EXPERIMENTS.parent
@@ -575,6 +578,273 @@ def test_run_outside_runs_dir_refused(world: RagWorld, tmp_path: Path) -> None:
         assert stderr_error(result)["error"] == "path_outside_repo", label
     assert list(outside.iterdir()) == [], "nothing may be written outside the runs dir"
     assert not (nested / "preflight.json").exists() and not (runs / "preflight.json").exists()
+
+
+# --------------------------------------------------------------------------- retrieve and score-retrieval (17-11 task 1)
+ROW_KEYS = {
+    "item_id", "group_id", "split", "lang", "intent", "kind", "system", "fingerprint", "status", "status_reason",
+    "post_provenance", "selected", "drops", "drop_stages", "timings_ms", "r2_ties",
+}
+RANKED_KEYS = {"chunk_id", "rank", "score", "cosine", "list_id"}
+SCORED_METRICS = {"Recall@3", "Recall@5", "Recall@10", "MRR@10", "nDCG@5", "nDCG@10", "nugget_coverage@6", "judged@10"}
+
+
+def _dev_run(world: RagWorld, runs: Path, *, m1: bool = True) -> Path:
+    """``init --kind ragdev`` plus the synthetic ``m1_sources.json`` (what ``select-m1`` writes in a real campaign)."""
+    run_dir = _init(world, runs)
+    if m1:
+        write_synthetic_m1_sources(run_dir)
+    return run_dir
+
+
+def _results(run_dir: Path, system: str) -> list[dict]:
+    path = run_dir / "retrieval" / system / "results.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _floor_zero_world(world: RagWorld) -> None:
+    """Commit a freeze that records ``similarity_floor`` 0.0: the synthetic corpus has cosines near 0.11, so the shipped 0.40
+    floor drops every vector hit; a dev run follows the freeze file, so R1 and R3 then return rankings."""
+    write_synthetic_joint_freeze(world, thresholds=THRESHOLDS, retriever_config=RetrieverConfig(similarity_floor=0.0))
+
+
+def test_retrieve_and_score_dev_synthetic(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    _floor_zero_world(world)
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    locks_before = sorted(world.eval_locks_dir.rglob("*"))
+    done = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
+    assert done.returncode == 0, done.stderr
+    summary = json.loads(done.stdout)
+    assert set(summary["systems"]) == {"B0", "R1", "R2", "R3"} and summary["split"] == "dev"
+
+    # 8 Q&A items and 2 report items x 2 intents for the three retrievers; B0 needs a question, so Q&A only
+    expected_rows = {"R1": 12, "R2": 12, "R3": 12, "B0": 8}
+    fingerprints = {}
+    for system, count in expected_rows.items():
+        rows = _results(run_dir, system)
+        assert len(rows) == count, (system, len(rows))
+        for row in rows:
+            assert set(row) == ROW_KEYS and row["system"] == system and row["split"] == "dev"
+            assert row["kind"] in {"qa", "report"} and re.fullmatch(r"rcfg_[0-9a-f]{16}", row["fingerprint"])
+            ranked = row["post_provenance"]
+            assert len(ranked) <= 10 and [e["rank"] for e in ranked] == list(range(1, len(ranked) + 1))
+            assert all(set(e) == RANKED_KEYS for e in ranked)
+            assert len(row["selected"]) <= 6 and set(row["drops"]) == set(row["drop_stages"])
+            assert row["timings_ms"]["total"] >= 0
+        fingerprints[system] = {row["fingerprint"] for row in rows}
+        assert len(fingerprints[system]) == 1
+    assert len({next(iter(f)) for f in fingerprints.values()}) == 4, "every system has its own configuration fingerprint"
+    assert {row["intent"] for row in _results(run_dir, "R3") if row["kind"] == "report"} == {"summary", "next_steps"}
+    assert {row["intent"] for row in _results(run_dir, "R3") if row["kind"] == "qa"} == {"terminology", "next_steps"}
+    assert all(row["kind"] == "qa" for row in _results(run_dir, "B0"))
+    assert all(e["list_id"] == "bm25" and e["cosine"] is None for row in _results(run_dir, "B0") for e in row["post_provenance"])
+    for system in ("B0", "R1", "R3"):  # these return evidence on the synthetic corpus (floor 0.0)
+        assert any(row["post_provenance"] and row["selected"] for row in _results(run_dir, system)), system
+    assert any(e["cosine"] is not None for row in _results(run_dir, "R1") for e in row["post_provenance"])
+    r2 = _results(run_dir, "R2")  # the synthetic KG fixture yields no valid evidence: every kg_only row is kept, empty
+    assert len(r2) == 12 and all(not row["post_provenance"] and not row["selected"] for row in r2)
+    assert {row["status"] for row in r2} == {"insufficient_evidence"}
+
+    before = {system: (run_dir / "retrieval" / system / "results.jsonl").read_bytes() for system in expected_rows}
+    again = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
+    assert again.returncode == 0, again.stderr
+    for system, stats in json.loads(again.stdout)["systems"].items():
+        assert stats["written"] == 0 and stats["resumed"] == stats["rows"] == expected_rows[system], "a rerun resumes"
+        assert (run_dir / "retrieval" / system / "results.jsonl").read_bytes() == before[system]
+
+    scored = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert scored.returncode == 0, scored.stderr
+    printed = json.loads(scored.stdout)
+    metrics_path = run_dir / "retrieval" / "metrics.json"
+    assert printed["metrics"] == str(metrics_path) and printed["test_access_count"] == 0
+    records = read_metrics_file(metrics_path)  # validates every row as metric-record/1.0
+    assert len(records) == 4 * 3 * 3 * len(SCORED_METRICS) == printed["n_records"]
+    assert {r.metric for r in records} == SCORED_METRICS
+    assert {r.metric_family for r in records} == {"retrieval"} and {r.unit for r in records} == {"group_id"}
+    assert {r.system_or_condition for r in records} == {"B0", "R1", "R2", "R3"}
+    assert {(r.lang, r.intent) for r in records} == {
+        (lang, intent) for lang in ("all", "en", "vi") for intent in ("all", "next_steps", "terminology")
+    }
+    assert {r.split for r in records} == {"dev"} and {r.test_access_count for r in records} == {0}
+    assert {r.honesty_level for r in records} == {"SYNTHETIC-TESTED"}
+    assert all("dev (used for decisions)" in (r.honesty_note or "") for r in records)
+    assert {r.m1_provenance for r in records} == {"synthetic_test_fixture"}
+    for record in records:
+        if record.value is None:
+            assert record.reason and record.n_groups == 0
+        else:
+            assert 0.0 <= record.value <= 1.0 and record.n_groups >= 1 and record.n_items >= record.n_groups
+    # the qrels judge every chunk of the synthetic index, so what is ranked is judged
+    judged = [r for r in records if r.metric == "judged@10"]
+    assert all(r.value == 1.0 or (r.value is None and r.reason == "empty_ranking") for r in judged)
+    by_key = {(r.system_or_condition, r.lang, r.intent, r.metric): r for r in records}
+    for system in ("B0", "R1", "R3"):
+        assert by_key[(system, "all", "all", "judged@10")].value == 1.0
+        assert by_key[(system, "all", "all", "Recall@10")].value > 0.0, "the systems that retrieve find relevant chunks"
+    r2_all = by_key[("R2", "all", "all", "nDCG@10")]
+    assert (r2_all.value, r2_all.n_items, r2_all.n_groups) == (0.0, 8, 2), "empty R2 rankings stay in the denominators as 0"
+    assert by_key[("R2", "all", "all", "judged@10")].value is None
+
+    envelope = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert envelope["schema"] == "metric-records/1.0" and envelope["split"] == "dev"
+    assert envelope["label"] == "dev (used for decisions)"
+    assert "not clinician-validated" in envelope["authorship_label"]
+    assert set(envelope["empty_rankings"]) == {"B0", "R1", "R2", "R3"} and set(envelope["drop_counts"]) == {"B0", "R1", "R2", "R3"}
+    assert envelope["timings_ms"]["R3"]["total"]["p50"] <= envelope["timings_ms"]["R3"]["total"]["p95"]
+    assert envelope["exclusions"]["no_relevant_judged"]["groups"] == 0
+    assert sorted(world.eval_locks_dir.rglob("*")) == locks_before, "a dev run never touches the held-out lock"
+
+
+def test_dev_run_without_a_freeze_uses_the_shipped_defaults_and_the_fingerprints_match_the_freeze(
+    fresh_world: RagWorld, tmp_path: Path
+) -> None:
+    """Before any freeze a dev run is the code defaults (floor 0.40 refuses the synthetic corpus: honest empty rankings);
+    the R3 fingerprint is the very ``rcfg`` the joint freeze of the same defaults records."""
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(fresh_world, runs)
+    assert not fresh_world.frozen_path.exists()
+    assert cli(fresh_world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R1,R2,R3", DRY).returncode == 0
+    for system in ("R1", "R2", "R3"):
+        assert all(not row["post_provenance"] for row in _results(run_dir, system)), system
+    assert any(row["drops"].get("below_similarity_floor") for row in _results(run_dir, "R1"))
+    assert cli(fresh_world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY).returncode == 0
+    ndcg = {
+        r.system_or_condition: r
+        for r in read_metrics_file(run_dir / "retrieval" / "metrics.json")
+        if (r.metric, r.lang, r.intent) == ("nDCG@10", "all", "all")
+    }
+    assert all((r.value, r.n_groups) == (0.0, 2) for r in ndcg.values()), "nothing retrieved scores 0, it is not dropped"
+    fingerprint = _results(run_dir, "R3")[0]["fingerprint"]
+    frozen = write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)  # the same defaults, committed afterwards
+    assert fingerprint == frozen.joint.rcfg == frozen.retrieval.rcfg
+    assert {_results(run_dir, s)[0]["fingerprint"] for s in ("R1", "R2", "R3")} != {fingerprint}
+
+
+def test_retrieve_rows_mirror_production_inputs(
+    world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The requests are what the product sends: sanitised question, gold label, M1 confidence, follow_up, item language."""
+    import argparse
+
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+    from wsi_ai.evaluation.gold import load_gold_set
+    from wsi_ai.generation.sanitize import sanitize_question
+    from wsi_ai.retrieval.retriever import GraphRAGRetriever
+
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    for name in [name for name in os.environ if name.startswith("WSI_")]:
+        monkeypatch.delenv(name)
+    for name, value in world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if name.startswith("WSI_"):
+            monkeypatch.setenv(name, value)
+    seen: list[tuple[str, object]] = []
+    original = GraphRAGRetriever.retrieve_with_trace
+
+    def spy(self: GraphRAGRetriever, req: object):
+        seen.append((self.config.mode, req))
+        return original(self, req)
+
+    monkeypatch.setattr(GraphRAGRetriever, "retrieve_with_trace", spy)
+    args = argparse.Namespace(run=str(run_dir), config=None, allow_synthetic_dry_run=True, split="dev", systems="R1,R2,R3")
+    assert retrieval_cmds.cmd_retrieve(args) == 0
+    capsys.readouterr()
+
+    gold = load_gold_set(world.gold_dir)
+    items = {item.qid: item for item in gold.items if item.split == "dev"}
+    task_id = load_rag_config(world.config_path).cfg.task_id
+    modes = {mode for mode, _ in seen}
+    assert modes == {"vector_only", "kg_only", "hybrid"}, "R1, R2 and R3 differ only by the retriever mode"
+    qa = [(mode, req) for mode, req in seen if req.intent == "follow_up"]
+    assert len(qa) == 3 * len(items)
+    by_question = {sanitize_question(item.question).text: item for item in items.values()}
+    for mode, req in qa:
+        item = by_question[req.question]  # the request carries exactly the sanitised question text
+        assert req.task_id == task_id and req.predicted_label == item.label and req.output_language == item.lang
+        assert (req.confidence.value, req.confidence.calibrated) == (0.93, True), "the M1 'high' record, never a constant of the code"
+    report = [req for _, req in seen if req.intent != "follow_up"]
+    assert {req.intent for req in report} == {"summary", "next_steps"} and all(req.question is None for req in report)
+    assert {req.confidence.value for req in report} == {0.93}, "the dev report items are the 'high' bucket of the synthetic world"
+
+    # the question is sanitised: markup is neutralised and PII redacted before it reaches the retriever
+    dirty = _gold_with_first_dev_question(
+        gold, "<b>What does TTF-1 mean</b> for jane.doe@example.org\u200b?"
+    )
+    entries = retrieval_cmds._entries(dirty, "dev", load_rag_config(world.config_path).cfg, json.loads((run_dir / "m1_sources.json").read_text()))
+    text = next(e.request.question for e in entries if e.kind == "qa")
+    assert "<" not in text and "\u200b" not in text and "[redacted]" in text and "jane.doe" not in text
+
+    # a run without m1_sources.json is refused: there is no confidence to mirror
+    bare = _dev_run(world, tmp_path / "runs_bare", m1=False)
+    refused = cli(world, tmp_path / "runs_bare", "retrieve", "--run", str(bare), "--split", "dev", DRY)
+    assert refused.returncode == 4 and stderr_error(refused)["error"] == "upstream_missing"
+    assert "m1_sources.json" in stderr_error(refused)["message"]
+    assert not (bare / "retrieval").exists(), "nothing is written before the M1 record is read"
+
+
+def _gold_with_first_dev_question(gold: object, question: str) -> object:
+    """A gold-set stand-in whose first dev question text is *question* (everything else as loaded)."""
+    import dataclasses
+    from types import SimpleNamespace
+
+    items = list(gold.items)
+    first = next(i for i, item in enumerate(items) if item.split == "dev")
+    items[first] = dataclasses.replace(items[first], question=question)
+    return SimpleNamespace(items=tuple(items), groups=gold.groups, report_items=gold.report_items)
+
+
+def test_retrieve_test_split_refused_before_the_joint_freeze(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(fresh_world, runs)
+    args = ("retrieve", "--run", str(run_dir), "--split", "test", DRY)
+    refused = cli(fresh_world, runs, *args)
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "protocol_not_frozen"
+    scored = cli(fresh_world, runs, "score-retrieval", "--run", str(run_dir), "--split", "test", DRY)
+    assert scored.returncode == 2 and stderr_error(scored)["error"] == "protocol_not_frozen"
+    assert not (run_dir / "retrieval").exists() and not list(fresh_world.eval_locks_dir.rglob("*.json"))
+
+
+def test_retrieve_test_split_refuses_config_drift_without_spending_the_access(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    document = json.loads(fresh_world.frozen_path.read_text(encoding="utf-8"))
+    document["retrieval"]["tuned_params"]["tau"] = 0.3  # the live hybrid rcfg now differs from frozen.joint.rcfg
+    fresh_world.frozen_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    _commit(fresh_world, "drifted tuned parameters")
+    run_dir = _init(fresh_world, runs, "rag")
+    write_synthetic_m1_sources(run_dir)
+    drift = cli(fresh_world, runs, "retrieve", "--run", str(run_dir), "--split", "test", DRY)
+    assert drift.returncode == 2, drift.stderr
+    assert stderr_error(drift)["error"] == "config_drift" and "rcfg" in stderr_error(drift)["message"]
+    assert not list(fresh_world.eval_locks_dir.rglob("*.json")), "a refused run must not spend the held-out access"
+    assert not (run_dir / "retrieval" / "R3" / "results.jsonl").exists()
+
+
+def test_retrieve_and_score_test_split_share_one_access_after_the_synthetic_joint_freeze(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    run_dir = _init(fresh_world, runs, "rag")
+    write_synthetic_m1_sources(run_dir)
+    retrieved = cli(fresh_world, runs, "retrieve", "--run", str(run_dir), "--split", "test", DRY)
+    assert retrieved.returncode == 0, retrieved.stderr
+    assert json.loads(retrieved.stdout)["test_access_count"] == 1
+    rows = _results(run_dir, "R3")
+    assert len(rows) == 8 and {row["split"] for row in rows} == {"test"} and {row["kind"] for row in rows} == {"qa"}
+    frozen = load_rag_frozen(fresh_world.frozen_path).frozen
+    assert {row["fingerprint"] for row in rows} == {frozen.joint.rcfg}, "R3 runs the frozen hybrid configuration"
+    locks = sorted(fresh_world.eval_locks_dir.rglob("*.json"))
+    assert [path.parent.name for path in locks] == ["rag_gold_v1"]
+    assert json.loads(locks[0].read_text(encoding="utf-8"))["access_count"] == 1
+    scored = cli(fresh_world, runs, "score-retrieval", "--run", str(run_dir), "--split", "test", DRY)
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["test_access_count"] == 1, "scoring repeats the same joint subject"
+    assert json.loads(locks[0].read_text(encoding="utf-8"))["access_count"] == 1
+    records = read_metrics_file(run_dir / "retrieval" / "metrics.json")
+    assert {r.split for r in records} == {"test"} and {r.test_access_count for r in records} == {1}
+    assert all("dev (used for decisions)" not in (r.honesty_note or "") for r in records)
 
 
 # --------------------------------------------------------------------------- helpers

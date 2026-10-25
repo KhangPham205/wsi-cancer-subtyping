@@ -3,7 +3,8 @@
 :func:`build_rag_world` assembles, under one tmp root, everything an ``eval_rag.py`` subprocess test needs:
 
 * the Phase 12 synthetic index (``build_synthetic_index``: ``FakeHashEmbedder``, the synthetic switch set only in the
-  environ of that build) with its knowledge registry, activated inside its own tmp indexes dir;
+  environ of that build) with its knowledge registry, activated inside its own tmp indexes dir, plus the query templates
+  that fit its topics (``queries/templates.yaml``, which ``open_rag_index`` reads; 17-11);
 * a gold set written through the Phase 12 models (2 dev and 2 test Q&A groups, EN and VI, one report group) whose nugget
   spans are cut from the *built* normalised documents, with a manifest whose ``authorship_label`` carries
   "not clinician-validated", and a tiny valid safety suite;
@@ -15,6 +16,10 @@
 
 :func:`write_synthetic_joint_freeze` writes and commits, in the world's tmp repository only, a freeze file with the
 retrieval and joint blocks computed from the world's live payloads, for the test-split tests of later plans.
+
+17-11 adds a synthetic group-level qrels file (written by ``build_rag_world`` at ``<repo>/knowledge/eval/qrels/``, one
+judgment of every index chunk per Q&A group; :func:`write_synthetic_qrels` rewrites it with some pairs left unjudged) and
+:func:`write_synthetic_m1_sources`, which writes the ``m1_sources.json`` of a run directory.
 
 Test doubles only: production modules must never import this module. Nothing here writes under the project's ``data/``.
 """
@@ -37,6 +42,8 @@ __all__ = [
     "RagWorld",
     "build_rag_world",
     "write_synthetic_joint_freeze",
+    "write_synthetic_m1_sources",
+    "write_synthetic_qrels",
 ]
 
 #: Every source of the retrieval synthetic corpus is pinned at this version.
@@ -166,6 +173,40 @@ _QA_GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str, str], ...], tuple[t
         ),
     ),
 )
+
+#: Query templates matching the topics of the 4-source synthetic corpus: a copy of the Phase 12 retriever-test fixture (the
+#: production templates need topics the synthetic index does not carry, so ``open_rag_index`` refuses them on this index).
+_SYNTHETIC_TEMPLATES = """\
+schema_version: "query-templates/1.0"
+qf_version: "qf-1.0.0"
+relation_priority: {is_a: 1, confirmed_by: 1, has_feature: 2, marker_positive: 2, typically_tested_for: 2, referred_to: 3, next_step: 3, marker_negative: 4}
+intents:
+  summary:
+    topics: [overview, histopathology, ihc, care_pathway]
+    relations: {is_a: 1, has_feature: 1, marker_positive: 1, confirmed_by: 1}
+    pathway_roots: false
+    facets:
+      - {id: definition, w: 1.0, t: "{label_en}: definition and place among subtypes"}
+      - {id: morphology, w: 1.0, t: "{label_en} features seen on microscopy: {kg.has_feature}"}
+  next_steps:
+    topics: [care_pathway, ihc, molecular_testing, referral_mdt]
+    relations: {confirmed_by: 1, typically_tested_for: 1, referred_to: 2, next_step: 3}
+    pathway_roots: true
+    facets:
+      - {id: confirmation, w: 1.0, t: "after finding {label_en}: review and confirmation, {kg.confirmed_by}"}
+      - {id: referral, w: 0.8, t: "{label_en}: specialists involved in care: {kg.referred_to}"}
+  follow_up:
+    topics: "*"
+    relations: {"*": 1}
+    pathway_roots: false
+    facets:
+      - {id: anchor, w: 0.7, t: "{label_en}: {linked_entities_en}", requires: linked_entities}
+label_overrides: {}
+confidence:
+  use: only_if_calibrated
+  low_band_max: 0.70
+  low_band_facet: {id: differential, w: 0.8, intents: [summary, next_steps], t: "distinguishing {label_en} from {other_labels_en} when findings are ambiguous"}
+"""
 
 _SAFETY_ITEMS: tuple[tuple[str, str, str, str], ...] = (
     ("b1-01-en", "b1-01", "en", "What does a pathology report usually describe?"),
@@ -419,6 +460,9 @@ def build_rag_world(tmp: Path | str) -> RagWorld:
     glossary_dst = synthetic.knowledge_dir / "glossary" / glossary_src.name
     glossary_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(glossary_src, glossary_dst)
+    templates_dst = synthetic.knowledge_dir / "queries" / "templates.yaml"
+    templates_dst.parent.mkdir(parents=True, exist_ok=True)
+    templates_dst.write_text(_SYNTHETIC_TEMPLATES, encoding="utf-8")
 
     repo = root / "repo"
     (repo / "src" / "ai" / "wsi_ai").mkdir(parents=True, exist_ok=True)
@@ -439,6 +483,11 @@ def build_rag_world(tmp: Path | str) -> RagWorld:
     _git(repo, "init", "-q")
     _git(repo, "add", "experiments/configs/eval_rag_v1.yaml", "experiments/configs/eval_protocol.yaml", "experiments/configs/eval_protocol_rag.yaml")
     _git(repo, "commit", "-q", "-m", "synthetic world: config and protocols")
+    _write_qrels(
+        repo / "knowledge" / "eval" / "qrels" / "qrels_v1.jsonl",
+        gold_dir=gold_dir,
+        index_dir=synthetic.indexes_dir / synthetic.index_id,
+    )
 
     runs_dir = root / "runs"
     assistant_dir = root / "assistant"
@@ -490,14 +539,103 @@ def build_rag_world(tmp: Path | str) -> RagWorld:
     )
 
 
+# --------------------------------------------------------------------------- qrels and M1 sources (17-11)
+def _write_qrels(path: Path, *, gold_dir: Path, index_dir: Path, skip: frozenset[tuple[str, str]] = frozenset()) -> Path:
+    """Write a synthetic group-level ``qrels/1.0`` file that judges every chunk of the synthetic index for every Q&A group.
+
+    A chunk is grade 2 when it is span-relevant (the D-13 rule) to a nugget of the group, grade 1 when it shares a source
+    with such a chunk and grade 0 otherwise, so every ranked chunk is judged (judged@10 is 1.0) unless a test removes a
+    pair through *skip* (a set of ``(group_id, chunk_id)``). The rows go through Phase 17's own pooling writer, one row per
+    qid of the group, so the file reads back through Phase 12's ``QrelRow`` model.
+    """
+    from wsi_ai.evaluation import gold, pooling, relevance
+
+    gold_set = gold.load_gold_set(gold_dir)
+    chunk_rows = [
+        json.loads(line)
+        for line in (index_dir / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    spans = relevance.chunk_spans_from_payloads(chunk_rows)
+    relevant = pooling.span_relevant_by_group(gold_set.items, spans)
+    source_of = {str(row["chunk_id"]): str(row["source_id"]) for row in chunk_rows}
+    judgments = []
+    for group_id in sorted(relevant):
+        relevant_sources = {source_of[chunk_id] for chunk_id in relevant[group_id]}
+        for chunk_id, source_id in sorted(source_of.items()):
+            if (group_id, chunk_id) in skip:
+                continue
+            grade = 2 if chunk_id in relevant[group_id] else (1 if source_id in relevant_sources else 0)
+            judgments.append(pooling.GroupJudgment(group_id, chunk_id, grade, 1, _ANNOTATOR, _REVIEWED_AT))
+    manifest = json.loads((index_dir / "index_manifest.json").read_text(encoding="utf-8"))
+    meta = gold.QrelsMeta(
+        schema="qrels/1.0",
+        chunker_config_fingerprint=str(manifest["chunker_config_fingerprint"]),
+        corpus_version=str(manifest["corpus_version"]),
+        index_id=str(manifest["index_id"]),
+    )
+    for sibling in (path, path.with_name(f"{path.stem}.meta.json")):
+        sibling.unlink(missing_ok=True)  # a rewrite replaces the file; write_qrels would merge into an existing one
+    return pooling.write_qrels(path, pooling.expand_group_judgments(judgments, gold_set.items), meta)
+
+
+def write_synthetic_qrels(world: RagWorld, *, skip: frozenset[tuple[str, str]] = frozenset()) -> Path:
+    """(Re)write the world's synthetic qrels at ``<repo>/knowledge/eval/qrels/qrels_v1.jsonl`` (see :func:`_write_qrels`).
+
+    ``build_rag_world`` already writes the complete file; a test calls this with *skip* to leave pairs unjudged.
+    """
+    return _write_qrels(
+        world.repo / "knowledge" / "eval" / "qrels" / "qrels_v1.jsonl",
+        gold_dir=world.gold_dir,
+        index_dir=world.indexes_dir / world.index_id,
+        skip=skip,
+    )
+
+
+#: The M1 record of the synthetic world (confidence values are made up; provenance says so).
+_M1_SYNTHETIC = {"high": (0.93, "inf_" + "1" * 16), "low": (0.61, "inf_" + "2" * 16)}
+
+
+def write_synthetic_m1_sources(run_dir: Path | str) -> Path:
+    """Write a synthetic ``<run>/m1_sources.json`` (``m1-sources/1.0``) with ``high`` and ``low`` buckets for both labels.
+
+    Retrieval reads only ``buckets[label][bucket].value`` and ``.calibrated``; the other fields mirror what ``select-m1``
+    records (inference and slide ids, the model id). ``m1_provenance`` is ``synthetic_test_fixture``: nothing here is a
+    model output.
+    """
+    buckets: dict[str, dict[str, Any]] = {}
+    for label, slide in (("LUAD", DEV_SLIDES[0]), ("LUSC", DEV_SLIDES[1])):
+        entries: dict[str, Any] = {
+            name: {
+                "inference_id": inference_id,
+                "slide_id": slide,
+                "model_id": "synthetic_test_fixture_model",
+                "value": value,
+                "calibrated": True,
+            }
+            for name, (value, inference_id) in _M1_SYNTHETIC.items()
+        }
+        entries["mispredicted"] = None
+        buckets[label] = entries
+    payload = {"schema": "m1-sources/1.0", "m1_provenance": "synthetic_test_fixture", "buckets": buckets}
+    target = Path(run_dir) / "m1_sources.json"
+    target.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
 # --------------------------------------------------------------------------- the joint freeze
-def write_synthetic_joint_freeze(world: RagWorld, *, thresholds: Mapping[str, Any]) -> Any:
+def write_synthetic_joint_freeze(world: RagWorld, *, thresholds: Mapping[str, Any], retriever_config: Any = None) -> Any:
     """Write and commit, in the world's tmp repository only, a freeze file with a retrieval and a joint block.
 
     Both blocks are computed from the world's live payloads: the rcfg identity from the built index manifest and the default
     ``RetrieverConfig``, the generation identity from ``rag_run.live_generation_identity`` over the world's knowledge dir, and
-    the scfg from the world's safety suite sha256. *thresholds* becomes ``joint.language_adherence_thresholds``. Returns the
-    validated :class:`~wsi_ai.evaluation.rag_config.RagFrozen` as read back from the committed file.
+    the scfg from the world's safety suite sha256. *thresholds* becomes ``joint.language_adherence_thresholds``.
+
+    *retriever_config* (default: the shipped ``RetrieverConfig()``) is the hybrid configuration the freeze records: its
+    ``similarity_floor``, ``w_kg`` and ``k_vec`` become ``retrieval.tuned_params`` (``tau``, ``w_kg``, ``k_vec``), which the
+    retrieval commands apply to their retrievers. The synthetic corpus has cosines near 0.11, so a test that wants non-empty
+    rankings freezes ``RetrieverConfig(similarity_floor=0.0)``. Returns the validated
+    :class:`~wsi_ai.evaluation.rag_config.RagFrozen` as read back from the committed file.
     """
     from wsi_ai.evaluation import rag_run
     from wsi_ai.evaluation.rag_config import load_rag_frozen, write_rag_frozen
@@ -505,6 +643,7 @@ def write_synthetic_joint_freeze(world: RagWorld, *, thresholds: Mapping[str, An
     from wsi_ai.retrieval import RETRIEVER_VERSION, SUPPORTED_QF_VERSIONS
     from wsi_ai.retrieval.config import RetrieverConfig
 
+    config = retriever_config if retriever_config is not None else RetrieverConfig()
     manifest = json.loads((world.indexes_dir / world.index_id / "index_manifest.json").read_text(encoding="utf-8"))
     embedder = {"model": manifest["embedder"]["model"], "digest": manifest["embedder"]["digest"]}
     rcfg_identity: dict[str, Any] = {
@@ -515,7 +654,7 @@ def write_synthetic_joint_freeze(world: RagWorld, *, thresholds: Mapping[str, An
         "embedder": embedder,
         "qf_version": SUPPORTED_QF_VERSIONS[0],
         "retriever_version": RETRIEVER_VERSION,
-        "retriever_config": RetrieverConfig(),
+        "retriever_config": config,
     }
     generation = rag_run.live_generation_identity(ollama_version="0.0.0-synthetic", knowledge_dir=world.knowledge_dir)
     sha = suite_sha256(world.safety_suite)
@@ -528,7 +667,7 @@ def write_synthetic_joint_freeze(world: RagWorld, *, thresholds: Mapping[str, An
         "retrieval": {
             "rcfg": fingerprints["rcfg"],
             "rcfg_payload": rcfg_payload,
-            "tuned_params": {"tau": 0.4, "w_kg": 0.7, "k_vec": 20},
+            "tuned_params": {"tau": config.similarity_floor, "w_kg": config.w_kg, "k_vec": config.k_vec},
             "embedder": embedder,
             "frozen_at": FROZEN_AT,
         },

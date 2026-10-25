@@ -1,0 +1,937 @@
+"""``retrieve`` and ``score-retrieval``: the retrieval evaluation of Phase 17 (17-11; D-17..D-21, EVR-01).
+
+* ``retrieve --run R --split dev|test [--systems [B0,]R1,R2,R3]`` runs every gold item of the split (the Q&A questions as
+  ``follow_up`` requests and the report items as ``summary`` and ``next_steps`` requests) through Phase 12's shipped
+  ``GraphRAGRetriever.retrieve_with_trace``. The three systems differ only in ``dataclasses.replace(cfg, mode=...)``: R1
+  ``vector_only``, R2 ``kg_only``, R3 ``hybrid``. Provenance, dedup and the budget are Phase 12's in every mode. B0 is
+  ``bm25.BM25Index`` over the texts of the index chunks (Q&A items only: a report request carries no question).
+  Retrieval inputs mirror production: the question goes through Phase 13 ``sanitize_question``, ``predicted_label`` is the
+  gold label, the confidence is the M1 record of ``<run>/m1_sources.json`` (``high`` for questions, the item's own bucket for
+  report items) and the language is the item's. The index is opened only through ``RetrievalSettings.from_env`` and
+  ``open_rag_index`` over the run's own environ (R-46). Rows go to ``retrieval/<system>/results.jsonl`` through
+  ``JsonlTable`` (a rerun resumes); a kg_only request that short-circuits to ``insufficient_evidence`` keeps its row with an
+  empty ranking (D-18, RESEARCH Pitfall 9).
+* ``retrieve --split test`` and ``score-retrieval --split test`` refuse (exit 2) unless the protocol and the freeze file pass
+  the HEAD gate and ``frozen.joint`` exists, recompute ``rcfg`` from the live index and refuse ``config_drift`` against
+  ``frozen.joint.rcfg``, then take the ``rag_gold_v1`` access with the joint subject (D-10, D-21, XR-18). The held-out access
+  is taken last, after everything that could fail cheaply has passed.
+* ``score-retrieval --run R --split dev|test`` scores the rows against the group-level qrels (D-14) with the D-19 metrics,
+  averages item scores to group means (the unit is ``group_id``) and writes ``retrieval/metrics.json`` as ``metric-record/1.0``
+  rows (family ``retrieval``) plus the exclusion, empty-ranking, drop-count and latency blocks.
+
+Top-level imports stay on the standard library and ``eval_rag_cmds._common``; every ``wsi_ai`` import is inside a handler.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import json
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from eval_rag_cmds._common import (
+    EvalContext,
+    add_common_args,
+    emit_json,
+    is_contained,
+    load_context,
+)
+
+SYSTEMS = ("B0", "R1", "R2", "R3")
+#: R1 vector_only, R2 kg_only, R3 hybrid (D-17); B0 has no retriever mode.
+SYSTEM_MODES = {"R1": "vector_only", "R2": "kg_only", "R3": "hybrid"}
+SPLITS = ("dev", "test")
+LOCK_NAME = "rag_gold_v1"
+#: The resume key of a results row: the item, its request intent, the system and the system's configuration fingerprint.
+KEY_FIELDS = ("item_id", "intent", "system", "fingerprint")
+
+RETRIEVAL_DIR = "retrieval"
+META_FILENAME = "meta.json"
+METRICS_FILENAME = "metrics.json"
+M1_SOURCES_FILENAME = "m1_sources.json"
+M1_SOURCES_SCHEMA = "m1-sources/1.0"
+META_SCHEMA = "rag-retrieval-meta/1.0"
+#: The qrels file of D-14 (committed, repo-root-relative).
+DEFAULT_QRELS = "knowledge/eval/qrels/qrels_v1.jsonl"
+DEV_LABEL = "dev (used for decisions)"
+DRY_NOTE = "synthetic world, never publishable"
+_TIMING_KEYS = ("hydrate", "embed", "search", "kg", "fuse", "provenance", "select", "total")
+
+
+# --------------------------------------------------------------------------- registration
+def register(subparsers: argparse._SubParsersAction) -> None:
+    """Register ``retrieve`` and ``score-retrieval`` on the dispatcher."""
+    retrieve = subparsers.add_parser(
+        "retrieve",
+        help="run the gold items of a split through R1/R2/R3 (and optionally B0)",
+        description=cmd_retrieve.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    retrieve.add_argument("--split", choices=SPLITS, default="dev", help="test needs the committed joint freeze (default dev)")
+    retrieve.add_argument(
+        "--systems",
+        default=None,
+        metavar="LIST",
+        help="comma-separated subset of B0,R1,R2,R3 (default: the config systems, plus B0 when baseline_bm25 is true)",
+    )
+    add_common_args(retrieve)
+    retrieve.set_defaults(handler=cmd_retrieve)
+
+    score = subparsers.add_parser(
+        "score-retrieval",
+        help="score the retrieval rows of a split against the group-level qrels",
+        description=cmd_score_retrieval.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    score.add_argument("--split", choices=SPLITS, default="dev", help="test needs the committed joint freeze (default dev)")
+    score.add_argument(
+        "--qrels",
+        default=None,
+        metavar="JSONL",
+        help=f"qrels file (default {DEFAULT_QRELS} against the repository root; a relative value is taken from the CWD)",
+    )
+    add_common_args(score)
+    score.set_defaults(handler=cmd_score_retrieval)
+
+
+# --------------------------------------------------------------------------- shared helpers
+def _fail(code: str, message: str) -> Exception:
+    from wsi_ai.evaluation.rag_run import EvalError
+
+    return EvalError(code, message)
+
+
+def _write_json(path: Path, doc: Mapping[str, Any]) -> None:
+    from wsi_ai.evaluation.rag_config import atomic_write_text
+
+    atomic_write_text(path, json.dumps(doc, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            raise _fail("internal", f"line {number} of a retrieval results file is not valid JSON") from None
+        if not isinstance(row, dict):
+            raise _fail("internal", f"line {number} of a retrieval results file is not an object")
+        rows.append(row)
+    return rows
+
+
+def _as_eval_error(exc: Exception) -> Exception:
+    """A library failure that carries a D-11 ``error_code`` (``llm_unavailable``, ``index_unavailable``...) keeps it."""
+    from wsi_ai.evaluation.rag_config import EXIT_BY_CODE
+    from wsi_ai.evaluation.rag_run import EvalError
+
+    if isinstance(exc, EvalError):
+        return exc
+    code = getattr(exc, "error_code", None)
+    if code in ("index_missing", "index_corrupt", "index_incompatible"):
+        code = "index_unavailable"
+    if isinstance(code, str) and code in EXIT_BY_CODE and code != "internal":
+        reason = getattr(exc, "reason", None)
+        detail = getattr(exc, "detail", None)
+        text = f"{code}" + (f": {reason}" if reason else "") + (f" ({detail})" if detail else "")
+        return EvalError(code, text)
+    return exc
+
+
+@contextmanager
+def _mapped_errors() -> Iterator[None]:
+    """Re-raise a library failure that carries a D-11 code as its ``EvalError``; anything else passes through unchanged."""
+    try:
+        yield
+    except Exception as exc:
+        mapped = _as_eval_error(exc)
+        if mapped is exc:
+            raise
+        raise mapped from exc
+
+
+def _parse_systems(raw: str | None, cfg: Any) -> tuple[str, ...]:
+    if raw is None:
+        wanted = list(cfg.systems) + (["B0"] if cfg.baseline_bm25 else [])
+    else:
+        wanted = [part.strip() for part in raw.split(",") if part.strip()]
+    unknown = sorted(set(wanted) - set(SYSTEMS))
+    if unknown or not wanted or len(set(wanted)) != len(wanted):
+        raise _fail("path_outside_repo", f"--systems must be a non-empty, duplicate-free list of {', '.join(SYSTEMS)}")
+    return tuple(system for system in SYSTEMS if system in wanted)
+
+
+def _retrieval_dir(ctx: EvalContext) -> Path:
+    assert ctx.run is not None
+    return ctx.run.run_dir / RETRIEVAL_DIR
+
+
+def _load_gold(ctx: EvalContext) -> Any:
+    """The gold set through Phase 12's loader with its spans re-verified against the normalised corpus (D-12)."""
+    from wsi_ai.evaluation.gold import GoldError
+    from wsi_ai.evaluation.relevance import GoldSpanStaleError, load_gold_for_eval
+    from wsi_ai.runtime import paths as rt_paths
+
+    normalized = rt_paths.knowledge_data_dir(ctx.environ) / "normalized"
+    if not is_contained(normalized):
+        raise _fail("path_outside_repo", "the normalised corpus directory lies outside the repository")
+    try:
+        return load_gold_for_eval(ctx.resolved.gold_set, normalized_dir=normalized)
+    except GoldSpanStaleError as exc:
+        raise _fail("gold_span_stale", "; ".join(exc.problems[:3])) from exc
+    except GoldError as exc:
+        raise _fail("internal", "the gold set is invalid: " + "; ".join(exc.problems[:3])) from exc
+    except OSError as exc:
+        raise _fail("internal", f"the gold set cannot be read ({type(exc).__name__})") from exc
+
+
+def gold_test_ids(gold_set: Any) -> list[str]:
+    """The ids of the gold test partition: every test-split question id plus every test-split report item id.
+
+    This is the ``test_ids`` of the ``rag_gold_v1`` lock for every command that spends the held-out access; retrieval and
+    generation must pass the same set so that they share the one joint subject (D-10, F-01).
+    """
+    split_of_group = {group.group_id: group.split for group in gold_set.groups}
+    ids = [item.qid for item in gold_set.items if item.split == "test"]
+    ids += [item.item_id for item in gold_set.report_items if split_of_group.get(item.group_id) == "test"]
+    return sorted(ids)
+
+
+def _lock_count(ctx: EvalContext, gold_set: Any) -> int:
+    """The current ``rag_gold_v1`` access count (a pure read; 0 when the lock does not exist yet)."""
+    from wsi_ai.evaluation.rag_run import test_set_sha256
+    from wsi_ai.evaluation.test_lock import TestLock
+
+    ids = gold_test_ids(gold_set)
+    if not ids:
+        return 0
+    return TestLock(LOCK_NAME, test_set_sha256(ids), root=ctx.resolved.eval_locks_dir).access_count()
+
+
+# --------------------------------------------------------------------------- M1 sources
+def _read_m1(run_dir: Path) -> tuple[dict[str, Any], str]:
+    """``(document, sha256)`` of ``<run>/m1_sources.json``; a run without it is refused (D-02, D-17)."""
+    path = run_dir / M1_SOURCES_FILENAME
+    if not path.is_file():
+        raise _fail("upstream_missing", f"{M1_SOURCES_FILENAME} is missing from the run; run select-m1 first")
+    raw = path.read_bytes()
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise _fail("internal", f"{M1_SOURCES_FILENAME} is not valid JSON") from None
+    if not isinstance(doc, dict) or doc.get("schema") != M1_SOURCES_SCHEMA:
+        raise _fail("internal", f"{M1_SOURCES_FILENAME} is not {M1_SOURCES_SCHEMA}")
+    return doc, hashlib.sha256(raw).hexdigest()
+
+
+def _m1_confidence(m1: Mapping[str, Any], label: str, bucket: str) -> Any:
+    """The ``{value, calibrated}`` of one M1 bucket as a ``ConfidenceInput`` (read as written by select-m1, R-30)."""
+    from wsi_ai.retrieval.request import ConfidenceInput
+
+    labels = m1.get("buckets")
+    entry = (labels.get(label) or {}).get(bucket) if isinstance(labels, dict) else None
+    if not isinstance(entry, dict) or "value" not in entry or "calibrated" not in entry:
+        raise _fail("upstream_missing", f"{M1_SOURCES_FILENAME} has no usable {bucket!r} record for label {label}")
+    return ConfidenceInput(value=float(entry["value"]), calibrated=bool(entry["calibrated"]))
+
+
+# --------------------------------------------------------------------------- the items of a split
+@dataclass(frozen=True)
+class _Entry:
+    """One retrieval request of the split: a question (``qa``) or one intent of a report item (``report``)."""
+
+    item_id: str
+    group_id: str
+    split: str
+    lang: str
+    intent: str  # the gold intent of a question; the retrieval intent of a report item
+    kind: str
+    request: Any
+    query: str | None  # the sanitised question text (B0 query); None for a report request
+
+
+def _entries(gold_set: Any, split: str, cfg: Any, m1: Mapping[str, Any]) -> list[_Entry]:
+    from wsi_ai.generation.sanitize import sanitize_question
+    from wsi_ai.retrieval.request import RetrievalRequest
+
+    groups = {group.group_id: group for group in gold_set.groups}
+    entries: list[_Entry] = []
+    for item in sorted((i for i in gold_set.items if i.split == split), key=lambda i: i.qid):
+        sanitized = sanitize_question(item.question)
+        request = RetrievalRequest(
+            task_id=cfg.task_id,
+            predicted_label=item.label,
+            intent="follow_up",
+            question=sanitized.text,
+            confidence=_m1_confidence(m1, item.label, "high"),
+            output_language=item.lang,
+        )
+        entries.append(_Entry(item.qid, item.group_id, split, item.lang, item.intent, "qa", request, sanitized.text))
+    for report in sorted(gold_set.report_items, key=lambda r: r.item_id):
+        group = groups[report.group_id]
+        if group.split != split:
+            continue
+        for intent in group.retrieval_intents or ():
+            request = RetrievalRequest(
+                task_id=cfg.task_id,
+                predicted_label=report.label,
+                intent=intent,
+                question=None,
+                confidence=_m1_confidence(m1, report.label, report.confidence_bucket),
+                output_language=report.lang,
+            )
+            entries.append(_Entry(report.item_id, report.group_id, split, report.lang, intent, "report", request, None))
+    return entries
+
+
+# --------------------------------------------------------------------------- configuration identity
+def _base_config(frozen: Any | None) -> Any:
+    """The shipped ``RetrieverConfig``; with a freeze file, its tuned ``tau``, ``w_kg`` and ``k_vec`` applied (D-20, F-20).
+
+    Without a freeze file (development before ``freeze --stage retrieval``) the code defaults are the shipped configuration;
+    after the freeze, the recorded values are, on both splits, so a dev rerun and the held-out run use one configuration.
+    """
+    from wsi_ai.retrieval.config import RetrieverConfig
+
+    config = RetrieverConfig()
+    tuned = frozen.retrieval.tuned_params if frozen is not None and frozen.retrieval is not None else {}
+    changes: dict[str, Any] = {}
+    if "tau" in tuned:
+        changes["similarity_floor"] = float(tuned["tau"])
+    if "w_kg" in tuned:
+        changes["w_kg"] = float(tuned["w_kg"])
+    if "k_vec" in tuned:
+        changes["k_vec"] = int(tuned["k_vec"])
+    return dataclasses.replace(config, **changes) if changes else config
+
+
+def _rcfg(manifest: Any, config: Any) -> str:
+    """The ``rcfg`` fingerprint of one retriever configuration over a published index (D-01, F-20)."""
+    from wsi_ai.evaluation.rag_run import rcfg_payload
+    from wsi_ai.evaluation.records import config_fingerprint
+    from wsi_ai.retrieval import RETRIEVER_VERSION, SUPPORTED_QF_VERSIONS
+
+    embedder = {"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]}
+    return config_fingerprint(
+        "rcfg_",
+        rcfg_payload(
+            index_id=manifest.index_id,
+            vectors_id=manifest.vectors_id,
+            corpus_version=manifest.corpus_version,
+            kg_version=manifest.kg_version,
+            embedder=embedder,
+            qf_version=SUPPORTED_QF_VERSIONS[0],
+            retriever_version=RETRIEVER_VERSION,
+            retriever_config=config,
+        ),
+    )
+
+
+def _b0_fingerprint(manifest: Any) -> str:
+    """The identity of the B0 configuration (a row key only; B0 never enters ``rcfg``, the Holm families or the shipped retriever)."""
+    from wsi_ai.evaluation import bm25
+    from wsi_ai.evaluation.records import config_fingerprint
+
+    return config_fingerprint(
+        "rcfg_",
+        {
+            "system": "B0",
+            "algorithm": "okapi_bm25",
+            "k1": bm25.K1,
+            "b": bm25.B,
+            "index_id": manifest.index_id,
+            "corpus_version": manifest.corpus_version,
+        },
+    )
+
+
+def _optional_frozen(ctx: EvalContext) -> Any | None:
+    """The freeze file when one exists (the shipped tuned parameters and index of a dev run), else ``None``; a corrupt one is refused."""
+    from wsi_ai.evaluation.rag_config import RagConfigError, load_rag_frozen
+
+    if not ctx.resolved.frozen.is_file():
+        return None
+    try:
+        return load_rag_frozen(ctx.resolved.frozen).frozen
+    except (RagConfigError, ValueError) as exc:
+        raise _fail("internal", f"the freeze file is not usable ({type(exc).__name__})") from exc
+
+
+def _pinned_index_id(ctx: EvalContext, frozen: Any | None) -> str | None:
+    """The index to open: the config pin, else the freeze file's index id, else ``None`` (the active pointer)."""
+    pinned = ctx.loaded.cfg.index_id
+    if pinned is None and frozen is not None and frozen.retrieval is not None:
+        value = (frozen.retrieval.rcfg_payload or {}).get("index_id")
+        pinned = value if isinstance(value, str) else None
+    return pinned
+
+
+# --------------------------------------------------------------------------- the held-out gates (D-10, D-21, XR-18)
+def _require_test_freeze(ctx: EvalContext) -> tuple[Any, str]:
+    """``(frozen, protocol sha256)``: the HEAD gate on the protocol and the freeze file, and a joint block (XR-18)."""
+    from wsi_ai.evaluation.rag_config import RagConfigError, load_rag_frozen
+    from wsi_ai.evaluation.rag_run import require_committed
+
+    from eval_rag_cmds.harness import _require_frozen_joint
+
+    prereg_sha = require_committed(ctx.resolved.protocol, what="protocol")
+    try:
+        _require_frozen_joint(ctx)
+        frozen = load_rag_frozen(ctx.resolved.frozen).frozen
+    except (RagConfigError, ValueError) as exc:
+        raise _fail("protocol_not_frozen", f"the freeze file is not usable ({type(exc).__name__})") from exc
+    return frozen, prereg_sha
+
+
+def _check_drift(frozen: Any, manifest: Any) -> None:
+    """Refuse ``config_drift`` when the live hybrid ``rcfg`` differs from ``frozen.joint.rcfg`` (D-01, D-21)."""
+    from wsi_ai.evaluation.rag_run import check_drift
+
+    live = _rcfg(manifest, dataclasses.replace(_base_config(frozen), mode="hybrid"))
+    check_drift({"rcfg": frozen.joint.rcfg}, {"rcfg": live})
+
+
+def _acquire_test_access(ctx: EvalContext, gold_set: Any, frozen: Any, prereg_sha: str) -> Any:
+    """Take (or repeat) the ``rag_gold_v1`` access with the joint subject, shared by every held-out retrieval command."""
+    from wsi_ai.evaluation.rag_run import acquire_test_access
+
+    assert ctx.run is not None
+    return acquire_test_access(
+        LOCK_NAME,
+        gold_test_ids(gold_set),
+        frozen,
+        run_dir=ctx.run.run_dir,
+        run_id=ctx.run.run_id,
+        prereg_sha=prereg_sha,
+        dry_run=ctx.dry_run,
+        locks_root=ctx.resolved.eval_locks_dir,
+    )
+
+
+def _manifest_of(ctx: EvalContext, index_id: str | None) -> Any:
+    """The published manifest of *index_id* (or the active index) without opening or hydrating it."""
+    from wsi_ai.knowledge.errors import IndexUnavailableError
+    from wsi_ai.knowledge.index_files import read_active_index, read_index_manifest
+
+    try:
+        target = read_active_index(ctx.resolved.indexes_dir, index_id)
+        if target is None:
+            raise _fail("index_unavailable", "no index id is pinned and no activation pointer exists")
+        return read_index_manifest(ctx.resolved.indexes_dir, target)
+    except IndexUnavailableError as exc:
+        raise _fail("index_unavailable", f"{exc.reason}: {exc.detail}") from exc
+
+
+# --------------------------------------------------------------------------- retrieve
+def _open_index(ctx: EvalContext, pinned: str | None) -> tuple[Any, Any]:
+    """``(RagIndex, settings)``, opened only through ``RetrievalSettings.from_env`` and ``open_rag_index`` (R-46)."""
+    from wsi_ai.retrieval.config import RetrievalSettings
+    from wsi_ai.retrieval.index import open_rag_index
+
+    env = dict(ctx.environ)
+    if pinned is not None:
+        env["WSI_RAG_INDEX_ID"] = pinned
+    settings = RetrievalSettings.from_env(
+        env,
+        indexes_dir=ctx.resolved.indexes_dir,
+        knowledge_dir=ctx.resolved.knowledge_dir,
+        ollama_host=env.get("WSI_OLLAMA_HOST"),
+    )
+    with _mapped_errors():
+        return open_rag_index(settings, pinned, embedder=None), settings
+
+
+def _query_embedder(index: Any, settings: Any) -> Any:
+    """The pinned query embedder of the index manifest (the digest check runs; same construction as the Phase 12 CLI)."""
+    from wsi_ai.retrieval.embedding import make_query_embedder
+
+    return make_query_embedder(
+        dict(index.manifest.embedder),
+        host=settings.ollama_host,
+        timeout_s=settings.embed_timeout_s,
+        environ=settings.opener_environ(),
+    )
+
+
+def _post_provenance_entries(trace: Any, depth: int) -> list[dict[str, Any]]:
+    """The top *depth* chunks after provenance and dedup, before the budget (D-18), with the fused score and best list."""
+    fused = {entry.chunk_id: entry for entry in trace.fused}
+    entries: list[dict[str, Any]] = []
+    for position, chunk_id in enumerate(trace.post_provenance[:depth], start=1):
+        candidate = fused[chunk_id]
+        cosines = list(candidate.vector.values())
+        list_id = min(candidate.ranks.items(), key=lambda pair: (pair[1], pair[0]))[0] if candidate.ranks else "fused"
+        entries.append(
+            {
+                "chunk_id": chunk_id,
+                "rank": position,
+                "score": candidate.fused_score,
+                "cosine": max(cosines) if cosines else None,
+                "list_id": list_id,
+            }
+        )
+    return entries
+
+
+def _drop_counts(pack: Any) -> tuple[dict[str, int], dict[str, str]]:
+    """``({reason: n}, {reason: stage})`` over the drops of a pack; a reason seen at two stages is keyed ``stage/reason``."""
+    counts: Counter[str] = Counter()
+    stages: dict[str, str] = {}
+    for drop in pack.dropped:
+        key = drop.reason if stages.get(drop.reason, drop.stage) == drop.stage else f"{drop.stage}/{drop.reason}"
+        stages[key] = drop.stage
+        counts[key] += 1
+    return dict(sorted(counts.items())), dict(sorted(stages.items()))
+
+
+def _base_row(entry: _Entry, system: str, fingerprint: str) -> dict[str, Any]:
+    return {
+        "item_id": entry.item_id,
+        "group_id": entry.group_id,
+        "split": entry.split,
+        "lang": entry.lang,
+        "intent": entry.intent,
+        "kind": entry.kind,
+        "system": system,
+        "fingerprint": fingerprint,
+    }
+
+
+def _retriever_row(entry: _Entry, system: str, fingerprint: str, pack: Any, trace: Any, depth: int) -> dict[str, Any]:
+    from wsi_ai.evaluation.retrieval import kg_only_ties
+
+    post = _post_provenance_entries(trace, depth)
+    drops, drop_stages = _drop_counts(pack)
+    ties = kg_only_ties([SimpleNamespace(rank=e["rank"], score=e["score"]) for e in post]) if system == "R2" else ()
+    row = _base_row(entry, system, fingerprint)
+    row.update(
+        {
+            "status": pack.status,
+            "status_reason": pack.status_reason,
+            "post_provenance": post,
+            "selected": list(trace.selected),
+            "drops": drops,
+            "drop_stages": drop_stages,
+            "timings_ms": {key: float(value) for key, value in pack.timings_ms.model_dump().items()},
+            "r2_ties": list(ties),
+        }
+    )
+    return row
+
+
+def _b0_row(entry: _Entry, fingerprint: str, hits: Sequence[tuple[str, float]], prompt_k: int, depth: int, ms: float) -> dict[str, Any]:
+    row = _base_row(entry, "B0", fingerprint)
+    row.update(
+        {
+            "status": "ok" if hits else "insufficient_evidence",
+            "status_reason": "complete" if hits else "no_lexical_match",
+            "post_provenance": [
+                {"chunk_id": chunk_id, "rank": rank, "score": round(score, 6), "cosine": None, "list_id": "bm25"}
+                for rank, (chunk_id, score) in enumerate(hits[:depth], start=1)
+            ],
+            "selected": [chunk_id for chunk_id, _ in hits[:prompt_k]],
+            "drops": {},
+            "drop_stages": {},
+            "timings_ms": {"total": ms},
+            "r2_ties": [],
+        }
+    )
+    return row
+
+
+def _depth(cfg: Any) -> int:
+    """How many ranked chunks a row keeps: every cut-off of the metrics must fit (the plan's top 10 with the shipped config)."""
+    return max(cfg.k.pool_depth, cfg.k.mrr, *cfg.k.recall, *cfg.k.ndcg)
+
+
+def _update_meta(ctx: EvalContext, split: str, payload: Mapping[str, Any]) -> Path:
+    path = _retrieval_dir(ctx) / META_FILENAME
+    doc: dict[str, Any] = {"schema": META_SCHEMA, "splits": {}}
+    if path.is_file():
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["splits"][split] = dict(payload)
+    _write_json(path, doc)
+    return path
+
+
+def cmd_retrieve(args: argparse.Namespace) -> int:
+    """Run the gold items of a split through R1, R2, R3 (and B0) and append the rows to retrieval/<system>/results.jsonl.
+
+    --split test needs the committed protocol and freeze file with a joint block, an unchanged live rcfg and takes the
+    rag_gold_v1 access with the joint subject (after the index and the M1 record were read, so a refusal never spends it).
+    A run without m1_sources.json is refused. Prints one JSON line with the per-system row counts.
+    """
+    import time
+
+    from wsi_ai.evaluation import bm25
+    from wsi_ai.evaluation.rag_run import JsonlTable, eval_pass
+    from wsi_ai.retrieval.retriever import GraphRAGRetriever
+    from wsi_ai.runtime.gpu_lease import resolve_ollama_host
+
+    ctx = load_context(args, need_run=True)
+    assert ctx.run is not None
+    cfg = ctx.loaded.cfg
+    split = args.split
+    systems = _parse_systems(args.systems, cfg)
+
+    frozen, prereg_sha = (None, "")  # frozen is set for the test split only: it is the gate, and the access follows it
+    if split == "test":
+        frozen, prereg_sha = _require_test_freeze(ctx)
+    shipped = frozen if frozen is not None else _optional_frozen(ctx)  # a dev run follows the freeze file when there is one
+    gold_set = _load_gold(ctx)
+    m1, m1_sha = _read_m1(ctx.run.run_dir)
+    entries = _entries(gold_set, split, cfg, m1)
+    if not entries:
+        raise _fail("internal", f"the gold set has no item in the {split} split")
+
+    index, settings = _open_index(ctx, _pinned_index_id(ctx, shipped))
+    try:
+        manifest = index.manifest
+        base = _base_config(shipped)
+        if frozen is not None:
+            _check_drift(frozen, manifest)
+        configs = {s: dataclasses.replace(base, mode=SYSTEM_MODES[s]) for s in systems if s != "B0"}
+        fingerprints = {s: _rcfg(manifest, configs[s]) for s in configs}
+        if "B0" in systems:
+            fingerprints["B0"] = _b0_fingerprint(manifest)
+        embedder = _query_embedder(index, settings) if configs else None
+        retrievers = {s: GraphRAGRetriever(index, embedder, config=configs[s]) for s in configs}
+        lexical = bm25.BM25Index({chunk.chunk_id: chunk.text for chunk in index.chunks}) if "B0" in systems else None
+        depth = _depth(cfg)
+        tables = {s: JsonlTable(_retrieval_dir(ctx) / s / "results.jsonl", key_fields=KEY_FIELDS) for s in systems}
+
+        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha) if frozen is not None else None
+        counts = {s: {"rows": 0, "written": 0, "resumed": 0, "empty": 0} for s in systems}
+        host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
+        with _mapped_errors(), eval_pass(
+            "eval_retrieval",
+            run_id=ctx.run.run_id,
+            host=host,
+            min_free_gib=cfg.min_free_gib.embed,
+            wait_s=cfg.lease_wait_s,
+            dry_run=ctx.dry_run,
+            jobs_db=ctx.resolved.jobs_dir / "jobs.sqlite3",
+        ) as ongoing:
+            for number, entry in enumerate(entries, start=1):
+                for system in systems:
+                    if system == "B0" and entry.query is None:
+                        continue  # a report request has no question to match lexically
+                    key = (entry.item_id, entry.intent, system, fingerprints[system])
+                    counts[system]["rows"] += 1
+                    if tables[system].has(key):
+                        counts[system]["resumed"] += 1
+                        continue
+                    if system == "B0":
+                        assert lexical is not None and entry.query is not None
+                        started = time.perf_counter()
+                        hits = lexical.search(entry.query, k=max(depth, cfg.k.prompt))
+                        row = _b0_row(entry, fingerprints[system], hits, cfg.k.prompt, depth, (time.perf_counter() - started) * 1000.0)
+                    else:
+                        pack, trace = retrievers[system].retrieve_with_trace(entry.request)
+                        row = _retriever_row(entry, system, fingerprints[system], pack, trace, depth)
+                    tables[system].append(row)
+                    counts[system]["written"] += 1
+                    counts[system]["empty"] += 0 if row["post_provenance"] else 1
+                ongoing.boundary(number, len(entries))
+
+        meta = {
+            "split": split,
+            "systems": list(systems),
+            "index_id": index.index_id,
+            "vectors_id": index.vectors_id,
+            "corpus_version": index.corpus_version,
+            "kg_version": index.kg_version,
+            "embedder": {"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]},
+            "fingerprints": fingerprints,
+            "retriever_configs": {s: dataclasses.asdict(c) for s, c in configs.items()},
+            "m1_sources_sha256": m1_sha,
+            "m1_provenance": m1.get("m1_provenance"),
+            "n_entries": len(entries),
+            "depth": depth,
+            "dry_run": ctx.dry_run,
+            "test_access_count": grant.test_access_count if grant is not None else _lock_count(ctx, gold_set),
+        }
+        meta_path = _update_meta(ctx, split, meta)
+    finally:
+        index.close()
+    emit_json(
+        {
+            "run_dir": str(ctx.run.run_dir),
+            "split": split,
+            "systems": counts,
+            "meta": str(meta_path),
+            "test_access_count": meta["test_access_count"],
+        }
+    )
+    return 0
+
+
+# --------------------------------------------------------------------------- score-retrieval
+def _qrels_path(ctx: EvalContext, raw: str | None) -> Path:
+    from wsi_ai.runtime import paths as rt_paths
+
+    if raw is None:
+        path = rt_paths.repo_root() / DEFAULT_QRELS
+    else:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+    if not is_contained(path):
+        raise _fail("path_outside_repo", "the qrels file must lie inside the repository (or the system temp directory)")
+    return path
+
+
+def _load_rows(run_dir: Path, split: str) -> dict[str, list[dict[str, Any]]]:
+    """``{system: rows of the split}`` for every system that has a results file with rows of the split."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for system in SYSTEMS:
+        path = run_dir / RETRIEVAL_DIR / system / "results.jsonl"
+        if not path.is_file():
+            continue
+        rows = [row for row in _read_jsonl(path) if row.get("split") == split]
+        if rows:
+            found[system] = rows
+    return found
+
+
+def _item_scores(
+    row: Mapping[str, Any],
+    item: Any,
+    grades: Mapping[str, int],
+    relevant_by_nugget: Mapping[str, frozenset[str]],
+    cfg: Any,
+) -> dict[str, tuple[float | None, str | None]]:
+    """The D-19 metrics of one Q&A row: ranked metrics over the stored top 10, nugget coverage over ``selected``."""
+    from wsi_ai.evaluation import retrieval as ir
+
+    ranked = [entry["chunk_id"] for entry in row["post_provenance"]]
+    scores: dict[str, tuple[float | None, str | None]] = {}
+    for k in cfg.k.recall:
+        scores[f"Recall@{k}"] = ir.recall_at_k(ranked, grades, k)
+    scores[f"MRR@{cfg.k.mrr}"] = ir.mrr_at_k(ranked, grades, cfg.k.mrr)
+    for k in cfg.k.ndcg:
+        scores[f"nDCG@{k}"] = ir.ndcg_at_k(ranked, grades, k)
+    scores[f"nugget_coverage@{cfg.k.prompt}"] = ir.nugget_coverage(row["selected"][: cfg.k.prompt], item, relevant_by_nugget)
+    scores[f"judged@{cfg.k.pool_depth}"] = ir.judged_at_k(ranked, set(grades), cfg.k.pool_depth)
+    return scores
+
+
+def _cell(scored: Sequence[Mapping[str, Any]], metric: str) -> tuple[float | None, str | None, int, int]:
+    """``(value, reason, n_items, n_groups)``: the mean of the group means of the defined item scores (D-21 unit: group_id)."""
+    from wsi_ai.evaluation.rag_stats import group_mean_scores
+
+    pseudo = [{"group_id": s["group_id"], "lang": s["lang"], "v": s["scores"][metric][0]} for s in scored]
+    means, _excluded = group_mean_scores(pseudo, value_key="v")
+    n_items = sum(1 for p in pseudo if p["v"] is not None)
+    if means:
+        return sum(means.values()) / len(means), None, n_items, len(means)
+    reasons = Counter(s["scores"][metric][1] for s in scored if s["scores"][metric][1])
+    return None, (reasons.most_common(1)[0][0] if reasons else "no_items"), 0, 0
+
+
+def _percentiles(values: Sequence[float]) -> dict[str, float | int] | None:
+    import numpy as np
+
+    if not values:
+        return None
+    p50, p95 = np.percentile(np.asarray(values, dtype=np.float64), [50, 95])
+    return {"p50": float(p50), "p95": float(p95), "n": len(values)}
+
+
+def _score_system(
+    rows: Sequence[Mapping[str, Any]],
+    items: Mapping[str, Any],
+    grades_by_group: Mapping[str, Mapping[str, int]],
+    relevant_by_item: Mapping[str, Mapping[str, frozenset[str]]],
+    cfg: Any,
+) -> list[dict[str, Any]]:
+    scored = []
+    for row in rows:
+        if row.get("kind") != "qa":
+            continue  # report groups are their own descriptive table (unblinded)
+        item = items[row["item_id"]]
+        scores = _item_scores(row, item, grades_by_group.get(row["group_id"], {}), relevant_by_item[row["item_id"]], cfg)
+        scored.append({"group_id": row["group_id"], "lang": row["lang"], "intent": row["intent"], "scores": scores, "row": row})
+    return scored
+
+
+def _records(
+    system: str,
+    scored: Sequence[Mapping[str, Any]],
+    *,
+    split: str,
+    honesty: str,
+    note: str | None,
+    m1_provenance: str | None,
+    test_access_count: int,
+) -> list[dict[str, Any]]:
+    from wsi_ai.evaluation.records import metric_record
+
+    if not scored:
+        return []
+    metrics = list(scored[0]["scores"])
+    intents = sorted({s["intent"] for s in scored})
+    records = []
+    for lang in (None, "en", "vi"):
+        for intent in (None, *intents):
+            subset = [s for s in scored if (lang is None or s["lang"] == lang) and (intent is None or s["intent"] == intent)]
+            if not subset:
+                continue
+            for metric in metrics:
+                value, reason, n_items, n_groups = _cell(subset, metric)
+                records.append(
+                    metric_record(
+                        metric=metric,
+                        metric_family="retrieval",
+                        value=value,
+                        reason=reason,
+                        ci95=None,
+                        ci_method=None,
+                        n_items=n_items,
+                        n_groups=n_groups,
+                        unit="group_id",
+                        split=split,
+                        lang=lang or "all",
+                        system_or_condition=system,
+                        intent=intent or "all",
+                        category=None,
+                        evaluator=None,
+                        honesty_level=honesty,
+                        honesty_note=note,
+                        m1_provenance=m1_provenance,
+                        test_access_count=test_access_count,
+                    )
+                )
+    return records
+
+
+def cmd_score_retrieval(args: argparse.Namespace) -> int:
+    """Score retrieval/<system>/results.jsonl of a split and write retrieval/metrics.json (metric-record/1.0 rows).
+
+    Metrics per system x {all, en, vi} x {all, each gold intent}: Recall@3/5/10, MRR@10, nDCG@5/10, nugget_coverage@6 and
+    judged@10 (D-19); item scores are averaged to group means first (unit group_id) and a group without a judged grade-2
+    chunk is excluded and counted. Blocks: exclusions, empty_rankings, drop_counts, timings_ms, authorship_label. A dev
+    run is labelled "dev (used for decisions)". --split test applies the same gates as retrieve and shares its access.
+    """
+    from wsi_ai.evaluation import pooling, relevance
+    from wsi_ai.evaluation.records import validate_metric_record, write_metrics_file
+    from wsi_ai.knowledge.index_files import iter_chunk_rows
+
+    ctx = load_context(args, need_run=True)
+    assert ctx.run is not None
+    cfg = ctx.loaded.cfg
+    split = args.split
+
+    frozen, prereg_sha = (None, "")
+    if split == "test":
+        frozen, prereg_sha = _require_test_freeze(ctx)
+    gold_set = _load_gold(ctx)
+    run_dir = ctx.run.run_dir
+    meta_path = run_dir / RETRIEVAL_DIR / META_FILENAME
+    meta = (json.loads(meta_path.read_text(encoding="utf-8")).get("splits") or {}).get(split) if meta_path.is_file() else None
+    rows_by_system = _load_rows(run_dir, split)
+    if meta is None or not rows_by_system:
+        raise _fail("upstream_missing", f"no retrieval rows of the {split} split in the run; run retrieve first")
+    qrels_file = _qrels_path(ctx, args.qrels)
+    if not qrels_file.is_file():
+        raise _fail("upstream_missing", "the qrels file does not exist; run pool and annotate first")
+
+    index_dir = ctx.resolved.indexes_dir / meta["index_id"]
+    chunk_spans = relevance.chunk_spans_from_payloads(row.model_dump(mode="json") for row in iter_chunk_rows(index_dir))
+    items = {item.qid: item for item in gold_set.items if item.split == split}
+    try:
+        grades_by_group = pooling.group_grades(pooling.load_qrels(qrels_file), items.values())
+    except ValueError as exc:
+        raise _fail("internal", f"the qrels file cannot be used: {exc}") from exc
+    relevant_by_item = {qid: relevance.nugget_relevant_chunks(item, chunk_spans) for qid, item in items.items()}
+
+    if frozen is not None:  # the held-out gates before the access is taken (same order as retrieve)
+        _check_drift(frozen, _manifest_of(ctx, meta["index_id"]))
+        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha)
+        test_access_count = grant.test_access_count
+    else:
+        test_access_count = _lock_count(ctx, gold_set)
+
+    honesty = "SYNTHETIC-TESTED" if ctx.dry_run else "REAL-VERIFIED"
+    notes = [DEV_LABEL] if split == "dev" else []
+    if ctx.dry_run:
+        notes.append(DRY_NOTE)
+    note = "; ".join(notes) or None
+    m1_provenance = meta.get("m1_provenance")
+
+    records: list[dict[str, Any]] = []
+    drop_counts: dict[str, Any] = {}
+    timings: dict[str, Any] = {}
+    empty_rankings: dict[str, Any] = {}
+    scored_by_system: dict[str, list[dict[str, Any]]] = {}
+    for system, rows in rows_by_system.items():
+        scored = _score_system(rows, items, grades_by_group, relevant_by_item, cfg)
+        scored_by_system[system] = scored
+        records += _records(
+            system, scored, split=split, honesty=honesty, note=note, m1_provenance=m1_provenance, test_access_count=test_access_count
+        )
+        qa_rows = [s["row"] for s in scored]
+        stages: dict[str, Counter[str]] = {}
+        for row in qa_rows:
+            for reason, count in (row.get("drops") or {}).items():
+                stages.setdefault((row.get("drop_stages") or {}).get(reason, "unknown"), Counter())[reason] += count
+        drop_counts[system] = {stage: dict(sorted(counter.items())) for stage, counter in sorted(stages.items())}
+        timings[system] = {
+            key: summary
+            for key in _TIMING_KEYS
+            if (summary := _percentiles([row["timings_ms"][key] for row in qa_rows if key in row.get("timings_ms", {})])) is not None
+        }
+        empty = sum(1 for row in qa_rows if not row["post_provenance"])
+        empty_rankings[system] = {
+            "rows": len(qa_rows),
+            "empty": empty,
+            "short_circuited": sum(1 for row in qa_rows if row.get("status_reason") == "no_question_match"),
+            "with_ties": sum(1 for row in qa_rows if row.get("r2_ties")),
+        }
+    for record in records:
+        validate_metric_record(record)
+
+    excluded_groups = sorted({g for g in {item.group_id for item in items.values()} if not any(v == 2 for v in grades_by_group.get(g, {}).values())})
+    manifest = gold_set.manifest or {}
+    path = write_metrics_file(
+        run_dir / RETRIEVAL_DIR / METRICS_FILENAME,
+        records,
+        split=split,
+        label=DEV_LABEL if split == "dev" else None,
+        systems=sorted(rows_by_system),
+        index_id=meta["index_id"],
+        fingerprints=meta.get("fingerprints"),
+        authorship_label=manifest.get("authorship_label"),
+        exclusions={
+            "no_relevant_judged": {
+                "groups": len(excluded_groups),
+                "group_ids": excluded_groups,
+                "items": sum(1 for item in items.values() if item.group_id in set(excluded_groups)),
+            }
+        },
+        empty_rankings=empty_rankings,
+        drop_counts=drop_counts,
+        timings_ms=timings,
+        test_access_count=test_access_count,
+        dry_run=ctx.dry_run,
+    )
+    emit_json(
+        {
+            "metrics": str(path),
+            "split": split,
+            "systems": sorted(rows_by_system),
+            "n_records": len(records),
+            "excluded_groups": len(excluded_groups),
+            "test_access_count": test_access_count,
+        }
+    )
+    return 0
