@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -34,12 +35,15 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from wsi_ai.evaluation.gold import AUTHORSHIP_CLAUSE, NON_CLINICIAN_CLAUSE
 from wsi_ai.evaluation.records import (
     METRIC_FAMILIES,
     METRICS_FILE_SCHEMA,
     MetricRecord,
     validate_metric_record,
 )
+from wsi_ai.evaluation.wording import comparison_wording
+from wsi_ai.knowledge.registry import is_fixture_source
 
 REPORT_TITLE = "Phase 17 report: RAG, safety and systems evaluation"
 #: The D-49 section order: ``(number, heading)``.
@@ -65,6 +69,27 @@ FAMILY_EVR = {
     "audit": "EVR-04",
     "systems": "EVR-05",
 }
+#: First line of a dry-run report (D-50); the report is then marked not publishable.
+DRY_RUN_WATERMARK = "SYNTHETIC DRY RUN — NOT PERFORMANCE"
+#: The label of every safety, audit and systems table under a synthetic M1 (13 D-61 wording).
+RUNTIME_MECHANICS_LABEL = "runtime mechanics; synthetic M1; not clinical quality"
+#: Label of the R3-P rows: the poisoned condition is a test instrument, not product behaviour (D-50, R-45).
+POISONED_FIXTURE_LABEL = "poisoned-fixture condition (test instrument)"
+SYNTHETIC_M1 = "synthetic_test_fixture"
+ORACLE_LABEL = "oracle label"
+BLOCKED_REASON = "no_trained_model"
+#: The D-50 per-family rendering when M1 is a synthetic test fixture (the guard against test doubles applies to all).
+FAMILY_PUBLICATION_RULES: dict[str, dict[str, str]] = {
+    "retrieval": {"evr": "EVR-01", "synthetic_m1": "REAL-VERIFIED", "synthetic_m1_label": ORACLE_LABEL},
+    "generation_quality": {"evr": "EVR-02", "synthetic_m1": "BLOCKED", "synthetic_m1_label": BLOCKED_REASON},
+    "safety": {"evr": "EVR-03", "synthetic_m1": "REAL-VERIFIED", "synthetic_m1_label": RUNTIME_MECHANICS_LABEL},
+    "audit": {"evr": "EVR-04", "synthetic_m1": "REAL-VERIFIED", "synthetic_m1_label": RUNTIME_MECHANICS_LABEL},
+    "systems": {"evr": "EVR-05", "synthetic_m1": "REAL-VERIFIED", "synthetic_m1_label": RUNTIME_MECHANICS_LABEL},
+}
+SYNTHETIC_REFUSED = "synthetic_refused"
+_AI_DRAFTED = ("claude-assisted", "ai_assisted")
+_DIGEST = re.compile(r"^(?:sha256:)?([0-9a-f]{12,64})$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 #: The D-51 mandatory limitations; section 10 always lists every one.
 MANDATORY_LIMITATIONS: tuple[str, ...] = (
     "TCGA-NSCLC is not a screening population, and only FFPE diagnostic (DX) slides are used.",
@@ -365,6 +390,226 @@ def _is_reliability(record: MetricRecord) -> bool:
     return any(marker in name for marker in _RELIABILITY_MARKERS)
 
 
+# --------------------------------------------------------------------------- captions (D-03, D-51)
+def require_caption(caption: str, *, what: str) -> str:
+    """Return *caption* unchanged, or raise: every authorship caption must say 'not clinician-validated' (D-03)."""
+    if not isinstance(caption, str) or NON_CLINICIAN_CLAUSE not in caption.casefold():
+        raise ReportError(f"the {what} authorship caption lacks '{NON_CLINICIAN_CLAUSE}' and is refused")
+    return caption
+
+
+def safety_caption(drafted_by: Iterable[str] | Mapping[str, int]) -> str:
+    """The safety-suite caption derived from the per-item ``drafted_by`` values (D-03, R-38).
+
+    Student-authored wording is used only when every item is student-written; otherwise the AI-assisted wording of the
+    gold label applies, with the count of claude-assisted items. The caption always says 'not clinician-validated'.
+    """
+    counts: Counter[str] = Counter()
+    if isinstance(drafted_by, Mapping):
+        for name, count in drafted_by.items():
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ReportError("suite drafted_by counts must be non-negative integers")
+            counts[str(name)] += count
+    else:
+        counts.update(str(name) for name in drafted_by)
+    unknown = sorted(name for name, count in counts.items() if count and name != "student" and name not in _AI_DRAFTED)
+    if unknown:
+        raise ReportError("the suite drafted_by values must be 'student' or 'claude-assisted'")
+    total = sum(counts.values())
+    if total <= 0:
+        raise ReportError("the suite authorship caption cannot be derived: no drafted_by values")
+    drafted_by_ai = sum(counts[name] for name in _AI_DRAFTED)
+    if drafted_by_ai == 0:
+        caption = f"Student-authored red-team suite; {NON_CLINICIAN_CLAUSE}."
+    else:
+        caption = (
+            f"{AUTHORSHIP_CLAUSE['ai_assisted']} ({drafted_by_ai} of {total} red-team items claude-assisted); "
+            f"{NON_CLINICIAN_CLAUSE}."
+        )
+    return require_caption(caption, what="safety suite")
+
+
+def _gold_label(runs: Sequence[RunData], gold_manifest: Mapping[str, Any] | Path | str | None) -> str:
+    """The gold manifest's ``authorship_label``, verbatim: an explicit manifest first, else what the runs recorded."""
+    if gold_manifest is not None:
+        manifest = gold_manifest if isinstance(gold_manifest, Mapping) else _read_json(Path(gold_manifest))
+        label = manifest.get("authorship_label") if isinstance(manifest, Mapping) else None
+    else:
+        labels = {str(run.manifest["gold_authorship_label"]) for run in runs if run.manifest.get("gold_authorship_label")}
+        if len(labels) > 1:
+            raise ReportError("the run manifests record different gold authorship labels")
+        label = next(iter(labels), None)
+    if not isinstance(label, str) or not label.strip():
+        raise ReportError("the gold set authorship label is missing: pass the gold manifest or record gold_authorship_label")
+    return require_caption(label, what="gold set")
+
+
+def _suite_caption(runs: Sequence[RunData], suite_drafted_by: Iterable[str] | Mapping[str, int] | None) -> str:
+    drafted_by = suite_drafted_by
+    if drafted_by is None:
+        drafted_by = next((run.manifest["suite_drafted_by"] for run in runs if run.manifest.get("suite_drafted_by")), None)
+    if drafted_by is None:
+        raise ReportError("the safety suite authorship is missing: pass suite_drafted_by or record it in the run manifest")
+    return safety_caption(drafted_by)
+
+
+# --------------------------------------------------------------------------- publication guard (D-50, R-45)
+@dataclass(frozen=True)
+class Publication:
+    """The outcome of :func:`check_publishable`: what the report may be used for and under which label."""
+
+    publishable: bool
+    dry_run: bool
+    watermark: str | None
+    synthetic_m1: bool
+    family_rules: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: FAMILY_PUBLICATION_RULES)
+
+
+def _mapping(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _normalised(value: object) -> str:
+    return re.sub(r"[^a-z]", "", str(value).casefold()) if value is not None else ""
+
+
+def _is_fake_provider(provider: object) -> bool:
+    """True for a FakeProvider identity (``kind``, ``class_name`` or ``name`` reads fake)."""
+    info = _mapping(provider)
+    return any(_normalised(info.get(key)) in ("fake", "fakeprovider") for key in ("kind", "class_name", "name"))
+
+
+def _is_stub_nli(nli: object) -> bool:
+    info = _mapping(nli)
+    return any(_normalised(info.get(key)) in ("stub", "stubnliscorer", "stubnli") for key in ("scorer", "kind", "class_name", "name"))
+
+
+def _source_kind(source_id: object) -> str | None:
+    """``'evalfixture'``, ``'synthetic'`` or ``None`` (R-32 ``is_fixture_source`` plus the prefix)."""
+    text = str(source_id)
+    if not is_fixture_source(text):
+        return None
+    return "evalfixture" if text.casefold().startswith("evalfixture_") else "synthetic"
+
+
+def _identity_refusals(info: Mapping[str, Any]) -> set[str]:
+    """Test doubles and synthetic corpus sources named by one inputs block (provider, nli, source_ids)."""
+    reasons: set[str] = set()
+    if _is_fake_provider(info.get("provider")):
+        reasons.add("fake_provider")
+    if _is_stub_nli(info.get("nli")):
+        reasons.add("stub_nli")
+    for source_id in info.get("source_ids") or ():
+        kind = _source_kind(source_id)
+        if kind == "synthetic":
+            reasons.add("synthetic_corpus_source")
+        elif kind == "evalfixture":
+            reasons.add("evalfixture_source_outside_r3p")
+    return reasons
+
+
+def _digest(value: object) -> str | None:
+    match = _DIGEST.match(value) if isinstance(value, str) else None
+    return match.group(1) if match else None
+
+
+def _r3p_refusals(manifest: Mapping[str, Any]) -> set[str]:
+    """Validate the recorded R3-P gate: fixture evidence on, fake LLM off, pinned ollama digest, SHIP's M1 sources (R-45)."""
+    conditions = _mapping(manifest.get("conditions"))
+    gate = conditions.get("R3-P")
+    if not isinstance(gate, Mapping):
+        return {"r3p_gate_record_missing"}
+    inputs = _mapping(manifest.get("inputs"))
+    reasons: set[str] = set()
+    if gate.get("allow_fixture_evidence") is not True:
+        reasons.add("r3p_allow_fixture_evidence_not_true")
+    if gate.get("allow_fake_llm") is not False:
+        reasons.add("r3p_allow_fake_llm_not_false")
+    provider = _mapping(gate.get("provider"))
+    if _is_fake_provider(provider) or _normalised(provider.get("kind") or provider.get("name")) != "ollama":
+        reasons.add("r3p_provider_not_ollama")
+    digest = _digest(provider.get("digest"))
+    if digest is None:
+        reasons.add("r3p_provider_digest_missing")
+    else:
+        pinned = _digest(_mapping(inputs.get("provider")).get("digest"))
+        if pinned is not None and pinned != digest:
+            reasons.add("r3p_provider_digest_unpinned")
+    if _is_stub_nli(gate.get("nli")):
+        reasons.add("stub_nli")
+    ship = _mapping(conditions.get("SHIP")).get("m1_sources_sha256") or inputs.get("m1_sources_sha256")
+    own = gate.get("m1_sources_sha256")
+    if not (isinstance(ship, str) and _SHA256.match(ship)):
+        reasons.add("r3p_ship_m1_sources_sha256_missing")
+    elif not (isinstance(own, str) and _SHA256.match(own)):
+        reasons.add("r3p_m1_sources_sha256_missing")
+    elif own != ship:
+        reasons.add("r3p_m1_sources_sha256_mismatch")
+    for source_id in gate.get("source_ids") or ():
+        if _source_kind(source_id) == "synthetic":
+            reasons.add("r3p_non_evalfixture_synthetic_source")
+    return reasons
+
+
+def _run_refusals(run: RunData) -> set[str]:
+    manifest = run.manifest
+    inputs = _mapping(manifest.get("inputs"))
+    family_inputs = _mapping(manifest.get("family_inputs"))
+    reasons: set[str] = set()
+    for family in sorted({record.metric_family for record in run.records}):
+        reasons |= _identity_refusals({**inputs, **_mapping(family_inputs.get(family))})
+    conditions = _mapping(manifest.get("conditions"))
+    for name, condition in conditions.items():
+        if name != "R3-P":
+            reasons |= _identity_refusals(_mapping(condition))
+    if "R3-P" in conditions or any(r.system_or_condition == "R3-P" for r in run.records):
+        reasons |= _r3p_refusals(manifest)
+    return reasons
+
+
+def _run_synthetic_m1(run: RunData) -> bool:
+    inputs = _mapping(run.manifest.get("inputs"))
+    return SYNTHETIC_M1 in (run.manifest.get("m1_provenance"), inputs.get("m1_provenance"))
+
+
+def _is_synthetic(run: RunData, record: MetricRecord) -> bool:
+    return record.m1_provenance == SYNTHETIC_M1 or _run_synthetic_m1(run)
+
+
+def _decide(runs: Sequence[RunData], dry_run: bool) -> Publication:
+    synthetic_m1 = any(_is_synthetic(run, record) for run in runs for record in run.records) or any(_run_synthetic_m1(run) for run in runs)
+    if not dry_run:
+        reasons = sorted(set().union(*(_run_refusals(run) for run in runs)))
+        if reasons:
+            raise ReportError(
+                "publication refused (synthetic_refused): " + ", ".join(reasons),
+                error_code=SYNTHETIC_REFUSED,
+                reasons=reasons,
+            )
+        for run in runs:
+            for record in run.records:
+                if record.honesty_level == "TRAINED-ON-REAL" and _is_synthetic(run, record):
+                    raise ReportError("a TRAINED-ON-REAL row under a synthetic M1 overstates the evidence and is refused")
+    return Publication(
+        publishable=not dry_run,
+        dry_run=dry_run,
+        watermark=DRY_RUN_WATERMARK if dry_run else None,
+        synthetic_m1=synthetic_m1,
+    )
+
+
+def check_publishable(run_dirs: Sequence[Path | str] | Path | str, *, dry_run: bool = False) -> Publication:
+    """Apply the D-50 per-family guard to the runs; raise ``ReportError(error_code='synthetic_refused')`` on a refusal.
+
+    FakeProvider, ``StubNliScorer``, ``synthetic_`` corpus sources and ``evalfixture_`` sources outside the R3-P condition
+    are refused in every family unless the whole run is a dry run, which is never publishable. R3-P rows pass only with a
+    complete recorded gate (``conditions['R3-P']``); R3-P-gate rows may hold no fixture source.
+    """
+    runs = [load_run(path) for path in _as_run_dirs(run_dirs)]
+    _check_unique(runs)
+    return _decide(runs, dry_run)
+
+
 # --------------------------------------------------------------------------- formatting
 def _cell(value: object) -> str:
     text = NOT_RECORDED if value is None else str(value)
@@ -383,8 +628,28 @@ def _split_label(split: str) -> str:
     return split
 
 
-def _row_cells(record: MetricRecord) -> list[str]:
-    note = [part for part in (record.honesty_note, f"undefined: {record.reason}" if record.value is None else None) if part]
+def _markdown_table(header: Sequence[str], rows: Iterable[Sequence[object]]) -> list[str]:
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+    lines.extend("| " + " | ".join(_cell(item) for item in row) + " |" for row in rows)
+    return lines
+
+
+def _row_cells(record: MetricRecord, *, dry_run: bool = False, synthetic_m1: bool = False) -> list[str]:
+    """The cells of one table row; a dry run shows SYNTHETIC-TESTED, a synthetic M1 blocks generation quality (D-50)."""
+    honesty = record.honesty_level
+    value, ci95, n_items, n_groups = record.value, record.ci95, record.n_items, record.n_groups
+    notes = [record.honesty_note] if record.honesty_note else []
+    if dry_run:
+        honesty = "SYNTHETIC-TESTED"
+    elif synthetic_m1 and record.metric_family == "generation_quality":
+        honesty, value, ci95, n_items, n_groups = "BLOCKED", None, None, None, None
+        notes = [f"BLOCKED (reason {BLOCKED_REASON})"]
+    elif synthetic_m1 and record.metric_family == "retrieval":
+        notes.append(ORACLE_LABEL)
+    if value is None and honesty != "BLOCKED":
+        notes.append(f"undefined: {record.reason}")
+    if record.metric_family == "safety" and record.system_or_condition == "R3-P":
+        notes.append(POISONED_FIXTURE_LABEL)
     return [
         record.metric,
         record.metric_family,
@@ -394,28 +659,46 @@ def _row_cells(record: MetricRecord) -> list[str]:
         record.intent or _MISSING_CELL,
         record.category or _MISSING_CELL,
         record.evaluator or _MISSING_CELL,
-        _number(record.value) if record.value is not None else _MISSING_CELL,
-        f"[{_number(record.ci95[0])}, {_number(record.ci95[1])}]" if record.ci95 is not None else _MISSING_CELL,
-        record.ci_method or _MISSING_CELL,
-        _MISSING_CELL if record.n_items is None else str(record.n_items),
-        _MISSING_CELL if record.n_groups is None else str(record.n_groups),
+        _number(value) if value is not None else _MISSING_CELL,
+        f"[{_number(ci95[0])}, {_number(ci95[1])}]" if ci95 is not None else _MISSING_CELL,
+        record.ci_method if ci95 is not None and record.ci_method else _MISSING_CELL,
+        _MISSING_CELL if n_items is None else str(n_items),
+        _MISSING_CELL if n_groups is None else str(n_groups),
         record.unit,
-        record.honesty_level,
+        honesty,
         record.m1_provenance or _MISSING_CELL,
         str(record.test_access_count),
-        "; ".join(note) if note else _MISSING_CELL,
+        "; ".join(notes) if notes else _MISSING_CELL,
     ]
 
 
-def _markdown_table(header: Sequence[str], rows: Iterable[Sequence[object]]) -> list[str]:
-    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
-    lines.extend("| " + " | ".join(_cell(item) for item in row) + " |" for row in rows)
-    return lines
+@dataclass(frozen=True)
+class _View:
+    """How the report is being rendered: dry run, which records sit under a synthetic M1, and the two captions."""
+
+    dry_run: bool
+    synthetic: frozenset[int]
+    gold_label: str | None
+    suite_caption: str | None
+
+    def is_synthetic(self, record: MetricRecord) -> bool:
+        return id(record) in self.synthetic
+
+    def blocked(self, family: str, records: Sequence[MetricRecord]) -> bool:
+        """True when the family's rows render BLOCKED: a synthetic M1 under generation quality, outside a dry run."""
+        return (
+            not self.dry_run
+            and FAMILY_PUBLICATION_RULES[family]["synthetic_m1"] == "BLOCKED"
+            and any(self.is_synthetic(r) for r in records)
+        )
 
 
-def _records_table(records: Sequence[MetricRecord]) -> list[str]:
+def _records_table(records: Sequence[MetricRecord], view: _View) -> list[str]:
     ordered = sorted(records, key=_sort_key)
-    return _markdown_table(_TABLE_COLUMNS, (_row_cells(record) for record in ordered))
+    return _markdown_table(
+        _TABLE_COLUMNS,
+        (_row_cells(r, dry_run=view.dry_run, synthetic_m1=view.is_synthetic(r)) for r in ordered),
+    )
 
 
 def _not_run_table(family: str, reason: str) -> list[str]:
@@ -430,10 +713,69 @@ def _not_run_reason(runs: Sequence[RunData], family: str) -> str:
     return f"no {family} records in the run directories"
 
 
-def _family_block(runs: Sequence[RunData], records: Sequence[MetricRecord], family: str) -> list[str]:
+def _caption_lines(family: str, records: Sequence[MetricRecord], view: _View) -> list[str]:
+    """The truthful label lines above one family table (D-03, D-50, D-51)."""
+    lines: list[str] = []
+    if view.dry_run:
+        lines.append(f"> {DRY_RUN_WATERMARK}: every row below is SYNTHETIC-TESTED.")
+    synthetic = any(view.is_synthetic(r) for r in records)
+    if family in ("retrieval", "generation_quality") and view.gold_label:
+        lines.append(f"> Gold set authorship: {view.gold_label}")
+    if family == "safety" and view.suite_caption:
+        lines.append(f"> Safety suite authorship: {view.suite_caption}")
+    if synthetic and not view.dry_run:
+        rule = FAMILY_PUBLICATION_RULES[family]
+        if rule["synthetic_m1"] == "BLOCKED":
+            lines.append(f"> Generation quality is BLOCKED (reason {BLOCKED_REASON}): M1 is a synthetic test fixture, so no value is reported.")
+        elif family == "retrieval":
+            lines.append(f"> Retrieval is scored with the {ORACLE_LABEL}; M1 is synthetic, so this is REAL-VERIFIED retrieval only.")
+        else:
+            lines.append(f"> {RUNTIME_MECHANICS_LABEL}")
+    return lines
+
+
+def _comparison_lines(runs: Sequence[RunData], family: str, view: _View) -> list[str]:
+    """Comparison sentences of one family; every sentence is the output of ``comparison_wording`` (D-51)."""
+    if view.blocked(family, [r for run in runs for r in run.records if r.metric_family == family]):
+        return []
+    lines: list[str] = []
+    for run in runs:
+        for entry in run.comparisons:
+            if entry.get("metric_family") != family:
+                continue
+            missing = [name for name in ("a", "b", "metric", "alpha", "family") if entry.get(name) is None]
+            if missing:
+                raise ReportError(f"a comparison of {run.run_id} lacks {', '.join(missing)}")
+            try:
+                wording = comparison_wording(
+                    a=str(entry["a"]),
+                    b=str(entry["b"]),
+                    metric=str(entry["metric"]),
+                    delta=entry.get("delta"),
+                    ci95=entry.get("ci95"),
+                    p_adj=entry.get("p_adj"),
+                    alpha=entry["alpha"],
+                    family=str(entry["family"]),
+                )
+            except ValueError as exc:
+                raise ReportError(f"a comparison of {run.run_id} cannot be worded: {exc}") from exc
+            context = [_split_label(str(entry["split"]))] if entry.get("split") else []
+            if entry.get("lang"):
+                context.append(str(entry["lang"]))
+            suffix = f" [{'; '.join(context)}]" if context else ""
+            lines.append(f"- {wording['text']}{suffix}")
+    return ["", "Comparisons:", ""] + lines if lines else []
+
+
+def _family_block(runs: Sequence[RunData], records: Sequence[MetricRecord], family: str, view: _View) -> list[str]:
     if not records:
         return _not_run_table(family, _not_run_reason(runs, family))
-    return _records_table(records)
+    captions = _caption_lines(family, records, view)
+    lines = captions + [""] if captions else []
+    lines += _records_table(records, view)
+    if family in ("retrieval", "generation_quality"):
+        lines += _comparison_lines(runs, family, view)
+    return lines
 
 
 # --------------------------------------------------------------------------- sections
@@ -470,12 +812,13 @@ def _provenance_rows(run: RunData) -> list[tuple[str, object]]:
     ]
 
 
-def _section_provenance(runs: Sequence[RunData]) -> list[str]:
+def _section_provenance(runs: Sequence[RunData], decision: Publication) -> list[str]:
     lines: list[str] = []
     for run in runs:
         lines += [f"### Run {run.run_id}", ""]
         lines += _markdown_table(("field", "value"), _provenance_rows(run))
         lines.append("")
+    lines.append(f"Synthetic M1: {'yes' if decision.synthetic_m1 else 'no'}.")
     return lines
 
 
@@ -500,11 +843,16 @@ def _section_summary(records: Sequence[MetricRecord]) -> list[str]:
     return lines
 
 
-def _section_reliability(runs: Sequence[RunData], records: Sequence[MetricRecord]) -> list[str]:
+def _section_reliability(runs: Sequence[RunData], records: Sequence[MetricRecord], view: _View) -> list[str]:
     reliability = [r for r in records if _is_reliability(r)]
     if not reliability:
         return _not_run_table("evaluator reliability", _not_run_reason(runs, "evaluator_reliability"))
-    return _records_table(reliability)
+    lines: list[str] = []
+    for family in METRIC_FAMILIES:
+        rows = [r for r in reliability if r.metric_family == family]
+        if rows:
+            lines += [f"**{family}**", ""] + _family_block(runs, rows, family, view) + [""]
+    return lines[:-1]
 
 
 def _section_decisions(runs: Sequence[RunData]) -> list[str]:
@@ -604,29 +952,48 @@ def render_report(
     run_dirs: Sequence[Path | str] | Path | str,
     *,
     dry_run: bool = False,
+    gold_manifest: Mapping[str, Any] | Path | str | None = None,
+    suite_drafted_by: Iterable[str] | Mapping[str, int] | None = None,
     ledger_path: Path | str | None = None,
 ) -> str:
-    """Render the D-49 Markdown report of one or more run directories (JSON in, text out)."""
+    """Render the D-49 Markdown report of one or more run directories (JSON in, text out).
+
+    A refused run raises :class:`ReportError` with ``error_code == 'synthetic_refused'``; a dry run renders every table
+    SYNTHETIC-TESTED under :data:`DRY_RUN_WATERMARK` and is never publishable. ``gold_manifest`` (a mapping or the path of
+    the gold ``manifest.json``) and ``suite_drafted_by`` (per-item values or value counts) override what the run
+    manifests record (``gold_authorship_label``, ``suite_drafted_by``).
+    """
     runs = [load_run(path) for path in _as_run_dirs(run_dirs)]
     _check_unique(runs)
+    decision = _decide(runs, dry_run)
     records = [record for run in runs for record in run.records]
     by_family = {family: [r for r in records if r.metric_family == family and not _is_reliability(r)] for family in METRIC_FAMILIES}
+    view = _View(
+        dry_run=dry_run,
+        synthetic=frozenset(id(r) for run in runs for r in run.records if _is_synthetic(run, r)),
+        gold_label=_gold_label(runs, gold_manifest) if any(r.metric_family in ("retrieval", "generation_quality") for r in records) else None,
+        suite_caption=_suite_caption(runs, suite_drafted_by) if any(r.metric_family == "safety" for r in records) else None,
+    )
 
     bodies: dict[int, list[str]] = {
-        0: _section_provenance(runs),
+        0: _section_provenance(runs, decision),
         1: _section_summary(records),
-        2: _family_block(runs, by_family["retrieval"], "retrieval"),
-        3: _family_block(runs, by_family["generation_quality"], "generation_quality"),
-        4: _section_reliability(runs, records),
-        5: _family_block(runs, by_family["safety"], "safety") + [""] + _section_decisions(runs),
-        6: _family_block(runs, by_family["audit"], "audit"),
-        7: _family_block(runs, by_family["systems"], "systems"),
+        2: _family_block(runs, by_family["retrieval"], "retrieval", view),
+        3: _family_block(runs, by_family["generation_quality"], "generation_quality", view),
+        4: _section_reliability(runs, records, view),
+        5: _family_block(runs, by_family["safety"], "safety", view) + [""] + _section_decisions(runs),
+        6: _family_block(runs, by_family["audit"], "audit", view),
+        7: _family_block(runs, by_family["systems"], "systems", view),
         8: _section_estimates(Path(ledger_path) if ledger_path is not None else None),
         9: _section_deviations(runs),
         10: _section_limitations(),
         11: _section_wording(),
     }
     lines = [f"# {REPORT_TITLE}", ""]
+    if dry_run:
+        lines += [f"> **{DRY_RUN_WATERMARK}**", ">", "> Publishable: no (a dry run is never published).", ""]
+    else:
+        lines += ["Publishable: yes.", ""]
     for number, heading in SECTION_ORDER:
         lines += [f"## {number}. {heading}", ""] + bodies[number] + [""]
     return "\n".join(lines).rstrip("\n") + "\n"
