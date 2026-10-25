@@ -934,3 +934,142 @@ def test_viewer_llm_loads_through_the_real_app_on_fake_components(vr, tmp_path: 
             assert report["failed_tiles"]["count"] == 0 and report["tile_latency_idle"]["n"] == 4
     assert (store / "assistant" / "assistant.sqlite3").is_file() and (store / "assistant" / "audit.sqlite3").is_file()
     assert not (tmp_path / "assistant").exists()
+
+
+# ------------------------------------------------------------------------------------------------ 17-36 Task 3: P4 report end to end
+@pytest.fixture(scope="module")
+def e2e(_benchmarks_on_path):
+    return importlib.import_module("report_e2e")
+
+
+def _p4_world(tmp_path: Path) -> dict[str, Any]:
+    """A synthetic dev slide with a synthetic inference in a SOURCE processed tree (the real one is never touched)."""
+    from wsi_ai.inference.synthetic_fixture import write_synthetic_inference_for_manifest
+
+    data_dir, manifest_dir, slide_id = _synthetic_slide(tmp_path)
+    src_processed, models = tmp_path / "src_processed", tmp_path / "real_models"
+    fixture = write_synthetic_inference_for_manifest(
+        manifest_dir, processed_dir=src_processed, models_dir=models, class_names=("LUAD", "LUSC"), task_id=FIXTURE_TASK_ID
+    )
+    labels = tmp_path / "labels.csv"
+    labels.write_text(f"slide_id,split\n{slide_id},train\nslide_held,test\n", encoding="utf-8")
+    return {
+        "data_dir": data_dir, "processed": src_processed, "models": models, "slide_id": slide_id, "labels": labels,
+        "inference_id": fixture.inference_id, "enc": tmp_path / "enc",
+    }
+
+
+def _p4_argv(tmp_path: Path, world: dict[str, Any], *extra: str) -> list[str]:
+    return [
+        "--run", "run36", "--slide-id", world["slide_id"], "--processed-dir", str(world["processed"]),
+        "--data-dir", str(world["data_dir"]), "--weights-dir", str(world["enc"]), "--models-dir", str(world["models"]),
+        "--label-csv", str(world["labels"]), "--gpu-lock", str(tmp_path / "gpu.lock"), "--nvidia-smi", "/nonexistent", *extra,
+    ]
+
+
+def test_report_e2e_store_layout_and_absolute_settings(e2e, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _p4_world(tmp_path)
+    source = e2e.find_source(world["processed"], world["slide_id"])
+    assert source.label == "LUAD" and source.inference_id == world["inference_id"]
+    plans = e2e.plan_repeats([source], ["en", "vi"], 5)
+    assert [plan.store_name for plan in plans] == [f"rep{i}" for i in range(1, 11)]
+    assert [(plan.language, plan.repeat) for plan in plans[:6]] == [("en", i) for i in range(1, 6)] + [("vi", 1)]
+
+    args = e2e.build_parser().parse_args(_p4_argv(tmp_path, world, "--indexes-dir", str(tmp_path / "idx"), "--knowledge-dir", str(tmp_path / "kn")))
+    systems = tmp_path / "systems"
+    store = e2e.prepare_store(systems, plans[0])
+    assert store == systems.resolve() / "p4_store" / "rep1"
+    copied = store / "processed" / world["slide_id"]
+    assert (copied / source.extraction_id).is_dir() and (copied / "inference" / source.inference_id / "result.json").is_file()
+    assert (world["processed"] / world["slide_id"] / "inference" / source.inference_id / "result.json").is_file()  # the source is untouched
+    with pytest.raises(e2e.UsageProblem):
+        e2e.prepare_store(systems, plans[0])  # a store is never reused: a reused store would answer from its cache
+    other = e2e.prepare_store(systems, plans[1])
+    assert other != store
+
+    settings = e2e.repeat_settings(store, args)
+    for path in (
+        settings.resolved_processed_dir, settings.resolved_jobs_dir, settings.resolved_assistant_dir, settings.resolved_audit_db,
+        settings.resolved_gpu_lock_path,
+    ):
+        assert path.is_absolute() and store in (path, *path.parents), path
+    assert settings.resolved_gpu_lock_path == store / "jobs" / "gpu.lock"  # the workers' lease, not the production one
+    assert settings.resolved_models_dir == world["models"].resolve() and settings.resolved_indexes_dir == (tmp_path / "idx").resolve()
+    assert settings.resolved_knowledge_dir == (tmp_path / "kn").resolve() and settings.resolved_data_dir == world["data_dir"].resolve()
+    assert settings.resolved_encoder_weights_dir == world["enc"].resolve()
+
+    # the same Settings reach the application when the whole command line runs (captured without starting the app)
+    def capture(captured_settings: Any):
+        raise _AppCaptured(captured_settings)
+
+    monkeypatch.setattr(e2e, "create_app", capture)
+    with pytest.raises(_AppCaptured) as captured:
+        e2e.main(_p4_argv(tmp_path, world, "--repeats", "1", "--languages", "vi"))
+    run_store = (tmp_path / "run36" / "systems" / "p4_store" / "rep1").resolve()
+    assert run_store in captured.value.settings.resolved_audit_db.parents and captured.value.settings.resolved_jobs_dir.is_absolute()
+    assert captured.value.settings.resolved_gpu_lock_path == run_store / "jobs" / "gpu.lock"
+    assert not (tmp_path / "assistant" / "assistant.sqlite3").exists() or tmp_path in (tmp_path / "assistant").parents
+
+
+def test_report_e2e_refuses_a_test_split_slide_before_anything_is_created(e2e, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    world = _p4_world(tmp_path)
+    world["labels"].write_text(f"slide_id,split\n{world['slide_id']},test\n", encoding="utf-8")
+    assert e2e.main(_p4_argv(tmp_path, world, "--repeats", "1")) == 2
+    assert "usage" in capsys.readouterr().out
+    assert not (tmp_path / "run36").exists()  # no systems directory, no store, no lease file
+    unlisted = _p4_world(tmp_path / "second")
+    unlisted["labels"].write_text("slide_id,split\nsomebody_else,train\n", encoding="utf-8")
+    assert e2e.main(_p4_argv(tmp_path / "second", unlisted, "--repeats", "1")) == 2  # not in the CSV and not CMU-1: refused too
+
+
+def test_stage_tracker_and_tables_mark_unseen_stages_not_instrumented(e2e) -> None:
+    ticks = iter([0.0, 0.0, 0.5, 1.0, 1.0, 2.5])
+    tracker = e2e.StageTracker(clock=lambda: next(ticks))  # started = 0.0
+    tracker.observe("queued", "queued")  # 0.0
+    tracker.observe("retrieving", "running")  # 0.5
+    tracker.observe("retrieving", "running")  # 1.0: same stage again, no new event
+    tracker.observe("generating", "running")  # 1.0
+    tracker.observe("persisting", "completed")  # 2.5: terminal
+    assert tracker.durations_ms() == {"queued": 500.0, "retrieving": 500.0, "generating": 1500.0, "persisting": 0.0}
+    assert tracker.total_ms == 2500.0
+    table = e2e.stage_table(tracker.durations_ms(), e2e.INSIGHT_STAGES)
+    assert table["queued"] == 500.0 and table["loading_model"] == "not instrumented" and table["validating"] == "not instrumented"
+    assert list(table)[: len(e2e.INSIGHT_STAGES)] == list(e2e.INSIGHT_STAGES)
+    block = e2e.numeric_block({"hydrate": 1.5, "embed": True, "search": "x"}, e2e.EVIDENCE_TIMING_KEYS)
+    assert block["hydrate"] == 1.5 and block["embed"] == "not instrumented" and block["search"] == "not instrumented"
+    assert set(e2e.numeric_block(None, e2e.AUDIT_LATENCY_KEYS).values()) == {"not instrumented"}
+
+
+def test_report_e2e_stage_timings_with_not_instrumented(e2e, tmp_path: Path) -> None:
+    """One repeat through the real in-process app on fake components: insight and report stage timings, gaps listed."""
+    world = _p4_world(tmp_path)
+    code = e2e.main(_p4_argv(tmp_path, world, "--repeats", "1", "--languages", "en", "--poll-s", "0.05"), overrides=FAKE_APP_SETTINGS)
+    assert code == 0
+    systems = tmp_path / "run36" / "systems"
+    data = json.loads((systems / "report_e2e.json").read_text(encoding="utf-8"))
+    assert data["schema"] == "report-e2e/1.0" and set(data["scenarios"]) == {"p4"}
+    record = data["scenarios"]["p4"]
+    import resource_sampler as rs
+
+    rs.validate_systems_record(record)
+    assert record["scenario"] == "p4" and record["honesty_level"] == "SYNTHETIC-TESTED" and record["summary"]["n"] == 1
+    assert record["options"]["stage_sources"] == ["job_poll", "audit_latency_json", "evidence_pack_timings_ms", "render_json"]
+    (row,) = record["repeats"]
+    assert row["status"] == "completed" and row["label"] == "LUAD" and row["language"] == "en" and row["store"] == "rep1"
+    assert row["e2e_ms"] > 0 and row["insight_ms"] > 0 and row["report_ms"] > 0
+    assert list(row["insight_stage_ms"])[:7] == list(e2e.INSIGHT_STAGES) and list(row["report_stage_ms"])[:6] == list(e2e.REPORT_STAGES)
+    assert set(row["audit_latency_ms"]) == set(e2e.AUDIT_LATENCY_KEYS) and set(row["evidence_timings_ms"]) == set(e2e.EVIDENCE_TIMING_KEYS)
+    assert isinstance(row["render_ms"]["render_ms"], float) and row["render_ms"]["render_ms"] > 0  # render.json of the real PDF job
+    missing = set(row["not_instrumented"])
+    for section in ("insight_stage_ms", "audit_latency_ms", "evidence_timings_ms", "report_stage_ms", "render_ms"):
+        for name, value in row[section].items():
+            assert (value == "not instrumented") == (f"{section}.{name}" in missing), (section, name)
+            assert value == "not instrumented" or isinstance(value, float)
+    assert missing, "a 0.05 s poll cannot see every stage of a fake job: the unseen ones must be listed, never invented"
+    # the store is retained: the copied extraction, the temporary assistant and audit databases and the published PDF
+    store = systems / "p4_store" / "rep1"
+    assert (store / "assistant" / "assistant.sqlite3").is_file() and (store / "assistant" / "audit.sqlite3").is_file()
+    assert list((store / "processed" / world["slide_id"] / "reports").glob("*/report.pdf"))
+    assert (systems / "resource_trace_p4.csv").is_file()
+    assert world["slide_id"] not in json.dumps(data) and world["inference_id"] not in json.dumps(data)
+    assert not (tmp_path / "assistant").exists()
