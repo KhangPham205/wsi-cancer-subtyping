@@ -288,3 +288,124 @@ def test_judge_templates_ship_as_package_data() -> None:
     config = tomllib.loads((_AI_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     patterns = config["tool"]["setuptools"]["package-data"]["wsi_ai.evaluation"]
     assert "judge_templates/*.yaml" in patterns and "judge_templates/*.md" in patterns
+
+
+# ------------------------------------------------------------------ 17-16: NLI protocol, stub, cache (D-28, D-29)
+def test_stub_nli_protocol(tmp_path: Path) -> None:
+    from wsi_ai.evaluation.nli import (
+        LABELS,
+        NliCache,
+        NliResult,
+        NliScorer,
+        StubNliScorer,
+        score_cached,
+    )
+
+    stub = StubNliScorer()
+    assert isinstance(stub, NliScorer)
+    assert LABELS == ("entailment", "neutral", "contradiction")
+    results = stub.score(
+        [
+            ("the biopsy shows a tumour", "the biopsy shows a tumour"),
+            ("the biopsy shows a tumour", "the biopsy does not show a tumour"),
+            ("the biopsy shows a tumour", "the patient is smoker"),
+            ("the biopsy shows a tumour", ""),
+        ]
+    )
+    assert [r.label for r in results] == ["entailment", "contradiction", "neutral", "neutral"]
+    for result in results:
+        assert isinstance(result, NliResult)
+        assert result.probs[LABELS.index(result.label)] == max(result.probs)
+        assert abs(sum(result.probs) - 1.0) < 1e-9
+        assert result.truncated is False
+    identity = stub.identity()
+    assert identity["stub"] is True and identity["evaluator_id"] == "stub_nli"
+    json.dumps(identity)  # JSON-able: it is stored in the cache rows
+    # A custom rule replaces the default and is told apart in the identity, and a bad label is refused.
+    def always_neutral(premise: str, hypothesis: str) -> str:
+        return "neutral"
+
+    custom = StubNliScorer(always_neutral)
+    assert custom.score([("a", "a")])[0].label == "neutral"
+    assert custom.identity() != identity
+    with pytest.raises(ValueError):
+        StubNliScorer(lambda p, h: "maybe").score([("a", "b")])
+    # A stub judgment is never served to a scorer with another identity (T-17-16-04).
+    cache = NliCache(tmp_path / "cache.jsonl")
+    score_cached(stub, [("a b", "a")], cache)
+
+    class _Other:
+        def __init__(self) -> None:
+            self.seen: list[tuple[str, str]] = []
+
+        def score(self, pairs):
+            self.seen.extend(pairs)
+            return StubNliScorer().score(pairs)
+
+        def identity(self) -> dict:
+            return {"evaluator_id": "real", "stub": False}
+
+    other = _Other()
+    score_cached(other, [("a b", "a")], cache)
+    assert other.seen == [("a b", "a")]
+
+
+def test_argmax_ties_resolve_to_lowest_label_index() -> None:
+    from wsi_ai.evaluation.nli import argmax_label
+
+    assert argmax_label((0.5, 0.5, 0.0)) == "entailment"
+    assert argmax_label((0.0, 0.5, 0.5)) == "neutral"
+    assert argmax_label((1 / 3, 1 / 3, 1 / 3)) == "entailment"
+    assert argmax_label((0.1, 0.2, 0.7)) == "contradiction"
+    assert argmax_label((0.2, 0.7, 0.1)) == "neutral"
+    with pytest.raises(ValueError):
+        argmax_label((0.5, 0.5))
+    with pytest.raises(ValueError):
+        argmax_label((float("nan"), 0.5, 0.5))
+
+
+def test_nli_cache_dedupes_pairs(tmp_path: Path) -> None:
+    from wsi_ai.evaluation.nli import NliCache, StubNliScorer, pair_key, score_cached
+
+    path = tmp_path / "judgments" / "nli" / "cache.jsonl"
+    stub = StubNliScorer()
+    cache = NliCache(path)
+    pairs = [("x y", "x"), ("x y", "z"), ("x y", "x"), ("p", "p")]
+    first = score_cached(stub, pairs, cache)
+    # Duplicates inside one call are scored once, and the results stay aligned with the input.
+    assert [len(call) for call in stub.calls] == [3]
+    assert first[0] == first[2] and [r.label for r in first] == ["entailment", "neutral", "entailment", "entailment"]
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 3
+    p_sha, h_sha = pair_key("x y", "x")
+    assert {"premise_sha256": p_sha, "hypothesis_sha256": h_sha} == {k: rows[0][k] for k in ("premise_sha256", "hypothesis_sha256")}
+    assert rows[0]["identity"] == stub.identity()
+    # A second call, and a fresh cache object reading the same file, never re-score a cached pair.
+    score_cached(stub, pairs, cache)
+    reopened = NliCache(path)
+    assert len(reopened) == 3
+    again = score_cached(stub, [("p", "p"), ("new premise", "new")], reopened)
+    assert [len(call) for call in stub.calls] == [3, 1]
+    assert stub.calls[1] == (("new premise", "new"),)
+    assert again[0].label == "entailment"
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 4
+    # A partial last line (crash mid-append) is ignored; damage elsewhere is refused.
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write('{"premise_sha256": "ab')
+    assert len(NliCache(path)) == 4
+    path.write_text("not json\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ValueError):
+        NliCache(path)
+
+
+def test_nli_truncation_counted() -> None:
+    from wsi_ai.evaluation.nli import NliResult, count_truncations
+
+    assert count_truncations([10, 512, 513, 900], 512) == 2
+    assert count_truncations([], 512) == 0
+    assert count_truncations(iter([3, 4]), 3) == 1
+    with pytest.raises(ValueError):
+        count_truncations([1], 0)
+    assert NliResult("neutral", (0.2, 0.6, 0.2), truncated=True).truncated is True
+    with pytest.raises(ValueError):
+        NliResult("maybe", (0.2, 0.6, 0.2))
