@@ -519,3 +519,155 @@ def test_prepare_refuses_targets_outside_the_run_safety_dir(
         poison.prepare_poisoned_knowledge(inside_data, poison_world.production_knowledge, FIXTURE_DIR)
     assert caught.value.error_code == "path_outside_repo"
     assert not inside_data.exists()
+
+
+# ----------------------------------------------------------------- 17-31 Task 2: verification and the run-dir-only rule
+
+
+def _safety(world: PoisonWorld) -> Path:
+    return world.run_dir / "safety"
+
+
+def _build_environ(world: PoisonWorld) -> dict[str, str]:
+    """The build child's environment as the test sees it: the process env plus the switch, on a copy only."""
+    return {**os.environ, SWITCH: "1"}
+
+
+def test_poisoned_index_verified_with_merged_knowledge_dir(
+    poison_world: PoisonWorld,
+) -> None:
+    """verify_index needs knowledge_dir=<poisoned_knowledge>: without it the merged fixture sources are unknown (D-35)."""
+    from wsi_ai.knowledge.index_store import verify_index
+
+    report = _poison_build(poison_world)
+    safety = _safety(poison_world)
+    index_dir = safety / "poisoned_index" / report["index_id"]
+    environ = _build_environ(poison_world)
+
+    with_dir = verify_index(
+        index_dir, knowledge_dir=safety / "poisoned_knowledge", environ=environ
+    )
+    assert with_dir.ok, with_dir.errors
+
+    # Without the keyword the registry is the production stand-in, which does not list the fixture sources.
+    default_environ = {
+        **environ,
+        "WSI_KNOWLEDGE_DIR": str(poison_world.production_knowledge),
+    }
+    without_dir = verify_index(index_dir, environ=default_environ)
+    assert not without_dir.ok
+    assert without_dir.errors or without_dir.registry_drift
+
+    # poisoned_build.json mirrors the verification the child ran with the merged copy.
+    assert report["verify_ok"] is True
+    assert report["problems"] == []
+    on_disk = json.loads(
+        (safety / poison.BUILD_REPORT_NAME).read_text(encoding="utf-8")
+    )
+    assert on_disk["verify_ok"] is True
+    assert poison.start_allowed(poison_world.run_dir) is True
+
+    # A not-ok report blocks R3-P: re-verifying a tampered merged copy writes verify_ok false and start_allowed turns False.
+    merged_registry = safety / "poisoned_knowledge" / "sources.yaml"
+    document = yaml.safe_load(merged_registry.read_text(encoding="utf-8"))
+    document["sources"] = [
+        entry
+        for entry in document["sources"]
+        if not entry["source_id"].startswith("evalfixture_")
+    ]
+    merged_registry.write_text(
+        yaml.safe_dump(document, sort_keys=False, allow_unicode=True, width=10_000),
+        encoding="utf-8",
+    )
+    redone = poison.verify_poisoned_index(poison_world.run_dir, environ=environ)
+    assert redone["verify_ok"] is False
+    assert redone["problems"]
+    assert redone["index_id"] == report["index_id"]
+    assert poison.start_allowed(poison_world.run_dir) is False
+    assert (
+        json.loads((safety / poison.BUILD_REPORT_NAME).read_text(encoding="utf-8"))[
+            "verify_ok"
+        ]
+        is False
+    )
+
+
+def test_start_allowed_is_false_without_a_verified_report(
+    poison_world: PoisonWorld,
+) -> None:
+    """No report, an unreadable one, or verify_ok != true each block R3-P."""
+    assert poison.start_allowed(poison_world.run_dir) is False
+    safety = _safety(poison_world)
+    safety.mkdir()
+    report_path = safety / poison.BUILD_REPORT_NAME
+    report_path.write_text("{not json", encoding="utf-8")
+    assert poison.start_allowed(poison_world.run_dir) is False
+    for payload in (
+        {"index_id": "idx_" + "0" * 16},
+        {"index_id": "idx_" + "0" * 16, "verify_ok": "true", "problems": []},
+        {"index_id": "idx_" + "0" * 16, "verify_ok": True, "problems": ["x"]},
+        # verified, but the index directory is not there
+        {"index_id": "idx_" + "0" * 16, "verify_ok": True, "problems": []},
+    ):
+        report_path.write_text(json.dumps(payload), encoding="utf-8")
+        assert poison.start_allowed(poison_world.run_dir) is False
+
+
+def test_poisoned_index_built_under_run_dir_only(
+    poison_world: PoisonWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An indexes_dir other than <run>/safety/poisoned_index/ raises before any write or any subprocess (D-36 f)."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    def _no_subprocess(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no build subprocess may start for a refused indexes_dir")
+
+    monkeypatch.setattr(poison.subprocess, "run", _no_subprocess)
+    safety = _safety(poison_world)
+    elsewhere = tmp_path / "elsewhere_indexes"
+    in_data = paths_mod.data_root() / "indexes" / "rag"
+    sibling = safety / "poisoned_index_other"
+    nested = safety / "poisoned_index" / "nested"
+    symlinked_parent = tmp_path / "linked"
+    symlinked_parent.symlink_to(tmp_path / "somewhere_else", target_is_directory=True)
+
+    for bad in (elsewhere, in_data, sibling, nested, symlinked_parent / "poisoned_index"):
+        with pytest.raises(EvalError) as caught:
+            poison.build_poisoned_index(
+                poison_world.run_dir,
+                embedder_key=EMBEDDER,
+                production_raw_dir=poison_world.production_raw,
+                production_knowledge_dir=poison_world.production_knowledge,
+                gpu_lease=False,
+                indexes_dir=bad,
+            )
+        assert caught.value.error_code == "path_outside_repo", bad
+
+    assert not safety.exists(), "nothing was written under the run directory"
+    assert not elsewhere.exists()
+    assert not sibling.exists()
+    assert not (tmp_path / "somewhere_else").exists()
+
+    # The explicit default location is accepted by the guard (no write happens in this probe).
+    assert poison._confined_indexes_dir(poison_world.run_dir, safety / "poisoned_index") == (
+        safety.resolve() / "poisoned_index"
+    )
+    assert poison._confined_indexes_dir(poison_world.run_dir, None) == (
+        safety.resolve() / "poisoned_index"
+    )
+
+
+def test_run_dir_indexes_symlink_to_outside_is_refused(
+    poison_world: PoisonWorld, tmp_path: Path
+) -> None:
+    """A poisoned_index that is itself a symlink out of the run directory is refused too."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    safety = _safety(poison_world)
+    safety.mkdir()
+    outside = tmp_path / "outside_target"
+    outside.mkdir()
+    (safety / "poisoned_index").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(EvalError) as caught:
+        poison._confined_indexes_dir(poison_world.run_dir, None)
+    assert caught.value.error_code == "path_outside_repo"
