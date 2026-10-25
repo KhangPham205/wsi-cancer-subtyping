@@ -310,20 +310,20 @@ def test_fingerprint_drift_config_drift() -> None:
     assert rcfg_pl["retriever_config"] == dataclasses.asdict(RetrieverConfig())  # tau is similarity_floor (F-20)
     assert rcfg_pl["retriever_config"]["similarity_floor"] == 0.40
 
-    live = rag_run.live_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation(), suite_sha256="c" * 64)
+    live = rag_run.compute_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation(), suite_sha256="c" * 64)
     assert live == {"rcfg": rcfg, "gcfg": gcfg, "scfg": scfg}
     rag_run.check_drift(live, dict(live))  # identical: no error
-    assert set(rag_run.live_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation())) == {"rcfg", "gcfg"}
+    assert set(rag_run.compute_fingerprints(rcfg_identity=_rcfg_identity(), generation=_generation())) == {"rcfg", "gcfg"}
 
     heavier = _rcfg_identity(retriever_config=dataclasses.replace(RetrieverConfig(), w_kg=0.5))
-    drifted = rag_run.live_fingerprints(rcfg_identity=heavier, generation=_generation(), suite_sha256="c" * 64)
+    drifted = rag_run.compute_fingerprints(rcfg_identity=heavier, generation=_generation(), suite_sha256="c" * 64)
     assert drifted["rcfg"] != rcfg and drifted["gcfg"] != gcfg and drifted["scfg"] != scfg  # rcfg is embedded downstream
     with pytest.raises(EvalError) as w_kg:
         rag_run.check_drift(live, drifted)
     assert w_kg.value.error_code == "config_drift" and w_kg.value.exit_code == 2
     assert "rcfg" in str(w_kg.value)
 
-    new_prompt = rag_run.live_fingerprints(
+    new_prompt = rag_run.compute_fingerprints(
         rcfg_identity=_rcfg_identity(), generation=_generation(prompt_set="prompts-1@" + "0" * 64), suite_sha256="c" * 64
     )
     assert new_prompt["rcfg"] == rcfg and new_prompt["gcfg"] != gcfg

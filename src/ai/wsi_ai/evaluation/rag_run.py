@@ -19,7 +19,7 @@ never the safety filter modules).
   the file's own repository). ``require_committed`` refuses anything but ``committed`` (``protocol_not_frozen``);
   ``require_unchanged`` refuses a sha256 that differs from the recorded one (``protocol_changed``).
 * **Fingerprints (D-01, F-20).** ``rcfg_payload`` / ``gcfg_payload`` / ``scfg_payload`` build the hashed identities (``gcfg``
-  embeds the rcfg fingerprint, ``scfg`` embeds the gcfg fingerprint); ``live_fingerprints`` recomputes them from live
+  embeds the rcfg fingerprint, ``scfg`` embeds the gcfg fingerprint); ``compute_fingerprints`` recomputes them from live
   artefacts and ``check_drift`` compares with the recorded values (``config_drift``, exit 2).
 * **Test access (D-10, F-01).** ``acquire_test_access`` wraps the Phase 5 ``TestLock`` with ONE joint subject per lock, built
   only from ``frozen.joint``: ``rag_gold_v1`` is ``{kind: rag_gold, rcfg, gcfg, protocol_prereg_sha256}`` and ``safety_v1`` is
@@ -511,7 +511,7 @@ def live_generation_identity(settings: Any = None, *, ollama_version: str, knowl
     }
 
 
-def live_fingerprints(
+def compute_fingerprints(
     *,
     rcfg_identity: Mapping[str, Any],
     generation: Mapping[str, Any],
@@ -521,6 +521,10 @@ def live_fingerprints(
 
     *rcfg_identity* is the keyword set of :func:`rcfg_payload`, *generation* the keyword set of :func:`gcfg_payload` without
     ``rcfg`` (see :func:`live_generation_identity`); ``scfg`` is present only when *suite_sha256* is given.
+
+    The name is deliberately not ``live_fingerprints``: Phase 18's lazy release probe calls a no-argument
+    ``rag_run.live_fingerprints()`` when one exists, and a function that needs arguments there would raise ``TypeError``
+    instead of letting the probe report "unavailable". 18-21 decides whether to add a no-argument wrapper.
     """
     rcfg = config_fingerprint("rcfg_", rcfg_payload(**rcfg_identity))
     gcfg = config_fingerprint("gcfg_", gcfg_payload(rcfg, **generation))
