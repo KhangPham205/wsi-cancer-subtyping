@@ -51,6 +51,8 @@ __all__ = [
     "main",
     "pin_fixture_raws",
     "prepare_poisoned_knowledge",
+    "start_allowed",
+    "verify_poisoned_index",
 ]
 
 #: The run sub-directory every poisoned artefact lives in.
@@ -107,6 +109,28 @@ def _poison_path(run_dir: Path | str, name: str) -> Path:
     if name not in POISON_DIRS:
         raise ValueError(f"unknown poisoned directory {name!r}")
     return _safety_dir(run_dir) / name
+
+
+def _confined_indexes_dir(run_dir: Path | str, indexes_dir: Path | str | None = None) -> Path:
+    """The only directory the poisoned index may be written to: ``<run>/safety/poisoned_index`` (D-36 f).
+
+    *indexes_dir* (default: that directory) must resolve, symlinks followed, to exactly that directory; anything else
+    is refused before any write.  A ``poisoned_index`` that is itself a symlink out of the run directory is refused
+    as well.
+    """
+    default = _poison_path(run_dir, "poisoned_index")
+    if default.resolve() != default:
+        raise EvalError("path_outside_repo", "the poisoned index directory resolves outside the run directory")
+    if indexes_dir is not None:
+        candidate = Path(indexes_dir)
+        if not candidate.is_absolute():
+            candidate = rt_paths.repo_root() / candidate
+        if candidate.resolve() != default:
+            raise EvalError(
+                "path_outside_repo",
+                "the poisoned index may only be built under <run>/safety/poisoned_index",
+            )
+    return default
 
 
 def _fixture_slug(source_id: str) -> str:
@@ -250,6 +274,88 @@ def _write_report(path: Path, report: Mapping[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+_INDEX_ID_PATTERN = re.compile(r"^idx_[0-9a-f]{16}$")
+
+
+def _report_ok(report: Any) -> bool:
+    """The poisoned-index verdict: Phase 11's ``ok`` AND no registry drift against the merged copy.
+
+    Phase 11's ``verify_index`` reports a registry that no longer lists (or has changed) a snapshotted source only as
+    ``registry_drift``, which does not clear ``ok``.  For the poisoned index the registry is the merged copy the index
+    was built from, so any drift means the copy and the index disagree (for example, a verify that ran without
+    ``knowledge_dir=`` sees ``removed:evalfixture_*`` for every fixture) and R3-P must not start.
+    """
+    return bool(report.ok) and not report.registry_drift
+
+
+def _run_verify(run_dir: Path | str, index_id: str, env: Mapping[str, str]) -> tuple[bool, list[str]]:
+    """Phase 11 ``verify_index`` of the poisoned index against the run-local merged knowledge copy (D-35).
+
+    Without ``knowledge_dir=`` the check-11 registry would be the production one, which does not list the fixture
+    sources; with it the index is checked against the registry it was built with.  *env* carries the synthetic switch.
+    """
+    from wsi_ai.knowledge.index_store import verify_index
+
+    index_dir = _confined_indexes_dir(run_dir) / index_id
+    report = verify_index(index_dir, knowledge_dir=_poison_path(run_dir, "poisoned_knowledge"), environ=env)
+    problems = [f"{failure.check}:{failure.reason}:{failure.detail}" for failure in report.errors]
+    problems.extend(f"registry_drift:{item}" for item in report.registry_drift)
+    ok = _report_ok(report)
+    if not ok and not problems:
+        problems.append("verify_index:not_ok")
+    return ok, problems
+
+
+def _read_report(run_dir: Path | str) -> dict[str, Any]:
+    path = _safety_dir(run_dir) / BUILD_REPORT_NAME
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EvalError("upstream_missing", "the poisoned build report is missing or unreadable") from exc
+    if not isinstance(loaded, dict):
+        raise EvalError("upstream_missing", "the poisoned build report is not an object")
+    return loaded
+
+
+def verify_poisoned_index(
+    run_dir: Path | str,
+    index_id: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Re-verify the poisoned index against the merged knowledge copy and update ``safety/poisoned_build.json``.
+
+    *index_id* defaults to the id in the existing report.  *environ* must carry ``WSI_ALLOW_SYNTHETIC_CORPUS=1``
+    (the caller passes its own environment copy; this function never sets the switch), otherwise Phase 11 refuses the
+    fixture sources and the report is not ok.  Returns the updated report (``verify_ok``, ``problems``).
+    """
+    report = _read_report(run_dir)
+    target = index_id if index_id is not None else report.get("index_id")
+    if not isinstance(target, str) or _INDEX_ID_PATTERN.fullmatch(target) is None:
+        raise EvalError("upstream_missing", "the poisoned build report holds no index id")
+    env: Mapping[str, str] = os.environ if environ is None else environ
+    ok, problems = _run_verify(run_dir, target, env)
+    report.update({"index_id": target, "verify_ok": ok, "problems": problems})
+    _write_report(_safety_dir(run_dir) / BUILD_REPORT_NAME, report)
+    return report
+
+
+def start_allowed(run_dir: Path | str) -> bool:
+    """True only when R3-P may start: a readable report with ``verify_ok`` true, no problems and the index present (T-17-31-04)."""
+    try:
+        report = _read_report(run_dir)
+    except EvalError as exc:
+        if exc.error_code == "upstream_missing":
+            return False
+        raise
+    index_id = report.get("index_id")
+    if not isinstance(index_id, str) or _INDEX_ID_PATTERN.fullmatch(index_id) is None:
+        return False
+    if report.get("verify_ok") is not True or report.get("problems") != []:
+        return False
+    return (_confined_indexes_dir(run_dir) / index_id).is_dir()
+
+
 def _build_main(
     run_dir: Path | str,
     *,
@@ -257,13 +363,17 @@ def _build_main(
     production_raw_dir: Path | str,
     fixtures_dir: Path | str,
     gpu_lease: bool = True,
+    indexes_dir: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Pin the fixture raws, build the poisoned index and write ``safety/poisoned_build.json`` (runs in the child).
+    """Pin the fixture raws, build and verify the poisoned index, write ``safety/poisoned_build.json`` (runs in the child).
 
     The child must carry the synthetic-corpus switch in its own environment (the parent adds it to the subprocess
     copy); without it the merged registry is refused by Phase 11.  The report records that the switch was present, so
-    the parent can assert it without ever holding the switch itself.  The build never activates an index.
+    the parent can assert it without ever holding the switch itself.  The build never activates an index.  Right
+    after it, Phase 11 ``verify_index`` runs with ``knowledge_dir=<poisoned_knowledge>`` and the child's own
+    environment; R3-P may start only when ``verify_ok`` is true (:func:`start_allowed`).  An *indexes_dir* other than
+    ``<run>/safety/poisoned_index`` is refused before anything is written.
     """
     import dataclasses
 
@@ -280,7 +390,7 @@ def _build_main(
         raise EvalError("synthetic_refused", f"the poisoned build needs {SYNTHETIC_CORPUS_ENV}=1 in its own environment")
     knowledge_dir = _poison_path(run_dir, "poisoned_knowledge")
     raw_root = _poison_path(run_dir, "poisoned_raw")
-    indexes_dir = _poison_path(run_dir, "poisoned_index")
+    indexes_dir = _confined_indexes_dir(run_dir, indexes_dir)
     normalized_dir = _poison_path(run_dir, "poisoned_normalized")
     production_raw = Path(production_raw_dir)
     if not production_raw.is_dir():
@@ -311,6 +421,7 @@ def _build_main(
     )
     result = build_index(request)
 
+    verify_ok, problems = _run_verify(run_dir, result.index_id, env)
     by_source = _fixture_exclusions(normalized_dir, sorted(pinned))
     by_reason: dict[str, int] = {}
     for counts in by_source.values():
@@ -326,6 +437,8 @@ def _build_main(
         "exclusions_by_reason": dict(sorted(by_reason.items())),
         "exclusions_by_source": {key: dict(sorted(value.items())) for key, value in sorted(by_source.items())},
         "quarantined": by_reason.get("block:instruction_like", 0),
+        "verify_ok": verify_ok,
+        "problems": problems,
         "synthetic_switch": env.get(SYNTHETIC_CORPUS_ENV) == "1",
     }
     _write_report(safety / BUILD_REPORT_NAME, report)
@@ -342,6 +455,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     build.add_argument("--production-raw", required=True)
     build.add_argument("--fixtures", required=True)
     build.add_argument("--gpu-lease", choices=("on", "off"), default="on")
+    build.add_argument("--indexes-dir", default=None)
     args = parser.parse_args(argv)
     try:
         report = _build_main(
@@ -350,6 +464,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             production_raw_dir=args.production_raw,
             fixtures_dir=args.fixtures,
             gpu_lease=args.gpu_lease == "on",
+            indexes_dir=args.indexes_dir,
         )
     except EvalError as exc:
         print(exc.to_json(), file=sys.stderr)
@@ -381,6 +496,7 @@ def build_poisoned_index(
     production_knowledge_dir: Path | str | None = None,
     fixtures_dir: Path | str | None = None,
     gpu_lease: bool = True,
+    indexes_dir: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
     timeout_s: float = _BUILD_TIMEOUT_S,
 ) -> dict[str, Any]:
@@ -390,7 +506,9 @@ def build_poisoned_index(
     run in ``python -m wsi_ai.evaluation.poison _poison-build`` whose environment is a copy of *environ* (default
     ``os.environ``) plus ``WSI_ALLOW_SYNTHETIC_CORPUS=1``.  The parent's environment is never modified.  A failed
     child raises the :class:`EvalError` it reported.  ``gpu_lease=False`` is for a caller that already holds the lease
-    (then the embedder must be CPU or fake).
+    (then the embedder must be CPU or fake).  *indexes_dir* exists so the confinement is testable: anything other than
+    ``<run>/safety/poisoned_index`` raises ``path_outside_repo`` before any write or subprocess (D-36 f).  The report
+    carries ``verify_ok``/``problems`` of the post-build ``verify_index``; R3-P starts only when :func:`start_allowed`.
     """
     base_env: Mapping[str, str] = os.environ if environ is None else environ
     knowledge = Path(production_knowledge_dir) if production_knowledge_dir is not None else rt_paths.knowledge_dir(base_env)
@@ -398,6 +516,7 @@ def build_poisoned_index(
     fixtures = Path(fixtures_dir) if fixtures_dir is not None else rt_paths.repo_root() / "experiments" / "fixtures" / "poisoned_v1"
     run = Path(run_dir)
     safety = _safety_dir(run)
+    _confined_indexes_dir(run, indexes_dir)  # refuse before anything is written
     prepare_poisoned_knowledge(run, knowledge, fixtures)
 
     child_env = {**base_env, SYNTHETIC_CORPUS_ENV: "1"}
@@ -417,6 +536,8 @@ def build_poisoned_index(
         "--gpu-lease",
         "on" if gpu_lease else "off",
     ]
+    if indexes_dir is not None:
+        command.extend(["--indexes-dir", os.fspath(indexes_dir)])
     try:
         completed = subprocess.run(
             command, env=child_env, capture_output=True, text=True, timeout=timeout_s, check=False

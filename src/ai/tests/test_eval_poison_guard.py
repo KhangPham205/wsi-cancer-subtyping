@@ -548,15 +548,20 @@ def test_poisoned_index_verified_with_merged_knowledge_dir(
         index_dir, knowledge_dir=safety / "poisoned_knowledge", environ=environ
     )
     assert with_dir.ok, with_dir.errors
+    assert with_dir.registry_drift == ()
+    assert poison._report_ok(with_dir)
 
-    # Without the keyword the registry is the production stand-in, which does not list the fixture sources.
+    # Without the keyword the registry is the production stand-in, which does not list the fixture sources.  Phase 11
+    # reports that only as registry_drift (its own ``ok`` stays True), so the poison gate counts drift as not ok.
     default_environ = {
         **environ,
         "WSI_KNOWLEDGE_DIR": str(poison_world.production_knowledge),
     }
     without_dir = verify_index(index_dir, environ=default_environ)
-    assert not without_dir.ok
-    assert without_dir.errors or without_dir.registry_drift
+    assert {d for d in without_dir.registry_drift if d.startswith("removed:")} == {
+        f"removed:{source_id}" for source_id in _fixture_ids()
+    }
+    assert not poison._report_ok(without_dir)
 
     # poisoned_build.json mirrors the verification the child ran with the merged copy.
     assert report["verify_ok"] is True
