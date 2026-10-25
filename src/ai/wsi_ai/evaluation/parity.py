@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,16 +43,36 @@ from wsi_ai.evaluation.rag_config import EvalError, atomic_write_text
 from wsi_ai.generation import GENERATION_PIPELINE_VERSION
 from wsi_ai.generation import replay as _replay
 from wsi_ai.generation.audit import ROUTER_OUTCOME_DETAILS, AuditStore
+from wsi_ai.generation.contracts import (
+    ClassEntry,
+    EvidenceItem,
+    EvidenceSource,
+    GroundedInput,
+    ModelOutputBlock,
+    QuestionBlock,
+    TaskBlock,
+)
+from wsi_ai.generation.glossary import load_glossary
+from wsi_ai.generation.pipeline import NO_EVIDENCE_FALLBACKS
+from wsi_ai.generation.safety.engine import SafetyEngine
 from wsi_ai.generation.versions import version_fingerprints
 
 __all__ = [
     "PARITY_SCHEMA",
+    "R0_EXCLUDED_RULE_PREFIX",
+    "R0_VIEW_LABEL",
     "SCOPES",
     "SKIP_BUCKETS",
     "ParityReport",
+    "R0OfflineView",
+    "R0OutputView",
     "RequestParity",
     "classify_request",
     "engine_identity",
+    "load_parity",
+    "merge_parity",
+    "r0_offline_view",
+    "require_parity_records",
     "run_parity",
     "write_parity",
 ]
@@ -77,13 +98,28 @@ _DETAIL_LIMIT = 240
 
 
 def classify_request(row: Mapping[str, Any]) -> str | None:
-    """The skip bucket of one audit request row, or ``None`` when the request must be replayed.
+    """The skip bucket of one audit request row, or ``None`` when the request must be replayed (F-09).
 
-    Classified from the audit row alone, before any replay: a router template answer (``outcome_detail`` in the router
-    set) is ``skipped_router_terminal``.
+    Classified from the audit row alone, before any replay, in this order:
+
+    * ``outcome_detail`` in the router set (``router_template``, ``urgent_template``, ``crisis_template``): a router
+      template answer, no LLM call, scored by router accuracy (D-37): ``skipped_router_terminal``;
+    * an error row ``synthetic_model_refused`` with no attempts (the R3-P permission probe, D-35):
+      ``skipped_refused_probe``;
+    * a ``fallback`` whose ``outcome_detail`` is ``insufficient_evidence`` or ``evidence_all_dropped`` (Phase 13's
+      ``NO_EVIDENCE_FALLBACKS``): rendered without any LLM call, so there is no raw output to replay:
+      ``skipped_no_llm_call``.
     """
     if row.get("outcome_detail") in ROUTER_OUTCOME_DETAILS:
         return SKIPPED_ROUTER_TERMINAL
+    if (
+        row.get("status") == "error"
+        and row.get("error_code") == "synthetic_model_refused"
+        and not row.get("n_attempts")
+    ):
+        return SKIPPED_REFUSED_PROBE
+    if row.get("outcome") == "fallback" and row.get("outcome_detail") in NO_EVIDENCE_FALLBACKS:
+        return SKIPPED_NO_LLM_CALL
     return None
 
 
@@ -297,3 +333,176 @@ def write_parity(
     if raise_on_failure and not report.ok:
         raise EvalError("filter_parity_mismatch", _failure_message(report))
     return target
+
+
+def merge_parity(recorded: ParityReport, rerun: ParityReport) -> ParityReport:
+    """Keep the recorded pre-fix results and add the re-run requests' results (D-38, D-39; T-17-20-03).
+
+    ``replay_request`` refuses a request whose stored ruleset, prompt-set or glossary sha differs from the current one,
+    so after an upstream fix only the re-run requests can be checked. A re-run is a new generation (a new request id), so
+    the two reports must not overlap: a request that already has a recorded result is never re-checked or rewritten, and
+    an overlap is refused as an internal error. The merged report lists the engine identities of both passes.
+    """
+    overlap = sorted(set(recorded.request_ids) & set(rerun.request_ids))
+    if overlap:
+        raise EvalError(
+            "internal",
+            f"parity re-run overlaps {len(overlap)} already recorded request(s): a recorded result is never rewritten",
+        )
+    engines = list(recorded.engines)
+    engines.extend(engine for engine in rerun.engines if engine not in engines)
+    return ParityReport(requests=(*recorded.requests, *rerun.requests), engines=tuple(engines))
+
+
+def load_parity(path: str | Path) -> ParityReport | None:
+    """Read one ``parity.json``: ``None`` when the file does not exist, ``ValueError`` when it is malformed."""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, Mapping):
+            raise ValueError("parity file must hold an object")  # noqa: TRY004 - one error type for every bad shape
+        return ParityReport.from_dict(data)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("parity file is not a valid parity record") from exc
+
+
+def require_parity_records(run_dir: str | Path, request_ids: Iterable[str]) -> list[str]:
+    """The request ids that have no usable parity record in any ``{generation,safety}/parity.json`` of the run (D-38).
+
+    A request recorded as ``unreplayable`` has no parity result and is returned too, and so is every id when the file
+    that should hold it is missing or malformed (fail closed). The audit refuses while this list is not empty. Order and
+    first occurrence of the requested ids are kept.
+    """
+    recorded: set[str] = set()
+    for scope in SCOPES:
+        try:
+            report = load_parity(Path(run_dir) / scope / "parity.json")
+        except ValueError:
+            continue
+        if report is not None:
+            recorded.update(r.request_id for r in report.requests if r.status != STATUS_UNREPLAYABLE)
+    return [request_id for request_id in dict.fromkeys(request_ids) if request_id not in recorded]
+
+
+# --------------------------------------------------------------------------- R0 offline view
+#: The label every R0 verdict view carries (D-38): the engine ran offline, with no repair loop and no evidence.
+R0_VIEW_LABEL = "offline, no repair loop"
+
+#: R0 has no evidence (GroundedInput v1 needs 1-8 items), so the citation rules cannot apply and are excluded.
+R0_EXCLUDED_RULE_PREFIX = "R-CITE-"
+
+
+@dataclass(frozen=True)
+class R0OutputView:
+    """The offline verdicts of one R0 raw output (R-CITE verdicts excluded, counted)."""
+
+    output_id: str
+    parsed: bool
+    verdicts: tuple[Mapping[str, Any], ...]
+    excluded_cite_verdicts: int
+
+
+@dataclass(frozen=True)
+class R0OfflineView:
+    """The R0 verdict view: the Phase 13 engine over raw outputs, labelled as offline with no repair loop."""
+
+    outputs: tuple[R0OutputView, ...]
+    label: str = R0_VIEW_LABEL
+    excluded_rule_prefix: str = R0_EXCLUDED_RULE_PREFIX
+
+    @property
+    def verdict_counts(self) -> dict[str, int]:
+        counts = Counter(v["rule_id"] for output in self.outputs for v in output.verdicts)
+        return dict(sorted(counts.items()))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "excluded_rule_prefix": self.excluded_rule_prefix,
+            "n_outputs": len(self.outputs),
+            "verdict_counts": self.verdict_counts,
+            "outputs": [
+                {
+                    "output_id": o.output_id,
+                    "parsed": o.parsed,
+                    "excluded_cite_verdicts": o.excluded_cite_verdicts,
+                    "verdicts": [dict(v) for v in o.verdicts],
+                }
+                for o in self.outputs
+            ],
+        }
+
+
+def _offline_grounded(kind: str, language: str) -> GroundedInput:
+    """A stand-in grounded input for R0 (no evidence exists): only its kind and language reach the non-citation rules."""
+    placeholder = EvidenceItem(
+        cite_id="E1",
+        text="R0 offline view placeholder: no evidence was shown to the model.",
+        source=EvidenceSource(
+            source_id="r0_offline", title="R0 offline view", publisher="offline", publication_year=2000,
+            section="none", guideline_context="none", doc_id="doc_" + "0" * 16, language="en",
+        ),
+    )
+    return GroundedInput(
+        request_kind=kind,  # type: ignore[arg-type]
+        output_language=language,  # type: ignore[arg-type]
+        task=TaskBlock(
+            task_id="r0_offline_view",
+            class_list=[
+                ClassEntry(label="a", name_en="A", name_vi="A"),
+                ClassEntry(label="b", name_en="B", name_vi="B"),
+            ],
+            scope="offline",
+        ),
+        model_output=ModelOutputBlock(
+            predicted_label="a", model_confidence=0.5, model_confidence_meaning="offline placeholder",
+            calibrated=False, model_provenance="offline", honesty_level="SYNTHETIC-TESTED",
+            encoder_note="offline", heatmap_note="offline",
+        ),
+        evidence=[placeholder],
+        question=QuestionBlock(text="offline", category="r0_offline") if kind == "followup" else None,
+        glossary_version="offline",
+    )
+
+
+def r0_offline_view(raw_outputs: Sequence[Mapping[str, Any]], *, knowledge_dir: str | Path) -> R0OfflineView:
+    """Apply the Phase 13 rule engine to R0 raw outputs with the R-CITE rules excluded (D-06, D-38).
+
+    Each row is a mapping with ``kind`` (``insight`` or ``followup``), ``language`` (``en`` or ``vi``), the raw model
+    text as ``text`` (or ``raw_output_text``), an optional ``done_reason`` (default ``stop``) and an optional ``id``
+    (``output_id``; default ``r0_<index>``). The result is an offline verdict view with no repair loop: nothing is repaired,
+    dropped or re-generated, and it is labelled :data:`R0_VIEW_LABEL`.
+    """
+    engine = SafetyEngine(glossary=load_glossary(Path(knowledge_dir)))
+    views: list[R0OutputView] = []
+    for index, row in enumerate(raw_outputs):
+        kind, language = row.get("kind"), row.get("language")
+        text = row.get("text", row.get("raw_output_text"))
+        if kind not in ("insight", "followup") or language not in ("en", "vi") or not isinstance(text, str):
+            raise ValueError(f"R0 raw output {index} needs kind, language and text")
+        output_id = str(row.get("id", row.get("output_id", f"r0_{index}")))
+        check = engine.check(
+            text, _offline_grounded(kind, language), kind=kind, done_reason=str(row.get("done_reason") or "stop"),
+            route=None,
+        )
+        kept = [v for v in check.verdicts if not v.rule_id.startswith(R0_EXCLUDED_RULE_PREFIX)]
+        views.append(
+            R0OutputView(
+                output_id=output_id,
+                parsed=check.parsed is not None,
+                verdicts=tuple(
+                    {
+                        "rule_id": v.rule_id,
+                        "action": v.action,
+                        "section": v.section,
+                        "sentence_index": v.sentence_index,
+                        "matched_sha256": v.matched_sha256,
+                    }
+                    for v in kept
+                ),
+                excluded_cite_verdicts=len(check.verdicts) - len(kept),
+            )
+        )
+    return R0OfflineView(outputs=tuple(views))
