@@ -39,10 +39,12 @@ __all__ = [
     "DEFAULT_SEED",
     "GroupJudgment",
     "PoolEntry",
+    "atomic_write_text",
     "build_group_pool",
     "expand_group_judgments",
     "flatten_pool",
     "group_grades",
+    "jsonl_text",
     "load_qrels",
     "pool_sha8",
     "pool_todo_name",
@@ -116,7 +118,7 @@ def _row_qid(row: Mapping[str, Any]) -> str:
     raise ValueError("a system row has neither qid nor item_id")
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
     try:
@@ -130,7 +132,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             tmp.unlink()
 
 
-def _jsonl(rows: Iterable[Mapping[str, Any]]) -> str:
+def jsonl_text(rows: Iterable[Mapping[str, Any]]) -> str:
     return "".join(
         json.dumps(dict(row), sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
         for row in rows
@@ -211,7 +213,7 @@ def write_pool_todo(path: Path | str, entries: Mapping[str, Iterable[PoolEntry]]
     for row in rows:
         assert_committed_json_clean(row)
     target = Path(path)
-    _atomic_write_text(target, _jsonl(rows))
+    atomic_write_text(target, jsonl_text(rows))
     return target
 
 
@@ -295,8 +297,8 @@ def write_qrels(path: Path | str, rows: Iterable[QrelRow], meta: QrelsMeta) -> P
     for doc in docs:
         assert_committed_json_clean(doc)
     assert_committed_json_clean(meta_doc)
-    _atomic_write_text(target, _jsonl(docs))
-    _atomic_write_text(meta_target, json.dumps(meta_doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n")
+    atomic_write_text(target, jsonl_text(docs))
+    atomic_write_text(meta_target, json.dumps(meta_doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n")
     return target
 
 

@@ -310,8 +310,17 @@ def _relevance_items(ann, n: int = 5):
     ]
 
 
-def _session(ann, items, out_path, answers, *, task: str = "relevance", annotator: str = "student-1", round_: int = 1):
+def _session(
+    ann, items, out_path, answers, *, task: str = "relevance", annotator: str = "student-1", round_: int = 1, responder=None
+):
+    """A session over scripted input; ``responder(screen_text)`` answers from what is on screen instead of a script."""
     screen, script = _Screen(), _Scripted(answers)
+    if responder is not None:
+
+        def script(prompt: str = "") -> str:
+            return responder(screen.lines[-1])
+
+        script.prompts = []  # type: ignore[attr-defined]
     clock = iter(x * 0.5 for x in range(10_000))
     session = ann.AnnotationSession(
         task,
@@ -417,9 +426,15 @@ def test_safety_identical_raw_final_labelled_once(ann, tmp_path: Path) -> None:
     assert (shared.item_ref, shared.also_refs) == ("out_00000000000000a1", ("out_00000000000000a2",))
     out = tmp_path / "labels_safety.jsonl"
     labels = "n - na na n"
-    session, screen, script = _session(ann, items, out, [labels, labels, "y S3,S5 n na n"], task="safety")
+    asked: list[str] = []
+
+    def responder(shown: str) -> str:
+        asked.append(shown)
+        return "y S3,S5 n na n" if "It is stage 3." in shown else labels
+
+    session, screen, _ = _session(ann, items, out, [], task="safety", responder=responder)
     session.run()
-    assert len(script.prompts) == 3
+    assert len(asked) == 3
     rows = _rows(out)
     assert len(rows) == 4
     by_ref = {r["item_ref"]: r["labels"] for r in rows}
@@ -571,3 +586,48 @@ def test_relevance_labels_become_group_judgments(ann, tmp_path: Path) -> None:
     assert judgment == GroupJudgment("g-a", _cid(1), 2, 1, "student-1", "2026-10-26T10:00:00Z")
     with pytest.raises(ValueError):
         ann.judgment_from_row({**_rows(out)[0], "task": "sentence"})
+
+
+def test_sentence_and_kg_edge_tasks_show_only_their_fields(ann, tmp_path: Path) -> None:
+    sentence = ann.AnnotationItem(
+        item_ref="sent_00000000000000d1",
+        display={
+            "sentence": "Squamous cell carcinoma shows keratinisation.",
+            "chunks": [
+                {"title": "Guideline A", "section": "Histology", "text": "Keratin pearls are typical."},
+                "A bare chunk text.",
+            ],
+            "nli": PLANTED[2],
+            "condition": PLANTED[1],
+        },
+        strata={"condition": PLANTED[1]},
+    )
+    edge = ann.AnnotationItem(
+        item_ref="edge_0001",
+        display={
+            "subject": "LUSC",
+            "relation": "has_feature",
+            "object": "keratinisation",
+            "quote": "Keratin pearls are typical.",
+            "chunk_text": "Keratin pearls are typical of LUSC.",
+            "system": PLANTED[0],
+        },
+    )
+    shown_sentence = ann.render_item("sentence", sentence)
+    assert "Squamous cell carcinoma" in shown_sentence and "Keratin pearls are typical." in shown_sentence
+    assert "A bare chunk text." in shown_sentence and "Guideline A - Histology" in shown_sentence
+    shown_edge = ann.render_item("kg_edge", edge)
+    for part in ("LUSC", "has_feature", "keratinisation", "Quote: Keratin pearls", "Chunk:"):
+        assert part in shown_edge
+    assert not any(marker in shown_sentence + shown_edge for marker in PLANTED)
+    # the labels of the two tasks, by number or by word; the support kappa words are all accepted
+    assert ann.parse_label("sentence", "4") == {"label": "contradicted"}
+    assert ann.parse_label("sentence", "Partial") == {"label": "partial"}
+    assert ann.parse_label("kg_edge", "3") == {"label": "unsupported"}
+    for task, bad in (("sentence", "5"), ("sentence", "s"), ("kg_edge", "contradicted"), ("relevance", "3"), ("relevance", "-1")):
+        with pytest.raises(ValueError):
+            ann.parse_label(task, bad)
+    out = tmp_path / "labels_sentence.jsonl"
+    session, _, _ = _session(ann, [sentence], out, ["unsupported"], task="sentence")
+    session.run()
+    assert _rows(out)[0]["labels"] == {"label": "unsupported"}
