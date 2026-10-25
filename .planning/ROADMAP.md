@@ -112,32 +112,34 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 10: Explainability & screening output UI** — heatmap overlay, top-k gallery, screening (39/39 plans executed; reopened 2026-10-20, XAI-03 deferred)
   tab, model card, i18n scaffolding
 
-- [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise,
+- [ ] **Phase 11: Knowledge base, corpus & KG** — allowlisted registry, fetch/pin, normalise, (32/32 plans executed; verification pending)
   chunk, evidence-quoted KG, immutable RAG index
 
-- [x] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (completed 2026-10-22)
+- [ ] **Phase 12: GraphRAG retrieval** — deterministic query formulation, Qdrant `:memory:`, KG (12/12 plans executed 2026-10-22; verification pending, deferred to another model)
   expansion + RRF, provenance checks, EvidencePack, gold set
 
-- [x] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
-  router, EN/VI rule engine, repair/fallback, renderer, audit (executed 2026-10-23, 9/9; live suite
-  5 passed, smoke exit 0, quiet-window note; EN-fallback finding open so GEN-01 stays open;
-  verification deferred to another model per user choice)
+- [ ] **Phase 13: Grounded generation & safety engine** — Ollama provider, grounded input, prompts,
+  router, EN/VI rule engine, repair/fallback, renderer, audit (executed 2026-10-23, 10/10; 13-10
+  prompts-1.1.0 tuning: `-m ollama` suite 5 passed, EN smokes 3/3 + 3/3 over the 2-of-3 threshold,
+  VI clean, so GEN-01 R is met and closed (ADR-62); verification deferred to another model per user
+  choice)
 
-- [x] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
+- [ ] **Phase 14: Assistant service integration** — job kinds and lanes, GPU arbitration with
   Ollama, status and insight/Q&A APIs, assistant store (executed 2026-10-22, 3/3; I+S; 14-01 live R
   closed 2026-10-23 REAL-VERIFIED, 14-03 Task 5 run live 2026-10-23: status cold-then-warm passed,
-  E2E honest fallback with cites unmet, yield skipped, no live JSON, R parts open)
+  E2E honest fallback with cites unmet, yield skipped, no live JSON, R parts open; SVC-02/03/06 R
+  deferred, SVC-05 open on the .env confirmation)
 
-- [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up
+- [ ] **Phase 15: AI Insight, Q&A & PDF report UI** — answer renderer, evidence drawer, follow-up (3/3 plans executed at I+S; held open on the UI-05 VI review and the R rows)
   chat, "AI Screening Support Report", E2E and a11y, VI review
 
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 11/48 plans; Wave 1 done 2026-10-22, Wave 2 done 2026-10-26; Wave 3 next)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup,
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
