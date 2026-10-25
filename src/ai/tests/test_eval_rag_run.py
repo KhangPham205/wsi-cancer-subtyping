@@ -294,11 +294,11 @@ def _generation(**override: object) -> dict:
 
 def test_fingerprint_drift_config_drift() -> None:
     rcfg_pl = rag_run.rcfg_payload(**_rcfg_identity())
-    rcfg = config_fingerprint("rcfg", rcfg_pl)
+    rcfg = config_fingerprint("rcfg_", rcfg_pl)
     gcfg_pl = rag_run.gcfg_payload(rcfg, **_generation())
-    gcfg = config_fingerprint("gcfg", gcfg_pl)
+    gcfg = config_fingerprint("gcfg_", gcfg_pl)
     scfg_pl = rag_run.scfg_payload(gcfg, suite_sha256="c" * 64)
-    scfg = config_fingerprint("scfg", scfg_pl)
+    scfg = config_fingerprint("scfg_", scfg_pl)
     for value in (rcfg, gcfg, scfg):
         assert FINGERPRINT_PATTERN.fullmatch(value)
     assert gcfg_pl["rcfg"] == rcfg and scfg_pl["gcfg"] == gcfg
@@ -370,14 +370,14 @@ TEST_IDS = ["slide_b", "slide_a", "slide_c"]
 
 def _frozen(*, joint_rcfg: str | None = None, with_scfg_payload: bool = True) -> RagFrozen:
     rcfg_pl = rag_run.rcfg_payload(**_rcfg_identity())
-    rcfg = config_fingerprint("rcfg", rcfg_pl)
+    rcfg = config_fingerprint("rcfg_", rcfg_pl)
     gcfg_pl = rag_run.gcfg_payload(rcfg, **_generation())
-    gcfg = config_fingerprint("gcfg", gcfg_pl)
+    gcfg = config_fingerprint("gcfg_", gcfg_pl)
     scfg_pl = rag_run.scfg_payload(gcfg, suite_sha256="c" * 64)
     joint = {
         "rcfg": joint_rcfg or rcfg,
         "gcfg": gcfg,
-        "scfg": config_fingerprint("scfg", scfg_pl),
+        "scfg": config_fingerprint("scfg_", scfg_pl),
         "gcfg_payload": gcfg_pl,
         "language_adherence_thresholds": {"en": 0.95, "vi": 0.9},
         "frozen_at": "2026-10-25T12:00:00Z",
@@ -411,7 +411,7 @@ def _access(lock: str = "rag_gold_v1", frozen: RagFrozen | None = None, run: Rag
 
 
 def test_test_set_sha256_is_the_sorted_newline_join() -> None:
-    expected = hashlib.sha256("slide_a\nslide_b\nslide_c".encode()).hexdigest()
+    expected = hashlib.sha256(b"slide_a\nslide_b\nslide_c").hexdigest()
     assert rag_run.test_set_sha256(TEST_IDS) == expected == rag_run.test_set_sha256(sorted(TEST_IDS))
     with pytest.raises(ValueError):
         rag_run.test_set_sha256([])
@@ -468,11 +468,11 @@ def test_second_subject_requires_new_access_reason() -> None:
         "retrieval": changed.retrieval.model_dump(mode="json"),
         "joint": {
             **changed.joint.model_dump(mode="json"),
-            "gcfg": config_fingerprint("gcfg", gcfg_pl),
+            "gcfg": config_fingerprint("gcfg_", gcfg_pl),
             "gcfg_payload": gcfg_pl,
-            "scfg_payload": rag_run.scfg_payload(config_fingerprint("gcfg", gcfg_pl), suite_sha256="c" * 64),
+            "scfg_payload": rag_run.scfg_payload(config_fingerprint("gcfg_", gcfg_pl), suite_sha256="c" * 64),
             "scfg": config_fingerprint(
-                "scfg", rag_run.scfg_payload(config_fingerprint("gcfg", gcfg_pl), suite_sha256="c" * 64)
+                "scfg_", rag_run.scfg_payload(config_fingerprint("gcfg_", gcfg_pl), suite_sha256="c" * 64)
             ),
         },
     })
@@ -494,12 +494,13 @@ def test_second_subject_requires_new_access_reason() -> None:
 def test_joint_requires_rcfg_equal_to_gcfg_embedded_rcfg() -> None:
     other = "rcfg_" + "e" * 16
     mismatched = _frozen(joint_rcfg=other)
+    run, _, _ = _make_run("rag")
     for lock in ("rag_gold_v1", "safety_v1"):
         with pytest.raises(EvalError) as drift:
             rag_run.joint_subject(lock, mismatched, PREREG)
         assert drift.value.error_code == "config_drift" and drift.value.exit_code == 2
     with pytest.raises(EvalError) as at_access:
-        _access(frozen=mismatched)
+        _access(frozen=mismatched, run=run)
     assert at_access.value.error_code == "config_drift"
     assert TestLock("rag_gold_v1", rag_run.test_set_sha256(TEST_IDS)).access_count() == 0  # nothing was spent
 
@@ -508,7 +509,7 @@ def test_joint_requires_rcfg_equal_to_gcfg_embedded_rcfg() -> None:
         rag_run.joint_subject("rag_gold_v1", no_joint, PREREG)
     assert absent.value.error_code == "protocol_not_frozen" and absent.value.exit_code == 2
     with pytest.raises(EvalError) as at_lock:
-        _access(frozen=no_joint)
+        _access(frozen=no_joint, run=run)
     assert at_lock.value.error_code == "protocol_not_frozen"
 
     good = _frozen()

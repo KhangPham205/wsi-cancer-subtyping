@@ -1,8 +1,8 @@
 """Phase 17 run plumbing: run directory, manifest and resumable JSONL (17-08; D-07, D-52, F-02).
 
-Torch-free: the standard library plus ``wsi_ai.evaluation.{rag_config, run_manifest, records}`` and
-``wsi_ai.runtime.paths``. Later sections of this module (protocol gate, fingerprints, joint-subject test access, pass
-wrapper) are added by the next tasks of the same plan.
+Torch-free: the standard library plus ``wsi_ai.evaluation.{rag_config, run_manifest, records, test_lock}`` and
+``wsi_ai.runtime.paths``. ``live_generation_identity`` imports ``wsi_ai.generation.identity`` lazily (still torch-free, and
+never the safety filter modules). The pass wrapper is added by the next task of the same plan.
 
 * **Run directory (D-07).** ``RagEvalRun.create(kind, ...)`` makes ``<YYYYMMDD-HHMM>_ragdev_<cfgsha8>/`` (development) or
   ``<YYYYMMDD-HHMM>_rag_<cfgsha8>/`` (test campaign) as a direct child of ``experiments_runs_dir()``, through
@@ -14,16 +14,32 @@ wrapper) are added by the next tasks of the same plan.
   git-ignored ``preflight.json``.
 * **Resumable JSONL (D-07).** ``JsonlTable`` appends one line per row, flushed and fsync'd; on resume a row whose key
   ``(item_id, condition, lang, fingerprint)`` already exists is skipped. One writer per file: the table does no locking.
+* **Protocol gate (D-09).** ``commit_state`` classifies a config file as ``committed``, ``untracked``, ``staged_only`` or
+  ``modified`` with ``git ls-files --error-unmatch`` and ``git diff --quiet HEAD -- <file>`` (argument lists, no shell, run in
+  the file's own repository). ``require_committed`` refuses anything but ``committed`` (``protocol_not_frozen``);
+  ``require_unchanged`` refuses a sha256 that differs from the recorded one (``protocol_changed``).
+* **Fingerprints (D-01, F-20).** ``rcfg_payload`` / ``gcfg_payload`` / ``scfg_payload`` build the hashed identities (``gcfg``
+  embeds the rcfg fingerprint, ``scfg`` embeds the gcfg fingerprint); ``live_fingerprints`` recomputes them from live
+  artefacts and ``check_drift`` compares with the recorded values (``config_drift``, exit 2).
+* **Test access (D-10, F-01).** ``acquire_test_access`` wraps the Phase 5 ``TestLock`` with ONE joint subject per lock, built
+  only from ``frozen.joint``: ``rag_gold_v1`` is ``{kind: rag_gold, rcfg, gcfg, protocol_prereg_sha256}`` and ``safety_v1`` is
+  ``{kind: safety, scfg, protocol_prereg_sha256}``. A different subject needs ``new_access`` with a reason (Phase 5 rule 3).
+* **Slide guard (D-05).** ``assert_not_test_slide`` reads the label CSV and refuses a test slide (``test_slide_refused``).
 """
 
 from __future__ import annotations
 
+import csv
+import dataclasses
+import hashlib
 import json
 import os
 import re
-from collections.abc import Iterator, Mapping, Sequence
+import subprocess
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +47,17 @@ from wsi_ai.evaluation.rag_config import (  # noqa: F401 - re-exported: rag_run.
     EXIT_BY_CODE,
     EvalError,
     LoadedConfig,
+    RagFrozen,
     ResolvedPaths,
 )
+from wsi_ai.evaluation.records import FINGERPRINT_PATTERN, config_fingerprint
 from wsi_ai.evaluation.run_manifest import make_run_id, write_run_manifest
+from wsi_ai.evaluation.test_lock import (
+    TestAccessGrant,
+    TestAccessRefused,
+    TestLock,
+    write_test_access_record,
+)
 from wsi_ai.runtime import paths as rt_paths
 
 RUN_KINDS = ("ragdev", "rag")
@@ -245,3 +269,387 @@ class JsonlTable:
             for line in handle:
                 if line.strip():
                     yield json.loads(line)
+
+
+# --------------------------------------------------------------------------- protocol commit gate (D-09)
+COMMIT_STATES = ("committed", "untracked", "staged_only", "modified")
+_GIT_TIMEOUT_S = 30
+_GIT_ENV_DROP = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+)
+
+
+def _git(directory: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run ``git`` with an argument list (never a shell) in *directory*, ignoring inherited repository variables."""
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP}
+    try:
+        return subprocess.run(
+            ["git", "--literal-pathspecs", *args],
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise EvalError("internal", "git could not be run to check the protocol commit state") from exc
+
+
+def commit_state(path: Path | str) -> str:
+    """Classify *path* as ``committed``, ``untracked``, ``staged_only`` or ``modified`` (D-09).
+
+    * not known to the index (or not inside a repository): ``untracked``;
+    * in the index but absent from ``HEAD``: ``staged_only`` (a plain ``git diff --quiet`` would miss it);
+    * ``git diff --quiet HEAD -- <file>`` differs (a working-tree or a staged edit): ``modified``;
+    * otherwise ``committed``. A missing file is ``protocol_not_frozen``.
+    """
+    target = Path(path)
+    if not target.is_file():
+        raise EvalError("protocol_not_frozen", "the file to check does not exist")
+    directory, name = target.resolve().parent, target.name
+    if _git(directory, "rev-parse", "--is-inside-work-tree").returncode != 0:
+        return "untracked"
+    if _git(directory, "ls-files", "--error-unmatch", "--", name).returncode != 0:
+        return "untracked"
+    in_head = _git(directory, "ls-tree", "--name-only", "HEAD", "--", name)
+    if in_head.returncode != 0 or not in_head.stdout.strip():
+        return "staged_only"
+    diff = _git(directory, "diff", "--quiet", "HEAD", "--", name)
+    if diff.returncode == 0:
+        return "committed"
+    if diff.returncode == 1:
+        return "modified"
+    raise EvalError("internal", "git diff failed while checking the protocol commit state")
+
+
+def require_committed(path: Path | str, *, what: str = "protocol") -> str:
+    """Refuse (``protocol_not_frozen``, exit 2) unless *path* is committed and identical to ``HEAD``; returns its sha256."""
+    state = commit_state(path)
+    if state != "committed":
+        raise EvalError(
+            "protocol_not_frozen",
+            f"the {what} file is {state}; commit it before any human label or held-out command "
+            "(git ls-files --error-unmatch and git diff --quiet HEAD must both pass)",
+        )
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def require_unchanged(path: Path | str, recorded_sha256: str, *, what: str = "protocol") -> str:
+    """Refuse (``protocol_changed``, exit 2) when the file's sha256 differs from the recorded one; returns the sha256."""
+    if not isinstance(recorded_sha256, str) or _SHA256_PATTERN.fullmatch(recorded_sha256) is None:
+        raise ValueError("recorded_sha256 must be 64 lowercase hex characters")
+    target = Path(path)
+    if not target.is_file():
+        raise EvalError("protocol_not_frozen", f"the {what} file does not exist")
+    actual = hashlib.sha256(target.read_bytes()).hexdigest()
+    if actual != recorded_sha256:
+        raise EvalError(
+            "protocol_changed",
+            f"the {what} file changed after it was recorded (recorded {recorded_sha256[:12]}, now {actual[:12]})",
+        )
+    return actual
+
+
+_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+
+# --------------------------------------------------------------------------- fingerprints and drift (D-01, F-20)
+def _text(name: str, value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
+
+
+def _fingerprint_of(prefix: str, value: object, name: str) -> str:
+    match = FINGERPRINT_PATTERN.fullmatch(value) if isinstance(value, str) else None
+    if match is None or match.group(1) != prefix:
+        raise ValueError(f"{name} must be a {prefix}_<16 hex> fingerprint")
+    return str(value)
+
+
+def _plain_mapping(value: object, name: str) -> dict[str, Any]:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    if isinstance(value, Mapping) and value:
+        return dict(value)
+    raise ValueError(f"{name} must be a RetrieverConfig-like dataclass or a non-empty mapping")
+
+
+def rcfg_payload(
+    *,
+    index_id: str,
+    vectors_id: str,
+    corpus_version: str,
+    kg_version: str,
+    embedder: Mapping[str, str],
+    qf_version: str,
+    retriever_version: str,
+    retriever_config: object,
+) -> dict[str, Any]:
+    """The hashed retrieval identity (D-01): index, vectors, corpus, KG, embedder, query formulation, retriever and its config.
+
+    *retriever_config* is the whole ``dataclasses.asdict(RetrieverConfig)`` (F-20), so tau is ``similarity_floor`` and a changed
+    ``w_kg``, ``k_vec``, ``rrf_k``, ``max_items``, ``max_tokens_est`` or ``per_source_cap`` changes the fingerprint.
+    """
+    if not isinstance(embedder, Mapping):
+        raise ValueError("embedder must be a mapping with model and digest")  # noqa: TRY004 - contract is ValueError
+    return {
+        "index_id": _text("index_id", index_id),
+        "vectors_id": _text("vectors_id", vectors_id),
+        "corpus_version": _text("corpus_version", corpus_version),
+        "kg_version": _text("kg_version", kg_version),
+        "embedder": {"model": _text("embedder.model", embedder.get("model")), "digest": _text("embedder.digest", embedder.get("digest"))},
+        "qf_version": _text("qf_version", qf_version),
+        "retriever_version": _text("retriever_version", retriever_version),
+        "retriever_config": _plain_mapping(retriever_config, "retriever_config"),
+    }
+
+
+def gcfg_payload(
+    rcfg: str,
+    *,
+    llm_model: str,
+    llm_digest: str,
+    ollama_version: str,
+    options_hash: str | Mapping[str, str],
+    prompt_set: str,
+    ruleset: str,
+    router_version: str,
+    glossary: str,
+    texts: str,
+    generation_pipeline_version: str,
+    answer_schema: str,
+) -> dict[str, Any]:
+    """The hashed generation identity (D-01): the rcfg fingerprint plus the Phase 13 pins; ``payload['rcfg']`` is the rcfg."""
+    if isinstance(options_hash, Mapping):
+        options: str | dict[str, str] = {str(k): _text(f"options_hash.{k}", v) for k, v in options_hash.items()}
+        if not options:
+            raise ValueError("options_hash must not be empty")
+    else:
+        options = _text("options_hash", options_hash)
+    return {
+        "rcfg": _fingerprint_of("rcfg", rcfg, "rcfg"),
+        "llm_model": _text("llm_model", llm_model),
+        "llm_digest": _text("llm_digest", llm_digest),
+        "ollama_version": _text("ollama_version", ollama_version),
+        "options_hash": options,
+        "prompt_set": _text("prompt_set", prompt_set),
+        "ruleset": _text("ruleset", ruleset),
+        "router_version": _text("router_version", router_version),
+        "glossary": _text("glossary", glossary),
+        "texts": _text("texts", texts),
+        "generation_pipeline_version": _text("generation_pipeline_version", generation_pipeline_version),
+        "answer_schema": _text("answer_schema", answer_schema),
+    }
+
+
+def scfg_payload(gcfg: str, *, suite_sha256: str) -> dict[str, Any]:
+    """The hashed safety identity (D-01): the gcfg fingerprint plus the safety-suite sha256."""
+    if not isinstance(suite_sha256, str) or _SHA256_PATTERN.fullmatch(suite_sha256) is None:
+        raise ValueError("suite_sha256 must be 64 lowercase hex characters")
+    return {"gcfg": _fingerprint_of("gcfg", gcfg, "gcfg"), "suite_sha256": suite_sha256}
+
+
+def live_generation_identity(settings: Any = None, *, ollama_version: str, knowledge_dir: Path | str | None = None) -> dict[str, Any]:
+    """The ``gcfg_payload`` keyword set read from the live Phase 13 artefacts (D-01).
+
+    The pins come from ``wsi_ai.generation.identity.components_for`` for both kinds, so the ruleset, router, prompt-set,
+    glossary and text-set ``version@sha256`` values and the pinned LLM digest are exactly the ones the answer ids hash. The
+    retrieval components are constants here because ``rcfg`` already covers them. *ollama_version* is passed in by the caller
+    (the host probe belongs to the preflight, not to this pure function).
+    """
+    from wsi_ai.generation.config import GenerationSettings
+    from wsi_ai.generation.glossary import load_glossary
+    from wsi_ai.generation.identity import components_for
+    from wsi_ai.generation.safety_texts import load_text_set
+
+    resolved_settings = settings if settings is not None else GenerationSettings()
+    glossary = load_glossary(Path(knowledge_dir) if knowledge_dir is not None else rt_paths.knowledge_dir())
+    texts = load_text_set()
+    placeholder = {key: "-" for key in ("index_id", "kg_version", "qf_version", "retriever_version", "embedding_model_id")}
+    placeholder["retrieval_signature"] = "-"
+    built = {
+        kind: components_for(
+            kind,
+            inference_id="inf_" + "0" * 16,
+            index_identity=placeholder,
+            language="en",
+            synthetic=False,
+            settings=resolved_settings,
+            texts=texts,
+            glossary=glossary,
+            question_id_text=None if kind == "insight" else "-",
+        )
+        for kind in ("insight", "followup")
+    }
+    insight = built["insight"]
+    return {
+        "llm_model": insight.llm_model,
+        "llm_digest": insight.llm_digest_pinned,
+        "ollama_version": _text("ollama_version", ollama_version),
+        "options_hash": {kind: components.options_hash for kind, components in built.items()},
+        "prompt_set": insight.prompt_set,
+        "ruleset": insight.ruleset,
+        "router_version": built["followup"].router,
+        "glossary": insight.glossary,
+        "texts": insight.texts,
+        "generation_pipeline_version": insight.generation_version,
+        "answer_schema": insight.answer_schema,
+    }
+
+
+def live_fingerprints(
+    *,
+    rcfg_identity: Mapping[str, Any],
+    generation: Mapping[str, Any],
+    suite_sha256: str | None = None,
+) -> dict[str, str]:
+    """Recompute ``{rcfg, gcfg[, scfg]}`` from live artefacts (D-01).
+
+    *rcfg_identity* is the keyword set of :func:`rcfg_payload`, *generation* the keyword set of :func:`gcfg_payload` without
+    ``rcfg`` (see :func:`live_generation_identity`); ``scfg`` is present only when *suite_sha256* is given.
+    """
+    rcfg = config_fingerprint("rcfg_", rcfg_payload(**rcfg_identity))
+    gcfg = config_fingerprint("gcfg_", gcfg_payload(rcfg, **generation))
+    out = {"rcfg": rcfg, "gcfg": gcfg}
+    if suite_sha256 is not None:
+        out["scfg"] = config_fingerprint("scfg_", scfg_payload(gcfg, suite_sha256=suite_sha256))
+    return out
+
+
+def check_drift(recorded: Mapping[str, str], live: Mapping[str, str]) -> None:
+    """Raise ``config_drift`` (exit 2) when a recorded fingerprint differs from, or is missing in, the live set (D-01)."""
+    drifted = sorted(name for name, value in recorded.items() if live.get(name) != value)
+    if drifted:
+        detail = "; ".join(f"{name}: recorded {recorded[name]}, live {live.get(name, 'unavailable')}" for name in drifted)
+        raise EvalError("config_drift", f"the live configuration differs from the recorded one ({detail})")
+
+
+# --------------------------------------------------------------------------- joint-subject test access (D-10, F-01)
+LOCK_KINDS: dict[str, str] = {"rag_gold_v1": "rag_gold", "safety_v1": "safety"}
+
+
+def test_set_sha256(ids: Iterable[str]) -> str:
+    """sha256 of the sorted ids joined by newlines (the Phase 5 test-set identity)."""
+    values = list(ids)
+    if not values or any(not isinstance(v, str) or not v for v in values):
+        raise ValueError("test ids must be a non-empty list of non-empty strings")
+    return hashlib.sha256("\n".join(sorted(values)).encode("utf-8")).hexdigest()
+
+
+test_set_sha256.__test__ = False  # type: ignore[attr-defined]  # not a pytest test despite the name
+
+
+def joint_subject(lock_name: str, frozen: RagFrozen, prereg_sha: str) -> dict[str, str]:
+    """The ONE subject of a lock, built only from ``frozen.joint`` (F-01).
+
+    A missing joint block is ``protocol_not_frozen``. The joint ``rcfg`` must equal ``gcfg_payload['rcfg']`` and each recorded
+    fingerprint must be the fingerprint of its payload, otherwise ``config_drift`` (D-10): all test runs share one rcfg.
+    """
+    if lock_name not in LOCK_KINDS:
+        raise ValueError(f"lock_name must be one of {sorted(LOCK_KINDS)}")
+    if not isinstance(prereg_sha, str) or _SHA256_PATTERN.fullmatch(prereg_sha) is None:
+        raise ValueError("prereg_sha must be 64 lowercase hex characters")
+    joint = frozen.joint
+    if joint is None:
+        raise EvalError("protocol_not_frozen", "the joint freeze is missing; run freeze --stage joint and commit it first")
+    embedded = joint.gcfg_payload.get("rcfg")
+    if embedded != joint.rcfg:
+        raise EvalError("config_drift", f"the joint rcfg ({joint.rcfg}) differs from the rcfg embedded in the gcfg payload ({embedded})")
+    if config_fingerprint("gcfg_", joint.gcfg_payload) != joint.gcfg:
+        raise EvalError("config_drift", "the joint gcfg is not the fingerprint of its recorded payload")
+    if lock_name == "rag_gold_v1":
+        return {"kind": "rag_gold", "rcfg": joint.rcfg, "gcfg": joint.gcfg, "protocol_prereg_sha256": prereg_sha}
+    if joint.scfg_payload is not None:
+        if joint.scfg_payload.get("gcfg") != joint.gcfg:
+            raise EvalError("config_drift", "the scfg payload embeds a different gcfg than the joint freeze")
+        if config_fingerprint("scfg_", joint.scfg_payload) != joint.scfg:
+            raise EvalError("config_drift", "the joint scfg is not the fingerprint of its recorded payload")
+    return {"kind": "safety", "scfg": joint.scfg, "protocol_prereg_sha256": prereg_sha}
+
+
+def acquire_test_access(
+    lock_name: str,
+    test_ids: Iterable[str],
+    frozen: RagFrozen,
+    *,
+    run_dir: Path,
+    run_id: str,
+    prereg_sha: str,
+    dry_run: bool,
+    new_access: bool = False,
+    reason: str | None = None,
+    locks_root: Path | None = None,
+) -> TestAccessGrant:
+    """Take (or repeat) the held-out access of one lock with its joint subject and record it in the run (D-10, F-01).
+
+    The lock is ``TestLock(lock_name, test_set_sha256(test_ids), root=<eval_locks_dir>)`` (Phase 5, unchanged). The same joint
+    subject is the same access (``is_new`` False); a different subject needs ``new_access`` and a reason of at least
+    ``MIN_REASON_CHARS`` non-space characters. The grant is written to ``<run_dir>/test/test_access/<lock_name>.json``
+    (Phase 5's writer confines access records to ``test/``).
+    """
+    subject = joint_subject(lock_name, frozen, prereg_sha)
+    lock = TestLock(lock_name, test_set_sha256(test_ids), root=locks_root if locks_root is not None else rt_paths.eval_locks_dir())
+    try:
+        grant = lock.acquire(
+            subject,
+            subject_kind=subject["kind"],
+            run_id=run_id,
+            honesty_level="SYNTHETIC-TESTED" if dry_run else "REAL-VERIFIED",
+            protocol_sha256=prereg_sha,
+            new_access=new_access,
+            reason=reason,
+        )
+    except TestAccessRefused as exc:
+        raise EvalError(
+            "test_access_refused",
+            f"{exc} reason_code={exc.reason_code}; a new subject needs --new-test-access with a reason of at least "
+            "10 non-space characters",
+        ) from exc
+    write_test_access_record(Path(run_dir), grant, relpath=f"test/test_access/{lock_name}.json")
+    return grant
+
+
+# --------------------------------------------------------------------------- D-05 slide guard
+@lru_cache(maxsize=8)
+def _label_splits(path: str, mtime_ns: int, size: int) -> dict[str, frozenset[str]]:
+    del mtime_ns, size  # cache key only: an edited CSV is re-read
+    try:
+        with open(path, encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            columns = set(reader.fieldnames or ())
+            if not {"slide_id", "split"} <= columns:
+                raise EvalError("internal", "the label CSV must have slide_id and split columns")
+            splits: dict[str, set[str]] = {}
+            for row in reader:
+                splits.setdefault((row["slide_id"] or "").strip(), set()).add((row["split"] or "").strip().lower())
+    except OSError as exc:
+        raise EvalError("internal", "the label CSV cannot be read") from exc
+    return {slide: frozenset(values) for slide, values in splits.items()}
+
+
+def assert_not_test_slide(slide_id: str, label_csv: Path | str, *, allow_non_cohort: bool = False) -> None:
+    """Refuse (``test_slide_refused``, exit 2) a slide whose label-CSV split is ``test`` (D-05).
+
+    A slide missing from the CSV is refused too unless *allow_non_cohort* (the CMU-1 benchmark path); a listed test slide is
+    refused either way, and a slide listed under several splits is refused when any of them is ``test``.
+    """
+    path = Path(label_csv)
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise EvalError("internal", "the label CSV cannot be read") from exc
+    splits = _label_splits(str(path), stat.st_mtime_ns, stat.st_size).get(slide_id.strip())
+    if splits is None:
+        if allow_non_cohort:
+            return
+        raise EvalError("test_slide_refused", f"slide {slide_id} is not in the label CSV; only development slides reach M1")
+    if "test" in splits:
+        raise EvalError("test_slide_refused", f"slide {slide_id} belongs to the held-out test split and never reaches M1")
