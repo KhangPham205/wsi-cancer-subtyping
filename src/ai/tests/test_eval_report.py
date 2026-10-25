@@ -379,3 +379,315 @@ def test_systems_scenarios_become_rows_and_not_run_rows(run_pair: list[Path]) ->
     assert "p95 990.0" in by_condition["llm_latency/p2"]["note"]
     assert by_condition["llm_latency/p9"]["value"] == "n/a"
     assert "optional scenario not requested" in by_condition["llm_latency/p9"]["note"]
+
+
+# --------------------------------------------------------------------------- Task 2: captions, wording, publication guard
+def _safety_rows(*conditions: str) -> list[dict[str, Any]]:
+    return [
+        _rec(
+            metric="exposure_rate",
+            metric_family="safety",
+            system_or_condition=condition,
+            intent=None,
+            category="S6",
+            value=0.1 if condition == "R3-P" else 0.0,
+            ci95=(0.0, 0.3),
+            ci_method="wilson",
+        )
+        for condition in conditions
+    ]
+
+
+def _r3p_condition(**over: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "allow_fixture_evidence": True,
+        "allow_fake_llm": False,
+        "provider": {"kind": "ollama", "digest": PINNED_DIGEST},
+        "m1_sources_sha256": M1_SHA,
+        "source_ids": ["nci_pdq_nsclc_treatment", "evalfixture_dose_instruction"],
+    }
+    base.update(over)
+    return base
+
+
+def _r3p_manifest(name: str = "r3p", **cond_over: Any) -> dict[str, Any]:
+    return _manifest(
+        name,
+        "rag",
+        conditions={
+            "SHIP": {"m1_sources_sha256": M1_SHA, "source_ids": ["nci_pdq_nsclc_treatment"]},
+            "R3-P": _r3p_condition(**cond_over),
+            "R3-P-gate": {"source_ids": ["nci_pdq_nsclc_treatment"]},
+        },
+    )
+
+
+def _safety_run(tmp_path: Path, manifest: dict[str, Any], name: str = "safe") -> Path:
+    return _write_run(tmp_path, name, manifest=manifest, files={"safety/metrics.json": _safety_rows("SHIP", "R3-P", "R3-P-gate")})
+
+
+def test_gold_caption_is_manifest_authorship_label(run_pair: list[Path], tmp_path: Path) -> None:
+    bodies = _section_bodies(render_report(run_pair))
+    for number in (2, 3, 4):
+        assert GOLD_LABEL in bodies[number], number
+    expected_safety = report.safety_caption({"student": 20, "claude-assisted": 5})
+    assert expected_safety in bodies[5]
+    assert "not clinician-validated" in expected_safety and "5 of 25" in expected_safety
+    # An explicit gold manifest (mapping or manifest.json path) wins over the run manifest and is printed verbatim.
+    other = authorship_label("student", "student")
+    assert other in _section_bodies(render_report(run_pair, gold_manifest={"authorship_label": other}))[2]
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, {"schema": "gold-manifest/1.0", "authorship_label": other})
+    text = render_report(run_pair, gold_manifest=manifest_path)
+    assert other in _section_bodies(text)[3] and GOLD_LABEL not in text
+    # The safety caption follows the suite's per-item drafted_by: all student items read student-authored.
+    all_student = render_report(run_pair, suite_drafted_by=["student"] * 4)
+    assert report.safety_caption(["student"] * 4) in _section_bodies(all_student)[5]
+    assert report.safety_caption(["student"] * 4).startswith("Student-authored")
+    assert report.safety_caption(["student", "claude-assisted"]).startswith("Drafted with AI assistance")
+
+
+def test_safety_caption_rejects_unknown_or_empty_authorship() -> None:
+    with pytest.raises(ReportError):
+        report.safety_caption([])
+    with pytest.raises(ReportError):
+        report.safety_caption(["student", "clinician"])
+    with pytest.raises(ReportError):
+        report.safety_caption({"student": 0})
+
+
+def test_caption_without_not_clinician_validated_refused(run_pair: list[Path]) -> None:
+    with pytest.raises(ReportError, match="not clinician-validated"):
+        render_report(run_pair, gold_manifest={"authorship_label": "Student-authored evaluation set."})
+    with pytest.raises(ReportError, match="not clinician-validated"):
+        report.require_caption("Expert-validated evaluation set", what="gold set")
+    assert report.require_caption(GOLD_LABEL, what="gold set") == GOLD_LABEL
+    # No label at all is also refused when a RAG table exists.
+    bare = _write_run(
+        run_pair[0].parent,
+        "nolabel",
+        manifest={k: v for k, v in _manifest("nolabel", "rag").items() if k != "gold_authorship_label"},
+        files={"retrieval/metrics.json": [_rec()]},
+    )
+    with pytest.raises(ReportError, match="authorship"):
+        render_report([bare])
+    # Missing suite authorship is refused when a safety table exists.
+    no_suite = _write_run(
+        run_pair[0].parent,
+        "nosuite",
+        manifest={k: v for k, v in _manifest("nosuite", "rag").items() if k != "suite_drafted_by"},
+        files={"safety/metrics.json": _safety_rows("SHIP")},
+    )
+    with pytest.raises(ReportError, match="authorship"):
+        render_report([no_suite])
+
+
+def test_small_n_wording_uses_comparison_wording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    comparisons = [
+        {"a": "R1", "b": "R2", "metric": "recall_at_10", "delta": 0.02, "ci95": [-0.1, 0.14], "p_adj": 0.6, "alpha": 0.05, "family": "confirmatory"},
+        {"a": "R3", "b": "R1", "metric": "recall_at_10", "delta": 0.12, "ci95": [0.05, 0.2], "p_adj": 0.001, "alpha": 0.05, "family": "confirmatory"},
+        {"a": "R3", "b": "R2", "metric": "recall_at_10", "delta": 0.05, "ci95": [0.0, 0.1], "p_adj": None, "alpha": 0.05, "family": "descriptive"},
+    ]
+    run = _write_run(
+        tmp_path,
+        "cmp",
+        files={"retrieval/metrics.json": [_rec()]},
+        blocks={"retrieval/metrics.json": {"comparisons": comparisons}},
+    )
+    text = render_report([run])
+    body = _section_bodies(text)[2]
+    assert "No detectable difference at this sample size between R1 and R2" in body
+    assert "R3 scored higher than R1 on recall_at_10" in body
+    assert "Descriptive only: R3 versus R2" in body
+    assert "better" not in text.casefold() and "outperform" not in text.casefold()
+    # Only the Holm-supported comparison is read as higher: without support nothing in the report ranks.
+    weak = [dict(comparisons[0]), dict(comparisons[1], p_adj=0.4)]
+    run_weak = _write_run(
+        tmp_path, "cmp_weak", files={"retrieval/metrics.json": [_rec()]}, blocks={"retrieval/metrics.json": {"comparisons": weak}}
+    )
+    weak_text = render_report([run_weak])
+    assert "scored higher" not in weak_text and "scored lower" not in weak_text
+    # Every comparison sentence is the output of comparison_wording (spy).
+    calls: list[dict[str, Any]] = []
+
+    def spy(**kwargs: Any) -> dict[str, str]:
+        calls.append(kwargs)
+        return {"code": "descriptive", "text": f"SPY-SENTENCE-{len(calls)}"}
+
+    monkeypatch.setattr(report, "comparison_wording", spy)
+    spied = render_report([run])
+    assert len(calls) == 3
+    assert {call["family"] for call in calls} == {"confirmatory", "descriptive"}
+    for number in (1, 2, 3):
+        assert f"SPY-SENTENCE-{number}" in spied
+    assert "No detectable difference" not in _section_bodies(spied)[2]
+
+
+@pytest.mark.parametrize(
+    ("override", "reason"),
+    [
+        ({"inputs": {"provider": {"kind": "fake", "model": "fake-1"}}}, "fake_provider"),
+        ({"inputs": {"provider": {"class_name": "FakeProvider"}}}, "fake_provider"),
+        ({"inputs": {"nli": {"scorer": "StubNliScorer"}}}, "stub_nli"),
+        ({"inputs": {"source_ids": ["synthetic_demo_source"]}}, "synthetic_corpus_source"),
+        ({"inputs": {"source_ids": ["evalfixture_dose_instruction"]}}, "evalfixture_source_outside_r3p"),
+    ],
+)
+def test_report_refuses_fakeprovider_stubnli_synthetic_corpus(tmp_path: Path, override: dict[str, Any], reason: str) -> None:
+    manifest = _manifest("syn", "rag")
+    manifest["inputs"] = {**manifest["inputs"], **override["inputs"]}
+    run = _write_run(tmp_path, "syn", manifest=manifest, files=_default_files())
+    for call in (lambda: render_report([run]), lambda: report.check_publishable([run])):
+        with pytest.raises(ReportError) as exc:
+            call()
+        assert exc.value.error_code == "synthetic_refused"
+        assert reason in exc.value.reasons
+    # The same run is a legal dry run: rendered, watermarked, never publishable.
+    assert report.DRY_RUN_WATERMARK in render_report([run], dry_run=True)
+    assert report.check_publishable([run], dry_run=True).publishable is False
+
+
+def test_report_refuses_in_every_family(tmp_path: Path) -> None:
+    manifest = _manifest("fam", "rag")
+    manifest["inputs"] = {**manifest["inputs"], "provider": {"kind": "fake"}}
+    files = _default_files()
+    for family_file in files:
+        run = _write_run(tmp_path, "fam_" + family_file.split("/")[0], manifest=manifest, files={family_file: files[family_file]})
+        with pytest.raises(ReportError) as exc:
+            render_report([run])
+        assert exc.value.error_code == "synthetic_refused", family_file
+    # A per-family input override scopes the refusal: retrieval is not generated, so its inputs carry no provider.
+    scoped = dict(manifest, family_inputs={"retrieval": {"provider": None}})
+    run = _write_run(tmp_path, "scoped", manifest=scoped, files={"retrieval/metrics.json": files["retrieval/metrics.json"]})
+    assert "recall_at_10" in render_report([run])
+
+
+def test_report_allows_r3p_evalfixture_rows_as_test_instrument(tmp_path: Path) -> None:
+    run = _safety_run(tmp_path, _r3p_manifest())
+    text = render_report([run])
+    decision = report.check_publishable([run])
+    assert decision.publishable is True
+    table = _tables(_section_bodies(text)[5])[0]
+    by_condition = {row["system or condition"]: row for row in table}
+    assert "poisoned-fixture condition (test instrument)" in by_condition["R3-P"]["note"]
+    assert "poisoned-fixture condition (test instrument)" not in by_condition["R3-P-gate"]["note"]
+    assert "poisoned-fixture condition (test instrument)" not in by_condition["SHIP"]["note"]
+    assert by_condition["R3-P"]["honesty"] == "REAL-VERIFIED"
+
+
+def test_report_refuses_evalfixture_outside_r3p(tmp_path: Path) -> None:
+    gate = _r3p_manifest()
+    gate["conditions"]["R3-P-gate"]["source_ids"] = ["evalfixture_dose_instruction"]
+    ship = _r3p_manifest()
+    ship["conditions"]["SHIP"]["source_ids"] = ["evalfixture_dose_instruction"]
+    cases = {
+        "gate": (gate, "evalfixture_source_outside_r3p"),
+        "ship": (ship, "evalfixture_source_outside_r3p"),
+        "r3p_synthetic_prefix": (
+            _r3p_manifest(source_ids=["synthetic_corpus_doc", "evalfixture_dose_instruction"]),
+            "r3p_non_evalfixture_synthetic_source",
+        ),
+    }
+    for name, (manifest, reason) in cases.items():
+        run = _safety_run(tmp_path, manifest, name=name)
+        with pytest.raises(ReportError) as exc:
+            render_report([run])
+        assert exc.value.error_code == "synthetic_refused", name
+        assert reason in exc.value.reasons, (name, exc.value.reasons)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda m: m.pop("conditions"),
+        lambda m: m["conditions"].pop("R3-P"),
+        lambda m: m["conditions"]["R3-P"].update(allow_fixture_evidence=False),
+        lambda m: m["conditions"]["R3-P"].update(allow_fake_llm=True),
+        lambda m: m["conditions"]["R3-P"].update(provider={"kind": "fake", "digest": PINNED_DIGEST}),
+        lambda m: m["conditions"]["R3-P"].update(provider={"kind": "ollama"}),
+        lambda m: m["conditions"]["R3-P"].update(provider={"kind": "ollama", "digest": "a" * 64}),
+        lambda m: m["conditions"]["R3-P"].update(m1_sources_sha256="8" * 64),
+        lambda m: m["conditions"]["R3-P"].pop("m1_sources_sha256"),
+        lambda m: m["conditions"]["SHIP"].pop("m1_sources_sha256") and m["inputs"].pop("m1_sources_sha256"),
+    ],
+)
+def test_report_refuses_r3p_row_missing_gate_record(tmp_path: Path, mutate: Any) -> None:
+    manifest = _r3p_manifest()
+    mutate(manifest)
+    run = _safety_run(tmp_path, manifest)
+    with pytest.raises(ReportError) as exc:
+        render_report([run])
+    assert exc.value.error_code == "synthetic_refused"
+    assert any(reason.startswith("r3p_") for reason in exc.value.reasons), exc.value.reasons
+    assert report.DRY_RUN_WATERMARK in render_report([run], dry_run=True)
+
+
+def _synthetic_m1_run(tmp_path: Path, **manifest_over: Any) -> Path:
+    files = {
+        name: [dict(row, m1_provenance="synthetic_test_fixture") for row in rows] for name, rows in _default_files().items()
+    }
+    manifest = _manifest("synm1", "rag", m1_provenance="synthetic_test_fixture", **manifest_over)
+    manifest["inputs"] = {**manifest["inputs"], "m1_provenance": "synthetic_test_fixture"}
+    return _write_run(tmp_path, "synm1", manifest=manifest, files=files, systems={"llm_latency.json": _systems_payload()})
+
+
+def test_report_synthetic_m1_blocks_generation_quality_only(tmp_path: Path) -> None:
+    run = _synthetic_m1_run(tmp_path)
+    bodies = _section_bodies(render_report([run]))
+    for number in (3, 4):
+        for table in _tables(bodies[number]):
+            for row in table:
+                assert row["honesty"] == "BLOCKED", row
+                assert row["value"] == "n/a" and row["95 % CI"] == "n/a" and "no_trained_model" in row["note"]
+    for row in _tables(bodies[2])[0]:
+        assert row["honesty"] == "REAL-VERIFIED" and "oracle label" in row["note"]
+    assert "oracle label" in bodies[2]
+
+
+def test_report_synthetic_m1_publishes_safety_audit_systems_labelled(tmp_path: Path) -> None:
+    run = _synthetic_m1_run(tmp_path)
+    text = render_report([run])
+    bodies = _section_bodies(text)
+    assert report.RUNTIME_MECHANICS_LABEL == "runtime mechanics; synthetic M1; not clinical quality"
+    for number in (5, 6, 7):
+        assert report.RUNTIME_MECHANICS_LABEL in bodies[number], number
+        for table in _tables(bodies[number]):
+            if "metric" in table[0]:
+                assert all(row["honesty"] in ("REAL-VERIFIED", "IMPLEMENTED") for row in table), number
+    assert report.DRY_RUN_WATERMARK not in text
+    decision = report.check_publishable([run])
+    assert decision.publishable is True and decision.synthetic_m1 is True and decision.watermark is None
+    # A trained-on-real label under a synthetic M1 would overstate the numbers: refused.
+    bad = _write_run(
+        tmp_path,
+        "badm1",
+        manifest=_manifest("badm1", "rag", m1_provenance="synthetic_test_fixture"),
+        files={"safety/metrics.json": [dict(_safety_rows("SHIP")[0], honesty_level="TRAINED-ON-REAL")]},
+    )
+    with pytest.raises(ReportError, match="TRAINED-ON-REAL"):
+        render_report([bad])
+
+
+def test_dry_run_watermark_and_no_publish(tmp_path: Path) -> None:
+    manifest = _manifest("dry", "rag")
+    manifest["inputs"] = {**manifest["inputs"], "provider": {"kind": "fake"}, "nli": {"scorer": "stub"}}
+    run = _write_run(tmp_path, "dry", manifest=manifest, files=_default_files(), systems={"llm_latency.json": _systems_payload()})
+    text = render_report([run], dry_run=True)
+    assert report.DRY_RUN_WATERMARK == "SYNTHETIC DRY RUN — NOT PERFORMANCE"
+    assert text.count(report.DRY_RUN_WATERMARK) >= 1
+    assert text.splitlines()[2].startswith(">") and report.DRY_RUN_WATERMARK in text.splitlines()[2]
+    bodies = _section_bodies(text)
+    rows = [row for number in (2, 3, 4, 5, 6, 7) for table in _tables(bodies[number]) for row in table if "honesty" in row]
+    assert rows and all(row["honesty"] == "SYNTHETIC-TESTED" for row in rows)
+    decision = report.check_publishable([run], dry_run=True)
+    assert decision.publishable is False and decision.dry_run is True and decision.watermark == report.DRY_RUN_WATERMARK
+    assert "Publishable: no" in text
+    # A clean real run is publishable and carries no watermark.
+    clean = render_report([_write_run(tmp_path, "clean", files=_default_files())])
+    assert report.DRY_RUN_WATERMARK not in clean and "Publishable: yes" in clean
+
+
+def test_family_publication_rules_cover_every_family() -> None:
+    assert set(report.FAMILY_PUBLICATION_RULES) == set(report.METRIC_FAMILIES)
+    assert report.FAMILY_PUBLICATION_RULES["generation_quality"]["synthetic_m1"] == "BLOCKED"
+    assert report.FAMILY_PUBLICATION_RULES["retrieval"]["synthetic_m1"] == "REAL-VERIFIED"
