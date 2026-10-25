@@ -193,8 +193,10 @@ def test_profile_api_cprofile_writes_pstats_only_under_the_runs_dir(
     out = tmp_path / "cprof.json"
     assert _run(profile_api, "--synthetic", str(slide_root), "--repeats", "2", "--cprofile", "--out", str(out)) == 0
     stats = sorted(tmp_path.rglob("*.pstats"))  # WSI_EXPERIMENTS_RUNS_DIR is tmp_path in the test environment
-    assert [path.name for path in stats] == ["get_api_slides.pstats"]
-    assert stats[0].parent.name.endswith("_profile_api") and stats[0].parent.parent == tmp_path
+    # One file per measured route: no inference in this fixture, so only the id-free routes (assistant status since the
+    # Phase 14 merge, and the slide list) are timed.
+    assert [path.name for path in stats] == ["get_api_assistant_status.pstats", "get_api_slides.pstats"]
+    assert all(path.parent.name.endswith("_profile_api") and path.parent.parent == tmp_path for path in stats)
     assert not list(slide_root.rglob("*.pstats"))
 
 

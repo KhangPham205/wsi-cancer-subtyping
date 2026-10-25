@@ -373,8 +373,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         from app.main import create_app
 
+        guarded = {"data": dirs.data, "processed": dirs.processed}
+        if synthetic:
+            # The write routes (writes_processed) are profiled on a synthetic root only, and there on a scratch copy of
+            # its processed directory, so the fixture root itself stays under the same read-only snapshot proof.
+            work_processed = scratch / "processed"
+            shutil.copytree(dirs.processed, work_processed, symlinks=True)
+            dirs = Dirs(dirs.data, work_processed, dirs.models, dirs.encoders)
         settings = build_settings(dirs, scratch, synthetic=synthetic)
-        before = {"data": snapshot_tree(dirs.data), "processed": snapshot_tree(dirs.processed)}
+        before = {label: snapshot_tree(path) for label, path in guarded.items()}
         cprofile_dir = None
         if args.cprofile:
             stamp = datetime.now().strftime("%Y%m%d-%H%M")
@@ -382,7 +389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with TestClient(create_app(settings), raise_server_exceptions=False) as client:
             ids = discover_ids(client)
             rows = measure_routes(client, ids, repeats=args.repeats, cprofile_dir=cprofile_dir, real_mode=not synthetic)
-        after = {"data": snapshot_tree(dirs.data), "processed": snapshot_tree(dirs.processed)}
+        after = {label: snapshot_tree(path) for label, path in guarded.items()}
         changed = {label: diff_snapshots(before[label], after[label]) for label in before}
         if any(changed.values()):
             shown = {label: items[:MAX_REPORTED_CHANGES] for label, items in changed.items() if items}
