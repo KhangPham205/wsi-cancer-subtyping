@@ -409,3 +409,173 @@ def test_nli_truncation_counted() -> None:
     assert NliResult("neutral", (0.2, 0.6, 0.2), truncated=True).truncated is True
     with pytest.raises(ValueError):
         NliResult("maybe", (0.2, 0.6, 0.2))
+
+
+# ------------------------------------------------------------------ 17-16: pinned mDeBERTa scorer, refusals, marker
+def _fake_runtime(monkeypatch: pytest.MonkeyPatch, *, id2label: dict[int, str] | None = None):
+    """Stand-ins for torch and transformers (the backend venv has neither, D-28); records what the scorer asks for."""
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    record: dict[str, object] = {"threads": [], "tokenizer": [], "model": [], "eval": 0, "device": None}
+    labels = {0: "entailment", 1: "neutral", 2: "contradiction"} if id2label is None else id2label
+
+    class _Model:
+        config = SimpleNamespace(id2label=labels)
+
+        def eval(self) -> _Model:
+            record["eval"] = int(record["eval"]) + 1  # type: ignore[call-overload]
+            return self
+
+        def to(self, device: str) -> _Model:
+            record["device"] = device
+            return self
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = lambda n: record["threads"].append(n)  # type: ignore[attr-defined]
+    fake_transformers = types.ModuleType("transformers")
+
+    class _AutoTokenizer:
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            record["tokenizer"].append((str(path), kwargs))  # type: ignore[attr-defined]
+            return object()
+
+    class _AutoModel:
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            record["model"].append((str(path), kwargs))  # type: ignore[attr-defined]
+            return _Model()
+
+    fake_transformers.AutoTokenizer = _AutoTokenizer  # type: ignore[attr-defined]
+    fake_transformers.AutoModelForSequenceClassification = _AutoModel  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")  # restored by monkeypatch; the scorer must force it to "1"
+    return record
+
+
+def _verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.evaluation import nli_mdeberta
+
+    monkeypatch.setattr(
+        nli_mdeberta,
+        "verify_evaluator_dir",
+        lambda spec, directory, quick=False: ew.DirVerification(status="verified", files={}),
+    )
+
+
+def test_nli_runtime_missing_exit_4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from wsi_ai.evaluation.nli_mdeberta import MDebertaNliScorer
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    # transformers (or torch) not importable: ``None`` in sys.modules makes ``import`` raise ImportError.
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setitem(sys.modules, "transformers", None)
+    with pytest.raises(EvalError) as raised:
+        MDebertaNliScorer(tmp_path)
+    assert raised.value.error_code == "nli_runtime_missing"
+    assert raised.value.exit_code == 4
+    assert sys.executable in raised.value.message
+    assert json.loads(raised.value.to_json())["error"] == "nli_runtime_missing"
+    monkeypatch.undo()
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setitem(sys.modules, "transformers", object())  # present, torch missing
+    monkeypatch.setitem(sys.modules, "torch", None)
+    with pytest.raises(EvalError) as no_torch:
+        MDebertaNliScorer(tmp_path)
+    assert no_torch.value.error_code == "nli_runtime_missing"
+
+
+def test_requires_nli_model_needs_transformers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import conftest
+
+    # files verify, runtime missing -> unavailable
+    monkeypatch.setattr(conftest, "_nli_files_verify", lambda weights_dir: True)
+    monkeypatch.setattr(conftest, "_eval_runtime_importable", lambda: False)
+    assert conftest.nli_model_available(tmp_path) is False
+    # runtime importable, files do not verify -> unavailable
+    monkeypatch.setattr(conftest, "_nli_files_verify", lambda weights_dir: False)
+    monkeypatch.setattr(conftest, "_eval_runtime_importable", lambda: True)
+    assert conftest.nli_model_available(tmp_path) is False
+    # both -> available
+    monkeypatch.setattr(conftest, "_nli_files_verify", lambda weights_dir: True)
+    assert conftest.nli_model_available(tmp_path) is True
+    # the real check on an empty directory never says yes
+    monkeypatch.undo()
+    assert conftest._nli_files_verify(tmp_path) is False
+    assert conftest.requires_nli_model.name == "skipif"
+
+
+def test_mdeberta_refuses_tampered_or_missing_files_before_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.evaluation.nli_mdeberta import MDebertaNliScorer
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    record = _fake_runtime(monkeypatch)
+    spec = get_evaluator_spec("nli_mdeberta_v3_xnli")
+    with pytest.raises(EvalError) as absent:
+        MDebertaNliScorer(tmp_path)
+    assert absent.value.error_code == "evaluator_missing" and absent.value.exit_code == 4
+    for name in spec.files:
+        (tmp_path / name).write_bytes(b"tampered")
+    with pytest.raises(EvalError) as tampered:
+        MDebertaNliScorer(tmp_path)
+    assert tampered.value.error_code == "evaluator_digest_mismatch" and tampered.value.exit_code == 4
+    assert str(tmp_path) not in tampered.value.message
+    assert record["model"] == [] and record["tokenizer"] == []  # nothing was loaded from unverified files
+
+
+def test_mdeberta_loads_offline_with_pinned_kwargs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from wsi_ai.evaluation.nli import LABELS
+    from wsi_ai.evaluation.nli_mdeberta import BATCH_SIZE, MAX_LENGTH, MDebertaNliScorer
+
+    record = _fake_runtime(monkeypatch)
+    _verified(monkeypatch)
+    scorer = MDebertaNliScorer(tmp_path)
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+    assert record["threads"] == [8] and record["device"] == "cpu" and record["eval"] == 1
+    ((model_path, model_kwargs),) = record["model"]  # type: ignore[misc]
+    ((tok_path, tok_kwargs),) = record["tokenizer"]  # type: ignore[misc]
+    assert model_path == tok_path == str(tmp_path)
+    assert model_kwargs == {"local_files_only": True, "use_safetensors": True, "trust_remote_code": False}
+    assert tok_kwargs == {"local_files_only": True, "trust_remote_code": False}
+    assert (BATCH_SIZE, MAX_LENGTH) == (16, 512)
+    identity = scorer.identity()
+    assert identity["stub"] is False and identity["revision"].startswith("b5113eb3")
+    assert tuple(identity["label_order"]) == LABELS
+    json.dumps(identity)
+
+
+@pytest.mark.parametrize(
+    "id2label",
+    [
+        {0: "contradiction", 1: "neutral", 2: "entailment"},
+        {0: "entailment", 1: "contradiction", 2: "neutral"},
+        {0: "entailment", 1: "neutral"},
+        {0: "LABEL_0", 1: "LABEL_1", 2: "LABEL_2"},
+    ],
+)
+def test_mdeberta_refuses_wrong_label_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, id2label: dict[int, str]) -> None:
+    from wsi_ai.evaluation.nli_mdeberta import MDebertaNliScorer, NliLabelOrderError
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    _fake_runtime(monkeypatch, id2label=id2label)
+    _verified(monkeypatch)
+    with pytest.raises(NliLabelOrderError) as raised:
+        MDebertaNliScorer(tmp_path)
+    assert isinstance(raised.value, EvalError)
+    assert raised.value.error_code == "nli_label_order_mismatch" and raised.value.exit_code == 4
+    assert json.loads(raised.value.to_json())["error"] == "nli_label_order_mismatch"
+
+
+def test_mdeberta_accepts_string_keyed_label_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.evaluation.nli_mdeberta import MDebertaNliScorer
+
+    _fake_runtime(monkeypatch, id2label={"0": "entailment", "1": "neutral", "2": "contradiction"})  # type: ignore[dict-item]
+    _verified(monkeypatch)
+    MDebertaNliScorer(tmp_path)
