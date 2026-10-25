@@ -51,7 +51,7 @@ def cli(
     runs_dir: Path,
     *args: str,
     cwd: Path | str | None = None,
-    **env: str,
+    **env: str | tuple[str, ...],
 ) -> subprocess.CompletedProcess[str]:
     """Run ``eval_rag.py`` by absolute path with the world's environ and a private runs directory."""
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -295,6 +295,30 @@ def test_preflight_test_split_requires_frozen_joint(fresh_world: RagWorld, tmp_p
     report = _preflight_json(run_dir)
     assert report["split"] == "test" and report["checks"]["frozen_joint"]["ok"] is True
     assert "frozen_joint" in report["required"]
+
+
+def test_preflight_real_mode_refuses_the_synthetic_index_and_unreachable_digests(world: RagWorld, tmp_path: Path) -> None:
+    """Without the dry-run flag the world is judged as a real campaign: its fixture index and the port-9 Ollama fail."""
+    runs = tmp_path / "runs"
+    no_switch = {"remove": ("WSI_ALLOW_SYNTHETIC_CORPUS",)}
+    init = cli(world, runs, "init", "--kind", "ragdev", **no_switch)
+    assert init.returncode == 0, init.stderr
+    run_dir = Path(json.loads(init.stdout)["run_dir"])
+    manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["honesty_level"] == "IMPLEMENTED" and manifest["dry_run"] is False
+    # the first failing required check, in check order, decides the exit code
+    retrieval = cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", **no_switch)
+    assert retrieval.returncode == 4 and stderr_error(retrieval)["error"] == "index_unavailable"
+    checks = _preflight_json(run_dir)["checks"]
+    assert checks["index_fixture_free"]["error_code"] == "fixture_leak" and checks["index_fixture_free"]["required"]
+    assert checks["synthetic_switch"]["ok"] is True
+    assert checks["bge_m3_digest"]["error_code"] == "llm_unavailable"  # the closed port 9, never a live Ollama (D-53)
+    # a stage that needs no index fails on its own required check only
+    judge = cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "judge", **no_switch)
+    assert judge.returncode == 4 and stderr_error(judge)["error"] == "llm_unavailable"
+    report = _preflight_json(run_dir)
+    assert "index" not in report["required"] and report["checks"]["index"]["status"] == "failed"
+    assert report["checks"]["selene_digest"]["required"] and report["ok"] is False
 
 
 def test_preflight_stage_required_sets(world: RagWorld, tmp_path: Path) -> None:

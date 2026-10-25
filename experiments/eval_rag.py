@@ -37,12 +37,17 @@ import argparse
 import importlib
 import pkgutil
 import sys
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:  # run as a script, sys.path[0] already is this directory; imported, it may not be
     sys.path.insert(0, str(_HERE))
+
+# Phase 11-13 pydantic models name a field ``schema``; pydantic warns about it on import. The stderr of this CLI is one JSON
+# line per refusal (D-11), so that one known import-time warning is silenced here; every other warning still shows.
+warnings.filterwarnings("ignore", message=r'Field name "schema" in ".*" shadows an attribute in parent', category=UserWarning)
 
 import eval_rag_cmds
 from eval_rag_cmds._common import JsonArgumentParser, run_command

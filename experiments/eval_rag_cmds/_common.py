@@ -113,7 +113,8 @@ def run_command(handler: Callable[[argparse.Namespace], int | None], args: argpa
 
 
 # --------------------------------------------------------------------------- context
-def _contained(path: Path) -> bool:
+def is_contained(path: Path) -> bool:
+    """True when *path* resolves inside the repository or the system temp directory (D-52)."""
     resolved = path.resolve()
     repo = rt_paths.repo_root().resolve()
     tmp = Path(tempfile.gettempdir()).resolve()
@@ -128,7 +129,7 @@ def _config_path(raw: str | None) -> Path:
         path = Path(raw).expanduser()
         if not path.is_absolute():
             path = Path.cwd() / path
-    if not _contained(path):
+    if not is_contained(path):
         raise EvalError("path_outside_repo", "the config file must lie inside the repository (or the system temp directory)")
     return path
 
