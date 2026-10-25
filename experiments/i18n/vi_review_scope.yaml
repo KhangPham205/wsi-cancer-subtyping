@@ -1,0 +1,26 @@
+# Vietnamese review scope (Phase 15, D-67, Q-F): every string a native
+# Vietnamese medical reviewer must sign off before UI-05 can close.
+#
+# Until `knowledge/reviews/language/vi_wording_v1.yaml` lands, every VI
+# string below carries UNVERIFIED markers and UI-05 is BLOCKED.
+schema: vi-review-scope/1.0
+version: 1
+files:
+  - path: src/frontend/src/i18n/vi.ts
+    kind: ts-catalogue
+    context: "Assistant UI chrome (report panel, chat, insight, drawer, reasons, stages)."
+  - path: src/ai/wsi_ai/generation/texts/safety_texts.v1.vi.yaml
+    kind: text-set
+    context: "Safety engine fixed blocks, banner, heatmap caption/note, watermark, attribution."
+  - path: src/ai/wsi_ai/generation/texts/report_ui.v1.vi.yaml
+    kind: text-set
+    context: "Report header, sections, badges, references, provenance, about statements."
+  - path: src/ai/wsi_ai/generation/texts/assistant_ui.v1.vi.yaml
+    kind: text-set
+    context: "Assistant status and stage texts served by the backend."
+  - path: src/ai/wsi_ai/generation/texts/suggested_questions.v1.yaml
+    kind: suggested-questions
+    context: "Suggested follow-up questions (paired EN/VI file; VI side under review)."
+  - path: knowledge/glossary/nsclc_terms.en-vi.yaml
+    kind: glossary
+    context: "NSCLC term translations used by grounding checks."

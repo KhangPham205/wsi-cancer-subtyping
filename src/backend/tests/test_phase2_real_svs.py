@@ -33,6 +33,8 @@ def real_client(real_svs_path: Path, tmp_path_factory):
 
     # Explicit processed_dir: the persisted CMU-1 manifest is the real Phase 2
     # artifact consumed by the Phase 3 real-SVS feature-extraction test.
+    from tests.settings_factory import assistant_tmp_kwargs
+
     settings = Settings(
         data_dir=real_svs_path.parent,
         processed_dir=real_svs_path.parent.parent / "processed",
@@ -41,6 +43,7 @@ def real_client(real_svs_path: Path, tmp_path_factory):
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",
+        **assistant_tmp_kwargs(tmp_path_factory.mktemp("assistant")),
     )
     app = create_app(settings)
     with TestClient(app) as c:
@@ -227,6 +230,8 @@ def test_cmu1_extraction_id_and_fingerprint_unchanged(tmp_path):
     assert slide_id == _PINNED_CMU1_SLIDE_ID
 
     processed = tmp_path / "processed"
+    from tests.settings_factory import assistant_tmp_kwargs
+
     settings = Settings(
         data_dir=_DATA_DIR,
         processed_dir=processed,
@@ -235,6 +240,7 @@ def test_cmu1_extraction_id_and_fingerprint_unchanged(tmp_path):
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",
+        **assistant_tmp_kwargs(tmp_path / "assistant"),
     )
     with TestClient(create_app(settings)) as client:
         listed = client.get("/api/slides")

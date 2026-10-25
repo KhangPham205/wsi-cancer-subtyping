@@ -84,3 +84,42 @@ Quy trình thu thập và kiểm tra chất lượng: [TCGA-NSCLC runbook](docs/
 Mã nguồn: [MIT](LICENSE). Dữ liệu và weights tuân theo giấy phép của từng nguồn.
 Weights ConvNeXtV2-T mang giấy phép **CC-BY-NC-4.0**; giới hạn phi thương mại áp dụng
 cho các checkpoint được huấn luyện từ đặc trưng của encoder này.
+
+These texts live in one place, `wsi_ai.datasets.tcga_nsclc`
+(`TCGA_ACKNOWLEDGEMENT`, `GDC_CITATION`, `attribution_text`), and
+`src/ai/tests/test_datasets_docs.py` fails if this README or the runbook drifts
+from them. How to acquire, check and maintain the cohort:
+[`docs/dataset-tcga-nsclc.md`](docs/dataset-tcga-nsclc.md).
+
+### Model weights and licences
+
+Model weights are never committed to this repository; they are installed
+explicitly with `python -m wsi_ai.features.weights` (see
+[`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md)) and are never downloaded
+automatically. The three registered image encoders carry these licences:
+
+| Encoder id | Weights | Licence |
+|------------|---------|---------|
+| `resnet50_trunc_imagenet` | ResNet-50 (torchvision) | BSD-3-Clause |
+| `convnextv2_tiny_in22k_imagenet` | ConvNeXt V2-T (Meta, via timm) | **CC-BY-NC-4.0, non-commercial use only** |
+| `swin_tiny_in22k_imagenet` | Swin-T (Microsoft, via timm) | MIT |
+
+The ConvNeXt V2-T weights are installed only with `--accept-license cc-by-nc-4.0`
+(or `weights accept`), which records the acceptance bound to the file digest.
+The non-commercial restriction **propagates to every checkpoint trained on its
+features** (every dual-path model that uses this encoder), so such checkpoints
+and anything derived from them are for non-commercial research and course use
+only. The ResNet-50 baseline path does not carry this restriction.
+
+### Report and test-tool licences
+
+The AI Screening Support Report (Phase 15) embeds the Noto Sans families
+(OFL-1.1, vendored under `src/ai/wsi_ai/reporting/fonts/` with `OFL.txt`) and
+renders through WeasyPrint 70 (BSD-3-Clause, installed via the `wsi-ai[report]`
+extra with user approval). The accessibility gates use `axe-core` plus
+`@axe-core/playwright` 4.13.0 (MPL-2.0, dev-only test dependencies).
+
+Báo cáo AI Screening Support Report (Phase 15) nhúng font Noto Sans (OFL-1.1, đặt trong
+`src/ai/wsi_ai/reporting/fonts/` kèm `OFL.txt`) và render bằng WeasyPrint 70 (BSD-3-Clause,
+cài qua extra `wsi-ai[report]`). Kiểm thử accessibility dùng `axe-core` và
+`@axe-core/playwright` 4.13.0 (MPL-2.0, chỉ dùng khi phát triển).

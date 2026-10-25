@@ -474,3 +474,39 @@ def test_committed_benchmark_passes_hygiene() -> None:
     assert_no_absolute_paths(benchmark, where="committed fp benchmark")
     corpus = yaml.safe_load((FIXTURES / "fp_corpus_v1.yaml").read_text(encoding="utf-8"))
     assert benchmark["n_items"] == len(corpus) == 200
+
+
+def test_committed_smoke_benchmark_shape_and_pin() -> None:
+    """The committed live-smoke benchmark carries the pin linkage and stays path-free.
+
+    Structural gate only: it never asserts outcome values or determinism
+    equality, which are live-model behaviour recorded per window, not
+    invariants (13-09 Task 2).
+    """
+    from wsi_ai.generation.answer_contract import OUTCOME_DETAILS
+    from wsi_ai.generation.cli import SMOKE_HONESTY
+    from wsi_ai.generation.llm_specs import LLM_SPECS
+
+    path = REPO / "experiments" / "benchmarks" / "generation_live_smoke.json"
+    assert path.is_file(), "run the Task-2 smoke to (re)generate the committed benchmark"
+    benchmark = json.loads(path.read_text(encoding="utf-8"))
+    assert benchmark["benchmark"] == "generation_live_smoke"
+    assert benchmark["honesty_level"] == SMOKE_HONESTY
+    assert benchmark["kind"] == "insight"
+    assert benchmark["provider"] == "ollama"
+    assert benchmark["model"] in LLM_SPECS
+    assert benchmark["digest"] == LLM_SPECS[benchmark["model"]].digest
+    assert benchmark["ollama_version"], "the server version is recorded"
+    assert isinstance(benchmark["size_vram"], int)
+    assert benchmark["repeat"] == len(benchmark["runs"]) == 3
+    for run in benchmark["runs"]:
+        assert run["outcome"] in ("generated", "repaired", "fallback"), run["outcome"]
+        assert run["outcome_detail"] in OUTCOME_DETAILS[run["outcome"]]
+        assert run["n_attempts"] >= 1
+        assert len(run["answer_sha256"]) == 64
+    hashes = benchmark["determinism"]["hashes"]
+    assert len(hashes) == 3
+    assert benchmark["determinism"]["all_equal"] == (len(set(hashes)) == 1)
+    assert benchmark["smoke_audit_db"] is True
+    assert scan_public_payload(benchmark) == []
+    assert_no_absolute_paths(benchmark, where="committed smoke benchmark")

@@ -63,13 +63,17 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
 | PatchService | `services/patch_service.py` | Grid preview, patch preview, manifest persistence via `wsi_ai` |
 | AnalysisService | `services/analysis_service.py` | Manifest readiness, encoder availability, feature/inference IDs, job submission, status aggregation; model-card summary for `/models` behind an mtime-keyed cache (Phase 7) |
-| JobService | `services/job_service.py` | Worker process lifecycle, bounded concurrency, crash/restart recovery |
+| JobService | `services/job_service.py` | Worker process lifecycle, bounded concurrency, crash/restart recovery; Phase 14: `gpu`/`cpu` lanes (max 1 each), priority claim, CLI-aware gpu floor, `dispatcher.json` heartbeat, unknown-kind recovery |
+| AssistantService | `services/assistant_service.py` | Phase 14: insight, follow-up, conversation, licence-aware evidence, merged safety texts and suggested questions; R-47 pipeline gate, reconcile-on-read, `FileAnswerCache` reads; preflight through the status snapshot (D-38 codes) |
+| LLMStatusService | `services/assistant_status.py` | Phase 14: cheap cached `assistant-status/1` snapshot (GET-only probe, 5 s TTL single-flight, state precedence, fixture-mode ready); constructed before `AssistantService`, closed first at shutdown |
 | ExplainabilityService | `services/explainability_service.py` | Phase 10: attention summary, 1 px/cell heatmap PNG, per-cell JSON (route-level gzip), overview JPEG and patch thumbnails; every public method takes the `FreshInference` the route obtained first; renders are cached as immutable `bytes` |
 | ScreeningService | `services/screening_service.py` | Phase 10: the `screening/1` payload (confidence decided by `model_confidence()` alone, scope text from the safety texts), the tolerant `model-card-view/1` projection of the registered card, `about-data/1`; shares the startup safety-texts object |
+| ReportService | `services/report_service.py` | Phase 15: R-47-first report creation (freshness, delegated pipeline gate, synthetic refusal, registry 404, 422 selection with `provenance.inference_id` binding), `rep_` dedup with 200/202/failed-resubmit, answers only via `FileAnswerCache.read_answer` plus contract check, `report.json` via atomic publish, cpu-lane submit, reconcile-on-read history (60 s NULL-job grace), newest-first list capped at 50, 204 delete with 409 busy; every body passes the privacy scan |
 | Render caches | `services/render_cache.py` | Phase 10: lock-guarded `ByteLRU` (byte budget `WSI_EXPLAIN_CACHE_BYTES`, default 64 MiB; a value larger than the budget is refused, not stored) and `ObjectLRU` for parsed attention and manifests |
 | Routes | `api/routes/{slides,tiles,tissue,patches,analysis}.py` | HTTP endpoints |
-| Routes (Phase 10) | `api/routes/{explainability,screening,assistant}.py` | Attention, heatmap, cells, overview and patch image; screening, model card and About data; safety texts |
-| Schemas (Phase 10) | `schemas/explainability.py`, `schemas/assistant.py` | `attention-summary/1`, `attention-cells/1`, `screening/1`, `model-card-view/1`, `about-data/1`, `safety-texts/0`; every model is `extra="forbid"` and carries ids and level-0 coordinates only, never a path |
+| Routes (Phase 10) | `api/routes/{explainability,screening,assistant}.py` | Attention, heatmap, cells, overview and patch image; screening, model card and About data; safety texts; Phase 14: assistant status, insight, follow-ups, Q&A, conversations, evidence, suggested questions |
+| Routes (Phase 15) | `api/routes/reports.py` | Report create/get/PDF/list/delete; R-47-first service, reconciled history |
+| Schemas (Phase 10) | `schemas/explainability.py`, `schemas/assistant.py` | `attention-summary/1`, `attention-cells/1`, `screening/1`, `model-card-view/1`, `about-data/1`, `safety-texts/0`; Phase 14: insight/follow-up/conversation/evidence/`assistant-status/1` contracts; every model is `extra="forbid"` and carries ids and level-0 coordinates only, never a path |
 | Errors | `errors.py` | `WsiError` hierarchy → `{error: {code, detail}}` |
 | App | `main.py` | Factory, lifespan (starts/stops dispatcher), CORS, routers |
 
@@ -127,9 +131,17 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `evaluation/attention_checks.py` | no | Phase 10: attention sanity-check numerics (Spearman, randomisation cascade, deletion against random with a patient-cluster bootstrap, fold stability); split-agnostic by signature, no lock import (ADR-45) |
 | `inference/attention_probes.py` | yes | Phase 10: the torch probes behind those numerics (cascade randomisation, attention, deletion); used by workers and experiments only, never by the API process |
 | `inference/synthetic_fixture.py` | no | Phase 10: seeded synthetic inference writer (every mode) and the identifier-free model-card fixture the seeder and the tests share |
-| `workers/job_store.py` | no | SQLite job state machine |
+| `workers/job_store.py` | no | SQLite job state machine; Phase 14: idempotent v1 migration (priority column, claim index), priority claim/active/requeue APIs |
+| `workers/job_kinds.py` | no | Phase 14: five-kind registry (lanes `gpu`×4/`cpu`×1, priorities 0/0/10/20/10), `GLOBAL_SLIDE_ID`, scope validation, conservative `lane_of` (ADR-25) |
+| `workers/errors.py` | no | Phase 14: 54 known codes, fixed EN `PUBLIC_MESSAGES`, `UnknownJobKindError`/`ReportRendererUnavailableError`/`IdentityMismatchError`/`InferencePipelineStaleError`; no index classes (Phase 11 owns them) |
+| `workers/assistant_store.py` | no | Phase 14: versioned `assistant.sqlite3` (MIGRATIONS v1: insights, conversations, qa_turns; no raw columns), deterministic `ins_`/`ans_` plus random `conv_`/`qa_`, reconcile helpers, `referenced_index_ids`; Phase 15: migration 2 plus the reports DAO (`rep_` rows: no question text, no paths) |
+| `workers/answer_cache.py` | no | Phase 14: `FileAnswerCache` implementing Phase 13's `AnswerCache` protocol; `evidence.json` only through `wsi_ai.evidence_io` with checksum parity; atomic publish, `read_answer` for Phase 15 |
+| `workers/pipeline_gate.py` | no | Phase 14: the one R-47 implementation (`require_current_pipeline`, `pipeline_test_mode`, 1.1.0 floor) shared by the API, the workers and Phase 15 |
+| `reporting/` | no (lazy) | Phase 15 (ADR-59/60): `report-snapshot/1.0` plus `rep_` identity (`snapshot.py`), global citations (`references.py`), single percent delegate (`formatting.py`), parity (`text_parity.py`), contained paths (`paths.py`), vendored Noto gate (`fonts.py`), `data:`-only fetcher (`fetcher.py`), overview/top-k assets (`assets.py`), `ReportRenderer` plus `WeasyPrintRenderer` (`renderer.py`, `render_weasy.py`), the `report_pdf` runner (`job.py`), PDF checks plus CLI (`pdf_checks.py`); Jinja `report.html.j2` plus `report.css` |
+| `workers/assistant_jobs.py` | no | Phase 14: R-46 runners (`run_insight_report_job`, `run_insight_followup_job`) with the fixture/production retriever shape, sanitised rebuild, `persisting` stage; torch-free and qdrant-free at import |
+| `runtime/lease_yield.py` | no | Phase 14: `PriorityYielder` (live-pid plus fresh-heartbeat filtering, at-most-once yield, release-poll-reacquire) consumed by `experiments/prepare_features.py` at slide boundaries (ADR-25) |
 | `workers/analysis_worker.py` | yes | Worker entrypoint, progress reporting, error classification |
-| `generation/*` | no | Phase 13 (ADR-46..48): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.0.0, per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine, repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
+| `generation/*` | no | Phase 13 (ADR-46..48): torch-free grounded generation — `pipeline` (`run_generation` 10-step flow, `generate_report`/`answer_followup`/`answer_router_terminal`, `Retriever` seam), `provider`/`ollama_provider` (digest-pinned raw-httpx client)/`fake_provider`, `grounding` (`grounded_input/1` whitelist builder), `prompt_builder`/`schema_builder` (prompts-1.1.0 — 13-10 EN DX steering: system framing, per-intent exemplars, repair rewrite guidance; per-request cite enum), `sanitize`/`router` (`router-1.0.0`, torch-free terminal path), `safety/*` (`rules_v1` engine with a fingerprint-only 13-10 revision — patterns byte-identical, sha changed via the prompt inputs — repair loop, safe fallback), `safety_texts` (texts v1 EN/VI), `answer_contract` (`answer/1.0`)/`render` (locked R-34 orders, invariants), `identity`/`versions`/`cache` (`ins_`/`ans_` over the full component set, exact-match seam), `audit`/`replay` (append-only DB, offline parity); the API process may import the documented subset (import-guard tested) |
 | `text/normalize.py` | no ★ | Phase 11 (ADR-49..53): NFC/invisible-strip/hyphen/whitespace cleaning, VI tone canonicalisation, `alias_key`/`stripped_alias_key`/`alias_keys`, `syllable_count`; `TEXTNORM_VERSION`. ★ = API-safe (stdlib only; Phase 14 may import into FastAPI) |
 | `knowledge/errors.py`, `settings.py`, `canonical.py`, `ids.py`, `registry.py`, `glossary.py`, `index_files.py`, `payload.py` | no ★ | Phase 11: `KnowledgeError` subclasses with class-level `error_code`/reasons and the D-06 exit-code mapping; frozen `KnowledgeSettings.from_env` (absolute-only `WSI_*`); canonical JSON/sha256; `chk_`/`doc_`/`vec_`/`idx_`/`kg_` id patterns and computers; `sources/1.0` registry models with V1–V15 validation, lock merge and snapshot entries; `gloss_v1` glossary model; publication-state manifest/chunk/snapshot readers (`read_active_index`, `load_vectors`); `chunk-payload/1.0` schema |
 | `knowledge/guards.py`, `quarantine.py`, `dosage.py` | no | Phase 11: knowledge-tree guards G1–G4 (run by `sources validate`); instruction-like quarantine (`inj-1.0.0`); three-layer dosage drop (`dose-1.0.0`: section, block-pattern EN/VI, index assertion) |
@@ -143,7 +155,7 @@ data/           raw/ slides · processed/ derived artifacts · models/ · jobs/ 
 | `knowledge/index_store.py`, `_index_checks.py` | no (numpy) | Phase 11: `open_verified_index` (ordered checks 1–12, R-46) returning frozen `OpenedRagIndex`; public `verify_index`; `activate_index`/`prune_indexes` via `active.json`; the private staged validator (imported only by `index_build`) |
 | `knowledge/index_build.py` | CLI (numpy) | Phase 11: locked `build_index` (validate → normalise → chunk → identities → already-built short-circuit → embed under the GPU lease → compile KG → staged validation → audits → atomic publish → post-publish public re-open); vector reuse with zero embed calls; crash leaves only `.tmp-*`/`.lock-*` |
 | `knowledge/audits.py`, `report.py` | no | Phase 11: post-build audits (`dosage_chunks` 0, `instruction_like_chunks` 0, `registry_errors` 0, `coverage_gaps` 0, `kg_resolution.rate` 1.0, re-embed cosine ≥ 0.999); deterministic corpus report with `SYNTHETIC-TESTED` / `REAL-VERIFIED` honesty labels, rendered metadata-only to `docs/corpus/` |
-| `knowledge/index_refs.py` | no | Phase 11: `external_reference_ids(settings)` — empty until Phase 14 plugs in `AssistantStore.referenced_index_ids()` |
+| `knowledge/index_refs.py` | no | Phase 11: `external_reference_ids(settings)` — Phase 14 plugs in `AssistantStore.referenced_index_ids()` |
 | `knowledge/testing/*` | no | Phase 11: `synthetic` (synthetic corpus/index builder, `WSI_ALLOW_SYNTHETIC_CORPUS=1` only, refuses production dirs) and `index_corruptions` (the shared D-39 failure matrix for Phases 11/12/14) |
 | `retrieval/{request,templates,linking,forbidden_terms,query_formulation}` | no | Phase 12 (ADR-54): torch-free query foundation — `RetrievalRequest` (task/label/intent/question/confidence, no patient fields), `knowledge/queries/templates.yaml` (`query-templates/1.0`, `qf-1.0.0`), alias linking through Phase 11 `alias_key` only (longest-first, word boundaries, VI stripped fallback), forbidden-term screen (confidence-derived text, label strings, band strings), pure `formulate()` → `QueryPlan` with `plan_sha256` |
 | `retrieval/{embedding,vector_store,index,kg_runtime}` | no (httpx/numpy/qdrant-client/networkx lazy) | Phase 12 (ADR-54/55): one batched `/api/embed` call per request (`num_gpu: 0`, `truncate: false`); `QdrantMemoryStore` (`:memory:`, point id `uuid5(chunk_id)`, over-fetch + tie-safe cut) hydrated from the verified index files; `open_rag_index` wrapper (resolve → pinned query embedder → Phase 11 `open_verified_index` checks 1–12 → the one retrieval-owned templates check → hydrate); networkx `MultiDiGraph` over active edges, multi-source BFS expansion by intent |
@@ -173,7 +185,8 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
 | Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Screening), persisted and allowlisted active tab, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
 | i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
-| Screening | `features/screening/` | Phase 10: `ScreeningTab` composition (non-diagnostic banner, synthetic banner, `ScreeningOutput`, `OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`, collapsed `ModelCard`, `AboutData`, `assistantSlot`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference) |
+| Screening | `features/screening/` | Phase 10: `ScreeningTab` composition (non-diagnostic banner, synthetic banner, `ScreeningOutput`, `OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`, collapsed `ModelCard`, `AboutData`, `assistantSlot`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference); Phase 14 mounts `AssistantStatusPanel` through `assistantSlot` in `App.tsx` |
+| Assistant status | `features/assistant/`, `services/assistantApi.ts` | Phase 14: `types.ts` (1:1 `assistant-status/1` mirror, the Phase 15 seam), pure `statusModel.ts`, `AssistantStatusPanel` (5 s visible-only polling, verbatim backend text, caution bar, busy line, admin `<details>`), `getAssistantStatus` over the shared `jsonOrThrow`/`ApiError` |
 | Heatmap layer | `features/wsi-viewer/heatmapLayer.ts` | Phase 10: pure geometry (viewport to cell rectangle, O(1) hover, culling, focus expansion); `WSIViewer` draws the server-rendered PNG as one sub-rectangle `drawImage` and redraws on every `update-viewport` (ADR-43) |
 
 ## Data flows
@@ -722,6 +735,26 @@ GET /api/inference/{id}/<route>?...
 - **i18n.** `en.ts` is the typed source catalogue, `vi.ts` must have the same keys, every backend text comes from
   `/assistant/safety-texts`, and every probability goes through `formatPercent` (rules in `docs/DEV_GUIDE.md`).
 
+### Phase 15 report
+
+```
+POST /api/inference/{id}/reports {language, insight_id?, qa_ids?}
+ → ReportService: id check (404) → require_fresh_inference (409 stale inside)
+ → R-47 require_current_pipeline (409; before selection, snapshot and lookup)
+ → synthetic refusal (409) → registry contract (404) → selection (422; answers only
+   via FileAnswerCache.read_answer plus AnswerContract check, bound to this inference)
+ → snapshot build (Phase 10 screening projection, model_confidence agreement,
+   global citations, verbatim Phase 6 acknowledgements) → rep_ id
+ → completed with PDF? 200 : queued/running with live job? 202 same job
+ : failed? reset to queued and resubmit : write report.json (atomic publish),
+   insert queued row, JobService.submit(report_pdf, dedup_key=report_id) → 202
+Worker (cpu lane): re-hash snapshot → R-47 re-check → freshness → overview plus
+ top-k assets (own OpenSlide handle) → WeasyPrint render (vendored Noto, data-only
+ fetcher) → header/pages/sha verify → atomic publish report.pdf then render.json
+ → complete_report. UI polls GET /api/reports/{id} every 1 s, then downloads the
+ PDF anchor; history lists newest-first (50 cap), delete removes row plus directory.
+```
+
 ## API contracts
 
 All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
@@ -743,7 +776,20 @@ All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
 | GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result; Phase 9: the result carries the nine optional 1.1.0 fields, the status response carries `feature_ids`, and a stored 1.0.0 result still validates |
 | GET | `/inference/{inference_id}/attention/summary`, `/heatmap.png`, `/attention/cells`, `/overview.jpg`, `/patches/{patch_index}/image` | Phase 10 explainability; each call checks freshness first (409 `stale_inference`, 409 `heatmap_unavailable`, 422 `invalid_heatmap_params`); `hm1-` ETags; images `private, max-age=3600`, JSON `private, no-cache`; parameters and codes in "Phase 10: explainability and the Screening tab" |
 | GET | `/inference/{inference_id}/screening`, `/models/{model_id}/card`, `/about/data` | Phase 10 screening payload (`sc1-`), model-card view (`mc1-`; 404 `model_card_not_found`, 409 `model_card_invalid`, 404 `model_unavailable`) and About data (no ETag) |
-| GET | `/assistant/safety-texts` | Phase 10 backend-owned safety texts v0, `lang` `en` or `vi`, `st1-` ETag, VI flagged UNVERIFIED |
+| GET | `/assistant/safety-texts` | Phase 10 backend-owned safety texts v0, `lang` `en` or `vi`, `st1-` ETag, VI flagged UNVERIFIED; Phase 14 serves the merged `safety_texts.v1` + `assistant_ui.v1` sets through the same shape |
+| GET | `/assistant/status` | Phase 14 `assistant-status/1` (always 200, even disabled/degraded): LLM/embedder/index/GPU/queue snapshot, `can_generate`, D-38 `reasons`, backend-owned message with `admin_hint` only for `model_missing`; no host, port, path or PID |
+| GET | `/assistant/suggested-questions` | Phase 14 suggested questions in the locked paper order (`lang` `en` or `vi`) |
+| POST | `/inference/{inference_id}/insight` | Phase 14: 200 completed (cached) · 202 queued/running; router-terminal n/a; R-47 409 `inference_pipeline_stale`, 409 `synthetic_model_refused`, 404 `model_unavailable`; preflight 503s create no job |
+| GET | `/inference/{inference_id}/insight`, `/insights/{insight_id}` | Phase 14 insight read/poll; never generates |
+| POST | `/inference/{inference_id}/followups` | Phase 14: 200 router-terminal/cached · 202 job; 422 `question_empty`/`question_too_long`, 409 `conversation_limit_reached`/`turn_in_progress` |
+| GET | `/qa/{qa_id}`, `/inference/{inference_id}/conversation`, `/conversations/{id}` | Phase 14 Q&A poll and conversation reads (empty turns when none) |
+| DELETE | `/conversations/{conversation_id}` | Phase 14: 204 cascade · 409 `turn_in_progress` |
+| GET | `/evidence/{index_id}/chunks/{chunk_id}` | Phase 14 licence-aware evidence chunk (`lang`, `fixture` flag, `snippet_withheld`, translation notice only for VI) |
+| POST | `/inference/{inference_id}/reports` | Phase 15: 202 queued/running (cpu lane) · 200 completed dedup; 404 `inference_not_found`/`model_unavailable`, 409 `stale_inference`/`synthetic_model_refused`/`inference_pipeline_stale` (R-47, before any selection or write), 422 `invalid_report_selection`, 503 `assistant_disabled` |
+| GET | `/reports/{report_id}` | Phase 15 report row with reconciled status (failed/crashed/missing jobs fail; NULL-job rows left alone 60 s) |
+| GET | `/reports/{report_id}/pdf` | Phase 15 PDF attachment (`AI-Screening-Support-Report_<rep>.pdf`, private 1 h, nosniff); 409 `report_not_ready`, 404 `report_not_found` |
+| GET | `/inference/{inference_id}/reports[?lang=]` | Phase 15 newest-first history, capped at 50 (read-only for stale pipelines) |
+| DELETE | `/reports/{report_id}` | Phase 15: 204 removes row plus directory; 409 `report_busy` while rendering |
 
 ## On-disk artifacts (outside `src/`)
 
@@ -757,6 +803,7 @@ data/models/encoders/<encoder_id>/<weights file>          installed encoder weig
 data/models/encoders/<encoder_id>/LICENSE_ACCEPTED.json   license-acceptance/1.0, bound to the weights sha256 (git-ignored; only for licences that need acceptance)
 data/models/checkpoints/<model_id>/checkpoint.json, model_weights.pt   trusted registry
 data/jobs/jobs.sqlite3, logs/<job_id>.log                 job store + worker logs
+data/processed/<slide_id>/reports/<report_id>/report.json, report.pdf, render.json   Phase 15 reports (rows in `assistant.sqlite3`)
 data/jobs/gpu.lock, gpu.lock.json                         GPU lease (flock) and holder sidecar
 data/eval_locks/<task_id>/<test_set_sha256>.json          held-out test lock (+ .lock while written)
 data/splits/                                              cv_split.json files and cohort registries (git-ignored); Phase 7: <task_id>/cohort_extractions_v1.json, cv_split_v1.json
@@ -783,6 +830,8 @@ data/raw/tcga_nsclc/slides/<gdc_file_id>/                 slide + .verified.json
 data/raw/tcga_nsclc/quarantine/<gdc_file_id>/             pruned slides renamed <file_name>.quarantined + quarantine.json
 data/raw/tcga_nsclc/_logs/                                download events, failures CSV, download_status.json
 data/assistant/audit.sqlite3                             Phase 13 generation audit DB (git-ignored; `generation_requests`, `generation_attempts`, `filter_verdicts`, append-only triggers); smoke runs use `data/assistant/smoke/audit.sqlite3` (Phase 13, ADR-48)
+data/assistant/assistant.sqlite3                            Phase 14 assistant store (git-ignored; `assistant_store/1`: insights, conversations, qa_turns; no raw columns)
+data/processed/<slide_id>/insights/<ins_|ans_>/{answer,evidence,identity}.json   Phase 14 answer artifacts (atomic publish; `evidence.json` only via `wsi_ai.evidence_io`)
 knowledge/                                                  Phase 11 registry (git): `sources.yaml` (`sources/1.0`), `sources.lock.yaml` (machine-written pins), `reviews/<source_id>.md` + `reviews/approvals/`, `glossary/nsclc_terms.en-vi.yaml`, `firstparty/ai_output_explainer.{en,vi}.md`, `kg/nsclc_luad_lusc.kg.yaml`, `CHANGELOG.md` (one `## <corpus_version>` heading per version). Every string scalar ≤ 300 chars outside `firstparty/` (guard G2); every quote ≤ 300 chars (G3)
 data/knowledge/raw/<source_id>/<source_version>/            Phase 11 pinned immutable raw copies (`page.html` / `PMC<digits>.xml` / `terms.json`) + `fetch.json` (git-ignored; re-hashed read-only by `sources verify` against `knowledge/sources.lock.yaml`)
 data/knowledge/staging/<source_id>/<UTC ts>/               Phase 11 in-progress fetches + `fetch.json` (git-ignored; never an identity input)

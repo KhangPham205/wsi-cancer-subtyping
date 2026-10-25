@@ -36,6 +36,8 @@ seeder = _load_seeder()
 
 def seeded_settings(root: Path, scratch: Path) -> Settings:
     """Settings over a seeded root; encoders and jobs in ``scratch`` (never the real weights)."""
+    from tests.settings_factory import assistant_tmp_kwargs
+
     return Settings(
         data_dir=root / "raw",
         processed_dir=root / "processed",
@@ -47,6 +49,7 @@ def seeded_settings(root: Path, scratch: Path) -> Settings:
         max_open_slides=2,
         openslide_cache_bytes=0,
         cors_origins="*",
+        **assistant_tmp_kwargs(scratch),
     )
 
 
@@ -123,8 +126,11 @@ def test_seed_root_creates_all_slides(seeded_root: Path, seeded_fixture: dict) -
 
     document = json.loads((seeded_root / "fixture.json").read_text(encoding="utf-8"))
     assert document["notes"]["dense"] == {"output_size": 32, "stride": 23, "grid": "177x177"}
-    serialized = json.dumps(document)
-    assert str(seeded_root) not in serialized and ".tif" not in serialized  # ids only, never paths or file names
+    # Phase 15 D-05h: the one documented path field is `processed_dir` (the E2E pdf
+    # helper locates a download's report.json through it); everything else stays ids-only.
+    assert document["processed_dir"] == str(seeded_root / "processed")
+    redacted = json.dumps({key: value for key, value in document.items() if key != "processed_dir"})
+    assert str(seeded_root) not in redacted and ".tif" not in redacted  # ids only, never paths or file names
 
 
 def test_seeded_rows_match_d36(seeded_root: Path, seeded_fixture: dict, tmp_path: Path) -> None:
@@ -203,3 +209,14 @@ def test_seed_explicit_dirs_form(tmp_path: Path) -> None:
     assert code == 0
     assert set(json.loads(out.read_text(encoding="utf-8"))["slides"]) == set(EXPECTED_SLIDES)
     assert (tmp_path / "d" / "dense.tif").is_file()
+
+
+def test_seed_only_samples_one_slide(tmp_path: Path) -> None:
+    """Phase 15 D-05h: --only seeds a single slide through the one implementation."""
+    root = tmp_path / "seed"
+    assert seeder.main(["--root", str(root), "--only", "sample"]) == 0
+    document = json.loads((root / "fixture.json").read_text(encoding="utf-8"))
+    assert list(document["slides"]) == ["sample"]
+    assert document["processed_dir"] == str(root / "processed")
+    with pytest.raises(SystemExit):
+        seeder.main(["--root", str(root), "--only", "no_such_slide"])

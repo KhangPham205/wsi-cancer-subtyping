@@ -340,10 +340,28 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Generation (GEN) — Phase 13
 
-- [ ] **GEN-01** (I,S,R): A provider protocol plus:
+- [x] **GEN-01** (I,S,R): A provider protocol plus:
   - `OllamaProvider` (raw httpx, streaming NDJSON, digest pin check against `/api/tags`, first-chunk
     / idle / total timeouts, cancellation, identical runner options on every call);
   - `FakeProvider` with scripted scenarios in EN and VI.
+  *Live-probed 2026-10-23 (13-09, `24f0c2b`): provider mechanics verified live — digest pin
+  match, schema-valid JSON with enum cites on every attempt, served cites all resolving,
+  code-owned fixed blocks, audit with digest/server/sha parity, SYNTHETIC-TESTED labelling,
+  triple-run determinism reported unequal (3 distinct hashes). But EN insight served
+  `fallback/validation_failed` (R-DX-01 x3, 3 attempts) and EN follow-up likewise (R-DX-01 x2,
+  2 attempts) while VI insight generated clean and VI follow-up abstained safely — the R
+  success criterion "a live run produces a report" is not met in EN, so the requirement stays
+  open; prompt/repair tuning with version bumps is follow-up work.*
+  *R closed 2026-10-23 (13-10, `c73bbb3` + `f77ed33`, ADR-62): generation-side tuning only
+  (prompts-1.1.0 — system framing, per-intent exemplars, repair rewrite template; ruleset
+  fingerprint-only, patterns byte-identical). Live on the bumped set: marked suite 5 passed
+  un-skipped (EN insight `generated/clean` 1 attempt, zero verdicts); EN insight smoke 3/3
+  `generated/clean` and EN follow-up smoke 3/3 `generated/unanswerable` (1 attempt each,
+  zero verdicts) — both EN configs exceed the 2-of-3 majority threshold, VI clean, nothing
+  cherry-picked (`generation_live_smoke_en_13_10.json`,
+  `generation_live_followup_en_13_10.json`, REAL-VERIFIED mechanics). CMU-1 E2E cross-check:
+  honest fallback with R-CITE-02 x3 alone (R-DX-01 gone on the real stack); that residual
+  belongs to Phase 14 SVC-03/06 R, not this requirement.*
 - [x] **GEN-02** (I,S): `GroundedInput v1` (pydantic, `extra="forbid"`) is built only from
   `result.json` and the EvidencePack. A contract test proves that paths, patient or slide
   identifiers, filenames, pixels and attention values cannot be serialised. Generation is refused
@@ -386,7 +404,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 
 ### Assistant service integration (SVC) — Phase 14
 
-- [ ] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
+- [x] **SVC-01** (I,S): New job kinds `insight_report`, `insight_followup` and `report_pdf` (and
   optionally `kb_index_build`) have lazy imports, a `sys.modules`-guarded torch release, new error
   codes (`llm_unavailable`, `llm_model_missing`, `llm_timeout`, `index_unavailable`,
   `index_incompatible`, `grounding_failed`, `gpu_busy`, `synthetic_model_refused`), and a sentinel
@@ -395,11 +413,20 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   through an idempotent migration. LLM jobs hold the GPU lease. CUDA jobs unload Ollama first.
   Batch CLIs yield at slide boundaries to priority ≥ 10 jobs. A lease race and a stale takeover are
   tested (R-02).
+  *14-01 R share (D-42) closed REAL-VERIFIED 2026-10-23: `test_live_feature_job_unloads_loaded_qwen`
+  passed un-skipped, VRAM 2731 -> 4 MiB, unload 104.1 ms, oom 0, record at
+  `experiments/benchmarks/assistant_arbitration_live_unload.json`. 14-03 Task 5 live 2026-10-23:
+  the batch-CLI yield test SKIPPED (no cohort task YAML under data/, none created); the yield
+  half of this R stays open, so the box stays unticked per the shared-ID gate.*
 - [ ] **SVC-03** (I,S,R): `GET /api/assistant/status` reports the LLM state (ready_warm / ready_cold
   / busy_gpu / server_unreachable / model_missing / digest_mismatch), the index state, the
   languages and the ruleset version. Probes are cached and never load a model into the API. The UI
   messages are honest.
-- [ ] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
+  *14-03 Task 5 live 2026-10-23: `test_live_status_cold_then_warm` PASSED un-skipped (ready_cold
+  unloaded with pinned/installed digests `845dbda0…697e`, then ready_warm loaded); the CMU-1 E2E
+  half served the honest fallback (validation_failed, R-DX-01 x3 — same EN root cause as 13-09),
+  so the E2E half of this R stays open.*
+- [x] **SVC-04** (I,S): Endpoints for insight create and get, follow-ups, conversations, evidence
   chunks (licence-aware), suggested questions and safety texts. They validate IDs, cache and
   deduplicate by deterministic IDs, and answer router-terminal questions immediately. Raw LLM
   output never appears in any response (schema test).
@@ -410,17 +437,29 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [ ] **SVC-06** (I,S,R): The import-guard test is extended: no torch, timm, qdrant_client,
   weasyprint, transformers or sentence_transformers in the API process. A live `-m ollama` E2E
   run on CMU-1 with a watermarked synthetic model passes and is labelled SYNTHETIC-TESTED.
+  *14-03 Task 5 live 2026-10-23: E2E ran live on the real stack (retrieval healthy, 8 evidence
+  items E1–E8, SYNTHETIC-TESTED) but completed as the honest fallback (validation_failed,
+  R-DX-01 x3 — same EN root cause as 13-09, GEN-01 open), so the cites assertion was not met
+  and no `assistant_e2e_cmu1.json` was written; this R stays open.*
+  *Cross-checked 2026-10-23 after the 13-10 prompt bump (14-03-SUMMARY addendum): honest
+  fallback again, now R-CITE-02 x3 alone with R-DX-01 gone on the real stack; still open
+  on that residual.*
 
 ### Insight and Q&A UI (UI) — Phase 15
 
-- [ ] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
+- [x] **UI-01** (I,S): Generating an AI Insight is user-initiated and cached, shows stage/token
   progress and a provenance footer. The `AnswerRenderer` outputs text nodes and cite chips only;
   there is no HTML or markdown rendering, and an XSS test covers this.
-- [ ] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
+  (15-01, 2026-10-22: parseAnswer whitelist plus contractKeys pin, text-node renderer plus
+  noUnsafeHtml gate, user-initiated InsightPanel with stage-plus-tokens polling, report_ui texts;
+  synthetic fixtures only, held-out test pending Phase 16.)
+- [x] **UI-02** (I,S): The evidence drawer shows the snippet in its source language with a `lang`
   attribute, the citation, section, licence badge, credit line, retrieval signals and the KG path.
   It follows the attribution rules (NCI translation notice in VI, CDC no-endorsement, NHS "as at")
   and focus management (Esc returns to the chip).
-- [ ] **UI-03** (I,S): The follow-up chat polls, and includes:
+  (15-01, 2026-10-22: non-modal aside, verbatim snippets, lazy revoked check, heading focus plus
+  Esc focus return; synthetic fixtures only.)
+- [x] **UI-03** (I,S): The follow-up chat polls, and includes:
   - suggested questions, starting with the paper's two examples;
   - a 500-character limit and a stateless-answer notice;
   - badges for repaired, fallback, refused and emergency answers, and removed text is never shown;
@@ -449,9 +488,9 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   - closing statement.
 
   Every page has a "Page X of Y · report_id · Not for diagnostic use" footer.
-- [ ] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
+- [x] **RPT-02** (I,S): Report endpoints (create returns 202 with a job, get, pdf, list, delete) use a
   deterministic `rep_` ID from `content_sha256` and atomic files. The UI provides history and
-  download.
+  download. (15-03)
 - [ ] **RPT-03** (I,S,R): PDF tests check:
   - `pdftotext` finds the banner, closing statement, report_id, the data acknowledgement and a VI
     probe string;
@@ -604,9 +643,13 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | RET-01, RET-02, RET-03, RET-04, RET-05 | Phase 12 | Pending |
 | GEN-01, GEN-02, GEN-03, GEN-04 | Phase 13 | Pending |
 | SAFE-01, SAFE-02, SAFE-03, SAFE-04, SAFE-05, SAFE-06 | Phase 13 | Pending |
-| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending |
-| UI-01, UI-02, UI-03, UI-04, UI-05 | Phase 15 | Pending |
-| RPT-01, RPT-02, RPT-03 | Phase 15 | Pending |
+| SVC-01, SVC-02, SVC-03, SVC-04, SVC-05, SVC-06 | Phase 14 | Pending (14-01 D-42 R share REAL-VERIFIED 2026-10-23 in `experiments/benchmarks/assistant_arbitration_live_unload.json`; 14-03 Task 5 live 2026-10-23: status cold-then-warm passed, E2E served the honest fallback with cites unmet, yield skipped on no task YAML, no live JSON written; boxes stay unticked per the shared-ID gate) |
+| UI-01, UI-02 | Phase 15 | Complete (I,S; 15-01: whitelist parsing, text-node renderer plus XSS gate, evidence drawer, insight UX, report_ui texts; synthetic fixtures only) |
+| UI-03 | Phase 15 | Complete (I,S; 15-02: per-language conversation hook with 200/202 poll plus urgent-first, paper-order suggestions, NFC 500-char limit, badge precedence with rule expander, disabled matrix with XR-07 path, history plus two-step delete; synthetic fixtures only) |
+| UI-04 | Phase 15 | I+S (15-01/15-02/15-03 vitest plus axe gates green; Playwright specs written, unwitnessed on the Node 18 host) |
+| UI-05 | Phase 15 | BLOCKED (no native Vietnamese medical reviewer arranged yet; packet toolchain ready, markers UNVERIFIED) |
+| RPT-01, RPT-03 | Phase 15 | I+S (fixture PDFs pass every D-61 check; R rows BLOCKED on the real-data gate) |
+| RPT-02 | Phase 15 | Complete (I,S; 15-03: R-47-first service, five routes, reconciled history, ReportPanel) |
 | EVV-01 | Phase 16 | Complete (L) |
 | EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |

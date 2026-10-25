@@ -371,9 +371,19 @@ class TextSet:
         return lang
 
 
+class TextSetConflictError(SafetyTextsError):
+    """A dotted key is defined in two text sets (14-02 D-32: startup error)."""
+
+
+#: Text sets loadable by :func:`load_text_set` (14-02 D-32: Phase 14's
+#: ``assistant_ui`` joins Phase 13's ``safety_texts``; Phase 15 appends its
+#: report set here). Files are ``texts/<name>.v1.<lang>.yaml``.
+TEXT_SET_NAMES: tuple[str, ...] = (TEXT_SET_NAME, "assistant_ui", "report_ui")
+
+
 def load_text_set(name: str = TEXT_SET_NAME, version: str = "v1") -> TextSet:
     """Load both language files of one versioned text set and validate them."""
-    if name != TEXT_SET_NAME:
+    if name not in TEXT_SET_NAMES:
         raise SafetyTextsError(f"unknown text set {name!r}")
     if not isinstance(version, str) or not _VERSION_RE.match(version):
         raise SafetyTextsError(f"version must look like 'v1', got {version!r}")
@@ -390,6 +400,24 @@ def load_text_set(name: str = TEXT_SET_NAME, version: str = "v1") -> TextSet:
             raise SafetyTextsError(f"texts {name!r} {version!r} could not be parsed: {exc}") from exc
         per_lang[lang] = (data, raw)
     return TextSet(name, f"{name}.{version}", per_lang)
+
+
+def check_text_sets_disjoint(*names: str) -> tuple[TextSet, ...]:
+    """Load *names* and refuse when a dotted key is defined twice (D-32).
+
+    Returns the loaded sets in order. Raises :class:`TextSetConflictError`
+    naming the first duplicated key and both set names.
+    """
+    loaded = tuple(load_text_set(name) for name in names)
+    seen: dict[str, str] = {}
+    for text_set in loaded:
+        for key in text_set.keys():
+            if key in seen:
+                raise TextSetConflictError(
+                    f"text key {key!r} is defined in both {seen[key]!r} and {text_set.name!r}."
+                )
+            seen[key] = text_set.name
+    return loaded
 
 
 def load_texts(lang: str, sets: tuple[str, ...] = (TEXT_SET_NAME,)) -> dict[str, str]:

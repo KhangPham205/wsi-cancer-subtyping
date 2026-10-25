@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Mapping
 
 from wsi_ai.runtime.filelock import pid_alive
 from wsi_ai.runtime.gpu_lease import read_holder
@@ -48,6 +48,13 @@ DISPATCHER_SCHEMA = "job-dispatcher/1"
 DISPATCHER_FILENAME = "dispatcher.json"
 _HEARTBEAT_INTERVAL_S = 2.0
 
+#: The only env switch that lets a worker open a synthetic-corpus index
+#: (R-32/R-46, D-18). It travels only through the worker process
+#: environment: set to ``"1"`` exactly when the backend's env-sourced
+#: ``allow_synthetic_corpus`` is on, and any inherited value is removed
+#: otherwise. It is never a job-spec field or a function keyword.
+SYNTHETIC_CORPUS_ENV_VAR = "WSI_ALLOW_SYNTHETIC_CORPUS"
+
 
 def _utc_now() -> str:
     import time as _time
@@ -68,6 +75,7 @@ class JobService:
         poll_interval: float = 0.5,
         gpu_lock_path: Path | None = None,
         yield_min_priority: int = YIELD_MIN_PRIORITY,
+        worker_env: Mapping[str, str] | None = None,
     ) -> None:
         self.store = store
         self.logs_dir = Path(logs_dir)
@@ -79,6 +87,9 @@ class JobService:
             self.store.db_path.parent / "gpu.lock"
         )
         self.yield_min_priority = yield_min_priority
+        # Extra environment for worker child processes (D-18). The
+        # synthetic-corpus switch travels only here, never in a job spec.
+        self.worker_env = dict(worker_env or {})
         self._procs: dict[str, tuple[subprocess.Popen, IO[bytes], str]] = {}
         self._orphans: dict[str, tuple[int, str]] = {}
         self._lock = threading.Lock()
@@ -282,12 +293,29 @@ class JobService:
                     break
                 self._launch(job, lane)
 
+    def _child_env(self) -> dict[str, str]:
+        """Worker process environment (D-18, R-46).
+
+        The configured ``worker_env`` overrides the inherited environment,
+        except the synthetic-corpus switch is set to ``"1"`` only when it is
+        explicitly present in ``worker_env`` — any inherited value is removed
+        otherwise, so a spec can never open a synthetic index.
+        """
+        env = dict(os.environ)
+        env.update(self.worker_env)
+        if SYNTHETIC_CORPUS_ENV_VAR not in self.worker_env:
+            env.pop(SYNTHETIC_CORPUS_ENV_VAR, None)
+        return env
+
     def _launch(self, job: JobRecord, lane: str) -> None:
         log_path = self.logs_dir / f"{job.job_id}.log"
         cmd = [*self.worker_command, "--db", str(self.store.db_path), "--job-id", job.job_id]
         log = open(log_path, "ab")
         try:
-            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            proc = subprocess.Popen(
+                cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                env=self._child_env(),
+            )
         except OSError as exc:
             log.close()
             logger.error("Failed to launch worker for %s: %s", job.job_id, exc)

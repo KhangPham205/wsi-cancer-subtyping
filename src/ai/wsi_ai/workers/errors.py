@@ -88,6 +88,10 @@ KNOWN_ERROR_CODES = frozenset(
         "path_config",
         "stale_inference",
         "report_renderer_unavailable",
+        "report_font_integrity",
+        "report_asset_refused",
+        "report_render_failed",
+        "report_snapshot_invalid",
         "unknown_job_kind",
         "identity_mismatch",
         "artifact_missing",
@@ -148,6 +152,10 @@ PUBLIC_MESSAGES = {
     "path_config": "Start the backend from src/backend or export an absolute WSI_JOBS_DIR.",
     "stale_inference": "The slide changed after this prediction; please re-run prediction.",
     "report_renderer_unavailable": "The PDF renderer is not available in this build.",
+    "report_font_integrity": "The report fonts failed their integrity check.",
+    "report_asset_refused": "The report template referenced a disallowed asset.",
+    "report_render_failed": "The report PDF could not be rendered.",
+    "report_snapshot_invalid": "The stored report snapshot does not match its content hash.",
     "unknown_job_kind": "The job kind is not registered.",
     "identity_mismatch": "The answer identity does not match the request.",
     "artifact_missing": "A stored answer artifact is missing; please submit the request again.",
@@ -173,6 +181,30 @@ class ReportRendererUnavailableError(RuntimeError):
     error_code: ClassVar[str] = "report_renderer_unavailable"
 
 
+class ReportFontIntegrityError(RuntimeError):
+    """A vendored report font failed its manifest check (Phase 15, D-49)."""
+
+    error_code: ClassVar[str] = "report_font_integrity"
+
+
+class ReportAssetRefusedError(RuntimeError):
+    """The report template referenced a non-``data:`` asset (Phase 15, D-50)."""
+
+    error_code: ClassVar[str] = "report_asset_refused"
+
+
+class ReportRenderFailedError(RuntimeError):
+    """The report PDF render or verification step failed (Phase 15, D-53)."""
+
+    error_code: ClassVar[str] = "report_render_failed"
+
+
+class ReportSnapshotInvalidError(RuntimeError):
+    """The stored snapshot does not re-hash to its content id (Phase 15, D-53)."""
+
+    error_code: ClassVar[str] = "report_snapshot_invalid"
+
+
 class IdentityMismatchError(RuntimeError):
     """A pipeline answer id differs from the deterministic spec id."""
 
@@ -183,3 +215,13 @@ class InferencePipelineStaleError(RuntimeError):
     """A trained-provenance result from an outdated pipeline (R-47)."""
 
     error_code: ClassVar[str] = "inference_pipeline_stale"
+
+
+class StaleSlideError(RuntimeError):
+    """The slide file changed after the inference was computed (14-02 D-30).
+
+    Carries the ``stale_inference`` code; the backend maps it onto Phase 10's
+    ``StaleInferenceError`` HTTP 409 (XR-10: separate classes, one code).
+    """
+
+    error_code: ClassVar[str] = "stale_inference"

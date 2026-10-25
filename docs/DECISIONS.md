@@ -340,11 +340,51 @@ the UI shows that state — never an example distribution.
 
 ## Decisions for milestone v1.0 (Phase 4)
 
-ADR-25 is reserved for Phase 14; ADR-26 and ADR-27 are implementation decisions
+ADR-25 was reserved for Phase 14 and taken by it on 2026-10-22 (below);
+ADR-26 and ADR-27 are implementation decisions
 accepted when their plans merge. ADR-28..ADR-31 (the spike go/fallback
 decisions) were drafts until the user decided on them on 2026-10-11: ADR-28, 30
 and 31 were accepted as written and ADR-29 was accepted with an amendment that
 keeps D2.
+
+## ADR-25: Assistant workloads are lane-scheduled worker jobs
+
+**Status:** Accepted (Phase 14; implements SVC-01 to SVC-06 at I+S; the R
+parts of SVC-02/03/06 stay open until the deferred live runs)
+
+**Decision:** Retrieval and generation run only as registry-dispatched worker
+jobs, never in the FastAPI process. The `gpu` and `cpu` lanes (max 1 each)
+schedule five kinds (`feature_extraction`/`inference` at priority 0,
+`insight_report` at 10, `insight_followup` at 20, `report_pdf` on the cpu
+lane); Q&A is job plus polling with no token streaming (R-01). Every gpu-lane
+job holds the Phase 5 flock lease; CUDA kinds unload Ollama first (R-26
+order: lease, unload, headroom, runner), and the batch CLI yields
+cooperatively at slide boundaries to queued jobs with priority ≥ 10.
+Router-terminal answers (self-harm crisis, urgent-only, dosage, prognosis,
+out-of-scope) are served by the API with no job and no LLM call, and stay
+available even for stale pipelines or while dependencies are down. Models
+loaded by other applications are unloaded too, with a warning that names them
+(the foreign-model unload policy, 14-CONTEXT D-14). One cheap cached status
+(`GET /api/assistant/status`, `assistant-status/1`, GET-only probe, 5 s TTL
+single-flight) shares its vocabulary with the HTTP errors and gates
+submissions through preflight; the API process stays free of torch, timm,
+qdrant-client, weasyprint, transformers, sentence-transformers and
+safetensors.torch with every assistant route present (import-guard tested).
+
+**Rationale:** A 4 GB GPU cannot hold Qwen, the query embedder and an encoder
+at once, and the app must stay responsive while long jobs run. Lane priorities
+plus the central lease plus cooperative yield give follow-up questions a
+bounded wait without pre-emption; the status vocabulary keeps the UI, the
+errors and the operator view consistent.
+
+**Trade-off:** Running jobs are never pre-empted, so a follow-up still waits
+for the current slide boundary; the live unload, yield and end-to-end proofs
+(D-42) are deferred to a human-gated run and recorded FAIL/BLOCKED rather
+than passed on this host.
+
+**Revisit if:** a cancel endpoint or streaming is requested (v2 scope), or the
+VRAM/swap bounds fail on the live host (the SUMMARY records the final
+bounds).
 
 ## ADR-26: Repository data boundary and benchmark JSON policy
 
@@ -2604,6 +2644,8 @@ plan).
 
 ---
 
+*Merge note 2026-10-23: `origin/main` (teammate PR #1) is canonical for ADR-57/58 (Phase 16). The track-B Phase 15 ADRs formerly numbered ADR-57/58/59 are recorded here as ADR-59/60/61, and the track-B 13-10 ADR-60 as ADR-62; every track-B reference was renumbered at merge time (map 57→59, 58→60, 59→61, 60→62). ADR map: 10=43–45, 13=46–48, 11=49–53, 12=54–56, 16=57–58, 15=59–61, 13-10=62, 25=Phase 14.*
+
 ## ADR-57: Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor
 
 **Status:** Accepted (Phase 16; implements EVV-01, EVV-02 and the procedure of EVV-03; ADR-25 stays reserved for Phase 14). This
@@ -2835,6 +2877,130 @@ pre-registration).
 - **Backend typing (IN-06b, 16-31).** D-35's `held_out_roc_auc: dict[str, Any] | None` is superseded by the typed `HeldOutRocAuc`
   model (`extra="forbid"`) over the same closed five-key set `value`, `ci95`, `n_patients`, `n_institutions` and `label`. The
   field name, the keys and the `GET /api/models` JSON are unchanged. D-35 in `16-CONTEXT.md` carries a dated pointer here.
+
+## ADR-59: AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`
+
+**Status:** Accepted (Phase 15, 15-03; implements RPT-01/RPT-02/RPT-03 at I+S; R rows wait for the real-data gate).
+
+**Context:** The report must render identically on any machine with no network, no system fonts and no GPU
+torch context, from a frozen snapshot whose id anyone can recompute. SPK-05 (ADR-31) measured WeasyPrint 70
+go with Pango 1.52.1; the C1 probe (15-03 Task 3) confirmed `HTML(string, base_url=None, url_fetcher)`,
+`write_pdf()` and `data:` handling on the installed 70.0, but `string-set` with `attr()` in a margin box
+does not reach the extracted text, so the documented running-element fallback carries the footer and the
+watermark instead (verified per-page with live counters on a 3-page probe).
+
+**Decision:**
+
+- **One renderer behind a protocol.** `ReportRenderer` (`renderer_id` plus `render(doc, assets, meta)`) is
+  implemented only by `WeasyPrintRenderer` (R-20; ReportLab stays a documented fallback). WeasyPrint and
+  Jinja2 import lazily inside `render()`; the API process never holds either (import-guard tested).
+- **Vendored Noto, fail-closed.** The five TTFs come from the system `fonts-noto-core 20201225-2` package
+  (OFL-1.1, `OFL.txt` vendored, `fonts.sha256` manifest); `verify_fonts()` raises `FontIntegrityError` on any
+  mismatch and there is no system-font fallback, so `pdffonts` shows embedded Noto subsets only.
+- **`data:`-only fetcher.** `make_url_fetcher()` delegates `data:` URLs to WeasyPrint's default handling and
+  raises `ReportAssetRefusedError` (query-free message) for `file:`, `http(s):` and relative URLs; the
+  renderer additionally pre-scans the HTML for non-`data:` `src`/`href` and refuses before rendering.
+- **Content-addressed identity.** `report-snapshot/1.0` (frozen, extra-forbid, no own timestamps/paths/raw
+  output) hashes over NFC canonical JSON to `content_sha256`; `rep_` derives from `report/1.0|` plus the
+  hash. The row's `created_at` (the PDF's "generated at") is never hashed.
+- **Cpu lane.** `run_report_pdf_job` (the five D-53 stages with re-hash, the R-47 re-check, freshness,
+  header/pages/sha verify and atomic publish) runs on the Phase 14 `report_pdf` cpu kind (priority 10,
+  `dedup_key = report_id`); Phase 14's `sys.modules`-guarded CUDA release owns the `torch_loaded=False`
+  line, proven by the worker-subprocess test.
+
+**Consequences:** Renders are reproducible byte-for-byte from the snapshot plus assets; a tampered snapshot,
+a stale slide or a stale pipeline fails the job with a stable code and publishes nothing.
+
+**Revisit if:** Pango becomes unavailable (the ReportLab fallback, v2), PDF/UA is required (v2), or the
+template gains keys (the snapshot `resolved` set and `TEMPLATE_TEXT_KEYS` move together).
+
+---
+
+## ADR-60: Answers render as text nodes plus registry-derived citation chips; web/PDF shared texts come from backend YAML
+
+**Status:** Accepted (Phase 15, 15-01..15-03; R-16, R-21, R-34).
+
+**Context:** Model and evidence text must never execute, and a citation must never be composed by the UI:
+both caused the paper's governance gap (P8). The web renders `answer/1.0` through a whitelist `parseAnswer`
+plus text-node-only components (`noUnsafeHtml` CI gate); the PDF renders the same contract through Jinja
+autoescape plus `StrictUndefined`. Both read one shared text source: Phase 13 text sets plus the Phase 15
+`report_ui.v1` set served by the backend, with `TEXT_SETS` disjointness enforced at startup.
+
+**Decision:**
+
+- **Text nodes plus chips.** `AnswerRenderer` prints `text` segments as React text nodes and `cite` segments
+  as `CitationChip` buttons; `SourcesList` and the evidence drawer print `attribution.citation` verbatim
+  from the contract (built from registry metadata), never a composed string — Phase 17's C4 check by
+  construction. `fallback`/`refused` answers render no chips.
+- **One confidence contract (R-44).** The PDF `format_percent` is a pure delegate to Phase 7's
+  `format_confidence_percent` (proven by the shared-fixture test, the single-return AST test and the
+  no-second-fixture-file test); the web uses Phase 10's `formatPercent` over the same shared cases, so
+  Screening tab, PDF and insight text print identical strings.
+- **One render order (R-34).** `hoistEmergencyFirst` (web) and `apply_render_order` (PDF) share the
+  `render_order_cases.json` cases: the emergency callout sits after the optional synthetic callout, the
+  insight's in-body urgent block is never hoisted.
+- **One parity rule.** `flattenAnswerText` (TS) and `flatten_answer_text` (Python) share one definition;
+  every D-06 fixture block's flattened text occurs in the normalised PDF text.
+
+**Consequences:** XSS is impossible by construction on both surfaces; confidence and ordering cannot drift
+between web and PDF; model text is never rendered as HTML anywhere in the codebase.
+
+**Revisit if:** a surface needs richer answer rendering (it must pass the same gates), or per-sentence
+streaming is proposed (v2, gated on the Phase 17 zero-leak result).
+
+---
+
+## ADR-61: Vietnamese wording review gate with a hash-bound record (R-21, Q-F)
+
+**Status:** Accepted as a gate (Phase 15, 15-03 Task 7); the loop is open — UI-05 is BLOCKED until a native
+Vietnamese medical reviewer signs off.
+
+**Context:** VI strings ship as draft medical wording. Marking them reviewed by hand-edit would be
+unverifiable, so the flip must be bound to file hashes: any later VI edit fails CI until re-reviewed.
+
+**Decision:**
+
+- **Scope file.** `experiments/i18n/vi_review_scope.yaml` lists `vi.ts`, the four VI text YAMLs
+  (`safety_texts`, `report_ui`, `assistant_ui`, `suggested_questions`) and the glossary file.
+- **Packet.** `build_vi_review_packet.py build` plus the `vite-node` catalogue export write `packet.md`
+  plus `packet.csv` (`item_id,file,key,context,en,vi_current,verdict,vi_proposed,note`) under git-ignored
+  `data/reviews/` — one row per scoped string (554 in v1).
+- **Record.** `apply` writes `knowledge/reviews/language/vi_wording_v1.yaml` (schema `vi-review/1.0`:
+  reviewer display plus qualification, `reviewed_at`, `packet_sha256`, counts, scope path plus
+  `sha256_after`); the scoped YAMLs flip to `reviewed` with `review_record` pointers and versions bump
+  under the Phase 13 pin rule; `review.ts` `VI_REVIEW` derives from the record.
+- **Gate tests.** `test_vi_review_record.py` (absent means all-unverified, present means hashes match)
+  and `test_vi_review_packet.py` (the packet lists every scoped string).
+
+**Consequences:** Without the record UI-05 is BLOCKED and Phase 15 stays open (D-70); with it, any later
+VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
+
+**Revisit if:** the scope gains files (new packet version), or the review moves to a second reviewer
+(agreement plan, Phase 17).
+
+---
+
+## ADR-62: Generation-side prompt/repair tuning for the EN R-DX-01 live finding (prompts-1.1.0, fingerprint-only ruleset revision)
+
+**Status:** Accepted (Phase 13, 13-10 Task 3, 2026-10-23); GEN-01 R closed on the fixture-pack threshold below. The CMU-1 E2E cross-check still serves the honest fallback (now R-CITE-02 only) — recorded, not rounded up.
+
+**Context:** The 13-09 live run proved provider mechanics but EN insight and EN follow-up fell back safe: Qwen restated evidence as slide-level claims ("this slide shows ... adenocarcinoma"), tripping R-DX-01 pattern 2 — a true positive per the rule spec and the committed positives — and the repair feedback did not steer it clean within budget (2 report / 1 follow-up). No rule-pattern change was allowed (a rule change needs a proved false positive); budgets were already at their caps.
+
+**Decision (generation-side only, at most 1 prompt iteration used):**
+
+- `system.v1.txt` gains model-output framing (new rules 11–12: describe the screening output in general terms, never what this slide/sample/tissue/biopsy/specimen/result shows/is/confirms/proves, never diagnosis language; every sentence cited, full section counts). Rule 6 wording is untouched (the R-LEAK-01 exclusion-span test pins it).
+- `report.v1.txt` / `followup.v1.txt` gain one short compliant exemplar each plus cite/count guidance ("The screening output names a predicted class." / "The evidence describes the general next steps."). No negative/offending example is placed in any prompt (a live model could echo it); the failing shapes live only in the offline scenarios.
+- `repair.v1.txt` gains the rewrite-from-scratch line; the R-DX-01 repair message gains the section-indexed rewrite template. No feedback line echoes model text.
+- `PROMPT_SET_VERSION` bumped to `prompts-1.1.0`. `RULESET_VERSION` stays `rules_v1` as a string: the rule table and all five pattern modules are byte-identical (empty-diff gate), and the string is baked into `answer/1.0`, the audit schema and the fp-corpus benchmark name. The revision is fingerprint-only — `RULESET_SHA256` changed via the prompt inputs — displayed as `rules_v1@<newsha12>` with new `ins_`/`ans_` by construction, old cache entries missing on exact equality, and prior audit rows replay-refusing on sha drift.
+- Offline proof: `qwen_live_dx_insight_en` / `qwen_live_dx_followup_en` FakeProvider scenarios (recorded shapes: DX claim + the R-CITE-02 companion) fail on unsteered prompts and repair clean within budget on the bumped set (`test_generation_prompt_tuning.py`); rules, versions, fp-corpus, pipeline, import-guard plus repair/audit/identity/texts/cli suites green. Scripted simulation only — never a model-quality claim.
+
+**Live distribution (Ollama 0.40.6, Qwen digest `845dbda0…697e` == pin, GPU idle, scratch DBs, `data/assistant` absent throughout):** marked suite 5 passed un-skipped (EN insight `generated/clean` 1 attempt, VI insight `repaired`, EN follow-up `generated/unanswerable` after an R-DX-01 repair, VI follow-up `generated/unanswerable`); EN insight smoke 3/3 `generated/clean` (1 attempt, zero verdicts); EN follow-up smoke 3/3 `generated/unanswerable` (1 attempt, zero verdicts) — both EN configs exceed the 2-of-3 majority threshold, VI clean, nothing cherry-picked. Committed as `generation_live_smoke_en_13_10.json` / `generation_live_followup_en_13_10.json` (REAL-VERIFIED runtime mechanics only).
+
+**CMU-1 E2E cross-check (same day, real index `idx_8cf237528cb333ff`, resnet stack, synthetic checkpoint):** status PASS, yield SKIP (no cohort YAML), E2E insight honest `fallback/validation_failed` — but the verdicts are now R-CITE-02 x3 alone (uncited `limitations[1]` on all 3 attempts); R-DX-01 is gone on the real 8-evidence stack. SVC-03 R E2E half and SVC-06 R stay open on that residual (uncited-limitations steering is follow-up work, not this plan); GEN-01 R per the fixture-pack threshold is unaffected.
+
+**Consequences:** GEN-01 closes at I,S,R; Phase 13 execution completes with the run references. Every VI string stays UNVERIFIED (Q-F).
+
+**Revisit if:** a new live shape appears (encode via Task-1-style scenarios within a fresh bounded iteration), or Phase 17 retunes rules (then a real rules bump with pin updates, per the prohibition).
 
 ---
 

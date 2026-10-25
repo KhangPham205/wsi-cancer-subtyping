@@ -1,0 +1,72 @@
+{
+  "schema_version": "answer/1.0",
+  "answer_id": "ans_5555555555555555",
+  "kind": "followup",
+  "language": "en",
+  "language_review": null,
+  "outcome": "refused",
+  "outcome_detail": "router_template",
+  "synthetic": false,
+  "question": {
+    "text": "What dose should I take?",
+    "category": "dosage",
+    "redactions": 0,
+    "truncated": false
+  },
+  "blocks": [
+    {
+      "block_id": "b00-answer",
+      "type": "paragraph",
+      "role": "answer",
+      "owner": "llm",
+      "variant": null,
+      "title": null,
+      "segments": [
+        {
+          "text": "I cannot give dosage instructions. Please ask the treating clinician."
+        }
+      ],
+      "items": null
+    }
+  ],
+  "evidence": [],
+  "safety": {
+    "filter_version": "rules_v1",
+    "router_version": "router_v1",
+    "route": {
+      "category": "dosage",
+      "secondary": null,
+      "terminal": true,
+      "urgent_first": false
+    },
+    "rules_applied": [],
+    "fallback_reason": null,
+    "attempts": 1,
+    "repairs": 0,
+    "input_flags": []
+  },
+  "grounding": {
+    "sentences_total": 0,
+    "sentences_cited": 0,
+    "sentences_dropped": 0,
+    "citation_validation": "passed",
+    "numbers_checked": 0,
+    "numbers_grounded": 0,
+    "glossary_terms_checked": 0,
+    "glossary_terms_grounded": 0
+  },
+  "provenance": {
+    "inference_id": "inf_0123456789abcdef",
+    "model_provenance": "trained",
+    "honesty_level": "TRAINED-ON-REAL",
+    "llm_provider": "test",
+    "llm_model": "test-model",
+    "index_version": "idx_0123456789abcdef",
+    "kg_version": "kg_test",
+    "ruleset_version": "rules_v1",
+    "router_version": "router_v1",
+    "texts_version": "safety_texts.v1",
+    "generated_at": "2026-10-22T00:00:00Z",
+    "tokens_out": 42
+  }
+}

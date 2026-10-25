@@ -103,7 +103,14 @@ def test_live_feature_job_unloads_loaded_qwen(tmp_path):
         pytest.skip("live-unload needs CUDA (torch.cuda.is_available() is False)")
     import os as _os
 
-    host = _os.environ.get("WSI_OLLAMA_HOST") or "http://127.0.0.1:11434"
+    from wsi_ai.testing.fake_ollama import DEAD_PORT_HOST
+
+    configured = _os.environ.get("WSI_OLLAMA_HOST") or "http://127.0.0.1:11434"
+    # The suite fixture dead-ports WSI_OLLAMA_HOST (14-03 precedent): an
+    # ollama-marked live test retries the loopback default when the
+    # configured host is the discard port, or the live proof could never
+    # reach Ollama under isolation.
+    host = "http://127.0.0.1:11434" if configured == DEAD_PORT_HOST else configured
     models = _ollama_tags(host)
     if models is None:
         pytest.skip(f"live-unload needs a running Ollama at {host}")

@@ -46,8 +46,9 @@ __all__ = [
     "substitute",
 ]
 
-#: The prompt-set version (D-21).
-PROMPT_SET_VERSION = "prompts-1.0.0"
+#: The prompt-set version (D-21; prompts-1.1.0 in 13-10: EN DX steering
+#: framing plus per-intent exemplars plus the repair rewrite guidance).
+PROMPT_SET_VERSION = "prompts-1.1.0"
 
 #: Prompt ids in set-sha order.
 PROMPT_IDS: tuple[str, ...] = (

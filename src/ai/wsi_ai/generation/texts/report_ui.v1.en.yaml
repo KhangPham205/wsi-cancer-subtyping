@@ -1,0 +1,79 @@
+schema: texts/1.0
+set: report_ui
+version: report_ui.v1
+language: en
+review_status: reviewed
+review_record: null
+texts:
+  report:
+    title: "AI Screening Support Report"
+    subtitle_en: "English original of a Vietnamese report."
+    badge: "Screening support — not a diagnosis."
+    generated_at: "Generated {generated_at} UTC."
+    language_review_note: "Vietnamese text is a draft and has not been reviewed by a medical translator (UNVERIFIED)."
+    footer:
+      page: "Page"
+      of: "of"
+      not_diagnostic: "Not for diagnostic use."
+    section:
+      slide: "Slide"
+      top_patches: "Most-attended patches"
+      screening: "Screening result"
+      model_card: "Model card"
+      insight: "AI Insight"
+      qa: "Questions and answers"
+      references: "References"
+      provenance: "Provenance"
+    qa:
+      user_question: "Question"
+      ai_reply: "Answer"
+    insight_unavailable:
+      llm_unavailable: "The language model is unavailable, so no insight was generated."
+      index_unavailable: "The evidence index is unavailable, so no insight was generated."
+      not_generated: "No insight has been generated for this report."
+    references:
+      not_cited: "Retrieved but not cited"
+    provenance:
+      llm_model: "Language model"
+      index_version: "Evidence index"
+      kg_version: "Knowledge graph"
+      ruleset_version: "Safety rules"
+      router_version: "Router"
+      texts_version: "Texts"
+      generated_at: "Generated at"
+      data_acknowledgement: "Data acknowledgement"
+  badges:
+    safety_edited:
+      label: "Safety-edited"
+      description: "The safety filter edited the wording. Removed text is never shown."
+    standard_response:
+      label: "Standard response"
+      description: "Answered from retrieved evidence without model generation."
+    out_of_scope:
+      label: "Out of scope"
+      description: "This question is outside what the assistant can answer."
+    emergency:
+      label: "Emergency"
+      description: "This may be urgent — seek care promptly."
+    crisis:
+      label: "Crisis"
+      description: "You deserve support — contact emergency services or a crisis helpline now."
+    synthetic:
+      label: "Synthetic"
+      description: "Produced with test doubles or fixture evidence — not a real prediction."
+  qa:
+    stateless_notice: "Each question is answered independently from the screening result and evidence; earlier answers are not used."
+    storage_notice: "Questions are stored on this machine."
+  insight:
+    heading: "AI Insight — what typically happens next"
+    no_summary: "No insight has been generated yet."
+    older_configuration: "This insight comes from an older configuration. Generating a new one replaces it."
+  evidence:
+    grounding_only: "This source has no displayable passage; only its citation is shown."
+    fixture_warning: "Test fixture — not medical guidance."
+    source_revoked: "This source has been revoked."
+    retrieved_not_cited: "Retrieved but not cited"
+  about:
+    nci_credit: "National Cancer Institute materials are in the public domain in the United States."
+    cdc_statement: "CDC materials are in the public domain; use of CDC sources does not imply endorsement."
+    ogl_statement: "Contains public sector information licensed under the Open Government Licence v3.0."
