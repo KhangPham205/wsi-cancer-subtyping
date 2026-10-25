@@ -11,10 +11,14 @@ from __future__ import annotations
 import csv
 import importlib
 import json
+import math
+import shutil
 import stat
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -512,3 +516,190 @@ def test_real_retriever_adapter_satisfies_the_generation_seam(ll, rl, tmp_path: 
         assert "sources" in adapter.attribution_snapshot() and adapter.index_identity()["index_id"] == index_id
     finally:
         close()
+
+
+# ------------------------------------------------------------------------------------------------ 17-36: tile latency under load (P5)
+@pytest.fixture(scope="module")
+def vr(_benchmarks_on_path):
+    return importlib.import_module("viewer_responsiveness")
+
+
+class _Reply:
+    def __init__(self, status: int = 200, body: Any = None, text: str = "") -> None:
+        self.status_code = status
+        self._body = body
+        self.text = text
+        self.content = text.encode()
+
+    def json(self) -> Any:
+        return self._body
+
+
+class StubTileClient:
+    """A TestClient stand-in: a 1024 x 1024 slide, tile answers, and (optionally) one scripted job.
+
+    ``tile_log`` records ``(level, col, row, job_state)`` for every tile request, where ``job_state`` is the state the
+    scripted job had at that moment (``None`` before it was submitted). The job advances one entry of ``states`` on every
+    status GET and stays on the last one.
+    """
+
+    WIDTH = HEIGHT = 1024
+
+    def __init__(self, *, states: Sequence[str] = (), failing: dict[tuple[int, int, int], int] | None = None) -> None:
+        self.states = list(states)
+        self.failing = failing or {}
+        self.cursor = -1
+        self.submitted = False
+        self.tile_log: list[tuple[int, int, int, str | None]] = []
+        self.posts: list[tuple[str, Any]] = []
+
+    @property
+    def job_state(self) -> str | None:
+        if not self.submitted or not self.states:
+            return None
+        return self.states[min(max(self.cursor, 0), len(self.states) - 1)]
+
+    def _advance(self) -> dict[str, Any]:
+        self.cursor = min(self.cursor + 1, len(self.states) - 1)
+        state = self.states[self.cursor]
+        status = state if state in ("completed", "failed") else "running"
+        return {"stage": state, "status": status, "result": {"runtime": {"wall_s": 1.0}}}
+
+    def get(self, url: str) -> _Reply:
+        if "/slide_files/" in url:
+            level, name = url.split("/slide_files/")[1].split(".jpeg")[0].split("/")
+            col, row = (int(part) for part in name.split("_"))
+            self.tile_log.append((int(level), col, row, self.job_state))
+            return _Reply(self.failing.get((int(level), col, row), 200))
+        if url.endswith("/slide.dzi"):
+            return _Reply(text="<Image/>")
+        if url.startswith("/api/jobs/") or "/insights/" in url or "/qa/" in url:
+            return _Reply(200, self._advance())
+        return _Reply(200, {"width": self.WIDTH, "height": self.HEIGHT})
+
+    def post(self, url: str, json: Any = None) -> _Reply:
+        self.posts.append((url, json))
+        self.submitted = True
+        if url.endswith("/features/extract"):
+            return _Reply(200, {"job": {"job_id": "job-1"}})
+        return _Reply(200, {"insight_id": "ins_1", "qa_id": "qa_1", "status": "queued", "stage": "queued"})
+
+
+def test_viewer_load_flag_default_unchanged(vr, tmp_path: Path) -> None:
+    args = vr.build_parser().parse_args(["--data-dir", "d", "--manifest", "m", "--weights-dir", "w"])
+    assert args.load == "feature_extraction" and vr.DEFAULT_LOAD == "feature_extraction"
+    assert args.tiles == 100
+    assert args.output == Path("perf_results/phase3_viewer_responsiveness.json")
+    assert set(vr.LOADS) == {"feature_extraction", "llm_report", "llm_qa", "extraction+llm"}
+    # the Phase 3 report keeps its keys: the default load measured against a stub, tile blocks keep their percentiles
+    client = StubTileClient(states=("queued", "feature_extraction", "feature_extraction", "completed"))
+    report = vr.run_default_load(client, "slide_x", "ext_x", tiles=4, poll_s=0.0)
+    assert tuple(report) == vr.DEFAULT_REPORT_KEYS
+    assert set(report) == {
+        "slide_id", "deep_zoom_level", "dzi_bytes", "tile_latency_idle", "tile_latency_during_feature_extraction",
+        "busy_sampling", "job_status", "job_runtime", "measured_at",
+    }
+    for block in (report["tile_latency_idle"], report["tile_latency_during_feature_extraction"]):
+        assert {"n", "p50_ms", "p95_ms", "max_ms"} <= set(block)
+        assert block["failed_tiles"] == {"count": 0, "status_codes": {}}
+    assert report["job_status"] == "completed" and report["tile_latency_idle"]["n"] == 4
+
+
+def test_tile_failures_counted_not_asserted(vr) -> None:
+    client = StubTileClient(failing={(0, 1, 0): 500})
+    block = vr.sample_tiles(client, "slide_x", 0, [(0, 0), (1, 0), (2, 0), (3, 0)])
+    assert block["failed_tiles"] == {"count": 1, "status_codes": {"500": 1}}
+    assert block["n"] == 3  # the answered tiles only: a failure is not a latency
+    assert block["p50_ms"] is not None
+    # every tile failing leaves null percentiles, never a crash
+    everything = vr.sample_tiles(StubTileClient(failing={(0, 0, 0): 404, (0, 1, 0): 404}), "slide_x", 0, [(0, 0), (1, 0)])
+    assert everything["failed_tiles"] == {"count": 2, "status_codes": {"404": 2}} and everything["n"] == 0
+    assert everything["p95_ms"] is None
+
+    class Crashing:
+        def get(self, url: str):
+            raise RuntimeError("boom")
+
+    crashed = vr.sample_tiles(Crashing(), "slide_x", 0, [(0, 0)])
+    assert crashed["failed_tiles"] == {"count": 1, "status_codes": {"exception": 1}}
+
+
+@pytest.mark.parametrize("load", ["feature_extraction", "llm_report", "llm_qa", "extraction+llm"])
+def test_inprocess_settings_use_temp_assistant_audit_jobs(vr, tmp_path: Path, load: str) -> None:
+    real = {name: tmp_path / "real" / name for name in ("models", "encoders", "indexes", "knowledge", "raw")}
+    store = tmp_path / "systems" / "p5_store"
+    args = vr.build_parser().parse_args([
+        "--data-dir", str(real["raw"]), "--manifest", str(tmp_path / "m"), "--weights-dir", str(real["encoders"]),
+        "--load", load, "--models-dir", str(real["models"]), "--indexes-dir", str(real["indexes"]),
+        "--knowledge-dir", str(real["knowledge"]), "--llm-options", "num_thread=8",
+    ])
+    settings = vr.settings_for_args(args, store, vr.parse_llm_options(args.llm_options))
+    # the four writable stores and the lease live inside the temporary store, all absolute
+    for path in (
+        settings.resolved_processed_dir, settings.resolved_jobs_dir, settings.resolved_assistant_dir,
+        settings.resolved_audit_db, settings.resolved_gpu_lock_path, settings.assistant_db_path,
+    ):
+        assert path.is_absolute() and store.resolve() in (path, *path.parents), path
+    assert settings.resolved_gpu_lock_path == store.resolve() / "jobs" / "gpu.lock"
+    # the models, encoders, index and knowledge are the given real directories, untouched copies of the flags
+    assert settings.resolved_models_dir == real["models"].resolve()
+    assert settings.resolved_encoder_weights_dir == real["encoders"].resolve()
+    assert settings.resolved_indexes_dir == real["indexes"].resolve()
+    assert settings.resolved_knowledge_dir == real["knowledge"].resolve()
+    assert settings.resolved_data_dir == real["raw"].resolve()
+    assert settings.llm_num_thread == 8
+    # a store path that escapes the temporary store is refused
+    with pytest.raises(vr.IsolationError):
+        vr.inprocess_settings(
+            data_dir=real["raw"], store_dir=store, weights_dir=real["encoders"], jobs_dir=tmp_path / "elsewhere" / "jobs"
+        )
+
+
+def test_inprocess_settings_never_fall_back_to_cwd_relative_defaults(vr, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without --models-dir/--indexes-dir/--knowledge-dir every path is still absolute (no ``../../data`` default)."""
+    monkeypatch.chdir(tmp_path)
+    settings = vr.inprocess_settings(data_dir=Path("raw"), store_dir=tmp_path / "store", weights_dir=Path("enc"))
+    for path in (
+        settings.data_dir, settings.processed_dir, settings.jobs_dir, settings.models_dir, settings.encoder_weights_dir,
+        settings.assistant_dir, settings.audit_db, settings.knowledge_dir, settings.indexes_dir,
+    ):
+        assert Path(path).is_absolute(), path
+    assert settings.resolved_models_dir == (tmp_path / "store" / "models").resolve()  # the empty temporary models directory
+
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "src" / "backend" / "scripts"
+
+
+def _synthetic_slide(tmp_path: Path, *, base: int = 2048) -> tuple[Path, Path, str]:
+    """A synthetic pyramidal TIFF, a synthetic manifest under ``tmp/src_processed``; returns raw dir, manifest dir, slide id."""
+    from wsi_ai.inference.synthetic_fixture import write_synthetic_manifest
+
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    try:
+        from make_synthetic_wsi import make_pyramidal_tiff
+    finally:
+        sys.path.remove(str(SCRIPTS_DIR))
+    data_dir = tmp_path / "raw"
+    data_dir.mkdir()
+    slide = make_pyramidal_tiff(data_dir / "tiny.tif", base=base, num_levels=4)
+    manifest = write_synthetic_manifest(slide_path=slide, data_dir=data_dir, processed_dir=tmp_path / "src_processed", output_size=128)
+    return data_dir, tmp_path / "src_processed" / manifest.slide_id / manifest.extraction_id, manifest.slide_id
+
+
+def test_tracer_real_app_serves_tiles_over_a_temp_store(vr, tmp_path: Path) -> None:
+    """The thin end-to-end slice: the real app in process on a synthetic slide, every store in the temporary store."""
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+
+    data_dir, manifest_dir, slide_id = _synthetic_slide(tmp_path)
+    store = tmp_path / "store"
+    shutil.copytree(manifest_dir, store / "processed" / slide_id / manifest_dir.name)
+    settings = vr.inprocess_settings(data_dir=data_dir, store_dir=store, weights_dir=tmp_path / "enc", ai_worker_enabled=False)
+    with TestClient(create_app(settings)) as client:
+        meta = client.get(f"/api/slides/{slide_id}").json()
+        max_level = math.ceil(math.log2(max(meta["width"], meta["height"])))
+        coords = vr.level_coords(meta["width"], meta["height"], max_level, max_level - 1)
+        block = vr.sample_tiles(client, slide_id, max_level - 1, coords)
+    assert block["n"] == len(coords) > 0 and block["failed_tiles"]["count"] == 0
+    assert (store / "assistant" / "assistant.sqlite3").is_file()  # the lifespan migrated the temporary assistant store
+    assert not (tmp_path / "assistant").exists()
