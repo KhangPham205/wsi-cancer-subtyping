@@ -286,7 +286,7 @@ def test_ledger_update_refuses_bad_input_and_leaves_the_ledger_alone(rs, ss, tmp
     good = {"value": json.loads((repo / SYSTEMS_REL).read_text(encoding="utf-8"))["scenarios"]["P4"]["p50"], "unit": "ms", "artefact": pointer}
     bad_inputs = {
         "unknown id": {"no_such_entry": good},
-        "analytic entry": {"expected_auc": good},
+        "analytic entry": {"detectable_delta_auroc": good},
         "foreign artefact": {"report_latency_s": {**good, "artefact": "experiments/benchmarks/llm_runtime.json#/results/derived/est_report_s/value"}},
         "value differs from the pointer": {"report_latency_s": {**good, "value": good["value"] + 1.0}},
         "pointer does not resolve": {"report_latency_s": {**good, "artefact": f"{SYSTEMS_REL}#/scenarios/P4/p42"}},

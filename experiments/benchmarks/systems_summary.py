@@ -8,6 +8,10 @@ per-repeat stores stay in the run directory; the summary carries percentiles, th
 a scenario that was skipped, an explicit ``"not run"`` entry with its reason (P6 (b)/(c) without approval, the optional P9).
 Nothing is invented: a scenario without a record is ``"not run"``.
 
+``update_ledger_entries(ledger_path, measured)`` switches estimates-ledger entries (the Phase 17 owners ``report_latency_s`` and
+``followup_latency_s``, plus any other E row Phase 17 measures) from ``derived`` to ``measured`` with a pointer into this file,
+keeps every other entry unchanged and writes atomically (F-19). The real ledger is updated in 17-47 only.
+
 Input files of ``<run>/systems/`` (all produced by 17-35, 17-36 and the P6/P7 scripts):
 
 * ``{schema, scenarios: {<name>: systems-benchmark/1.0 record}}`` (``llm_latency`` p1/p2/p3/p9, ``retrieval_latency`` p8,
@@ -394,6 +398,111 @@ def write_systems_v1(summary: Mapping[str, Any], output: Path | str, *, allow_sy
     target = Path(output)
     _atomic_write(target, summary)
     return target
+
+
+# --------------------------------------------------------------------------- estimates ledger (F-19)
+LEDGER_SCHEMA = "estimates-ledger/1.0"
+SYSTEMS_POINTER = re.compile(r"^experiments/benchmarks/systems_v1\.json#/.+$")
+#: What a ``derived`` or ``deferred`` entry carries that a ``measured`` one does not (``test_estimates_ledger.py`` contract).
+_STALE_ENTRY_KEYS = (
+    "formula",
+    "evidence_inputs",
+    "derived_value",
+    "derived_value_with_cold_load",
+    "assumptions",
+    "deferred_to",
+    "blocked_reason",
+)
+_SUPERSEDED_KEYS = ("status", "derived_value", "derived_value_with_cold_load", "formula", "deferred_to")
+
+
+def _ledger_repo(ledger: Path) -> Path:
+    """The repository root of ``<repo>/experiments/benchmarks/estimates_ledger.json`` (the pointers resolve against it)."""
+    resolved = ledger.resolve()
+    if len(resolved.parents) < 3 or resolved.parent.name != "benchmarks" or resolved.parent.parent.name != "experiments":
+        raise SummaryError("the ledger must be <repo>/experiments/benchmarks/estimates_ledger.json")
+    return resolved.parents[2]
+
+
+def _check_measurement(name: str, spec: Mapping[str, Any], repo: Path) -> tuple[float | int, str, str]:
+    """Validate one ``{value, unit, artefact}`` against the file it points at; ``(value, unit, artefact)``."""
+    sys.path.insert(0, str(HERE.parent / "spikes"))  # build_estimates_ledger and spikelib live next to the Phase 4 spikes
+    try:
+        import build_estimates_ledger as builder
+        import spikelib
+    finally:
+        sys.path.remove(str(HERE.parent / "spikes"))
+    value, unit, artefact = spec.get("value"), spec.get("unit"), spec.get("artefact")
+    if _number(value) is None:
+        raise SummaryError(f"{name}: the measured value must be a finite number")
+    if not isinstance(unit, str) or not unit.strip():
+        raise SummaryError(f"{name}: a measured entry needs its unit")
+    if not isinstance(artefact, str) or SYSTEMS_POINTER.match(artefact) is None:
+        raise SummaryError(f"{name}: the artefact must be a pointer into experiments/benchmarks/systems_v1.json")
+    try:
+        resolved = spikelib.resolve_evidence_pointer(artefact, repo=repo)
+        level = builder.item_honesty(artefact, repo=repo)[0]
+    except (ValueError, KeyError, IndexError, OSError):
+        raise SummaryError(f"{name}: the artefact pointer does not resolve in systems_v1.json") from None
+    if resolved != value:
+        raise SummaryError(f"{name}: the value differs from the one the artefact pointer resolves to")
+    if level != "REAL-VERIFIED":
+        raise SummaryError(f"{name}: the pointed measurement is {level}, a ledger row switches to measured only on REAL-VERIFIED")
+    return value, unit, artefact
+
+
+def update_ledger_entries(
+    ledger_path: Path | str, measured: Mapping[str, Mapping[str, Any]], *, repo: Path | str | None = None
+) -> Path:
+    """Switch ledger entries to ``measured`` with a pointer into ``systems_v1.json`` and write the ledger atomically (F-19).
+
+    ``measured`` is ``{entry_id: {value, unit, artefact}}``; ``artefact`` is ``experiments/benchmarks/systems_v1.json#/<pointer>``
+    and must resolve (against the ledger's repository, or ``repo``) to exactly ``value`` at a REAL-VERIFIED item, which is what
+    ``test_estimates_ledger.py`` checks for a measured row. The entry keeps its id, planning value, quantity and source; the
+    derived or deferred fields are replaced by ``evidence``/``measured_value``/``unit`` and a ``superseded_estimate`` block
+    keeps what the row said before. Every other entry is written back unchanged, ``counts`` is recomputed, the whole file is
+    scanned and an invalid request (unknown id, analytic row, bad pointer) changes nothing. The real ledger is updated in
+    17-47 only; tests pass a tmp copy.
+    """
+    ledger = Path(ledger_path)
+    root = Path(repo) if repo is not None else _ledger_repo(ledger)
+    document = _read_json(ledger)
+    if not isinstance(document, dict) or document.get("schema") != LEDGER_SCHEMA or not isinstance(document.get("entries"), list):
+        raise SummaryError(f"the ledger is not an {LEDGER_SCHEMA} document")
+    entries: list[dict[str, Any]] = document["entries"]
+    by_id = {entry.get("id"): entry for entry in entries if isinstance(entry, dict)}
+    checked: dict[str, tuple[float | int, str, str]] = {}
+    for name in sorted(measured):
+        entry = by_id.get(name)
+        if entry is None:
+            raise SummaryError(f"{name}: no such ledger entry")
+        if entry.get("status") == "analytic":
+            raise SummaryError(f"{name}: an analytic entry is a closed formula, not a measurement")
+        checked[name] = _check_measurement(name, measured[name], root)
+
+    updated: list[dict[str, Any]] = []
+    for entry in entries:
+        name = entry.get("id")
+        if name not in checked:
+            updated.append(entry)
+            continue
+        value, unit, artefact = checked[name]
+        new = {key: item for key, item in entry.items() if key not in _STALE_ENTRY_KEYS}
+        if entry.get("status") != MEASURED:
+            new["superseded_estimate"] = {key: entry[key] for key in _SUPERSEDED_KEYS if key in entry}
+        new.update(
+            {"status": MEASURED, "honesty_level": "REAL-VERIFIED", "evidence": artefact, "measured_value": value, "unit": unit}
+        )
+        new["note"] = "measured end to end in Phase 17 (EVR-05); see superseded_estimate for the earlier planning derivation"
+        updated.append(new)
+    document["entries"] = updated
+    counts: dict[str, int] = {}
+    for entry in updated:
+        counts[entry["status"]] = counts.get(entry["status"], 0) + 1
+    document["counts"] = dict(sorted(counts.items()))
+    _scan_refusal(document)
+    _atomic_write(ledger, document)
+    return ledger
 
 
 # --------------------------------------------------------------------------- CLI
