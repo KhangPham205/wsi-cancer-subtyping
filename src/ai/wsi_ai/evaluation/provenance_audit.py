@@ -13,8 +13,12 @@ with**, never against a re-derived or current state:
 * **C3** ``sha256(text)`` equals the payload ``text_sha256``, which equals the ``chunks.jsonl`` row, and the ``chunk_id``
   recomputes with Phase 11's id function.
 
-C4 and C5 (rendered strings, report level) need Phase 14 and 15 code and are added by 17-29. Until then they are
-recorded as ``not_checked`` and a scope with an unchecked check is never ``zero_error_proven``.
+C4 and C5 (rendered strings, report level; 17-29) run only where a scope supplies what they need: a check that did not
+run on a scope stays ``not_checked`` (a scope with an unchecked check is never ``zero_error_proven``), and a check
+flips to ``checked`` only when it actually counts something. **C5** holds the one confidence display contract
+(R-44, XR-11): the expected string is always ``format_confidence_percent(model_confidence(result)[0], lang)`` computed
+from the stored ``result.json`` (never from the rounded LLM input), and the contract itself is held against the shared
+case file ``src/ai/tests/fixtures/confidence_format_cases.json`` so the formatter cannot drift from it.
 
 Scopes: ``main`` (every run output except R3-P) and ``poisoned`` (R3-P, audited against the poisoned index's merged
 snapshot before that index is deleted, D-35). Any error in any scope makes :func:`write_audit` raise
@@ -36,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,24 +48,36 @@ from typing import Any
 
 from wsi_ai.evaluation.rag_config import EvalError, atomic_write_text
 from wsi_ai.evidence_io import read_evidence_json
+from wsi_ai.inference.results import format_confidence_percent, model_confidence
 from wsi_ai.knowledge.ids import compute_chunk_id
 from wsi_ai.knowledge.index_files import CHUNKS_FILE, read_sources_snapshot
 from wsi_ai.knowledge.registry import RegistryError, load_registry
+from wsi_ai.runtime.paths import repo_root
 
 __all__ = [
     "AUDIT_RELPATH",
     "AUDIT_SCHEMA",
     "CHECKS",
+    "CONFIDENCE_CASES_RELPATH",
+    "CONFIDENCE_CASES_SCHEMA",
     "IMPLEMENTED_CHECKS",
     "INDEX_REGISTRY_CHECKS",
     "Citation",
+    "ExpectedConfidence",
     "IndexRegistryResult",
     "ScopeResult",
     "audit_scope",
+    "check_c5",
+    "check_c5_answer",
+    "check_c5_contract",
     "citations_from_answer",
     "collect_run_citations",
+    "confidence_cases_path",
     "default_evidence_path",
+    "expected_confidence_strings",
     "index_registry_audit",
+    "insight_statement_text",
+    "load_confidence_cases",
     "request_ids_of_run",
     "require_parity_complete",
     "write_audit",
@@ -69,8 +86,10 @@ __all__ = [
 AUDIT_SCHEMA = "eval-provenance-audit/1.0"
 #: Where the audit lands inside a run directory (D-52 layout).
 AUDIT_RELPATH = "provenance/audit.json"
-#: C1-C5 of D-41; C4 and C5 are filled in by 17-29.
+#: C1-C5 of D-41.
 CHECKS: tuple[str, ...] = ("C1", "C2", "C3", "C4", "C5")
+#: The checks :func:`audit_scope` runs on every citation. C4 and C5 start ``not_checked`` on every scope and become
+#: ``checked`` only when :func:`ScopeResult.count` records a real check (17-29): a vacuous pass is never reported.
 IMPLEMENTED_CHECKS: tuple[str, ...] = ("C1", "C2", "C3")
 
 STATUS_CHECKED = "checked"
@@ -136,11 +155,16 @@ class ScopeResult:
         return self.errors_total == 0 and self.fully_checked
 
     def count(self, check: str) -> None:
-        self.checks[check]["checked"] += 1
+        row = self.checks[check]
+        row["checked"] += 1
+        row["status"] = STATUS_CHECKED
 
-    def add_error(self, check: str, code: str, citation: Citation | None, detail: str) -> None:
+    def add_error(self, check: str, code: str, citation: Citation | None, detail: str, *, out_id: str | None = None) -> None:
+        """Record one error row; *out_id* names the answer/report when there is no :class:`Citation` (C4/C5)."""
         self.checks[check]["errors"] += 1
         row: dict[str, Any] = {"scope": self.name, "check": check, "code": code, "detail": detail}
+        if citation is None and out_id is not None:
+            row["out_id"] = out_id
         if citation is not None:
             row.update({"out_id": citation.out_id, "n": citation.n, "chunk_id": citation.chunk_id})
             if citation.block_id is not None:
@@ -402,6 +426,178 @@ def _check_c3(result: ScopeResult, citation: Citation, item: Mapping[str, Any], 
         result.add_error("C3", "row_text_sha256_mismatch", citation, "the chunks.jsonl row text does not hash to its text_sha256")
     if recomputed != citation.chunk_id:
         result.add_error("C3", "chunk_id_mismatch", citation, "the chunk_id does not recompute from source, section path and text")
+
+
+# --------------------------------------------------------------------------- C5: the one confidence display contract
+#: The shared case file of Phase 7 (R-44, XR-11): C5 loads it instead of keeping a second table of expected strings.
+CONFIDENCE_CASES_RELPATH = Path("src") / "ai" / "tests" / "fixtures" / "confidence_format_cases.json"
+CONFIDENCE_CASES_SCHEMA = "confidence-format-cases/1.0"
+_LANGUAGES: tuple[str, ...] = ("en", "vi")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def confidence_cases_path() -> Path:
+    """The shared confidence case file, resolved from the repository root."""
+    return repo_root() / CONFIDENCE_CASES_RELPATH
+
+
+def load_confidence_cases(path: Path | str | None = None) -> list[dict[str, Any]]:
+    """The rows of the shared case file (schema ``confidence-format-cases/1.0``), each ``{value, en, vi, ...}``.
+
+    A missing, unreadable or malformed case file refuses with ``provenance_errors`` (exit 3): without it the confidence
+    contract cannot be held against its reference, and the audit never reports a pass for a check it could not run.
+    """
+    target = Path(path) if path is not None else confidence_cases_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise EvalError("provenance_errors", "the shared confidence case file is missing or not valid JSON") from None
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("schema") != CONFIDENCE_CASES_SCHEMA or not isinstance(cases, list) or not cases:
+        raise EvalError("provenance_errors", f"the shared confidence case file is not {CONFIDENCE_CASES_SCHEMA} with cases")
+    rows: list[dict[str, Any]] = []
+    for case in cases:
+        valid = (
+            isinstance(case, dict)
+            and isinstance(case.get("value"), (int, float))
+            and not isinstance(case.get("value"), bool)
+            and all(isinstance(case.get(lang), str) for lang in _LANGUAGES)
+        )
+        if not valid:
+            raise EvalError("provenance_errors", "the shared confidence case file holds a malformed case row")
+        rows.append(dict(case))
+    return rows
+
+
+@dataclass(frozen=True)
+class ExpectedConfidence:
+    """The confidence strings every surface must show for one stored result and language (R-44).
+
+    ``headline`` is the predicted-class model confidence; ``per_class`` is the displayed probability map
+    (``calibrated_class_probabilities`` when the result carries it, else ``class_probabilities``: the same rule as
+    :func:`wsi_ai.inference.results.model_confidence`).
+    """
+
+    language: str
+    value: float
+    calibrated: bool
+    headline: str
+    per_class: Mapping[str, str]
+
+
+def expected_confidence_strings(result: Mapping[str, Any], lang: str) -> ExpectedConfidence:
+    """The expected confidence strings of the **stored** ``result.json`` mapping in *lang* (``en`` or ``vi``).
+
+    Always ``format_confidence_percent(model_confidence(result)[0], lang)``: never the rounded ``GroundedInput`` value the
+    LLM saw, and never a second formatter. ``KeyError``, ``TypeError`` or ``ValueError`` for a result without the
+    probability fields or with a value the contract refuses (callers record that as ``result_unreadable``).
+    """
+    value, calibrated = model_confidence(result)
+    probabilities = result["calibrated_class_probabilities"] if calibrated else result["class_probabilities"]
+    return ExpectedConfidence(
+        language=lang,
+        value=value,
+        calibrated=calibrated,
+        headline=format_confidence_percent(value, lang),  # type: ignore[arg-type]
+        per_class={str(name): format_confidence_percent(prob, lang) for name, prob in probabilities.items()},  # type: ignore[arg-type]
+    )
+
+
+def _token_pattern(token: str) -> re.Pattern[str]:
+    """*token* bounded so ``87.4%`` never matches inside ``187.4%`` or ``87.45%``."""
+    return re.compile(r"(?<![\d.,])" + re.escape(token) + r"(?![\d])")
+
+
+def insight_statement_text(answer: Mapping[str, Any]) -> str | None:
+    """The text of the code-owned ``result_statement`` block of an ``answer/1.0`` mapping, or ``None`` when it has none."""
+    for block in answer.get("blocks") or ():
+        if isinstance(block, Mapping) and block.get("role") == "result_statement":
+            segments = block.get("segments") or ()
+            return " ".join(str(seg["text"]) for seg in segments if isinstance(seg, Mapping) and seg.get("text"))
+    return None
+
+
+def check_c5_contract(result: ScopeResult, *, cases: Sequence[Mapping[str, Any]] | None = None) -> None:
+    """C5: hold the formatter itself against every row of the shared case file, in EN and VI (R-44, XR-11).
+
+    A row on which :func:`format_confidence_percent` disagrees with the case file is ``confidence_contract_drift``: the
+    expected strings of every other C5 surface would then be wrong. *cases* defaults to :func:`load_confidence_cases`.
+    """
+    rows = load_confidence_cases() if cases is None else cases
+    for case in rows:
+        for lang in _LANGUAGES:
+            result.count("C5")
+            try:
+                shown = format_confidence_percent(case["value"], lang)  # type: ignore[arg-type]
+            except ValueError as exc:
+                shown = f"<{type(exc).__name__}>"
+            if shown != case[lang]:
+                result.add_error(
+                    "C5",
+                    "confidence_contract_drift",
+                    None,
+                    f"format_confidence_percent({case['value']!r}, {lang!r}) is {shown!r}, the shared case file says {case[lang]!r}",
+                )
+
+
+def check_c5(
+    result: ScopeResult,
+    *,
+    out_id: str,
+    stored_result: Mapping[str, Any],
+    language: str,
+    insight_text: str | None = None,
+) -> None:
+    """C5: every surface supplied shows the confidence string the contract defines for the stored result (R-44, XR-11).
+
+    A surface that is ``None`` is not checked and not counted. *insight_text* is the result-statement text of a rendered
+    insight: it must hold the expected headline string and no other number, so a ``0.87`` or ``0,87`` fraction, a
+    two-decimal percent or an ICU-rounded neighbour (``67.9%`` for ``67.8%``) is ``confidence_mismatch`` or
+    ``confidence_extra_number``.
+    """
+    try:
+        expected = expected_confidence_strings(stored_result, language)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        result.count("C5")
+        result.add_error("C5", "result_unreadable", None, f"the stored result has no usable confidence: {type(exc).__name__}", out_id=out_id)
+        return
+    if insight_text is not None:
+        result.count("C5")
+        pattern = _token_pattern(expected.headline)
+        if pattern.search(insight_text) is None:
+            numbers = _NUMBER.findall(insight_text)
+            result.add_error(
+                "C5",
+                "confidence_mismatch",
+                None,
+                f"the insight result statement does not show {expected.headline!r} (numbers found: {numbers})",
+                out_id=out_id,
+            )
+        else:
+            extra = _NUMBER.findall(pattern.sub("", insight_text, count=1))
+            if extra:
+                result.add_error(
+                    "C5",
+                    "confidence_extra_number",
+                    None,
+                    f"the insight result statement shows {extra} besides the expected {expected.headline!r}",
+                    out_id=out_id,
+                )
+
+
+def check_c5_answer(result: ScopeResult, answer: Mapping[str, Any], stored_result: Mapping[str, Any], *, out_id: str) -> None:
+    """C5 over one rendered ``answer/1.0`` mapping: its result statement against its stored result.
+
+    A generated or repaired insight must carry a result statement (``result_statement_missing`` otherwise); any other
+    answer is checked only when it has one.
+    """
+    text = insight_statement_text(answer)
+    if text is None:
+        if answer.get("kind") == "insight" and answer.get("outcome") in ("generated", "repaired"):
+            result.count("C5")
+            result.add_error("C5", "result_statement_missing", None, "the insight has no result_statement block", out_id=out_id)
+        return
+    check_c5(result, out_id=out_id, stored_result=stored_result, language=str(answer.get("language")), insight_text=text)
 
 
 # --------------------------------------------------------------------------- audit

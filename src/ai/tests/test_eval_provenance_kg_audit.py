@@ -551,3 +551,149 @@ def test_index_registry_audit_unrun_reembed_is_not_proven(synth: Synth, monkeypa
     assert result.errors_total == 0
     assert result.checks["reembed_cosine"]["status"] == "not_checked"
     assert result.zero_error_proven is False
+
+
+# ----------------------------------------------------------------------------- 17-29 Task 1: C5 confidence tracer (R-44, XR-11)
+
+
+def _confidence_result(value: float) -> dict[str, Any]:
+    """A stored ``result.json`` mapping (the Phase 13 trained fixture) whose predicted-class confidence is exactly *value*."""
+    stored = _result()
+    stored["class_probabilities"] = {"LUAD": value, "LUSC": 1 - value}
+    return stored
+
+
+def _render_insight(synth: Synth, root: Path, stored: dict[str, Any], lang: str) -> dict[str, Any]:
+    """Render one insight with Phase 13 (``FakeProvider``, test only) over the synthetic index and return its answer mapping."""
+    retriever = conditions.ModeRetriever(synth.rag, synth.embedder, mode="hybrid", config=RetrieverConfig(similarity_floor=0.0))
+    settings = _generation_settings(root)
+    outcome = run_generation(
+        GenerationRequest(kind="insight", language=lang, inference_result=stored, allow_fake_llm=True),  # type: ignore[arg-type]
+        retriever=retriever,
+        # The default scenario is English; the VI one is Phase 13's scripted language-compliant insight.
+        provider=FakeProvider("normal" if lang == "en" else "compliant_insight_vi", allow_fake_llm=True),
+        audit=AuditStore(settings.audit_db),
+        settings=settings,
+    )
+    assert outcome.outcome == "generated", outcome.outcome_detail
+    return outcome.answer.model_dump(mode="json")
+
+
+def _corrupt_statement(answer: dict[str, Any], old: str, new: str) -> dict[str, Any]:
+    """A copy of *answer* whose result statement shows *new* where it showed *old*."""
+    broken = json.loads(json.dumps(answer))
+    block = next(b for b in broken["blocks"] if b["role"] == "result_statement")
+    text_segment = next(seg for seg in block["segments"] if seg.get("text"))
+    assert old in text_segment["text"]
+    text_segment["text"] = text_segment["text"].replace(old, new)
+    return broken
+
+
+def _c5_scope() -> provenance_audit.ScopeResult:
+    return provenance_audit.ScopeResult(name="main")
+
+
+def test_c5_confidence_uses_shared_fixture(synth: Synth, tmp_path: Path) -> None:
+    """XR-11 (insight half): for every row of the shared case file the rendered insight shows exactly the case-file string in EN and VI."""
+    cases = provenance_audit.load_confidence_cases()
+    assert provenance_audit.confidence_cases_path() == repo_root() / "src/ai/tests/fixtures/confidence_format_cases.json"
+    assert {case["value"] for case in cases} >= {0.874, 0, 1, 0.6785, 0.8755}
+    for lang in ("en", "vi"):
+        for index, case in enumerate(cases):
+            stored = _confidence_result(case["value"])
+            answer = _render_insight(synth, tmp_path / f"{lang}-{index}", stored, lang)
+            expected = provenance_audit.expected_confidence_strings(stored, lang)
+            assert expected.headline == case[lang], (lang, case["value"])
+            assert expected.calibrated is False
+
+            scope = _c5_scope()
+            provenance_audit.check_c5_answer(scope, answer, stored, out_id="out_c5")
+            assert scope.errors == [], (lang, case["value"], scope.errors)
+            assert scope.checks["C5"] == {"checked": 1, "errors": 0, "status": "checked"}
+            assert case[lang] in (provenance_audit.insight_statement_text(answer) or "")
+
+            # Corrupt the string: a two-decimal fraction, the other language's separator and the ICU-rounded neighbour.
+            other = case["vi" if lang == "en" else "en"]
+            wrong_forms = [f"{case['value']:.2f}", f"{case['value']:.2f}".replace(".", ","), other]
+            for wrong in wrong_forms:
+                scope = _c5_scope()
+                provenance_audit.check_c5_answer(scope, _corrupt_statement(answer, case[lang], wrong), stored, out_id="out_c5")
+                assert [row["code"] for row in scope.errors] and scope.checks["C5"]["errors"] == 1, (lang, case["value"], wrong)
+                assert scope.errors[0]["check"] == "C5" and scope.errors[0]["out_id"] == "out_c5"
+
+
+@pytest.mark.parametrize(("value", "icu_neighbour"), [(0.6785, "67.9%"), (0.8755, "87.6%")])
+def test_c5_icu_rounding_trap_is_an_error(synth: Synth, tmp_path: Path, value: float, icu_neighbour: str) -> None:
+    """The ICU trap rows: ``Intl.NumberFormat`` shows 67.9% / 87.6%, the contract says 67.8% / 87.5%."""
+    stored = _confidence_result(value)
+    answer = _render_insight(synth, tmp_path / "icu", stored, "en")
+    shown = provenance_audit.expected_confidence_strings(stored, "en").headline
+    assert shown != icu_neighbour
+    scope = _c5_scope()
+    provenance_audit.check_c5_answer(scope, _corrupt_statement(answer, shown, icu_neighbour), stored, out_id="out_icu")
+    assert [row["code"] for row in scope.errors] == ["confidence_mismatch"]
+
+
+def test_c5_expected_string_comes_from_the_stored_result_not_the_rounded_llm_input() -> None:
+    """The LLM sees a 2-decimal confidence; the contract string is computed from the stored result (0.8745 -> 87.5%, never 87.0%)."""
+    stored = _confidence_result(0.8745)
+    assert provenance_audit.expected_confidence_strings(stored, "en").headline == "87.5%"
+    assert provenance_audit.expected_confidence_strings(stored, "vi").headline == "87,5%"
+
+    calibrated = {**stored, "calibrated_class_probabilities": {"LUAD": 0.6785, "LUSC": 0.3215}}
+    expected = provenance_audit.expected_confidence_strings(calibrated, "en")
+    assert expected.calibrated is True and expected.headline == "67.8%"
+    assert dict(expected.per_class) == {"LUAD": "67.8%", "LUSC": "32.2%"}
+
+
+def test_c5_contract_holds_the_formatter_against_the_shared_case_file() -> None:
+    """The formatter equals every row of the case file; a drifted case file or formatter is a C5 error, never a pass."""
+    cases = provenance_audit.load_confidence_cases()
+    scope = _c5_scope()
+    provenance_audit.check_c5_contract(scope, cases=cases)
+    assert scope.errors == [] and scope.checks["C5"]["checked"] == 2 * len(cases)
+
+    drifted = [{**cases[0], "en": "87.40%"}, *cases[1:]]
+    scope = _c5_scope()
+    provenance_audit.check_c5_contract(scope, cases=drifted)
+    assert [row["code"] for row in scope.errors] == ["confidence_contract_drift"]
+
+
+def test_c5_case_file_missing_or_malformed_refuses_exit_3(tmp_path: Path) -> None:
+    for name, content in (("absent.json", None), ("garbage.json", "{not json"), ("schema.json", '{"schema": "other/1.0", "cases": []}')):
+        path = tmp_path / name
+        if content is not None:
+            path.write_text(content, encoding="utf-8")
+        with pytest.raises(EvalError) as raised:
+            provenance_audit.load_confidence_cases(path)
+        assert raised.value.error_code == "provenance_errors" and raised.value.exit_code == 3
+
+
+def test_c5_statement_missing_and_unreadable_result_are_errors(synth: Synth, tmp_path: Path) -> None:
+    stored = _confidence_result(0.874)
+    answer = _render_insight(synth, tmp_path / "missing", stored, "en")
+    headless = json.loads(json.dumps(answer))
+    headless["blocks"] = [b for b in headless["blocks"] if b["role"] != "result_statement"]
+    scope = _c5_scope()
+    provenance_audit.check_c5_answer(scope, headless, stored, out_id="out_x")
+    assert [row["code"] for row in scope.errors] == ["result_statement_missing"]
+
+    scope = _c5_scope()
+    provenance_audit.check_c5_answer(scope, answer, {"predicted_class": "LUAD"}, out_id="out_x")
+    assert [row["code"] for row in scope.errors] == ["result_unreadable"]
+
+    extra = _corrupt_statement(answer, "87.4%", "87.4% (0.87)")
+    scope = _c5_scope()
+    provenance_audit.check_c5_answer(scope, extra, stored, out_id="out_x")
+    assert [row["code"] for row in scope.errors] == ["confidence_extra_number"]
+
+
+def test_c5_not_run_stays_not_checked_never_a_vacuous_pass(synth: Synth, clean_run: Path) -> None:
+    """audit_scope without rendered answers leaves C4 and C5 not_checked; counting C5 flips only C5."""
+    scope = _audit_main(synth, provenance_audit.collect_run_citations(clean_run))
+    assert scope.checks["C4"]["status"] == scope.checks["C5"]["status"] == "not_checked"
+    assert scope.zero_error_proven is False
+
+    provenance_audit.check_c5_contract(scope)
+    assert scope.checks["C5"]["status"] == "checked" and scope.checks["C4"]["status"] == "not_checked"
+    assert scope.zero_error_proven is False
