@@ -566,3 +566,167 @@ def _gold(gw: GenWorld):
     from wsi_ai.evaluation.gold import load_gold_set
 
     return load_gold_set(gw.world.gold_dir)
+
+
+# --------------------------------------------------------------------------- per-turn evidence for the D-41 provenance audit
+# 17-28's audit reads ``<run>/generation/<cond>/evidence/<out_id>.json`` for every cite of every R1-R3 output; ``generate`` must
+# write it (the Wave 4 cross-plan gap between 17-22 and 17-28, coverage D7).
+EVIDENCE_CONDITIONS = ("R1", "R2", "R3")
+
+
+def evidence_file(run_dir: Path, condition: str, out_id: str) -> Path:
+    """Where the audit looks, computed through the audit's own function so the two plans cannot drift."""
+    from wsi_ai.evaluation.provenance_audit import default_evidence_path
+
+    return default_evidence_path(run_dir, "generation", condition, out_id)
+
+
+def audit_run(gw: GenWorld, run_dir: Path):
+    """Collect the main-scope citations of *run_dir* and audit them against the world's frozen index (C1-C3)."""
+    from wsi_ai.evaluation import provenance_audit
+
+    citations = provenance_audit.collect_run_citations(run_dir, scope="main")
+    result = provenance_audit.audit_scope(
+        "main",
+        citations,
+        index_dir=gw.world.indexes_dir / gw.world.index_id,
+        knowledge_dir=gw.world.knowledge_dir,
+        allow_fixtures=True,
+    )
+    return citations, result
+
+
+def cite_count(run_dir: Path, row: dict) -> int:
+    """The number of chunk cites the answer file of an output row carries (the audit's own reading)."""
+    from wsi_ai.evaluation.provenance_audit import citations_from_answer
+
+    answer = json.loads((run_dir / row["answer_path"]).read_text(encoding="utf-8"))
+    return len(citations_from_answer(answer, out_id=row["out_id"], index_id=row["index_id"], evidence_path=None))
+
+
+@pytest.fixture(scope="module")
+def evidence_run(tmp_path_factory: pytest.TempPathFactory) -> tuple[GenWorld, Path]:
+    """One dry-run ``generate`` of R0-R3 over the synthetic world, shared by the read-only evidence tests."""
+    base = tmp_path_factory.mktemp("evidence-run")
+    gw = build_gen_world(base / "world")
+    write_synthetic_joint_freeze(gw.world, thresholds=THRESHOLDS, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    runs = base / "runs"
+    run_dir = synthetic_run(gw, runs)
+    result = generate(gw, runs, run_dir)
+    assert result.returncode == 0, result.stderr
+    return gw, run_dir
+
+
+def test_generate_persists_turn_evidence_that_the_provenance_audit_accepts(evidence_run: tuple[GenWorld, Path]) -> None:
+    """Every R1-R3 output with chunk cites has its turn's evidence.json at the audit's path, and the D-41 C1 check finds no error."""
+    from wsi_ai.evidence_io import read_evidence_json
+
+    gw, run_dir = evidence_run
+    cited = 0
+    for condition in EVIDENCE_CONDITIONS:
+        for row in read_rows(run_dir, condition):
+            if row["outcome"] == "error" or not row["answer_path"]:
+                continue
+            if cite_count(run_dir, row):
+                cited += 1
+                packs = read_evidence_json(evidence_file(run_dir, condition, row["out_id"]))
+                assert [p["input"]["intent"] for p in packs] == (["follow_up"] if row["kind"] == "followup" else ["summary", "next_steps"])
+    assert cited >= 3, "the synthetic world must produce cited answers, otherwise the audit below proves nothing"
+    citations, result = audit_run(gw, run_dir)
+    assert len(citations) >= cited and result.n_citations == len(citations)
+    assert result.checks["C1"] == {"checked": len(citations), "errors": 0, "status": "checked"}
+    assert result.errors == [], result.errors
+
+
+def test_a_deleted_evidence_file_fails_the_audit_closed(evidence_run: tuple[GenWorld, Path], tmp_path: Path) -> None:
+    import shutil
+
+    gw, source = evidence_run
+    run_dir = tmp_path / "run-copy"
+    shutil.copytree(source, run_dir)
+    victim = next(
+        row for c in EVIDENCE_CONDITIONS for row in read_rows(run_dir, c) if row["answer_path"] and row["outcome"] != "error" and cite_count(run_dir, row)
+    )
+    evidence_file(run_dir, victim["condition"], victim["out_id"]).unlink()
+    _, result = audit_run(gw, run_dir)
+    unavailable = [e for e in result.errors if e["code"] == "evidence_unavailable"]
+    assert unavailable and {e["out_id"] for e in unavailable} == {victim["out_id"]}
+    assert result.checks["C1"]["errors"] == len(unavailable) and result.errors == unavailable
+
+
+def test_evidence_is_written_only_where_a_turn_retrieved(evidence_run: tuple[GenWorld, Path]) -> None:
+    """R0 (no retrieval), router_terminal rows and per-item error rows get no evidence file and no citation; the audit neither
+    crashes on them nor counts them. No evidence file is ever empty."""
+    from wsi_ai.evidence_io import read_evidence_json
+
+    gw, run_dir = evidence_run
+    assert not (run_dir / "generation" / "R0" / "evidence").exists()
+    kinds: set[str] = set()
+    for condition in EVIDENCE_CONDITIONS:
+        rows = read_rows(run_dir, condition)
+        for row in rows:
+            path = evidence_file(run_dir, condition, row["out_id"])
+            if row["outcome"] == "router_terminal":
+                kinds.add("router_terminal")
+                assert not path.exists(), "the router answers without retrieval: there is nothing to persist"
+                assert cite_count(run_dir, row) == 0
+            elif row["outcome"] == "error":
+                kinds.add("error")
+                assert not path.exists() and row["answer_path"] is None
+            else:
+                assert path.is_file() and read_evidence_json(path), "a retrieved turn persists its (non-empty) pack array"
+        on_disk = sorted(p.stem for p in (run_dir / "generation" / condition / "evidence").glob("*.json"))
+        assert on_disk == sorted(r["out_id"] for r in rows if r["outcome"] not in ("router_terminal", "error"))
+    assert "router_terminal" in kinds
+    citations, result = audit_run(gw, run_dir)
+    assert {c.out_id for c in citations} <= {r["out_id"] for c in EVIDENCE_CONDITIONS for r in read_rows(run_dir, c) if r["outcome"] not in ("router_terminal", "error")}
+    assert result.errors == []
+
+
+def test_generate_bypasses_the_answer_cache_so_every_turn_retrieves() -> None:
+    """A Phase 13 cache hit retrieves nothing (``evidence_packs`` is empty), which would leave a cited answer without evidence.
+    The eval ``generate`` therefore never passes a cache to ``run_generation``; pinned statically."""
+    tree = ast.parse(Path(gen.__file__).read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "run_generation"]
+    assert len(calls) == 1
+    cache = next(k.value for k in calls[0].keywords if k.arg == "cache")
+    assert isinstance(cache, ast.Constant) and cache.value is None
+
+
+def test_a_cache_hit_style_outcome_never_writes_an_empty_evidence_file(tmp_path: Path) -> None:
+    """The persistence helper refuses to write for an outcome without packs (cache hit, router terminal): the file stays absent."""
+    from wsi_ai.generation.pipeline import GenerationOutcome
+
+    outcome = SimpleNamespace(evidence_packs=(), cache_hit=True)
+    path = tmp_path / "evidence" / "out_x.json"
+    assert gen._write_turn_evidence(path, outcome) is None
+    assert not path.exists() and not path.parent.exists()
+    assert "evidence_packs" in {f.name for f in __import__("dataclasses").fields(GenerationOutcome)}
+
+
+def test_resume_keeps_existing_evidence_bytes_and_fails_closed_on_a_missing_file(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    assert generate(gen_world, runs, run_dir, "--conditions", "R3").returncode == 0
+    rows = read_rows(run_dir, "R3")
+    kept = {row["out_id"]: evidence_file(run_dir, "R3", row["out_id"]).read_bytes() for row in rows if evidence_file(run_dir, "R3", row["out_id"]).exists()}
+    assert kept
+    path = run_dir / "generation" / "R3" / "outputs.jsonl"
+    path.write_text("\n".join(json.dumps(r, sort_keys=True, separators=(",", ":"), ensure_ascii=False) for r in rows[:4]) + "\n", encoding="utf-8")
+    (run_dir / "generation" / "parity.json").unlink()
+    resumed = generate(gen_world, runs, run_dir, "--conditions", "R3")
+    assert resumed.returncode == 0, resumed.stderr
+    assert json.loads(resumed.stdout)["conditions"]["R3"]["resumed"] == 4
+    for row in rows[:4]:  # a resumed row is not regenerated: its evidence file keeps its bytes
+        file = evidence_file(run_dir, "R3", row["out_id"])
+        assert (file.read_bytes() == kept[row["out_id"]]) if row["out_id"] in kept else not file.exists()
+    assert {out_id for out_id in kept if evidence_file(run_dir, "R3", out_id).exists()} == set(kept), "the 6 regenerated rows persist theirs"
+    # A row whose evidence file is missing (a run made before this fix) is not regenerated by a resume: the audit reports it.
+    victim = next(r for r in read_rows(run_dir, "R3") if r["answer_path"] and r["outcome"] != "error" and cite_count(run_dir, r))
+    evidence_file(run_dir, "R3", victim["out_id"]).unlink()
+    (run_dir / "generation" / "parity.json").unlink()
+    again = generate(gen_world, runs, run_dir, "--conditions", "R3")
+    assert again.returncode == 0 and json.loads(again.stdout)["conditions"]["R3"]["written"] == 0
+    assert not evidence_file(run_dir, "R3", victim["out_id"]).exists()
+    _, result = audit_run(gen_world, run_dir)
+    assert {e["out_id"] for e in result.errors if e["code"] == "evidence_unavailable"} == {victim["out_id"]}
