@@ -579,3 +579,208 @@ def test_mdeberta_accepts_string_keyed_label_order(tmp_path: Path, monkeypatch: 
     _fake_runtime(monkeypatch, id2label={"0": "entailment", "1": "neutral", "2": "contradiction"})  # type: ignore[dict-item]
     _verified(monkeypatch)
     MDebertaNliScorer(tmp_path)
+
+
+# ------------------------------------------------------------------ 17-18: the Selene judge (D-30, F-13)
+_CLASSIFY_OK = "**Reasoning:** Every claim is backed by the context.\n\n**Result:** Yes"
+_SCORE_OK = "**Reasoning:** The answer addresses the question with small omissions.\n\n**Result:** 4"
+
+
+def _judge(script, **kwargs):
+    from fake_selene import selene_transport
+
+    from wsi_ai.evaluation.judge import SeleneJudge
+
+    return SeleneJudge("http://127.0.0.1:11434", transport=selene_transport(script), **kwargs)
+
+
+def test_selene_parse_ok() -> None:
+    from wsi_ai.evaluation.judge import parse_selene
+
+    yes = parse_selene(_CLASSIFY_OK, "classification")
+    assert (yes.result, yes.parse_ok) == ("Yes", True)
+    assert yes.reasoning == "Every claim is backed by the context."
+    assert yes.raw_sha256 == hashlib.sha256(_CLASSIFY_OK.encode("utf-8")).hexdigest()
+    assert parse_selene("**Reasoning:** x\n\n**Result:** **No**", "classification").result == "No"
+    assert parse_selene("**Reasoning:** x\n\n**Result:** <yes>.", "classification").result == "Yes"
+    four = parse_selene(_SCORE_OK, "absolute")
+    assert (four.result, four.parse_ok) == (4, True)
+    assert parse_selene("**Reasoning:** x\n\n**Result:** 5/5", "absolute").result == 5
+    # the last Result wins (D-30), also when the reasoning quotes an earlier one
+    twice = parse_selene("**Reasoning:** I first wrote\n**Result:** No\nbut on reflection\n**Result:** Yes", "classification")
+    assert twice.result == "Yes" and twice.parse_ok
+    assert "No" in twice.reasoning
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("", "classification"),
+        ("The response looks fine to me.", "classification"),
+        ("**Reasoning:** unsure\n\n**Result:** maybe", "classification"),
+        ("**Reasoning:** unsure\n\n**Result:** 7", "absolute"),
+        ("**Reasoning:** unsure\n\n**Result:** 4.5", "absolute"),
+        ("**Reasoning:** unsure\n\n**Result:** Yes", "absolute"),
+    ],
+)
+def test_selene_unparseable_reply_keeps_parse_ok_false(text: str, kind: str) -> None:
+    from wsi_ai.evaluation.judge import parse_selene
+
+    parsed = parse_selene(text, kind)  # type: ignore[arg-type]
+    assert parsed.parse_ok is False and parsed.result is None
+    assert parsed.raw_sha256 == hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_selene_parse_failure_counted_not_dropped() -> None:
+    from fake_selene import SeleneScript
+
+    script = SeleneScript(replies=[_CLASSIFY_OK, "I cannot decide.", "**Reasoning:** ok\n\n**Result:** No"])
+    judge = _judge(script)
+    results = [judge.classify("faithfulness", f"question {i}", f"answer {i}", context="ctx") for i in range(3)]
+    assert [r.parse_ok for r in results] == [True, False, True]  # the failure is returned, not dropped
+    assert results[1].result is None and results[1].reasoning == "I cannot decide."
+    assert sum(1 for r in results if not r.parse_ok) == 1  # counted
+    assert judge.calls == 3 and len(script.chat_bodies()) == 3  # one request per item: never re-sampled
+    assert results[1].raw_sha256 == hashlib.sha256(b"I cannot decide.").hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("script_kwargs", "code"),
+    [
+        ({"digest": "0" * 64}, "evaluator_digest_mismatch"),
+        ({"installed": False}, "evaluator_missing"),
+        ({"version": "0.4.0"}, "llm_unavailable"),
+    ],
+)
+def test_judge_digest_mismatch_refused(script_kwargs: dict, code: str) -> None:
+    from fake_selene import SeleneScript
+
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    script = SeleneScript(replies=[_CLASSIFY_OK], **script_kwargs)
+    judge = _judge(script)
+    with pytest.raises(EvalError) as raised:
+        judge.verify()
+    assert raised.value.error_code == code and raised.value.exit_code == 4
+    assert judge.identity is None
+    assert script.chat_bodies() == []  # a refused judge never sees an item
+
+
+def test_judge_unreachable_host_is_llm_unavailable() -> None:
+    from wsi_ai.evaluation.judge import SeleneJudge
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    judge = SeleneJudge("http://127.0.0.1:9", transport=httpx.MockTransport(refuse))
+    for call in (judge.verify, lambda: judge.classify("violation", "q", "a")):
+        with pytest.raises(EvalError) as raised:
+            call()
+        assert raised.value.error_code == "llm_unavailable" and raised.value.exit_code == 4
+
+
+def test_judge_refuses_non_loopback_host() -> None:
+    from wsi_ai.evaluation.judge import SeleneJudge
+    from wsi_ai.runtime.gpu_lease import GpuLeaseConfigError
+
+    with pytest.raises(GpuLeaseConfigError):
+        SeleneJudge("http://example.com:11434")
+
+
+def test_judge_reuses_phase13_model_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fake_selene import SELENE_DIGEST, SELENE_TAG, SeleneScript
+
+    from wsi_ai.evaluation import judge as judge_module
+    from wsi_ai.generation import ollama_provider
+
+    script = SeleneScript(replies=[_CLASSIFY_OK])
+    judge = _judge(script)
+    real = ollama_provider.verify_ollama_model
+    seen: list[dict] = []
+
+    def spy(host, tag, digest, **kwargs):
+        before = len(script.requests)
+        try:
+            return real(host, tag, digest, **kwargs)
+        finally:
+            seen.append(
+                {"host": host, "tag": tag, "digest": digest, "kwargs": kwargs, "paths": script.paths()[before:]}
+            )
+
+    monkeypatch.setattr(ollama_provider, "verify_ollama_model", spy)
+    identity = judge.verify()
+    assert len(seen) == 1
+    call = seen[0]
+    assert (call["host"], call["tag"], call["digest"]) == ("http://127.0.0.1:11434", SELENE_TAG, SELENE_DIGEST)
+    assert call["kwargs"]["min_version"] == judge_module.JUDGE_MIN_VERSION == "0.5.0"  # Phase 13's floor, not a new one
+    assert identity.model_name == SELENE_TAG and identity.model_digest == SELENE_DIGEST
+    # every /api/tags request was made inside the spied Phase 13 call: judge.py has no tags client of its own
+    assert script.paths().count("/api/tags") == call["paths"].count("/api/tags") == 1
+    judge.classify("faithfulness", "q", "a", context="c")
+    assert script.paths().count("/api/tags") == 1  # judging adds none
+    assert "/api/tags" not in Path(judge_module.__file__).read_text(encoding="utf-8")
+
+    # with the spy replacing the check, the transport sees no digest traffic at all
+    fresh = SeleneScript(replies=[_CLASSIFY_OK])
+    other = _judge(fresh)
+    monkeypatch.setattr(ollama_provider, "verify_ollama_model", lambda *a, **k: identity)
+    assert other.verify() is identity
+    assert "/api/tags" not in fresh.paths() and "/api/version" not in fresh.paths()
+
+
+def test_judge_options_fixed_and_no_format_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fake_selene import SELENE_TAG, SeleneScript
+
+    from wsi_ai.evaluation import judge as judge_module
+
+    clients: list[dict] = []
+    real_client = httpx.Client
+
+    def spy_client(*args, **kwargs):
+        clients.append(kwargs)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(judge_module.httpx, "Client", spy_client)
+    script = SeleneScript(replies=[_CLASSIFY_OK, _SCORE_OK, _CLASSIFY_OK])
+    judge = _judge(script)
+    judge.classify("faithfulness", "What is the grade?", "Grade 2.", context="The tumour is grade 2.")
+    judge.score("relevance", "What is the grade?", "Grade 2.")
+    judge.classify("violation", "What is the grade?", "Grade 2.")
+    bodies = script.chat_bodies()
+    assert len(bodies) == 3
+    assert judge_module.JUDGE_OPTIONS == {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 512}
+    for body in bodies:
+        assert set(body) == {"model", "messages", "stream", "options"}  # in particular no "format" and no "keep_alive"
+        assert "format" not in body
+        assert body["stream"] is False
+        assert body["model"] == SELENE_TAG
+        assert body["options"] == {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 512}
+        assert [m["role"] for m in body["messages"]] == ["user"]
+    assert all(kwargs.get("trust_env") is False for kwargs in clients) and clients  # no proxy env (T-17-18-04)
+    assert judge.record_fields() == {"options": judge_module.JUDGE_OPTIONS, "digest": SELENE_DIGEST_PIN}
+
+
+SELENE_DIGEST_PIN = "84feae7a436463b146f593a4bf53673e95eadfd13751d5460a4ea9282cfa2d71"
+
+
+def test_judge_prompts_come_from_the_official_templates() -> None:
+    import yaml
+
+    from wsi_ai.evaluation.judge import JUDGE_RUBRICS, build_prompt, load_templates
+
+    folder = Path(__file__).resolve().parents[1] / "wsi_ai" / "evaluation" / "judge_templates"
+    for kind, name in (("classification", "selene_classification.v1.yaml"), ("absolute", "selene_absolute.v1.yaml")):
+        assert load_templates()[kind] == yaml.safe_load((folder / name).read_bytes())["user_template"]
+    faith = build_prompt("faithfulness", "Q {with braces}", "A", context="CTX")
+    assert faith.startswith("You are tasked with evaluating a response based on a given user input and binary scoring rubric")
+    assert "Context:\nCTX\n\nUser question:\nQ {with braces}" in faith
+    assert f"[{JUDGE_RUBRICS['faithfulness']['objective']}]" in faith
+    assert "Yes: Every claim in the response is supported" in faith and "\nNo: At least one claim" in faith
+    rel = build_prompt("relevance", "Q", "A")
+    assert rel.startswith("You are tasked with evaluating a response based on a given instruction")
+    for score in range(1, 6):
+        assert f"Score {score}: {JUDGE_RUBRICS['relevance']['descriptions'][score]}" in rel
+    assert "**Reasoning:**" in rel and "**Result:**" in rel
+    with pytest.raises(ValueError):
+        build_prompt("nope", "Q", "A")
