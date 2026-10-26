@@ -784,3 +784,105 @@ def test_judge_prompts_come_from_the_official_templates() -> None:
     assert "**Reasoning:**" in rel and "**Result:**" in rel
     with pytest.raises(ValueError):
         build_prompt("nope", "Q", "A")
+
+
+# ------------------------------------------------------------------ 17-18: yielding judge and NLI passes (D-32)
+class _RecordingYielder:
+    """A Yielder double: records the boundary label of every ``maybe_yield`` call."""
+
+    def __init__(self) -> None:
+        self.labels: list[str] = []
+
+    def maybe_yield(self, *, boundary: str) -> object | None:
+        self.labels.append(boundary)
+        return None
+
+
+def _pass_ctx(purpose: str, yielder: _RecordingYielder):
+    from wsi_ai.evaluation.rag_run import PassContext
+
+    return PassContext(purpose=purpose, run_id="20260101-0000_ragdev_deadbeef", session=object(), yielder=yielder, min_free_gib=5.0)  # type: ignore[arg-type]
+
+
+def test_judge_and_nli_passes_yield_at_item_boundaries(tmp_path: Path) -> None:
+    from fake_selene import SeleneScript
+
+    from wsi_ai.evaluation.judge import run_judge_pass
+    from wsi_ai.evaluation.nli import NliCache, StubNliScorer, run_nli_pass
+    from wsi_ai.evaluation.rag_run import JsonlTable
+
+    expected = ["item 1/3", "item 2/3", "item 3/3"]
+
+    # judge pass: three items, the middle reply does not parse
+    script = SeleneScript(replies=[_CLASSIFY_OK, "no verdict here", "**Reasoning:** unsupported\n\n**Result:** No"])
+    judge = _judge(script)
+    judge_yielder = _RecordingYielder()
+    table = JsonlTable(tmp_path / "judgments" / "selene" / "faithfulness_R1.jsonl", key_fields=("item_ref", "task", "condition", "lang"))
+    items = [
+        {"item_ref": f"q{i}", "task": "faithfulness", "condition": "R1", "lang": "en", "user_input": f"question {i}", "response": f"answer {i}", "context": "ctx"}
+        for i in range(3)
+    ]
+    report = run_judge_pass(judge, items, pass_ctx=_pass_ctx("eval_judge", judge_yielder), out_table=table)
+    assert judge_yielder.labels == expected
+    assert (report.n, report.written, report.skipped, report.parse_failures) == (3, 3, 0, 1)
+    rows = list(table.rows())
+    assert [row["item_ref"] for row in rows] == ["q0", "q1", "q2"]
+    assert [row["parse_ok"] for row in rows] == [True, False, True]  # the failure row is kept, not dropped
+    assert [row["result"] for row in rows] == ["Yes", None, "No"]
+    assert all(set(row) == {"item_ref", "task", "condition", "lang", "result", "parse_ok", "raw_sha256", "options", "digest"} for row in rows)
+    assert all(row["options"] == {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 512} for row in rows)
+    assert rows[1]["raw_sha256"] == hashlib.sha256(b"no verdict here").hexdigest()
+
+    # a resumed pass re-reads the table: no judge call, boundaries still yielded
+    again = _RecordingYielder()
+    report2 = run_judge_pass(judge, items, pass_ctx=_pass_ctx("eval_judge", again), out_table=table)
+    assert again.labels == expected and len(script.chat_bodies()) == 3
+    assert (report2.written, report2.skipped, report2.parse_failures) == (0, 3, 0)
+
+    # NLI pass: three items over the stub scorer
+    scorer = StubNliScorer()
+    nli_yielder = _RecordingYielder()
+    cache = NliCache(tmp_path / "judgments" / "nli" / "cache.jsonl")
+    item_pairs = [
+        [("the tumour is grade two", "tumour grade two")],
+        [("the tumour is grade two", "the tumour is not grade two"), ("alpha beta", "gamma")],
+        [("the tumour is grade two", "tumour grade two")],  # the same pair as item 1: cached
+    ]
+    results = run_nli_pass(scorer, item_pairs, cache=cache, pass_ctx=_pass_ctx("eval_nli_cpu", nli_yielder))
+    assert nli_yielder.labels == expected
+    assert [[r.label for r in item] for item in results] == [["entailment"], ["contradiction", "neutral"], ["entailment"]]
+    assert sum(len(call) for call in scorer.calls) == 3  # three distinct pairs reached the scorer
+    assert len(cache) == 3
+
+
+def test_judge_pass_hooks_unload_then_recheck_digest(tmp_path: Path) -> None:
+    from fake_selene import SELENE_TAG, FakeSeleneServer, SeleneScript
+
+    from wsi_ai.evaluation.judge import SeleneJudge, judge_pass_hooks
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemAvailable:    8388608 kB\n", encoding="utf-8")  # 8 GiB
+    script = SeleneScript(replies=[], loaded={SELENE_TAG})
+    with FakeSeleneServer(script) as server:
+        judge = SeleneJudge(server.url)
+        on_release, on_reacquire = judge_pass_hooks(judge, min_free_gib=5.0, meminfo_path=meminfo)
+        released = on_release()
+        assert script.loaded == set()  # Phase 5 unload_ollama_models ran
+        assert released is not None and SELENE_TAG in released["unloaded"]
+
+        script.loaded.add("qwen2.5:7b-instruct-q4_K_M")  # the app loaded its own model while the judge yielded
+        on_reacquire()
+        assert script.loaded == set()  # unloaded before the judge loads again
+        assert script.paths().count("/api/tags") == 1  # and the digest was re-verified (Phase 13 check)
+
+        meminfo.write_text("MemAvailable:    2097152 kB\n", encoding="utf-8")  # 2 GiB
+        with pytest.raises(EvalError) as short:
+            on_reacquire()
+        assert short.value.error_code == "insufficient_memory" and short.value.exit_code == 5
+
+        meminfo.write_text("MemAvailable:    8388608 kB\n", encoding="utf-8")
+        script.digest = "0" * 64  # a different model now answers under the Selene tag
+        with pytest.raises(EvalError) as mismatch:
+            on_reacquire()
+        assert mismatch.value.error_code == "evaluator_digest_mismatch" and mismatch.value.exit_code == 4
