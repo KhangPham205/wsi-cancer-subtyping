@@ -31,6 +31,14 @@ resolution and the re-embed cosine >= 0.999) on the frozen index through ``verif
 findings by check name. Nothing of Phase 11 is re-implemented; any non-zero error count raises ``index_registry_errors``
 (exit 3). A check that could not run (no embedder for the re-embed) is reported ``not_checked``, never as a pass.
 
+**Store scopes** (D-41 c and d, D-52; 17-29): :func:`audit_store_scope` audits an assistant store (the production
+``data/assistant`` store and the retained ``systems/p4_store/rep<i>/`` stores through :func:`audit_p4_stores`): every
+completed ``insights`` and ``qa_turns`` row with its ``answer.json`` and ``evidence.json`` (C1-C5 through
+:func:`audit_scope`) and every completed ``reports`` row with its ``report.json`` and ``report.pdf`` (C4 and C5 through
+:func:`check_c4_report` and :func:`check_c5_report`). The database is opened only through :func:`open_assistant_readonly`
+(``file:<absolute path>?mode=ro``), so the audit cannot write to it; an unreadable store is a ``store_unreadable`` finding
+and is never created.
+
 Reads only: the index directory, ``evidence.json`` files, answer files and the knowledge registry. Stdlib plus the light
 Phase 11 readers; no torch, no network, nothing under ``data/``. The CLI wrapper (``eval_rag.py audit``) lives in a
 later plan.
@@ -41,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,12 +75,17 @@ __all__ = [
     "CONFIDENCE_CASES_SCHEMA",
     "IMPLEMENTED_CHECKS",
     "INDEX_REGISTRY_CHECKS",
+    "P4_ASSISTANT_RELPATH",
+    "P4_PROCESSED_RELPATH",
+    "P4_STORE_RELPATH",
     "Citation",
     "ExpectedConfidence",
     "IndexRegistryResult",
     "RenderedAnswer",
     "ScopeResult",
+    "audit_p4_stores",
     "audit_scope",
+    "audit_store_scope",
     "check_c4_report",
     "check_c5",
     "check_c5_answer",
@@ -85,6 +99,7 @@ __all__ = [
     "index_registry_audit",
     "insight_statement_text",
     "load_confidence_cases",
+    "open_assistant_readonly",
     "request_ids_of_run",
     "require_parity_complete",
     "write_audit",
@@ -652,12 +667,36 @@ def _report_answers(report_file: Mapping[str, Any]) -> tuple[Any, list[Any]]:
     return insight, [AnswerContract.model_validate(turn["answer"]) for turn in turns]
 
 
-def _pdf_body(pdf_path: Path | str) -> str:
-    """The normalised text of a report PDF through Phase 15's ``pdf_text`` and ``normalize_for_parity`` (D-61, D-62)."""
+def _footer_stripper(content: Mapping[str, Any]) -> Any:
+    """``text -> text`` applying Phase 15's D-62 footer and watermark stripping with this report's own texts.
+
+    Every Phase 15 containment check runs on this stripped text (``pdf_checks.check_report_pdf``), so a page footer or the
+    synthetic watermark that pdftotext interleaves into a paragraph at a page break is never a false mismatch. The helpers
+    are Phase 15's module-private ``_strip_footer`` and ``_page_line_pattern``: reused, not re-implemented (D-41). The same
+    stripping is applied to the expected text, so a watermark that is also an answer block compares equal.
+    """
+    from wsi_ai.reporting.pdf_checks import (
+        PdfChecksError,
+        _page_line_pattern,
+        _strip_footer,
+    )
+
+    try:
+        resolved = content["texts"]["resolved"]
+        watermark = resolved.get("synthetic_watermark") if content.get("synthetic") else None
+        page_line = _page_line_pattern(resolved)
+        _strip_footer("", content, watermark, page_line)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise PdfChecksError(f"the report content lacks the footer texts of its snapshot: {type(exc).__name__}") from exc
+    return lambda text: _strip_footer(text, content, watermark, page_line)
+
+
+def _pdf_body(pdf_path: Path | str, content: Mapping[str, Any]) -> str:
+    """The normalised, footer-stripped text of a report PDF through Phase 15's ``pdf_text`` (D-61, D-62)."""
     from wsi_ai.reporting.pdf_checks import pdf_text
     from wsi_ai.reporting.text_parity import normalize_for_parity
 
-    return normalize_for_parity(pdf_text(pdf_path))
+    return _footer_stripper(content)(normalize_for_parity(pdf_text(pdf_path)))
 
 
 def _registry_citation(resolver: Any, source_id: str) -> tuple[bool, str | None]:
@@ -765,7 +804,7 @@ def check_c4_report(
     body: str | None = None
     if pdf_path is not None:
         try:
-            body = _pdf_body(pdf_path)
+            body = _pdf_body(pdf_path, report_file["content"])
         except PdfChecksError as exc:
             result.count("C4")
             result.add_error("C4", "pdf_unreadable", None, f"the report PDF cannot be read: {exc}", out_id=out_id)
@@ -826,7 +865,8 @@ def check_c5_report(
         result.add_error("C5", "result_unreadable", None, f"the report or the stored result has no usable confidence: {type(exc).__name__}", out_id=out_id)
         return
     try:
-        body = _pdf_body(pdf_path)
+        body = _pdf_body(pdf_path, content)
+        strip = _footer_stripper(content)
         info = pdf_info(pdf_path)
     except PdfChecksError as exc:
         result.count("C5")
@@ -870,8 +910,278 @@ def check_c5_report(
         except (TypeError, ValueError):
             result.add_error("C5", "web_pdf_text_mismatch", None, "a web answer is not a valid answer/1.0 contract", out_id=out_id)
             continue
-        if flat not in body:
+        if strip(flat) not in body:
             result.add_error("C5", "web_pdf_text_mismatch", None, "the web answer text is not contained in the PDF text after normalisation", out_id=out_id)
+
+
+# --------------------------------------------------------------------------- store scopes (D-41 c/d, D-52)
+#: The retained P4 stores: ``<run>/systems/p4_store/rep<i>/`` hold an ``assistant_dir`` and a processed-dir copy (D-52).
+P4_STORE_RELPATH = Path("systems") / "p4_store"
+P4_ASSISTANT_RELPATH = Path("assistant") / "assistant.sqlite3"
+P4_PROCESSED_RELPATH = Path("processed")
+
+
+def open_assistant_readonly(path: Path | str) -> sqlite3.Connection:
+    """Open the assistant DB at *path* read-only: ``file:<absolute path>?mode=ro`` (T-17-29-01).
+
+    The path is resolved absolutely first, so a CWD-relative path never reaches the URI. ``mode=ro`` never creates a
+    missing file (``sqlite3.OperationalError``) and every write on the connection raises ``sqlite3.OperationalError``;
+    ``query_only`` is a second line of defence. Rows come back as ``sqlite3.Row``.
+    """
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=30.0)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only = ON")
+    return connection
+
+
+def _inside(root: Path, candidate: Path) -> bool:
+    return candidate == root or root in candidate.parents
+
+
+def _read_answer(processed: Path, slide_id: str, answer_id: str) -> tuple[Path, bytes | None]:
+    """``(entry dir, answer.json bytes or None)`` of ``<processed>/<slide_id>/insights/<answer_id>``; ``ValueError`` on a malformed id."""
+    from wsi_ai.slide_identity import SLIDE_ID_PATTERN
+    from wsi_ai.workers.answer_cache import answer_cache_root
+    from wsi_ai.workers.assistant_store import ANSWER_ID_PATTERN, INSIGHT_ID_PATTERN
+
+    if SLIDE_ID_PATTERN.fullmatch(slide_id) is None or not (
+        INSIGHT_ID_PATTERN.fullmatch(answer_id) or ANSWER_ID_PATTERN.fullmatch(answer_id)
+    ):
+        raise ValueError("malformed slide or answer id")
+    entry = (answer_cache_root(processed, slide_id) / answer_id).resolve()
+    if not _inside(processed, entry):
+        raise ValueError("answer directory escapes the processed directory")
+    try:
+        return entry, (entry / "answer.json").read_bytes()
+    except OSError:
+        return entry, None
+
+
+def audit_store_scope(
+    name: str,
+    assistant_db: Path | str,
+    processed_dir: Path | str,
+    *,
+    index_dir: Path | str,
+    knowledge_dir: Path | str,
+    allow_fixtures: bool = False,
+) -> ScopeResult:
+    """Audit one assistant store read-only (D-41 c and d, D-52): its insights, Q&A turns and reports, against *index_dir*.
+
+    Every completed ``insights`` and ``qa_turns`` row is read with its ``answer.json`` (sha256 against the row) and
+    ``evidence.json`` and audited by :func:`audit_scope` (C1-C3 on every citation; C4 and C5 through the answer and the
+    stored ``result.json`` of its inference). Every completed ``reports`` row is read with its ``report.json`` (content
+    hash and report id recomputed) and ``report.pdf`` (sha256 against the row), then held to :func:`check_c4_report` and
+    :func:`check_c5_report`, with the insight and Q&A ``answer.json`` as the web side of the text parity. A row whose
+    artefacts are missing or tampered is an error row, never skipped; rows that are not ``completed`` are ``info``.
+
+    The database is opened only through :func:`open_assistant_readonly`; both paths are resolved absolutely; nothing is
+    written anywhere. Never raises on a finding (an unreadable store is ``store_unreadable``); :func:`write_audit` is the gate.
+    """
+    directory = Path(index_dir)
+    processed = Path(processed_dir).resolve()
+    notes: list[tuple[str, str, str | None, str]] = []
+
+    def note(check: str, code: str, out_id: str | None, detail: str) -> None:
+        notes.append((check, code, out_id, detail))
+
+    def finish(scope: ScopeResult) -> ScopeResult:
+        for check, code, out_id, detail in notes:
+            scope.count(check)
+            scope.add_error(check, code, None, detail, out_id=out_id)
+        return scope
+
+    try:
+        connection = open_assistant_readonly(assistant_db)
+    except sqlite3.Error as exc:
+        note("C1", "store_unreadable", None, f"the assistant store cannot be opened read-only: {type(exc).__name__}")
+        return finish(ScopeResult(name=name, index_id=directory.name))
+    reports: list[sqlite3.Row] = []
+    try:
+        insights = connection.execute(
+            "SELECT insight_id, inference_id, slide_id, index_id, status, answer_sha256 FROM insights ORDER BY insight_id"
+        ).fetchall()
+        turns = connection.execute(
+            "SELECT t.qa_id, t.answer_id, t.index_id, t.status, t.answer_sha256, c.inference_id, c.slide_id "
+            "FROM qa_turns t JOIN conversations c ON c.conversation_id = t.conversation_id ORDER BY t.qa_id"
+        ).fetchall()
+        reports_missing = False
+        try:
+            reports = connection.execute(
+                "SELECT report_id, inference_id, slide_id, status, content_sha256, pdf_sha256 FROM reports ORDER BY report_id"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            reports_missing = True  # a schema-v1 store has no reports table
+    except sqlite3.Error as exc:
+        note("C1", "store_unreadable", None, f"the assistant store cannot be read: {type(exc).__name__}")
+        return finish(ScopeResult(name=name, index_id=directory.name))
+    finally:
+        connection.close()
+
+    citations: list[Citation] = []
+    rendered: list[RenderedAnswer] = []
+    seen: set[str] = set()
+    not_completed = 0
+    answer_rows = [(r["insight_id"], r["insight_id"], r["inference_id"], r["slide_id"], r["index_id"], r["status"], r["answer_sha256"]) for r in insights]
+    answer_rows += [(r["qa_id"], r["answer_id"], r["inference_id"], r["slide_id"], r["index_id"], r["status"], r["answer_sha256"]) for r in turns]
+    for out_id, answer_id, inference_id, slide_id, index_id, status, expected_sha in answer_rows:
+        if status != "completed":
+            not_completed += 1
+            continue
+        if answer_id in seen:
+            continue  # a cached answer is shared by the turns that asked the same question
+        seen.add(answer_id)
+        try:
+            entry, raw = _read_answer(processed, slide_id, answer_id)
+        except ValueError:
+            note("C1", "row_invalid_id", out_id, "the row carries a malformed slide or answer id")
+            continue
+        try:
+            answer = json.loads(raw) if raw is not None else None
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):
+            note("C1", "answer_unavailable", out_id, "answer.json of the row is missing or not valid JSON")
+            continue
+        if _sha256_bytes(raw or b"") != expected_sha:
+            note("C1", "answer_sha256_mismatch", out_id, "sha256 of answer.json differs from the row's answer_sha256")
+        citations.extend(citations_from_answer(answer, out_id=out_id, index_id=index_id, evidence_path=entry / "evidence.json"))
+        stored = _stored_result(processed, slide_id, inference_id)
+        if stored is None:
+            note("C5", "result_unavailable", out_id, "the stored result.json of the row's inference is missing or not completed")
+        rendered.append(RenderedAnswer(out_id, answer, stored))
+
+    scope = audit_scope(name, citations, index_dir=directory, knowledge_dir=knowledge_dir, allow_fixtures=allow_fixtures, rendered=rendered)
+    if reports_missing:
+        scope.add_info("reports_table_absent", None, "the store has no reports table (schema v1); no reports were audited")
+    not_completed += sum(1 for r in reports if r["status"] != "completed")
+    if not_completed:
+        scope.add_info("rows_not_completed", None, f"{not_completed} insight, Q&A or report row(s) are not completed and were not audited")
+
+    _audit_reports(scope, [r for r in reports if r["status"] == "completed"], processed, directory, note)
+    return finish(scope)
+
+
+def _sha256_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _stored_result(processed: Path, slide_id: str, inference_id: str) -> dict[str, Any] | None:
+    """The completed ``result.json`` of an inference, or ``None`` (also for a malformed slide id)."""
+    from wsi_ai.inference.results import load_inference_result
+    from wsi_ai.slide_identity import SLIDE_ID_PATTERN
+
+    if SLIDE_ID_PATTERN.fullmatch(slide_id) is None:
+        return None
+    return load_inference_result(processed, slide_id, inference_id)
+
+
+def _audit_reports(
+    scope: ScopeResult,
+    rows: Sequence[sqlite3.Row],
+    processed: Path,
+    index_dir: Path,
+    note: Any,
+) -> None:
+    """C4 and C5 over the completed ``reports`` rows of a store (artefact hashes, citations, confidence, title, parity)."""
+    from pydantic import ValidationError
+
+    from wsi_ai.reporting.paths import report_json_path, report_pdf_path
+    from wsi_ai.reporting.snapshot import (
+        ReportSnapshot,
+        content_sha256,
+        derive_report_id,
+    )
+
+    if not rows:
+        return
+    try:
+        snapshot: Mapping[str, Any] | None = json.loads((index_dir / SOURCES_FILE).read_bytes())
+    except (OSError, ValueError):
+        snapshot = None
+    for row in rows:
+        report_id = row["report_id"]
+        try:
+            report_path = report_json_path(processed, row["slide_id"], report_id)
+            pdf_path = report_pdf_path(processed, row["slide_id"], report_id)
+        except ValueError:
+            note("C5", "row_invalid_id", report_id, "the report row carries a malformed slide or report id")
+            continue
+        try:
+            report_file = json.loads(report_path.read_bytes())
+            pdf_bytes = pdf_path.read_bytes()
+        except (OSError, ValueError):
+            note("C5", "report_unavailable", report_id, "report.json or report.pdf of the row is missing or unreadable")
+            continue
+        if not isinstance(report_file, dict):
+            note("C5", "report_unavailable", report_id, "report.json is not an object")
+            continue
+        try:
+            recomputed = content_sha256(ReportSnapshot.model_validate(report_file["content"]))
+            consistent = (
+                recomputed == report_file.get("content_sha256") == row["content_sha256"]
+                and derive_report_id(recomputed) == report_id == report_file.get("report_id")
+            )
+        except (KeyError, ValidationError, ValueError):
+            note("C5", "report_unavailable", report_id, "report.json does not hold a valid report snapshot")
+            continue
+        if not consistent:
+            note("C5", "report_content_sha256_mismatch", report_id, "the report content hash or id differs from the row or from the recomputation")
+        if _sha256_bytes(pdf_bytes) != row["pdf_sha256"]:
+            note("C5", "pdf_sha256_mismatch", report_id, "sha256 of report.pdf differs from the row's pdf_sha256")
+
+        if snapshot is None:
+            note("C4", "snapshot_unreadable", report_id, "sources.json of the cited index is not readable")
+        else:
+            check_c4_report(scope, report_file, snapshot=snapshot, pdf_path=pdf_path, out_id=report_id)
+
+        stored = _stored_result(processed, row["slide_id"], row["inference_id"])
+        if stored is None:
+            note("C5", "result_unavailable", report_id, "the stored result.json of the report's inference is missing or not completed")
+            continue
+        web: list[Any] = []
+        content = report_file["content"]
+        ids = [content["insight"]["insight_id"]] if (content.get("insight") or {}).get("included") else []
+        ids += [turn["answer"]["answer_id"] for turn in sorted(content.get("qa") or (), key=lambda turn: turn["turn_index"])]
+        for answer_id in ids:
+            try:
+                _, raw = _read_answer(processed, row["slide_id"], str(answer_id))
+                web.append(json.loads(raw) if raw is not None else None)
+            except ValueError:
+                web.append(None)
+        if any(answer is None for answer in web):
+            note("C5", "answer_unavailable", report_id, "an answer.json the web served for the report is missing or unreadable")
+            web = [answer for answer in web if answer is not None]
+        check_c5_report(scope, report_file, stored_result=stored, pdf_path=pdf_path, web_answers=web, out_id=report_id)
+
+
+def audit_p4_stores(
+    run_dir: Path | str,
+    *,
+    index_dir: Path | str,
+    knowledge_dir: Path | str,
+    allow_fixtures: bool = False,
+) -> list[ScopeResult]:
+    """One :func:`audit_store_scope` per retained ``<run>/systems/p4_store/rep<i>/`` store, named ``p4_store/rep<i>`` (D-41 d).
+
+    Empty when the run retained no P4 store; a caller that requires the scope passes it to :func:`write_audit`, which
+    counts it missing (exit 3) rather than reporting a pass.
+    """
+    root = Path(run_dir).resolve() / P4_STORE_RELPATH
+    scopes: list[ScopeResult] = []
+    for store in sorted(path for path in root.glob("rep*") if path.is_dir()):
+        scopes.append(
+            audit_store_scope(
+                f"p4_store/{store.name}",
+                store / P4_ASSISTANT_RELPATH,
+                store / P4_PROCESSED_RELPATH,
+                index_dir=index_dir,
+                knowledge_dir=knowledge_dir,
+                allow_fixtures=allow_fixtures,
+            )
+        )
+    return scopes
 
 
 # --------------------------------------------------------------------------- audit
