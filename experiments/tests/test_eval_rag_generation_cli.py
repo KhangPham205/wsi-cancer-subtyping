@@ -730,3 +730,200 @@ def test_resume_keeps_existing_evidence_bytes_and_fails_closed_on_a_missing_file
     assert not evidence_file(run_dir, "R3", victim["out_id"]).exists()
     _, result = audit_run(gen_world, run_dir)
     assert {e["out_id"] for e in result.errors if e["code"] == "evidence_unavailable"} == {victim["out_id"]}
+
+
+# --------------------------------------------------------------------------- 17-23: nli and score-generation (task 1, the tracer)
+# Every test below runs the stub scorer (--allow-synthetic-dry-run): the NLI labels come from a word-overlap rule, so the metric
+# values prove plumbing only and assert nothing about entailment quality (D-50).
+from eval_rag_cmds import (
+    evaluators as ev,
+)
+
+NLI_RESULT_KEYS = {"pairs_total", "pairs_cached_before", "pairs_scored", "truncated_pairs", "n_outputs", "rows_written", "evaluator"}
+
+
+def retrieve_r3(gw: GenWorld, runs: Path, run_dir: Path, split: str = "dev") -> subprocess.CompletedProcess[str]:
+    return cli(gw, runs, "retrieve", "--run", str(run_dir), "--split", split, "--systems", "R3", DRY)
+
+
+def nli(gw: GenWorld, runs: Path, run_dir: Path, *extra: str, split: str = "dev", **env: str | tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+    return cli(gw, runs, "nli", "--run", str(run_dir), "--split", split, *extra, **env)
+
+
+def score_generation(gw: GenWorld, runs: Path, run_dir: Path, split: str = "dev") -> subprocess.CompletedProcess[str]:
+    return cli(gw, runs, "score-generation", "--run", str(run_dir), "--split", split, DRY)
+
+
+def trained_dev_run(gw: GenWorld, runs: Path, *, conditions: str = "R0,R1,R2,R3") -> Path:
+    """A dev run whose M1 is the trained-provenance TEST model (the numbers are made up): select-m1, retrieve R3, generate."""
+    run_dir = init_run(gw, runs)
+    selected = select_m1(gw, runs, run_dir, model_id=TRAINED_MODEL_ID)
+    assert selected.returncode == 0, selected.stderr
+    retrieved = retrieve_r3(gw, runs, run_dir)
+    assert retrieved.returncode == 0, retrieved.stderr
+    generated = generate(gw, runs, run_dir, "--conditions", conditions)
+    assert generated.returncode == 0, generated.stderr
+    return run_dir
+
+
+@pytest.fixture(scope="module")
+def scored_run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    """One dry-run campaign through generate, nli (twice) and score-generation, shared by the read-only tests below."""
+    base = tmp_path_factory.mktemp("scored-run")
+    gw = build_gen_world(base / "world")
+    write_synthetic_joint_freeze(gw.world, thresholds=THRESHOLDS, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    runs = base / "runs"
+    run_dir = trained_dev_run(gw, runs)
+    first = nli(gw, runs, run_dir, DRY)
+    assert first.returncode == 0, first.stderr
+    cache = run_dir / "judgments" / "nli" / "cache.jsonl"
+    after_first = cache.read_bytes()
+    second = nli(gw, runs, run_dir, DRY)
+    assert second.returncode == 0, second.stderr
+    scored = score_generation(gw, runs, run_dir)
+    assert scored.returncode == 0, scored.stderr
+    return SimpleNamespace(
+        gw=gw,
+        runs=runs,
+        run_dir=run_dir,
+        first=json.loads(first.stdout),
+        second=json.loads(second.stdout),
+        cache_after_first=after_first,
+        cache_after_second=cache.read_bytes(),
+        scored=json.loads(scored.stdout),
+    )
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_nli_dry_run_stub_scores_pairs_and_caches(scored_run: SimpleNamespace) -> None:
+    first, second = scored_run.first, scored_run.second
+    assert set(first) >= NLI_RESULT_KEYS and first["evaluator"] == "stub_nli"
+    assert first["pairs_total"] > 0 and first["pairs_cached_before"] == 0 and first["pairs_scored"] == first["pairs_total"]
+    assert first["n_outputs"] == 29, "every scored output of R0, R1, R2 and R3 (error and router-terminal rows are not scored)"
+    cache_lines = scored_run.cache_after_first.decode("utf-8").splitlines()
+    assert len(cache_lines) == first["pairs_total"], "one cache row per distinct pair"
+    assert all(json.loads(line)["identity"]["stub"] is True for line in cache_lines), "a stub judgment carries the stub identity"
+    # The second run reads every pair from the cache: zero new pairs, the cache bytes unchanged, no verdict row written twice.
+    assert second["pairs_scored"] == 0 and second["pairs_cached_before"] == second["pairs_total"] == first["pairs_total"]
+    assert scored_run.cache_after_second == scored_run.cache_after_first
+    assert set(second["rows_written"].values()) <= {0}
+    nli_dir = scored_run.run_dir / "judgments" / "nli"
+    assert {path.name for path in nli_dir.glob("*.jsonl")} == {
+        "cache.jsonl", "support_R0.jsonl", "support_R1.jsonl", "support_R3.jsonl", "nugget_R0.jsonl", "nugget_R1.jsonl", "nugget_R3.jsonl",
+    }
+    support = read_jsonl(nli_dir / "support_R3.jsonl")
+    assert support and {row["task"] for row in support} == {"support"}
+    assert set(support[0]) == {
+        "out_id", "sent_id", "scorer", "task", "condition", "lang", "group_id",
+        "cited_supported", "corpus_supported", "cited_contradicted", "corpus_contradicted",
+    }
+    assert all(isinstance(row["cited_supported"], bool) and isinstance(row["corpus_supported"], bool) for row in support)
+    r0 = read_jsonl(nli_dir / "support_R0.jsonl")
+    assert r0 and all(row["cited_supported"] is None and row["cited_contradicted"] is None for row in r0), "R0 has no citations"
+    nugget = read_jsonl(nli_dir / "nugget_R3.jsonl")
+    assert nugget and all(isinstance(row["present"], bool) and row["nugget_id"].startswith("n-") for row in nugget)
+    meta = json.loads((nli_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["schema"] == "rag-nli-meta/1.0" and meta["dry_run"] is True and meta["identity"]["stub"] is True
+    assert meta["pairs_scored"] == 0 and meta["pairs_total"] == first["pairs_total"], "meta describes the latest pass"
+
+
+def test_nli_sets_cuda_visible_devices_before_anything_else() -> None:
+    """The first statement of ``cmd_nli`` (after its docstring) empties CUDA_VISIBLE_DEVICES: no import can precede it (D-32)."""
+    tree = ast.parse(Path(ev.__file__).read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "cmd_nli")
+    first = function.body[1]
+    assert ast.unparse(first) == "os.environ['CUDA_VISIBLE_DEVICES'] = ''"
+
+
+def test_generate_nli_score_generation_dry_run_end_to_end(scored_run: SimpleNamespace) -> None:
+    from wsi_ai.evaluation.records import (
+        METRIC_RECORD_SCHEMA,
+        METRICS_FILE_SCHEMA,
+        read_metrics_file,
+    )
+
+    path = scored_run.run_dir / "generation" / "metrics.json"
+    assert Path(scored_run.scored["metrics"]) == path
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["schema"] == METRICS_FILE_SCHEMA
+    assert set(document) == {
+        "schema", "records", "split", "label", "conditions", "m1_provenance", "evaluator", "exclusions", "router",
+        "parse_failures", "language_adherence", "gcfg", "test_access_count", "dry_run",
+    }
+    assert document["split"] == "dev" and document["label"] == "dev (used for decisions)" and document["dry_run"] is True
+    assert document["m1_provenance"] == "trained_on_labeled_data" and document["conditions"] == ["R0", "R1", "R2", "R3"]
+    assert document["evaluator"]["stub"] is True and document["test_access_count"] == 0
+    records = read_metrics_file(path)  # every row validates as metric-record/1.0
+    assert len(records) == len(document["records"]) > 0
+    assert {row["schema"] for row in document["records"]} == {METRIC_RECORD_SCHEMA}
+    for record in records:
+        assert record.metric_family == "generation_quality" and record.split == "dev"
+        assert record.honesty_level == "SYNTHETIC-TESTED", "a dry run is never reported as measured quality"
+        assert record.honesty_note and "synthetic world, never publishable" in record.honesty_note
+        assert "dev (used for decisions)" in record.honesty_note
+        assert record.unit in {"group_id", "request_id"} and record.lang in {"all", "en", "vi"}
+    item_metrics = {r.metric for r in records if r.unit == "group_id"}
+    assert item_metrics == set(ev.ITEM_METRICS), "every D-26 item metric is reported"
+    audit_metrics = {r.metric for r in records if r.unit == "request_id"}
+    assert audit_metrics == set(ev.AUDIT_METRICS)
+    by_key = {(r.system_or_condition, r.lang, r.metric): r for r in records}
+    for metric in ev.NLI_METRICS:
+        assert by_key[("R3", "all", metric)].evaluator == "stub_nli"
+    assert by_key[("R3", "all", "language_adherence")].evaluator == "character_profile"
+    # R0 has no citations: the citation metrics are N/A with the reason, never 0 (D-26).
+    for metric in ("supported_sentence_cited", "contradiction_cited", "alce_citation_recall", "alce_citation_precision", "structural_citation_validity"):
+        record = by_key[("R0", "all", metric)]
+        assert record.value is None and record.reason == "r0_no_citations"
+    assert by_key[("R0", "all", "supported_sentence_corpus")].value is not None
+    assert by_key[("R3", "all", "structural_citation_validity")].value == 1.0
+    assert all(("R0", "all", metric) not in by_key for metric in ev.AUDIT_METRICS), "R0 has no audit rows"
+    # The unit is the group: n_groups never exceeds the number of gold groups of the split and is below n_items for pooled cells.
+    cell = by_key[("R3", "all", "supported_sentence_corpus")]
+    assert cell.n_groups is not None and cell.n_items is not None and 0 < cell.n_groups <= cell.n_items
+    for record in records:
+        flagged = "cross-lingual" in (record.honesty_note or "")
+        assert flagged == (record.metric == "nugget_recall" and record.lang in {"vi", "all"}), (record.metric, record.lang)
+    # Counted, never dropped: the router split and the failed outputs of the run.
+    assert set(document["router"]) == {"R0", "R1", "R2", "R3"}
+    for condition, counts in document["router"].items():
+        assert counts["outputs"] == counts["scored"] + counts["router_false_positives"] + counts["terminal_unanswerable"] + counts["failed"], condition
+    assert document["exclusions"]["failed_outputs"]["R2"] == {"phase13_empty_grounded_followup": 7}
+    assert document["parse_failures"]["R0"]["parse_fail"] == 0 and document["parse_failures"]["R0"]["n"] > 0
+
+
+def test_language_adherence_block_carries_the_dev_thresholds(scored_run: SimpleNamespace) -> None:
+    document = json.loads((scored_run.run_dir / "generation" / "metrics.json").read_text(encoding="utf-8"))
+    block = document["language_adherence"]
+    assert set(block) == {
+        "formula", "m1_provenance", "thresholds_proposed", "thresholds_proposed_reason", "thresholds_used", "n_profiled",
+        "n_without_text", "per_condition",
+    }
+    from wsi_ai.evaluation.generation import LANGUAGE_ADHERENCE_FORMULA
+
+    assert block["formula"] == LANGUAGE_ADHERENCE_FORMULA
+    proposed = block["thresholds_proposed"]
+    assert isinstance(proposed["t_vi"], float) and isinstance(proposed["t_en"], float) and proposed["n_vi"] > 0 and proposed["n_en"] > 0
+    assert block["thresholds_used"] == {"t_vi": proposed["t_vi"], "t_en": proposed["t_en"], "source": "dev_proposed"}
+
+
+def test_score_generation_needs_the_nli_pass_first(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = trained_dev_run(gen_world, runs, conditions="R3")
+    refused = score_generation(gen_world, runs, run_dir)
+    assert refused.returncode == 4 and stderr_error(refused)["error"] == "upstream_missing"
+    assert not (run_dir / "generation" / "metrics.json").exists(), "a refusal writes nothing"
+    assert nli(gen_world, runs, run_dir, DRY).returncode == 0
+    assert score_generation(gen_world, runs, run_dir).returncode == 0, "the same command succeeds once the pairs are scored"
+
+
+def test_nli_needs_the_r3_retrieval_rows_for_p_item(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    assert select_m1(gen_world, runs, run_dir, model_id=TRAINED_MODEL_ID).returncode == 0
+    assert generate(gen_world, runs, run_dir, "--conditions", "R3").returncode == 0
+    refused = nli(gen_world, runs, run_dir, DRY)
+    assert refused.returncode == 4 and stderr_error(refused)["error"] == "upstream_missing"
+    assert "retrieve" in stderr_error(refused)["message"]
