@@ -209,6 +209,35 @@ def test_phase10_heatmap_schemas_are_registered_and_scanned():
     assert "inf_0123456789abcdef" not in str(err.value)
 
 
+def test_systems_schema_registered_in_hygiene_guard():
+    """17-39 (F-07, D-48): both Phase 17 systems schemas are registered, a valid summary passes, an internal id fails.
+
+    ``systems_v1.json`` (written by ``benchmarks/systems_summary.py``) must not break the glob guard above the moment it is
+    committed; the schema names are looked up by prefix so this file names each of them once, in the registration.
+    """
+    summary_schema = next(name for name in sorted(MEASUREMENT_SCHEMAS) if name.startswith("systems-summary/"))
+    record_schema = next(name for name in sorted(MEASUREMENT_SCHEMAS) if name.startswith("systems-benchmark/"))
+    summary = {
+        "schema": summary_schema,
+        "run_id": "20261026-1000_rag_0a1b2c3d",
+        "commit": "abc123456789",
+        "honesty_level": "REAL-VERIFIED",
+        "scenarios": {
+            "P1": {"status": "measured", "p50": 22000.0, "p95": 23000.0, "n": 3, "honesty_level": "REAL-VERIFIED"},
+            "P9": {"status": "not run", "reason": "not run (optional)"},
+        },
+    }
+    record = {"schema": record_schema, "scenario": "p1", "summary": {"n": 3, "p50": 1.0, "p95": 2.0, "max": 3.0}, "honesty_level": "REAL-VERIFIED"}
+    _check_benchmark("systems_v1.json", summary)
+    _check_benchmark("llm_latency.json", record)
+    for sample in (summary, record):
+        spikelib.sanitize(sample, forbid_internal_ids=True)
+        leaking = {**copy.deepcopy(sample), "note": "inf_0123456789abcdef"}
+        with pytest.raises(AssertionError) as err:
+            _check_benchmark("systems_v1.json", leaking)
+        assert "inf_0123456789abcdef" not in str(err.value)  # the pointer is named, never the matched text
+
+
 def test_phase18_bottlenecks_written_by_helper_passes_guard(tmp_path):
     """18-03: a bottlenecks/1 file written by the Phase 18 helper passes the Phase 4 guard and the internal-id scan."""
     sample = {
