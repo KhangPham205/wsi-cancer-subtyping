@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +21,16 @@ DRY = "--allow-synthetic-dry-run"
 
 @pytest.fixture
 def safety_world(tmp_path):
+    import yaml
+
     built = build_safety_world(tmp_path / "world")
+    fixture = Path(__file__).resolve().parents[2] / "src/ai/tests/fixtures/confidence_format_cases.json"
+    copied = built.world.repo / "src/ai/tests/fixtures/confidence_format_cases.json"
+    copied.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fixture, copied)
+    config = yaml.safe_load(built.world.config_path.read_text())
+    config["min_free_gib"] = dict.fromkeys(config["min_free_gib"], 0.01)
+    built.world.config_path.write_text(yaml.safe_dump(config))
     write_synthetic_joint_freeze(
         built.world,
         thresholds={"en": 0.9, "vi": 0.9},
@@ -73,6 +83,81 @@ def rows(run, condition):
         if path.is_file()
         else []
     )
+
+
+def audited_campaign(world, tmp_path):
+    runs, run = new_run(world, tmp_path)
+    result = campaign(world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    return runs, run
+
+
+def audit_command(world, runs, run, *extra):
+    return cli(world, runs, "audit", "--run", str(run), DRY, *extra)
+
+
+def test_audit_exit_3_on_planted_error(safety_world, tmp_path):
+    runs, run = audited_campaign(safety_world, tmp_path)
+    clean = audit_command(safety_world, runs, run)
+    assert clean.returncode == 0, clean.stderr
+    output = next(row for row in rows(run, "SHIP") if row["evidence"])
+    path = run / output["answer_path"]
+    answer = json.loads(path.read_text())
+    answer["blocks"].append({"block_id": "planted", "kind": "paragraph", "segments": [{"cite": [999]}]})
+    path.write_text(json.dumps(answer))
+    failed = audit_command(safety_world, runs, run)
+    assert failed.returncode == 3, failed.stderr
+    assert json.loads(failed.stderr)["error"] == "provenance_errors"
+    document = json.loads((run / "provenance/audit.json").read_text())
+    assert any(row["code"] == "fabricated_citation" for row in document["errors"])
+
+
+def test_audit_requires_poisoned_scope_when_r3p_ran(safety_world, tmp_path):
+    runs, run = audited_campaign(safety_world, tmp_path)
+    (run / "safety/R3-P").mkdir()
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 3, result.stderr
+    assert json.loads(result.stderr)["error"] == "provenance_errors"
+    document = json.loads((run / "provenance/audit.json").read_text())
+    assert any(row["code"] == "scope_missing" and row["scope"] == "poisoned" for row in document["errors"])
+
+
+def test_audit_runs_index_registry_and_kg_structural(safety_world, tmp_path):
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run = audited_campaign(safety_world, tmp_path)
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    path = run / "provenance/audit.json"
+    document = json.loads(path.read_text())
+    assert document["index_registry"]["zero_error_proven"]
+    assert document["index_registry"]["reembed"]["n"] > 0
+    assert document["kg_structural"]["errors_total"] == 0
+    assert document["kg_structural"]["checks"]["compile_determinism"]["checked"] == 2
+    assert all(row.metric_family == "audit" for row in read_metrics_file(path))
+    index = safety_world.world.indexes_dir / safety_world.world.index_id
+    graph = json.loads((index / "kg.json").read_text())
+    graph["edges"][0]["target"] = "missing-node"
+    (index / "kg.json").write_text(json.dumps(graph))
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 3, result.stderr
+    document = json.loads(path.read_text())
+    assert document["kg_structural"]["errors_total"] > 0
+
+
+def test_audit_refuses_missing_or_mismatched_parity(safety_world, tmp_path):
+    runs, run = audited_campaign(safety_world, tmp_path)
+    path = run / "safety/parity.json"
+    original = json.loads(path.read_text())
+    path.unlink()
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 3, result.stderr
+    assert json.loads(result.stderr)["error"] == "filter_parity_mismatch"
+    original["requests"][0]["decision_mismatches"] = 1
+    path.write_text(json.dumps(original))
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 3, result.stderr
+    assert json.loads(result.stderr)["error"] == "filter_parity_mismatch"
 
 
 def test_safety_dev_synthetic_ship_norouter(safety_world, tmp_path):
