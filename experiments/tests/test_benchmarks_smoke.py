@@ -1088,3 +1088,341 @@ def test_report_e2e_stage_timings_with_not_instrumented(e2e, tmp_path: Path) -> 
     assert (systems / "resource_trace_p4.csv").is_file()
     assert world["slide_id"] not in json.dumps(data) and world["inference_id"] not in json.dumps(data)
     assert not (tmp_path / "assistant").exists()
+
+
+# ------------------------------------------------------------------------------------------------ 17-37 Task 1: P6 GPU arbitration
+# Every test injects its sub-scenario runners, its runner SIGTERM and its unload: nothing here signals a real process, unloads a
+# real model, contacts an Ollama or takes the production lease (every command line passes --gpu-lock under tmp_path and a fake
+# /proc root). The records are SYNTHETIC-TESTED plumbing checks.
+GIB_KIB = 1024 * 1024
+
+
+@pytest.fixture(scope="module")
+def ga(_benchmarks_on_path):
+    return importlib.import_module("gpu_arbitration")
+
+
+def _meminfo_text(*, available_gib: float, swap_free_gib: float) -> str:
+    return (
+        f"MemTotal:       16384000 kB\nMemFree:         1024000 kB\nMemAvailable:    {int(available_gib * GIB_KIB)} kB\n"
+        f"SwapTotal:       4194304 kB\nSwapFree:        {int(swap_free_gib * GIB_KIB)} kB\n"
+    )
+
+
+def _ga_argv(tmp_path: Path, fake_proc: Path, policy: str, *extra: str) -> list[str]:
+    return [
+        "--policy", policy, "--systems-dir", str(tmp_path / "systems"), "--gpu-lock", str(tmp_path / "gpu.lock"),
+        "--proc-root", str(fake_proc), "--nvidia-smi", str(tmp_path / "no-such-nvidia-smi"), "--interval-ms", "20", *extra,
+    ]
+
+
+def _ga_file(tmp_path: Path) -> dict[str, Any]:
+    return json.loads((tmp_path / "systems" / "gpu_arbitration.json").read_text(encoding="utf-8"))
+
+
+def _ga_record(tmp_path: Path, name: str) -> dict[str, Any]:
+    return _ga_file(tmp_path)["scenarios"][name]
+
+
+class _Spy:
+    """Counts calls; the stand-in for the runner SIGTERM, the unload and a job cancel."""
+
+    def __init__(self, result: Any = "done") -> None:
+        self.calls = 0
+        self.result = result
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.calls += 1
+        return self.result
+
+
+def _never_runs(ctx: Any) -> dict[str, Any]:  # a runner that must not be reached
+    raise AssertionError("a policy that is not approved must not run a sub-scenario")
+
+
+def _quick_runner(ctx: Any) -> dict[str, Any]:
+    return {"outcome": "completed", "wait_ms": 120.0 + ctx.repeat, "unload_ms": 40.0, "oom_events": 0, "patches_per_s": 55.5,
+            "llm_tok_per_s": 12.25, "tile_p95_ms": 18.0}
+
+
+def _hooks(ga, runners: dict[str, Any], **extra: Any):
+    return ga.Hooks(runners=runners, honesty_level="SYNTHETIC-TESTED", **extra)
+
+
+def test_cpu_llm_policy_requires_flag_approval_and_ram_preconditions(ga, fake_proc: Path, tmp_path: Path, capsys) -> None:
+    """P6 (b): no flag is 'not run (risk)'; the flag without a reference exits 2; flag and reference on 6 GiB are 'insufficient RAM'."""
+    hooks = _hooks(ga, {"cpu_llm_beside_extraction": _never_runs}, terminate_runner=_Spy(), unload=_Spy())
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "llm_cpu_only"), hooks=hooks) == 0
+    record = _ga_record(tmp_path, "p6b_llm_cpu_only")
+    assert record["status"] == "not_run" and record["reason"] == "not run (risk)" and record["summary"]["n"] == 0
+    assert record["options"]["policy"] == "llm_cpu_only" and record["repeats"] == []
+    # a reference without the flag is still a refusal to run
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--user-approval-ref", "user action 12"), hooks=hooks) == 0
+    assert _ga_record(tmp_path, "p6b_llm_cpu_only")["reason"] == "not run (risk)"
+    capsys.readouterr()
+    # the flag alone, or with an empty or blank reference, is a usage error (exit 2) and nothing is written for it
+    for ref in ((), ("--user-approval-ref", ""), ("--user-approval-ref", "   ")):
+        assert ga.main(_ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-cpu-llm", *ref), hooks=hooks) == 2
+    assert "user-approval-ref" in capsys.readouterr().out
+    # a reference that carries a path or a URL is refused too (it would be refused by the privacy scan of the record)
+    for ref in ("/home/someone/approval.txt", "https://example.org/approval"):
+        assert ga.main(_ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-cpu-llm", "--user-approval-ref", ref), hooks=hooks) == 2
+    # flag and reference with MemAvailable 6 GiB: insufficient RAM, no sub-scenario runs
+    (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=6.0, swap_free_gib=3.0), encoding="ascii")
+    argv = _ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-cpu-llm", "--user-approval-ref", "user action 12")
+    assert ga.main(argv, hooks=hooks) == 0
+    record = _ga_record(tmp_path, "p6b_llm_cpu_only")
+    assert record["status"] == "not_run" and record["reason"] == "not run (insufficient RAM)"
+    # SwapFree below 1.5 GiB with plenty of RAM is insufficient as well (both must hold)
+    (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=9.0, swap_free_gib=1.0), encoding="ascii")
+    assert ga.main(argv, hooks=hooks) == 0
+    assert _ga_record(tmp_path, "p6b_llm_cpu_only")["reason"] == "not run (insufficient RAM)"
+    # a flag that belongs to another policy is refused, never silently ignored
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-no-arbitration"), hooks=hooks) == 2
+    assert not (tmp_path / "gpu.lock").exists(), "a not-run policy never takes the lease"
+
+
+def test_cpu_llm_policy_runs_with_flag_ref_and_enough_ram(ga, fake_proc: Path, tmp_path: Path) -> None:
+    """With the flag, the reference and 9 GiB / 3 GiB the sub-scenario runs once and the approval is recorded in the options."""
+    seen: list[Any] = []
+
+    def runner(ctx: Any) -> dict[str, Any]:
+        seen.append((ctx.sub_scenario, ctx.repeat))
+        return {"outcome": "completed", "llm_tok_per_s": 3.5, "patches_per_s": 40.0, "oom_events": 0, "tile_p95_ms": 22.0}
+
+    argv = _ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-cpu-llm", "--user-approval-ref", "user action 12 approval")
+    assert ga.main(argv, hooks=_hooks(ga, {"cpu_llm_beside_extraction": runner}, terminate_runner=_Spy(), unload=_Spy())) == 0
+    assert seen == [("cpu_llm_beside_extraction", 1)]
+    record = _ga_record(tmp_path, "p6b_llm_cpu_only")
+    assert record["options"]["approval_ref"] == "user action 12 approval" and record["options"]["unsafe_flag"] == "--unsafe-cpu-llm"
+    assert record["summary"]["n"] == 1 and record["guard"]["tripped"] is False and record["guard"]["samples_checked"] >= 1
+    assert (tmp_path / "systems" / "resource_trace_p6b.csv").is_file()
+
+
+def test_unsafe_policy_requires_flag(ga, fake_proc: Path, tmp_path: Path, capsys) -> None:
+    """P6 (c): --policy none without --unsafe-no-arbitration and a reference is 'not run (risk)'; the flag alone exits 2."""
+    hooks = _hooks(ga, {"encoder_without_lease": _never_runs})
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "none"), hooks=hooks) == 0
+    record = _ga_record(tmp_path, "p6c_none")
+    assert record["status"] == "not_run" and record["reason"] == "not run (risk)" and record["options"]["policy"] == "none"
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "none", "--user-approval-ref", "user action 8"), hooks=hooks) == 0
+    assert _ga_record(tmp_path, "p6c_none")["reason"] == "not run (risk)"
+    capsys.readouterr()
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "none", "--unsafe-no-arbitration"), hooks=hooks) == 2
+    assert "user-approval-ref" in capsys.readouterr().out
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "none", "--unsafe-cpu-llm", "--user-approval-ref", "x"), hooks=hooks) == 2
+    assert not (tmp_path / "gpu.lock").exists()
+    # flag plus reference runs the one sub-scenario
+    ran: list[str] = []
+
+    def runner(ctx: Any) -> dict[str, Any]:
+        ran.append(ctx.sub_scenario)
+        return {"outcome": "completed", "encoder_load_ms": 900.0, "oom_events": 1}
+
+    argv = _ga_argv(tmp_path, fake_proc, "none", "--unsafe-no-arbitration", "--user-approval-ref", "user action 8 approval")
+    assert ga.main(argv, hooks=_hooks(ga, {"encoder_without_lease": runner})) == 0
+    assert ran == ["encoder_without_lease"]
+    record = _ga_record(tmp_path, "p6c_none")
+    assert record["summary"]["n"] == 1 and record["options"]["approval_ref"] == "user action 8 approval"
+    assert "status" not in record or record["status"] != "not_run"
+
+
+def test_arbitration_guard_aborts_on_absolute_thresholds(ga, rs, fake_proc: Path, tmp_path: Path) -> None:
+    """MemAvailable 1.4 GiB mid-run: SIGTERM to the runner pid, the unload and the job cancel once each; 'aborted (memory)'."""
+    sigterm, unload, cancel = _Spy({"result": "sent"}), _Spy({"reachable": True}), _Spy("cancelled")
+    calls: list[str] = []
+
+    def runner(ctx: Any) -> dict[str, Any]:
+        ctx.registry.register(lambda: (calls.append("cancel"), cancel())[1])
+        # the host runs out of memory while the extraction job and the CPU LLM are running
+        (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=1.4, swap_free_gib=3.0), encoding="ascii")
+        assert ctx.abort_event.wait(timeout=10.0), "the 200 ms guard must have tripped"
+        return {"outcome": "completed", "llm_tok_per_s": 2.0}
+
+    argv = _ga_argv(tmp_path, fake_proc, "llm_cpu_only", "--unsafe-cpu-llm", "--user-approval-ref", "user action 12 approval",
+                    "--abort-grace-s", "5")
+    code = ga.main(argv, hooks=_hooks(ga, {"cpu_llm_beside_extraction": runner}, terminate_runner=sigterm, unload=unload))
+    assert code == 1
+    assert (sigterm.calls, unload.calls, cancel.calls) == (1, 1, 1), "each emergency step runs exactly once"
+    record = _ga_record(tmp_path, "p6b_llm_cpu_only")
+    rs.validate_systems_record(record)
+    assert record["status"] == "aborted" and record["reason"] == "aborted (memory)" and record["summary"]["n"] == 0
+    (row,) = record["repeats"]
+    assert row["status"] == "aborted" and row["outcome"] == "aborted (memory)"
+    assert set(record["abort_actions"]) == {"sigterm_runner", "unload", "cancel_job"} and "MemAvailable" in record["abort_reason"]
+    assert record["guard"]["tripped"] is True and record["guard"]["mem_available_floor_mib"] == 1536.0
+    trace = (tmp_path / "systems" / "resource_trace_p6b.csv").read_text(encoding="utf-8").splitlines()
+    assert trace[0].split(",") == D44_COLUMNS and len(trace) >= 3, "the aborted run keeps its trace"
+    assert float(trace[-1].split(",")[3]) < 1536.0
+
+
+def test_arbitration_guard_thresholds_are_absolute(ga) -> None:
+    """The floors are 1.5 GiB MemAvailable and 256 MiB SwapFree; a large relative drop above them never trips (D-47)."""
+    spies = (_Spy(), _Spy(), _Spy())
+    guard = ga.ArbitrationGuard(terminate_runner=spies[0], unload=spies[1], cancel=spies[2])
+
+    def row(available: float | None, swap: float | None) -> dict[str, Any]:
+        return {"mem_available_mib": available, "swap_free_mib": swap}
+
+    assert guard(row(9216.0, 3072.0)) is None
+    assert guard(row(1537.0, 3072.0)) is None  # MemAvailable just above the floor
+    assert guard(row(6000.0, 257.0)) is None  # swap fell from 3 GiB to 257 MiB: a relative rule would fire, the absolute one must not
+    assert guard(row(None, None)) is None and guard.samples_unreadable == 1 and guard.samples_checked == 3
+    assert [spy.calls for spy in spies] == [0, 0, 0]
+    assert "SwapFree 255" in guard(row(6000.0, 255.0))  # SwapFree below 256 MiB
+    assert "MemAvailable 1535" in (guard(row(1535.0, 3072.0)) or "")  # a later reading still reports, but the steps ran once
+    assert [spy.calls for spy in spies] == [1, 1, 1]
+
+
+def test_arbitration_guard_isolates_a_failing_step(ga) -> None:
+    """A step that raises does not skip the next one (the unload and the cancel still run after a failed SIGTERM)."""
+
+    def failing() -> None:
+        raise PermissionError("not our process")
+
+    unload, cancel = _Spy(), _Spy()
+    guard = ga.ArbitrationGuard(terminate_runner=failing, unload=unload, cancel=cancel)
+    assert guard({"mem_available_mib": 100.0, "swap_free_mib": 3000.0})
+    assert guard.actions["sigterm_runner"] == "error:PermissionError" and (unload.calls, cancel.calls) == (1, 1)
+
+
+def test_runner_pid_is_the_child_of_ollama_serve_only(ga, fake_proc: Path) -> None:
+    """T-17-37-04: only the direct child of 'ollama serve' is signalled, never its descendants, the server or a worker."""
+    assert ga.find_runner_pids(fake_proc) == [200]  # 400 is a child of the runner, 100 is the server, 300 an unrelated worker
+    sent: list[tuple[int, int]] = []
+    report = ga.sigterm_runner(fake_proc, sender=lambda pid, sig: sent.append((pid, sig)))
+    import signal
+
+    assert sent == [(200, signal.SIGTERM)] and report == {"result": "sent", "signalled": 1, "errors": 0}
+    # no ollama serve process: nothing is signalled
+    bare = fake_proc.parent / "bare_proc"
+    bare.mkdir()
+    _write_proc(bare, 300, comm="python", ppid=1, argv=["python", "bench.py"], rss_kib=1_000)
+    assert ga.find_runner_pids(bare) == [] and ga.sigterm_runner(bare, sender=_Spy())["result"] == "no_runner"
+
+    def refuse(pid: int, sig: int) -> None:
+        raise PermissionError
+
+    assert ga.sigterm_runner(fake_proc, sender=refuse)["result"] == "error"
+
+
+def test_arbitration_timeout_counts_hang_as_failure(ga, rs, fake_proc: Path, tmp_path: Path) -> None:
+    """A sub-scenario that exceeds the test timeout of 1 s is a failure with the outcome 'hang'; the others still run."""
+    import threading
+
+    release = threading.Event()
+
+    def hanging(ctx: Any) -> dict[str, Any]:
+        release.wait(timeout=30.0)  # a hang that ignores the cooperative cancel
+        return {"outcome": "completed"}
+
+    runners = {"insight_then_extraction": hanging, "extraction_then_insight": _quick_runner, "prepare_features_yield": _quick_runner}
+    started = time.monotonic()
+    try:
+        code = ga.main(_ga_argv(tmp_path, fake_proc, "lease_unload", "--timeout-s", "1", "--repeats", "1", "--abort-grace-s", "0.2"),
+                       hooks=_hooks(ga, runners))
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert code == 1 and elapsed < 10.0, "a hang must not stall the run for the full 20 minutes"
+    record = _ga_record(tmp_path, "p6a_lease_unload")
+    rs.validate_systems_record(record)
+    hang = next(row for row in record["repeats"] if row["sub_scenario"] == "insight_then_extraction")
+    assert hang["status"] == "failed" and hang["outcome"] == "hang" and hang["error_codes"] == ["scenario_timeout"]
+    assert hang["timeout_s"] == 1.0
+    assert record["failed_repeats"] == 1 and record["outcomes"] == {"completed": 2, "hang": 1}
+    done = [row for row in record["repeats"] if row["status"] == "completed"]
+    assert {row["sub_scenario"] for row in done} == {"extraction_then_insight", "prepare_features_yield"}
+    assert record["summary"]["n"] == 2, "a hung repeat is a failure, never a measurement"
+
+
+def test_timeout_default_is_twenty_minutes(ga) -> None:
+    args = ga.build_parser().parse_args(["--policy", "none", "--run", "r1"])
+    assert args.timeout_s == 1200.0 and ga.DEFAULT_TIMEOUT_S == 20 * 60
+
+
+def test_gpu_contention_is_an_outcome_not_a_crash(ga, fake_proc: Path, tmp_path: Path) -> None:
+    """A runner that raises GpuBusyError, and one that raises anything else, become failed rows with an error code."""
+    from wsi_ai.runtime.gpu_lease import GpuBusyError
+
+    def busy(ctx: Any) -> dict[str, Any]:
+        raise GpuBusyError("held", reason="lease_held")
+
+    def broken(ctx: Any) -> dict[str, Any]:
+        raise ValueError("boom with a /secret/path in its message")
+
+    runners = {"insight_then_extraction": busy, "extraction_then_insight": broken, "prepare_features_yield": _quick_runner}
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "lease_unload", "--repeats", "1"), hooks=_hooks(ga, runners)) == 1
+    record = _ga_record(tmp_path, "p6a_lease_unload")
+    rows = {row["sub_scenario"]: row for row in record["repeats"]}
+    assert rows["insight_then_extraction"]["outcome"] == "gpu_busy" and rows["insight_then_extraction"]["error_codes"] == ["gpu_busy"]
+    assert rows["extraction_then_insight"]["outcome"] == "failed" and rows["extraction_then_insight"]["error_codes"] == ["internal_error"]
+    assert "secret" not in json.dumps(record), "an exception message never reaches the record"
+    assert record["failed_repeats"] == 2 and record["summary"]["n"] == 1
+
+
+def test_lease_unload_is_one_p6a_record_with_per_sub_scenario_metrics(ga, rs, fake_proc: Path, tmp_path: Path) -> None:
+    """The three lease_unload sub-scenarios share ONE record: tagged repeat rows and <sub_scenario>.<metric> blocks (17-39 reader)."""
+    runners = dict.fromkeys(ga.SUB_SCENARIOS["lease_unload"], _quick_runner)
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "lease_unload"), hooks=_hooks(ga, runners)) == 0
+    data = _ga_file(tmp_path)
+    assert data["schema"] == "gpu-arbitration/1.0" and list(data["scenarios"]) == ["p6a_lease_unload"]
+    record = data["scenarios"]["p6a_lease_unload"]
+    rs.validate_systems_record(record)
+    assert D44_RECORD_KEYS <= set(record) and record["honesty_level"] == "SYNTHETIC-TESTED" and record["options"]["policy"] == "lease_unload"
+    assert len(record["repeats"]) == 9, "3 sub-scenarios x 3 repeats (D-47)"
+    assert [(row["sub_scenario"], row["repeat"]) for row in record["repeats"]] == [
+        (sub, index) for sub in ga.SUB_SCENARIOS["lease_unload"] for index in (1, 2, 3)
+    ]
+    assert all(row["outcome"] == "completed" and row["error_codes"] == [] for row in record["repeats"])
+    by_metric = record["summary"]["by_metric"]
+    for sub in ga.SUB_SCENARIOS["lease_unload"]:
+        for metric in ("wait_ms", "unload_ms", "oom_events", "patches_per_s", "llm_tok_per_s", "tile_p95_ms"):
+            block = by_metric[f"{sub}.{metric}"]
+            assert block["n"] == 3 and block["unit"] and block["p50"] is not None
+    assert by_metric["insight_then_extraction.wait_ms"]["p50"] == 122.0 and by_metric["insight_then_extraction.patches_per_s"]["unit"] == "patches/s"
+    assert record["summary"]["metric"] == "wait_ms" and record["summary"]["n"] == 9
+    assert (tmp_path / "systems" / "resource_trace_p6a.csv").is_file()
+    # a second policy merges into the same file without touching the first record
+    assert ga.main(_ga_argv(tmp_path, fake_proc, "none"), hooks=_hooks(ga, {"encoder_without_lease": _never_runs})) == 0
+    assert set(_ga_file(tmp_path)["scenarios"]) == {"p6a_lease_unload", "p6c_none"}
+
+
+def test_busy_production_style_lease_is_exit_4_not_a_crash(ga, fake_proc: Path, tmp_path: Path) -> None:
+    """The eval_systems lease held by another process: exit 4 (gpu_busy), nothing measured, no crash."""
+    from wsi_ai.runtime.gpu_lease import GpuLease
+
+    holder = GpuLease(tmp_path / "gpu.lock", holder_kind="cli", holder_id="test_holder", purpose="eval_systems")
+    holder.acquire(timeout_s=0.0)
+    try:
+        runners = dict.fromkeys(ga.SUB_SCENARIOS["lease_unload"], _never_runs)
+        assert ga.main(_ga_argv(tmp_path, fake_proc, "lease_unload"), hooks=_hooks(ga, runners)) == 4
+    finally:
+        holder.release()
+
+
+def test_arbitration_refuses_unsafe_output_and_options(ga, fake_proc: Path, tmp_path: Path, capsys) -> None:
+    """Usage problems exit 2 before anything runs: a relative or committed output directory, a bad repeat count or timeout."""
+    runners = dict.fromkeys(ga.SUB_SCENARIOS["lease_unload"], _never_runs)
+    benchmarks = Path(__file__).resolve().parents[1] / "benchmarks"
+    for bad in (
+        ["--systems-dir", "relative/out"],
+        ["--systems-dir", str(benchmarks / "systems")],
+    ):
+        argv = ["--policy", "lease_unload", *bad, "--gpu-lock", str(tmp_path / "gpu.lock"), "--proc-root", str(fake_proc)]
+        assert ga.main(argv, hooks=_hooks(ga, runners)) == 2
+    base = _ga_argv(tmp_path, fake_proc, "lease_unload")
+    assert ga.main([*base, "--repeats", "0"], hooks=_hooks(ga, runners)) == 2
+    assert ga.main([*base, "--timeout-s", "0"], hooks=_hooks(ga, runners)) == 2
+    assert ga.main(base, hooks=ga.Hooks()) == 2, "a real run without slides and data directories is a usage error"
+    assert "usage" in capsys.readouterr().out and not (tmp_path / "gpu.lock").exists()
+
+
+def test_gpu_arbitration_help_lists_the_unsafe_flags() -> None:
+    import subprocess
+
+    script = BENCHMARKS / "gpu_arbitration.py"
+    completed = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, timeout=120, check=False)
+    assert completed.returncode == 0
+    for flag in ("--unsafe-cpu-llm", "--unsafe-no-arbitration", "--user-approval-ref", "--timeout-s", "--policy", "--run"):
+        assert flag in completed.stdout
