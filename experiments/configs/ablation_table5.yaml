@@ -34,7 +34,7 @@ cohort_extractions: ../../data/splits/tcga_nsclc_luad_lusc/cohort_extractions_v1
 
 cv:
   split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json
-  split_sha256: f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5   # the Phase 7 primary split (07-02)
+  split_sha256: 59a3ca3d31738fb9fcbcd6113fc658bf89cb727d809884eb4e8a7249ff0feb32   # the Phase 7 primary split, re-derived 2026-10-26 (was f3f3b5dd...)
 
 eval_protocol: eval_protocol.yaml
 eval_protocol_sha256: bc8594450a82f727339fe51c6ee2e53008e8b1edbb8d11b5f616f279e4e4ea17   # frozen v3 (ADR-38, c5627c6)
@@ -87,7 +87,7 @@ sensitivity:
   patient_grouped:
     variants: [V0, V4]                             # must equal the protocol's cv.sensitivity.variants (exit 3)
     split_file: ../../data/splits/tcga_nsclc_luad_lusc/cv_split_patient_v1.json
-    split_sha256: 8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020  # patient-grouped freeze (09-23), committed before preflight
+    split_sha256: bf709b0bb3dede3d19117b30be198f3dbb889b45886ab7dc41cbc286a41de484  # patient-grouped split, re-derived 2026-10-26 (was 8e5c5a44...), committed before preflight
 
 reference_runs:
   v0_cv: ../runs/20261015-2325_cv_v0_1d848a6d      # the Phase 7 V0 CV run: same split, protocol-v2 recipe and lr

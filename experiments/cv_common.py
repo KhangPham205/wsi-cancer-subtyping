@@ -66,6 +66,7 @@ from wsi_ai.runtime.paths import (
     relative_to_repo,
     repo_root,
     resolve_run_dir,
+    splits_dir,
 )
 from wsi_ai.tasks.cv_freeze import FrozenSplitIntegrityError, extraction_pins
 from wsi_ai.tasks.labels import (
@@ -793,6 +794,71 @@ def load_chain_copies(protocol: Mapping[str, Any]) -> ChainCopies:
     return ChainCopies(record=dict(record), v1=v1, v2=v2)
 
 
+SPLIT_REDERIVATIONS_FILE = "split_rederivations.json"
+SPLIT_REDERIVATION_SCHEMA = "split-rederivation/1.0"
+
+
+def _cv_split_bytes(payload: Mapping[str, Any]) -> bytes:
+    """The ``cv-split/1.0`` serialiser (``wsi_ai.tasks.splits.cv_split_canonical_bytes``) over a parsed document."""
+    return (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
+
+
+def rederived_original_split_sha(task_id: object, split_sha256: str) -> str | None:
+    """The pinned split sha a re-derived split stands in for, proven by recomputation; None without a record.
+
+    A split re-frozen after the cohort was re-acquired (2026-10-26) has the same slides, folds and held-out set,
+    but new extraction ids (``slide_version`` holds the file's mtime and inode), hence a new file sha.
+    ``<splits_dir>/<task_id>/split_rederivations.json`` (git-ignored, next to the splits) names, per re-derived
+    split file, the original extraction ids, the original registry sha and, for a sensitivity split, the original
+    primary sha. The record is accepted only if the re-derived file still has its recorded sha AND putting
+    exactly those provenance values back reproduces ``original_split_sha256`` byte for byte, so it can never
+    stand in for a split whose membership differs. A record that fails the proof is exit 3, never a fallback.
+    """
+    if not isinstance(task_id, str) or not task_id:
+        return None
+    path = splits_dir() / task_id / SPLIT_REDERIVATIONS_FILE
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        raise CliError(EXIT_INTEGRITY, f"{SPLIT_REDERIVATIONS_FILE} is not valid JSON.") from None
+    if not isinstance(doc, dict) or doc.get("schema") != SPLIT_REDERIVATION_SCHEMA:
+        raise CliError(EXIT_INTEGRITY, f"{SPLIT_REDERIVATIONS_FILE} is not a {SPLIT_REDERIVATION_SCHEMA} document.")
+    for rec in doc.get("records") or []:
+        if not isinstance(rec, dict) or rec.get("rederived_split_sha256") != split_sha256:
+            continue
+        name = rec.get("rederived_split_file")
+        if not isinstance(name, str) or Path(name).name != name:
+            raise CliError(EXIT_INTEGRITY, "split re-derivation: rederived_split_file must be a bare file name.")
+        split_path = path.parent / name
+        if not split_path.is_file() or sha256_file(split_path) != split_sha256:
+            raise CliError(EXIT_INTEGRITY, "split re-derivation: the re-derived split file does not have its recorded sha.")
+        payload = json.loads(split_path.read_bytes().decode("utf-8"))
+        extra = payload.get("extra") if isinstance(payload.get("extra"), dict) else None
+        original_ids = rec.get("original_extraction_ids")
+        if (
+            extra is None
+            or not isinstance(original_ids, dict)
+            or not isinstance(extra.get("extraction_ids"), dict)
+            or set(extra["extraction_ids"]) != set(original_ids)
+            or extra.get("cohort_extractions_sha256") != rec.get("rederived_cohort_extractions_sha256")
+        ):
+            raise CliError(EXIT_INTEGRITY, "split re-derivation: the record does not describe this split file.")
+        extra["extraction_ids"] = dict(original_ids)
+        extra["cohort_extractions_sha256"] = rec.get("original_cohort_extractions_sha256")
+        primary = rec.get("primary_split_sha256")
+        if primary is not None:
+            if not isinstance(primary, dict) or extra.get("primary_split_sha256") != primary.get("rederived"):
+                raise CliError(EXIT_INTEGRITY, "split re-derivation: the sensitivity split names another primary split.")
+            extra["primary_split_sha256"] = primary.get("original")
+        original = rec.get("original_split_sha256")
+        if hashlib.sha256(_cv_split_bytes(payload)).hexdigest() != original:
+            raise CliError(EXIT_INTEGRITY, "split re-derivation: restoring the recorded provenance does not reproduce the original split.")
+        return original
+    return None
+
+
 def verify_amendment(
     protocol: Mapping[str, Any], *, split_sha256: str | None = None, test_set_sha256: str | None = None
 ) -> dict[str, Any]:
@@ -801,14 +867,19 @@ def verify_amendment(
     v2: ``check_amendment`` against the pilot run's copy of v1. v3 (07-27): additionally the CV run's byte copy
     of v2 named by ``amendments[1].cv_run_id`` (sha == ``amendments[1].from_sha256``) and the whole chain
     through :func:`check_protocol_chain`. ``split_sha256`` / ``test_set_sha256`` (when given) must equal the
-    values the pilot-G amendment recorded.
+    values the pilot-G amendment recorded; a split re-derived after the re-acquisition passes only through the
+    recomputed proof of :func:`rederived_original_split_sha`.
     """
     copies = load_chain_copies(protocol)
     problems = check_protocol_chain(protocol, v1=copies.v1, v2=copies.v2)
     if problems:
         raise CliError(EXIT_INTEGRITY, "amendment check failed: " + "; ".join(problems))
     record = copies.record
-    if split_sha256 is not None and record.get("cv_split_sha256") != split_sha256:
+    if (
+        split_sha256 is not None
+        and record.get("cv_split_sha256") != split_sha256
+        and rederived_original_split_sha(protocol.get("task_id"), split_sha256) != record.get("cv_split_sha256")
+    ):
         raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another frozen split file.")
     if test_set_sha256 is not None and record.get("test_set_sha256") != test_set_sha256:
         raise CliError(EXIT_INTEGRITY, "The amendment was recorded for another held-out set.")
