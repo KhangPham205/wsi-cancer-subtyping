@@ -512,6 +512,14 @@ def test_generate_test_split_refuses_gcfg_drift_without_spending_the_access(gen_
     assert not (run_dir / "generation" / "R3" / "outputs.jsonl").exists()
 
 
+def test_generate_reason_needs_a_new_test_access(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    refused = generate(gen_world, runs, run_dir, "--conditions", "R3", "--reason", "a reason without the flag that needs it")
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "test_access_refused"
+    assert not (run_dir / "generation").exists()
+
+
 def test_generate_requests_never_set_fixture_or_fake_flags_in_real_mode(gen_world: GenWorld) -> None:
     from wsi_ai.inference.results import load_inference_result
 
