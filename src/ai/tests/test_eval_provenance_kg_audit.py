@@ -23,6 +23,7 @@ import yaml
 pytest.importorskip("qdrant_client")
 
 from test_eval_conditions import SYNTHETIC_ENV, TEMPLATES_YAML, _result
+
 from wsi_ai.evaluation import conditions, provenance_audit
 from wsi_ai.evaluation.rag_config import EvalError
 from wsi_ai.evidence_io import pack_content_sha256, write_evidence_json
@@ -217,7 +218,7 @@ SNAPSHOT_EDITS = {
     "publisher": _set("publisher", "Another publisher"),
     "publication_year": _set("publication_year", 2025),
     "url": _set("url", "https://example.org/another"),
-    "licence.id": lambda entry: entry["licence"].__setitem__("id", "LicenseRef-another"),
+    "licence.id": lambda entry: entry["licence"].__setitem__("id", "CC-BY-4.0"),
     "source_sha256": _set("source_sha256", "ab" * 32),
     "source_version": _set("source_version", "2027-01-01"),
     "guideline_context": _set("guideline_context", "Another context"),
@@ -234,10 +235,12 @@ def test_payload_index_snapshot_mismatch_detected(synth: Synth, clean_run: Path,
     _edit_snapshot(copy, source_id, SNAPSHOT_EDITS[field])
 
     result = _audit_main(synth, citations, index_dir=copy)
-    assert result.errors, field
+    payload_rows = [row for row in result.errors if row["code"] == "payload_snapshot_mismatch"]
+    assert payload_rows, field
+    assert all(field in row["detail"] for row in payload_rows), payload_rows
+    # What the answer shows is held against the same snapshot, so it may be flagged beside the payload (never instead).
+    assert {row["code"] for row in result.errors} <= {"payload_snapshot_mismatch", "shown_snapshot_mismatch"}
     assert {row["check"] for row in result.errors} == {"C2"}
-    assert {row["code"] for row in result.errors} == {"payload_snapshot_mismatch"}
-    assert all(field in row["detail"] for row in result.errors), result.errors
     assert result.checks["C1"]["errors"] == result.checks["C3"]["errors"] == 0
 
 

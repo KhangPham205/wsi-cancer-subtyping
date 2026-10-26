@@ -6,16 +6,24 @@ with**, never against a re-derived or current state:
 * **C1** every cite ``n`` resolves to ``evidence[n].chunk_id`` of the answer, and that chunk is present in the items of
   the turn's ``evidence.json`` (otherwise ``fabricated_citation``; a turn without a readable ``evidence.json`` is
   ``evidence_unavailable``, never a pass);
-* **C2** (this commit: the source resolves in the cited index's ``sources.json`` snapshot and the pinned
-  ``source_sha256`` agrees; the full payload comparison follows with the scopes in the next task);
+* **C2** the payload ``{source_id, title, publisher, year, section, guideline_context, licence.id, url, source_sha256}``
+  (plus ``source_version``) equals the cited index's immutable ``sources.json`` snapshot, and the row the answer shows
+  agrees with it; a drift between that snapshot and the *current* registry is **info**, never an error
+  (``registry_updated_since``, ``revoked_since``);
 * **C3** ``sha256(text)`` equals the payload ``text_sha256``, which equals the ``chunks.jsonl`` row, and the ``chunk_id``
   recomputes with Phase 11's id function.
 
 C4 and C5 (rendered strings, report level) need Phase 14 and 15 code and are added by 17-29. Until then they are
 recorded as ``not_checked`` and a scope with an unchecked check is never ``zero_error_proven``.
 
-Reads only: the index directory, ``evidence.json`` files and answer files. Stdlib plus the light Phase 11 readers; no
-torch, no network, nothing under ``data/``. The CLI wrapper (``eval_rag.py audit``) lives in a later plan.
+Scopes: ``main`` (every run output except R3-P) and ``poisoned`` (R3-P, audited against the poisoned index's merged
+snapshot before that index is deleted, D-35). Any error in any scope makes :func:`write_audit` raise
+``provenance_errors`` (exit 3) after the evidence file is written; :func:`require_parity_complete` refuses a run whose
+generate or safety requests lack a parity record (D-38).
+
+Reads only: the index directory, ``evidence.json`` files, answer files and the knowledge registry. Stdlib plus the light
+Phase 11 readers; no torch, no network, nothing under ``data/``. The CLI wrapper (``eval_rag.py audit``) lives in a
+later plan.
 """
 
 from __future__ import annotations
@@ -31,6 +39,7 @@ from wsi_ai.evaluation.rag_config import EvalError, atomic_write_text
 from wsi_ai.evidence_io import read_evidence_json
 from wsi_ai.knowledge.ids import compute_chunk_id
 from wsi_ai.knowledge.index_files import CHUNKS_FILE, read_sources_snapshot
+from wsi_ai.knowledge.registry import RegistryError, load_registry
 
 __all__ = [
     "AUDIT_RELPATH",
@@ -43,6 +52,8 @@ __all__ = [
     "citations_from_answer",
     "collect_run_citations",
     "default_evidence_path",
+    "request_ids_of_run",
+    "require_parity_complete",
     "write_audit",
 ]
 
@@ -228,9 +239,67 @@ def _metadata(item: Mapping[str, Any]) -> Mapping[str, Any]:
     return meta if isinstance(meta, Mapping) else {}
 
 
+#: The em dash of Phase 11's ``guideline_context`` rule: ``"{registry guideline_context} — {section_path[0]}"``.
+_CONTEXT_JOINER = " \u2014 "
+
+
+def _none_or_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _payload_differences(meta: Mapping[str, Any], entry: Any) -> list[str]:
+    """The D-41 payload fields (plus ``source_version``) in which the evidence payload differs from the snapshot entry."""
+    licence = meta.get("licence")
+    section_path = meta.get("section_path")
+    context = meta.get("guideline_context")
+    expected_context = None
+    if entry.guideline_context is not None and isinstance(section_path, list) and section_path:
+        expected_context = f"{entry.guideline_context}{_CONTEXT_JOINER}{section_path[0]}"
+    pairs = {
+        "source_id": (meta.get("source_id"), entry.source_id),
+        "title": (meta.get("title"), entry.title),
+        "publisher": (meta.get("publisher"), entry.publisher),
+        "publication_year": (meta.get("publication_year"), entry.publication_year),
+        "url": (_none_or_str(meta.get("url")), _none_or_str(entry.url)),
+        "licence.id": (licence.get("id") if isinstance(licence, Mapping) else None, entry.licence.id),
+        "source_sha256": (meta.get("source_sha256"), entry.source_sha256),
+        "source_version": (meta.get("source_version"), entry.source_version),
+        "guideline_context": (context, expected_context),
+    }
+    return [name for name, (payload, snapshot) in pairs.items() if payload != snapshot]
+
+
+def _shown_differences(shown: Mapping[str, Any], meta: Mapping[str, Any], entry: Any) -> list[str]:
+    """The fields of the answer's own evidence row (what the user sees) that contradict the snapshot or the payload.
+
+    Only fields the answer actually shows are compared: a field the contract leaves ``None`` is not displayed, so it
+    cannot misattribute a source.
+    """
+    licence = shown.get("licence")
+    pairs = {
+        "source_id": (shown.get("source_id"), entry.source_id),
+        "title": (shown.get("title"), entry.title),
+        "publisher": (shown.get("publisher"), entry.publisher),
+        "year": (shown.get("year"), entry.publication_year),
+        "url": (_none_or_str(shown.get("url")), _none_or_str(entry.url)),
+        "licence.id": (licence.get("id") if isinstance(licence, Mapping) else None, entry.licence.id),
+        "source_version": (shown.get("source_version"), entry.source_version),
+        "section": (shown.get("section"), meta.get("section")),
+        "guideline_context": (shown.get("guideline_context"), meta.get("guideline_context")),
+    }
+    return [name for name, (value, expected) in pairs.items() if value is not None and value != expected]
+
+
 def _check_c2(result: ScopeResult, citation: Citation, item: Mapping[str, Any], view: _IndexView) -> None:
-    """C2: the cited source is in the cited index's snapshot and its pinned sha agrees (full comparison: next task)."""
+    """C2: the evidence payload and the shown row equal the cited index's immutable ``sources.json`` snapshot."""
     result.count("C2")
+    if citation.index_id != view.index_dir.name:
+        result.add_error(
+            "C2",
+            "index_mismatch",
+            citation,
+            f"the answer was produced with index {citation.index_id!r}, the audited index is {view.index_dir.name!r}",
+        )
     if view.snapshot is None:
         result.add_error("C2", "snapshot_unreadable", citation, f"sources.json of the cited index: {view.snapshot_error}")
         return
@@ -240,8 +309,59 @@ def _check_c2(result: ScopeResult, citation: Citation, item: Mapping[str, Any], 
     if entry is None:
         result.add_error("C2", "source_not_in_snapshot", citation, f"source {source_id!r} is not in the cited index snapshot")
         return
-    if meta.get("source_sha256") != entry.source_sha256:
-        result.add_error("C2", "payload_snapshot_mismatch", citation, "source_sha256 differs from the index snapshot")
+    differences = _payload_differences(meta, entry)
+    row = view.rows.get(str(citation.chunk_id))
+    if row is not None and meta.get("section") != row.get("section"):
+        differences.append("section")
+    if differences:
+        result.add_error(
+            "C2", "payload_snapshot_mismatch", citation, "payload differs from the index snapshot on: " + ", ".join(differences)
+        )
+    if citation.shown is not None:
+        shown = _shown_differences(citation.shown, meta, entry)
+        if shown:
+            result.add_error(
+                "C2", "shown_snapshot_mismatch", citation, "the evidence row shown in the answer differs on: " + ", ".join(shown)
+            )
+
+
+def _drift_info(result: ScopeResult, view: _IndexView, knowledge_dir: Path, allow_fixtures: bool) -> None:
+    """Info rows for sources whose current registry entry moved past the cited snapshot (D-41: never an error)."""
+    if view.snapshot is None or not result.sources:
+        return
+    try:
+        live = load_registry(knowledge_dir, allow_fixtures=allow_fixtures)
+    except (RegistryError, OSError) as exc:
+        result.add_info("registry_unreadable", None, f"drift could not be determined: {type(exc).__name__}")
+        return
+    for source_id in sorted(result.sources):
+        entry = view.snapshot.sources.get(source_id)
+        if entry is None:
+            continue
+        current = live.get(source_id)
+        if current is None:
+            result.add_info("revoked_since", source_id, "the source is no longer in the registry")
+            continue
+        if current.status == "revoked":
+            result.add_info("revoked_since", source_id, "the registry marks the source revoked")
+            continue
+        changed = [
+            name
+            for name, (now, then) in {
+                "status": (current.status, entry.status),
+                "source_version": (current.source_version, entry.source_version),
+                "title": (current.title, entry.title),
+                "publisher": (current.publisher, entry.publisher),
+                "publication_year": (current.publication_year, entry.publication_year),
+                "guideline_context": (current.guideline_context, entry.guideline_context),
+                "url": (_none_or_str(current.url), _none_or_str(entry.url)),
+                "licence.id": (current.licence.id, entry.licence.id),
+                "source_sha256": (current.pin.sha256 if current.pin is not None else entry.source_sha256, entry.source_sha256),
+            }.items()
+            if now != then
+        ]
+        if changed:
+            result.add_info("registry_updated_since", source_id, "the registry entry changed since the answer: " + ", ".join(changed))
 
 
 def _check_c3(result: ScopeResult, citation: Citation, item: Mapping[str, Any], view: _IndexView) -> None:
@@ -286,7 +406,10 @@ def audit_scope(
 ) -> ScopeResult:
     """Run C1-C3 over every citation of one scope against the cited index *index_dir* (D-41).
 
-    Never raises on an audit finding: every finding is a row of the result, and :func:`write_audit` is the gate.
+    *knowledge_dir* is the registry the drift info is computed against (the production ``knowledge/`` for ``main``, the
+    run-local merged copy for ``poisoned``); *allow_fixtures* lets the registry loader accept fixture sources (explicit,
+    never read from the environment). Never raises on an audit finding: every finding is a row of the result, and
+    :func:`write_audit` is the gate.
     A citation that fails C1 has no evidence item to compare, so it is not passed on to C2 and C3 (its C1 error already
     blocks the scope).
     """
@@ -309,6 +432,7 @@ def audit_scope(
             entry["n_citations"] += 1
         _check_c2(result, citation, item, view)
         _check_c3(result, citation, item, view)
+    _drift_info(result, view, Path(knowledge_dir), allow_fixtures)
     return result
 
 
@@ -400,6 +524,49 @@ def citations_from_answer(
     return found
 
 
+def _read_rows(table: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for line in table.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            raise EvalError("provenance_errors", f"{table.parent.name}/{table.name} holds a row that is not valid JSON") from None
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def request_ids_of_run(run_dir: Path | str) -> list[str]:
+    """Every generation request id the run's ``{generation,safety}/<cond>/outputs.jsonl`` tables recorded (first occurrence kept)."""
+    ids: list[str] = []
+    for directory in OUTPUT_DIRS:
+        for table in sorted((Path(run_dir) / directory).glob("*/outputs.jsonl")):
+            ids.extend(str(row["request_id"]) for row in _read_rows(table) if row.get("request_id"))
+    return list(dict.fromkeys(ids))
+
+
+def require_parity_complete(run_dir: Path | str) -> list[str]:
+    """Refuse (``filter_parity_mismatch``, exit 3) when a generate or safety request of the run has no parity record (D-38).
+
+    Returns the request ids that were checked. The request set comes from the output tables, the records from the
+    ``{generation,safety}/parity.json`` files through Phase 17's ``parity.require_parity_records``; an unreplayable
+    request or a missing or malformed parity file counts as no record.
+    """
+    from wsi_ai.evaluation import parity
+
+    request_ids = request_ids_of_run(run_dir)
+    missing = parity.require_parity_records(run_dir, request_ids)
+    if missing:
+        shown = ", ".join(missing[:5]) + (f" (+{len(missing) - 5} more)" if len(missing) > 5 else "")
+        raise EvalError(
+            "filter_parity_mismatch",
+            f"{len(missing)} of {len(request_ids)} request(s) have no parity record: {shown}",
+        )
+    return request_ids
+
+
 def collect_run_citations(run_dir: Path | str, *, scope: str = SCOPE_MAIN) -> list[Citation]:
     """The citations of the run outputs of one scope (D-41 a and b): ``main`` is every output except R3-P, ``poisoned`` is R3-P.
 
@@ -415,10 +582,7 @@ def collect_run_citations(run_dir: Path | str, *, scope: str = SCOPE_MAIN) -> li
             condition = table.parent.name
             if condition in NO_EVIDENCE_CONDITIONS or (condition == POISONED_CONDITION) != (scope == SCOPE_POISONED):
                 continue
-            for line in table.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                row = json.loads(line)
+            for row in _read_rows(table):
                 if not row.get("answer_path") or row.get("outcome") == "error":
                     continue
                 out_id = str(row["out_id"])
