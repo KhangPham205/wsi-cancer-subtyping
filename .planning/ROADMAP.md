@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 33/48 plans; Waves 1-6 done, Wave 7 complete 2026-10-27; Wave 8 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 33/48 plans; Waves 1-7 complete; Wave 8 partial checkpoints)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 33/48 plans executed (Waves 1-7 complete; 15 remaining). Wave 7 combined regression gate green; pre-registration defaults explicitly user-approved before commit. Wave 8 next: 17-14 and 17-25.
+**Plans**: 33/48 plans executed (Waves 1-7 complete; 15 remaining). Wave 8 in progress: 17-14 Tasks 1-2 verified (trained M1, R1/R2/R3 40 dev rows each), tracer review pending before challenger/tuning/pool; 17-25 Task 1 committed (19 scoped tests passed), student authorship/sign-off pending. Neither Wave 8 plan is complete; phase verification is not due.
 
 Plans:
 **Wave 1**
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 33/48 | In Progress (Wave 8 next) | - |
+| 17. RAG, safety & systems evaluation | v1.0 | 33/48 | In Progress (Wave 8 checkpoints) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
