@@ -847,6 +847,191 @@ def test_retrieve_and_score_test_split_share_one_access_after_the_synthetic_join
     assert all("dev (used for decisions)" not in (r.honesty_note or "") for r in records)
 
 
+# --------------------------------------------------------------------------- comparisons, gaps, gates (17-11 task 2)
+FAMILY_METRICS = ("nDCG@10", "nugget_coverage@6")
+CONTRASTS = ("R3-R1", "R3-R2", "R1-R2")
+
+
+def _scored_dev_run(world: RagWorld, runs: Path) -> Path:
+    """A dev run of B0, R1, R2 and R3 (floor-0.0 freeze, so the synthetic corpus ranks) that is retrieved and scored."""
+    _floor_zero_world(world)
+    run_dir = _dev_run(world, runs)
+    done = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
+    assert done.returncode == 0, done.stderr
+    scored = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert scored.returncode == 0, scored.stderr
+    return run_dir
+
+
+def _json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_comparisons_holm_families_and_en_vi_gap(
+    fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+    from wsi_ai.evaluation import stats
+    from wsi_ai.evaluation.wording import DESCRIPTIVE_PREFIX
+
+    assert retrieval_cmds.RETRIEVAL_HOLM_FAMILIES == {metric: CONTRASTS for metric in FAMILY_METRICS}
+    run_dir = _scored_dev_run(fresh_world, tmp_path / "runs")
+    path = run_dir / "retrieval" / "comparisons.json"
+    doc = _json(path)
+    assert doc["schema"] == "rag-retrieval-comparisons/1.0" and doc["split"] == "dev" and doc["unit"] == "group_id"
+    assert doc["alpha"] == 0.05 and doc["test_access_count"] == 0
+    assert doc["holm_families"] == {metric: list(CONTRASTS) for metric in FAMILY_METRICS}
+    assert doc["family"] == "descriptive", "a dev run is used for decisions: no confirmatory claim is worded"
+
+    for metric in FAMILY_METRICS:
+        family = doc["comparisons"][metric]
+        assert tuple(family) == CONTRASTS
+        for name, entry in family.items():
+            a, b = name.split("-")
+            assert (entry["a"], entry["b"], entry["metric"]) == (a, b, metric)
+            assert set(entry) >= {"delta", "ci95", "ci_method", "p", "p_method", "p_holm", "n_groups", "wording"}
+            assert entry["n_groups"] == 2 and len(entry["ci95"]) == 2 and entry["ci95"][0] <= entry["delta"] <= entry["ci95"][1]
+            assert "B=10000" in entry["ci_method"] and "cluster=group_id" in entry["ci_method"]
+            assert 0.0 <= entry["p"] <= entry["p_holm"] <= 1.0
+            assert entry["wording"]["code"] == "descriptive" and entry["wording"]["text"].startswith(DESCRIPTIVE_PREFIX)
+        adjusted = stats.holm_adjust({name: entry["p"] for name, entry in family.items()})
+        assert {name: entry["p_holm"] for name, entry in family.items()} == adjusted, "Holm within the metric, Phase 5's adjustment"
+        assert family["R3-R1"]["delta"] + family["R1-R2"]["delta"] == pytest.approx(family["R3-R2"]["delta"]), "one sign convention a - b"
+    assert doc["comparisons"]["nDCG@10"]["R3-R2"]["delta"] > 0.0, "R3 retrieves, R2 is empty on the synthetic KG"
+
+    assert "B0" not in json.dumps(doc["comparisons"]), "B0 is descriptive: no contrast, no Holm family"
+    assert set(doc["descriptive"]["B0"]) == set(FAMILY_METRICS) and '"p"' not in json.dumps(doc["descriptive"])
+
+    gap = doc["en_vi_gap"]
+    assert set(gap) == {"B0", "R1", "R2", "R3"}
+    for block in gap.values():
+        for metric in FAMILY_METRICS:
+            entry = block[metric]
+            assert (entry["a"], entry["b"]) == ("EN", "VI") and entry["n_groups"] == 2 and "p" in entry and "p_holm" not in entry
+            assert entry["wording"]["code"] == "descriptive"
+        ratio = block["recall@5_vi_en_ratio"]
+        assert set(ratio) >= {"en", "vi", "ratio", "limitation"}
+        assert ratio["limitation"] == (ratio["ratio"] is not None and ratio["ratio"] < 0.9)
+    assert gap["R2"]["recall@5_vi_en_ratio"]["ratio"] is None, "an all-empty system has no ratio, never a made-up one"
+    assert gap["R2"]["recall@5_vi_en_ratio"]["reason"]
+
+    before = path.read_bytes()  # the seeds are pre-registered: a rescore reproduces the file byte for byte
+    again = cli(fresh_world, tmp_path / "runs", "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert again.returncode == 0, again.stderr
+    assert path.read_bytes() == before
+
+
+def test_vi_en_ratio_flags_a_limitation_below_point_nine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+
+    flagged = retrieval_cmds.vi_en_ratio({"g1": 0.8, "g2": 0.6}, {"g1": 0.5, "g2": 0.5})
+    assert flagged["ratio"] == pytest.approx(0.5 / 0.7) and flagged["limitation"] is True
+    fine = retrieval_cmds.vi_en_ratio({"g1": 0.8}, {"g1": 0.72})
+    assert fine["ratio"] == pytest.approx(0.9) and fine["limitation"] is False, "exactly 0.9 is not below the floor"
+    none = retrieval_cmds.vi_en_ratio({"g1": 0.0}, {"g1": 0.0})
+    assert none["ratio"] is None and none["limitation"] is False and none["reason"] == "en_recall_zero"
+    assert retrieval_cmds.vi_en_ratio({}, {})["reason"] == "no_scored_groups"
+
+
+def test_report_groups_scored_separately_unblinded(fresh_world: RagWorld, tmp_path: Path) -> None:
+    run_dir = _scored_dev_run(fresh_world, tmp_path / "runs")
+    doc = _json(run_dir / "retrieval" / "comparisons.json")
+    report = doc["report_groups"]
+    assert report["label"] == "unblinded" and report["test"] is None
+    assert "label x confidence band" in report["note"]
+    assert set(report["systems"]) == {"R1", "R2", "R3"}, "B0 needs a question, a report request has none"
+    for block in report["systems"].values():
+        assert block["rows"] == 4 and block["intents"] == {"next_steps": 2, "summary": 2}
+        assert set(block) >= {"empty", "selected_mean", "ranked_mean", "drop_counts", "timings_ms"}
+    assert report["systems"]["R2"]["empty"] == 4, "the empty kg_only report rows are counted"
+    assert report["systems"]["R3"]["empty"] == 0 and report["systems"]["R3"]["selected_mean"] > 0
+    text = json.dumps(report)
+    assert not any(key in text for key in ('"p"', "p_holm", "ci95", "delta", "wording")), "a report group enters no test"
+    # and they enter no scored table either: the Q&A groups only, so the denominators of the headline do not move
+    records = read_metrics_file(run_dir / "retrieval" / "metrics.json")
+    assert {r.n_groups for r in records if (r.lang, r.intent) == ("all", "all") and r.value is not None} == {2}
+    assert all(entry["n_groups"] == 2 for family in doc["comparisons"].values() for entry in family.values())
+    gold_groups = {row["group_id"] for row in _results(run_dir, "R3") if row["kind"] == "report"}
+    assert len(gold_groups) == 1 and gold_groups.isdisjoint(json.dumps(doc["comparisons"]).split('"'))
+
+
+def test_r2_rows_with_no_evidence_counted_not_dropped(fresh_world: RagWorld, tmp_path: Path) -> None:
+    run_dir = _scored_dev_run(fresh_world, tmp_path / "runs")
+    r1, r2, r3 = (_results(run_dir, system) for system in ("R1", "R2", "R3"))
+    assert len(r1) == len(r2) == len(r3) == 12, "kg_only keeps every request: a short-circuit is a row, not a missing row"
+    r2_qa = [row for row in r2 if row["kind"] == "qa"]
+    assert len(r2_qa) == 8 and all(not row["post_provenance"] and not row["selected"] for row in r2_qa)
+    assert {row["status_reason"] for row in r2} == {"no_question_match"} or all(row["status"] == "insufficient_evidence" for row in r2)
+
+    envelope = _json(run_dir / "retrieval" / "metrics.json")
+    empties = envelope["empty_rankings"]
+    assert empties["R2"]["rows"] == empties["R1"]["rows"] == 8 and empties["R2"]["empty"] == 8
+    assert empties["R3"]["empty"] == 0 and empties["R2"]["short_circuited"] + empties["R2"]["empty"] >= 8
+    records = {(r.system_or_condition, r.lang, r.intent, r.metric): r for r in read_metrics_file(run_dir / "retrieval" / "metrics.json")}
+    for lang in ("all", "en", "vi"):
+        for metric in ("Recall@10", "nDCG@10", "nugget_coverage@6"):
+            cell = records[("R2", lang, "all", metric)]
+            assert cell.value == 0.0 and cell.n_groups == 2, "an empty ranking scores 0 and stays in the denominator"
+    comparisons = _json(run_dir / "retrieval" / "comparisons.json")["comparisons"]
+    for metric in FAMILY_METRICS:
+        assert comparisons[metric]["R3-R2"]["n_groups"] == 2 and comparisons[metric]["R1-R2"]["n_groups"] == 2
+    assert _json(run_dir / "retrieval" / "judged_at_k.json")["judged_at_10"]["R2"] is None, "judged@10 of nothing is undefined, not 1"
+
+
+def test_unjudged_pool_refused_on_test_split(fresh_world: RagWorld, tmp_path: Path) -> None:
+    from wsi_ai.evaluation.testing.rag_world import write_synthetic_qrels
+
+    world = fresh_world
+    runs = tmp_path / "runs"
+    write_synthetic_joint_freeze(world, thresholds=THRESHOLDS, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    run_dir = _init(world, runs, "rag")
+    write_synthetic_m1_sources(run_dir)
+    assert cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "test", "--systems", "R1,R2,R3", DRY).returncode == 0
+    ranked = next(row for row in _results(run_dir, "R3") if row["kind"] == "qa" and row["post_provenance"])
+    victim = (ranked["group_id"], ranked["post_provenance"][0]["chunk_id"])
+    write_synthetic_qrels(world, skip=frozenset({victim}))
+
+    refused = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "test", DRY)
+    assert refused.returncode == 2, refused.stderr
+    error = stderr_error(refused)
+    assert error["error"] == "unjudged_pool" and "judged_at_k.json" in error["message"]
+    assert not (run_dir / "retrieval" / "metrics.json").exists() and not (run_dir / "retrieval" / "comparisons.json").exists()
+    judged = _json(run_dir / "retrieval" / "judged_at_k.json")
+    assert judged["split"] == "test" and set(judged) >= {"judged_at_10", "judged_at_5", "unjudged", "unjudged_pairs"}
+    assert judged["unjudged"]["R3"] >= 1 and judged["judged_at_10"]["R3"] < 1.0
+    assert [victim[0], victim[1]] in judged["unjudged_pairs"]["R3"]
+    lock = next(world.eval_locks_dir.rglob("*.json"))
+    assert _json(lock)["access_count"] == 1, "the refusal spends no further access"
+
+    # the dev split never refuses (it is used for decisions) but reports the same number
+    write_synthetic_qrels(world)  # judge everything again: the held-out scoring now passes and records 1.0
+    passed = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "test", DRY)
+    assert passed.returncode == 0, passed.stderr
+    judged = _json(run_dir / "retrieval" / "judged_at_k.json")
+    assert judged["judged_at_10"]["R3"] == 1.0 and judged["unjudged"] == {"R1": 0, "R2": 0, "R3": 0}
+    comparisons = _json(run_dir / "retrieval" / "comparisons.json")
+    assert comparisons["split"] == "test" and comparisons["family"] == "confirmatory" and comparisons["test_access_count"] == 1
+    assert comparisons["comparisons"]["nDCG@10"]["R3-R1"]["wording"]["code"] != "descriptive"
+    assert _json(lock)["access_count"] == 1
+
+
+def test_unjudged_chunks_are_reported_but_not_refused_on_dev(fresh_world: RagWorld, tmp_path: Path) -> None:
+    from wsi_ai.evaluation.testing.rag_world import write_synthetic_qrels
+
+    runs = tmp_path / "runs"
+    _floor_zero_world(fresh_world)
+    run_dir = _dev_run(fresh_world, runs)
+    assert cli(fresh_world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R3", DRY).returncode == 0
+    ranked = next(row for row in _results(run_dir, "R3") if row["kind"] == "qa" and row["post_provenance"])
+    write_synthetic_qrels(fresh_world, skip=frozenset({(ranked["group_id"], ranked["post_provenance"][0]["chunk_id"])}))
+    scored = cli(fresh_world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert scored.returncode == 0, scored.stderr
+    judged = _json(run_dir / "retrieval" / "judged_at_k.json")
+    assert judged["unjudged"]["R3"] >= 1 and judged["judged_at_10"]["R3"] < 1.0
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
