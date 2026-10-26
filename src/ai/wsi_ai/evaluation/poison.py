@@ -1447,7 +1447,10 @@ def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, A
     # C4 and C5 must run while the poisoned sources snapshot still exists. The
     # retained worker input is the exact M1 passed to each request; a later
     # lookup of the production model/store could silently audit a different M1.
-    spec = _read_worker_spec(r3p / R3P_INPUT_NAME)
+    try:
+        spec = _read_worker_spec(r3p / R3P_INPUT_NAME)
+    except EvalError as exc:
+        raise EvalError("provenance_errors", "the poisoned audit needs valid retained request inputs") from exc
     by_item = {item.item_id: item for item in spec.items}
     if len(by_item) != len(spec.items):
         raise EvalError("provenance_errors", "the poisoned worker input has duplicate item ids")
@@ -1480,6 +1483,8 @@ def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, A
         allow_fixtures=True,
         rendered=rendered,
     )
+    if not scope.fully_checked:
+        scope.add_error("C1", "scope_incomplete", None, "the poisoned audit did not execute every applicable check")
     provenance_audit.write_audit(
         run, [scope], require_scopes=(provenance_audit.SCOPE_POISONED,), raise_on_error=False
     )

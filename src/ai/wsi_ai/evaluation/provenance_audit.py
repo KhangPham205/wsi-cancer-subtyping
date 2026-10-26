@@ -1060,7 +1060,17 @@ def audit_store_scope(
         scope.add_info("rows_not_completed", None, f"{not_completed} insight, Q&A or report row(s) are not completed and were not audited")
 
     _audit_reports(scope, [r for r in reports if r["status"] == "completed"], processed, directory, note)
-    return finish(scope)
+    scope = finish(scope)
+    # Use the exact rows already audited, never a later query of a changed DB.
+    # No-content checks retain honest zero counts and explicit applicability.
+    completed_count = sum(row[5] == "completed" for row in answer_rows) + sum(row["status"] == "completed" for row in reports)
+    if not scope.errors and completed_count == 0:
+        for check in ("C4", "C5"):
+            scope.checks[check].update(status=STATUS_CHECKED, applicability="no_completed_records")
+        scope.add_info("no_completed_records", None, "the audited rows contain no completed insights, Q&A turns or reports")
+    elif not scope.errors and scope.n_citations == 0:
+        scope.checks["C4"].update(status=STATUS_CHECKED, applicability="no_rendered_citations")
+    return scope
 
 
 def _sha256_bytes(raw: bytes) -> str:
