@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from wsi_ai.evaluation import generation as gen
 from wsi_ai.evaluation.generation import (
     MAX_PREMISE_TOKENS,
     build_premise_set,
@@ -108,8 +109,6 @@ def test_corpus_support_requires_the_frozen_premise_set() -> None:
 
 
 # --------------------------------------------------------------------------- Task 2: ALCE, contradiction, nuggets
-from wsi_ai.evaluation import generation as gen  # noqa: E402  (new names are reached through the module)
-
 E3 = "an unrelated sentence about weather"
 E4 = "lung adenocarcinoma is common"
 ALCE_CHUNKS = {"E1": E1, "E2": E2, "E3": E3, "E4": E4}

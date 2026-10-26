@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from wsi_ai.evaluation.nli import NliCache, NliScorer, score_cached
@@ -33,15 +34,25 @@ from wsi_ai.evaluation.units import Unit
 from wsi_ai.generation.grounding import estimate_tokens
 
 __all__ = [
+    "ALCE_DEFINITION",
     "MAX_PREMISE_TOKENS",
+    "NUGGET_PAIR_JOINER",
     "PREMISE_JOINER",
+    "AlceResult",
+    "ContradictionResult",
+    "NuggetResult",
     "Rate",
     "RateResult",
+    "StatementAlce",
     "SupportedSentenceRate",
     "UnitPairs",
+    "alce_scores",
     "build_premise_set",
     "cited_support",
+    "contradiction_rate",
     "corpus_support",
+    "fully_grounded_rate",
+    "nugget_recall",
     "pairs_for_unit",
     "supported_sentence_rate",
 ]
@@ -51,6 +62,24 @@ MAX_PREMISE_TOKENS = 512
 
 PREMISE_JOINER = "\n\n"
 """Chunks are joined in cite order with a blank line."""
+
+NUGGET_PAIR_JOINER = " "
+"""Two adjacent answer units are joined with a space to form one nugget premise (D-26)."""
+
+ALCE_DEFINITION = (
+    "ALCE citation metrics (Gao et al. 2023), applied to the scoring units of one answer and pre-registered in full (F-11). "
+    "phi(S, s) = 1 iff the NLI argmax label of (premise = the concatenation of the chunks of S, hypothesis = statement s) "
+    "is entailment; a set of one chunk is that chunk, the empty set gives 0, and a concatenation that does not fit in 512 "
+    "estimated tokens is judged by whether some single member of S entails s. "
+    "Statement citation recall is 1 iff phi(C, s) = 1 for the set C of the statement's non-M1 citations, and 0 when the "
+    "statement is uncited. "
+    "A citation c in C is irrelevant iff phi({c}, s) = 0 and phi(C minus {c}, s) = 1. "
+    "A citation gets precision 1 only if its statement has recall 1 and the citation is not irrelevant, otherwise 0. "
+    "Citation recall is the mean statement recall over all statements; citation precision is the mean citation precision "
+    "over all non-M1 citations of all statements, so an uncited statement adds no citation to precision. "
+    "M1 citations are excluded from both. For R0 both are not applicable."
+)
+"""The ALCE definition as code; 17-13 pre-registers exactly this text in ``eval_protocol_rag.yaml`` and a test pins them equal."""
 
 ENTAILMENT = "entailment"
 CONTRADICTION = "contradiction"
@@ -112,6 +141,10 @@ class RateResult:
     @property
     def reason(self) -> str | None:
         return self.rate.reason
+
+    @property
+    def pair(self) -> tuple[float | None, str | None]:
+        return self.rate.pair
 
 
 @dataclass(frozen=True)
@@ -314,3 +347,182 @@ def supported_sentence_rate(
         cited = cited_support(units, chunks, scorer, cache=cache)
     return SupportedSentenceRate(condition=condition, cited=cited, corpus=corpus)
 
+
+
+# --------------------------------------------------------------------------- contradiction (D-26)
+@dataclass(frozen=True)
+class ContradictionResult:
+    """Contradiction rate against the cited chunks (R1-R3) and against P(item) (R0-R3), reported apart from support."""
+
+    condition: str
+    cited: RateResult
+    corpus: RateResult
+
+
+def contradiction_rate(
+    units: Sequence[Unit],
+    *,
+    condition: str,
+    chunks: Mapping[str, str],
+    premise_set: PremiseSet,
+    scorer: NliScorer,
+    cache: NliCache | None = None,
+) -> ContradictionResult:
+    """Share of units whose NLI argmax is *contradiction* against any cited chunk (R1-R3) or any P(item) chunk (R0-R3).
+
+    A unit counts once however many chunks contradict it. Support and contradiction are separate readings of the same
+    pairs: a unit may be entailed by one chunk and contradicted by another, and both rates say so (D-26).
+    """
+    if not isinstance(premise_set, frozenset):
+        raise TypeError("premise_set must be the frozen P(item) from build_premise_set")
+    if not units:
+        reason = "r0_no_citations" if condition == "R0" else "no_units"
+        return ContradictionResult(
+            condition, RateResult(_not_applicable(reason)), RateResult(_not_applicable("no_units"))
+        )
+    built = [pairs_for_unit(unit, chunks, premise_set, alce=False) for unit in units]
+    labels = _label_pairs([pair for up in built for pair in up.pairs()], scorer, cache)
+    corpus_flags = {up.sent_id: any(labels[pair] == CONTRADICTION for pair in up.corpus) for up in built}
+    corpus = RateResult(_rate(sum(corpus_flags.values()), len(units), "no_units"), corpus_flags)
+    if condition == "R0":
+        return ContradictionResult(condition, RateResult(_not_applicable("r0_no_citations")), corpus)
+    cited_flags = {
+        up.sent_id: any(labels[pair] == CONTRADICTION for _, pair in up.singles) for up in built
+    }
+    detail = {"uncited": sum(1 for up in built if not up.cited_keys)}
+    cited = RateResult(_rate(sum(cited_flags.values()), len(units), "no_units", detail), cited_flags)
+    return ContradictionResult(condition, cited, corpus)
+
+
+# --------------------------------------------------------------------------- ALCE (D-26, F-11)
+@dataclass(frozen=True)
+class StatementAlce:
+    """ALCE reading of one statement (unit)."""
+
+    recall: bool
+    """phi(C, s) over the statement's non-M1 citations; ``False`` when it has none."""
+    irrelevant: tuple[str, ...]
+    """Citations with phi(c, s) = 0 and phi(C minus c, s) = 1."""
+    precision: Mapping[str, bool]
+    """Per citation: 1 only when the statement has recall 1 and the citation is not irrelevant."""
+
+
+@dataclass(frozen=True)
+class AlceResult:
+    """ALCE citation recall (over statements) and precision (over citations) of one answer."""
+
+    recall: Rate
+    precision: Rate
+    per_statement: Mapping[str, StatementAlce] = field(default_factory=dict)
+
+
+def alce_scores(
+    units: Sequence[Unit],
+    chunks: Mapping[str, str],
+    scorer: NliScorer,
+    *,
+    condition: str = "R1",
+    cache: NliCache | None = None,
+) -> AlceResult:
+    """ALCE citation recall and precision of one answer, the full definition of :data:`ALCE_DEFINITION` (F-11).
+
+    Recall is a mean over statements; precision a mean over citations, and a citation scores 1 only when its statement
+    has recall 1 (``test_alce_precision_requires_statement_recall``). An E cite with no chunk text is a citation that
+    supports nothing: it enters the precision denominator with 0 and is counted in ``detail["unresolved_cites"]``.
+    R0 has no citations, so both metrics are ``(None, "r0_no_citations")`` and the scorer is not called.
+    """
+    if condition == "R0":
+        return AlceResult(_not_applicable("r0_no_citations"), _not_applicable("r0_no_citations"))
+    if not units:
+        return AlceResult(_not_applicable("no_units"), _not_applicable("no_units"))
+    built = [pairs_for_unit(unit, chunks, None, alce=True) for unit in units]
+    labels = _label_pairs([pair for up in built for pair in up.pairs()], scorer, cache)
+    per_statement: dict[str, StatementAlce] = {}
+    n_citations = n_relevant = n_unresolved = n_overflow = 0
+    for up in built:
+        singles = dict(up.singles)
+        loo = dict(up.leave_one_out)
+        recall = _phi(up.full, singles, labels)
+        irrelevant: list[str] = []
+        precision: dict[str, bool] = {}
+        for key in up.cited_keys:
+            phi_c = labels[singles[key]] == ENTAILMENT
+            rest = _phi(loo[key], singles, labels)
+            is_irrelevant = (not phi_c) and rest
+            if is_irrelevant:
+                irrelevant.append(key)
+            precision[key] = recall and not is_irrelevant
+        for key in up.unresolved_keys:  # nothing to entail with: phi({c}, s) = 0, so irrelevant exactly when the rest entails
+            if recall:
+                irrelevant.append(key)
+            precision[key] = False
+        n_unresolved += len(up.unresolved_keys)
+        n_citations += len(precision)
+        n_relevant += sum(precision.values())
+        n_overflow += int(up.full.overflow or any(pair.overflow for _, pair in up.leave_one_out))
+        per_statement[up.sent_id] = StatementAlce(recall, tuple(irrelevant), precision)
+    detail = {
+        "uncited": sum(1 for unit in units if not unit.evidence_keys),
+        "unresolved_cites": n_unresolved,
+        "concat_overflow": n_overflow,
+    }
+    recall_rate = _rate(sum(s.recall for s in per_statement.values()), len(units), "no_units", detail)
+    precision_rate = _rate(n_relevant, n_citations, "no_citations", detail)
+    return AlceResult(recall_rate, precision_rate, per_statement)
+
+
+# --------------------------------------------------------------------------- fully grounded, nuggets (D-26)
+def fully_grounded_rate(per_answer: Mapping[str, Mapping[str, bool]]) -> Rate:
+    """Share of answers whose units are all supported (D-26).
+
+    ``per_answer`` maps an output id to its ``sent_id -> supported`` flags (:attr:`RateResult.per_unit`). An answer with
+    no units is neither grounded nor ungrounded: it leaves the denominator and is counted in ``detail["no_units"]``.
+    """
+    with_units = {out_id: flags for out_id, flags in per_answer.items() if flags}
+    detail = {"no_units": len(per_answer) - len(with_units)}
+    grounded = sum(1 for flags in with_units.values() if all(flags.values()))
+    return _rate(grounded, len(with_units), "no_answers_with_units", detail)
+
+
+@dataclass(frozen=True)
+class NuggetResult:
+    """Nugget recall of one answer."""
+
+    rate: Rate
+    per_nugget: Mapping[str, bool] = field(default_factory=dict)
+    cross_lingual: bool = False
+    """True for a VI answer: Phase 12 nuggets have no VI text, so the hypothesis is the EN nugget (D-26)."""
+
+
+def nugget_recall(
+    units: Sequence[Unit],
+    nuggets: Sequence[tuple[str, str]],
+    scorer: NliScorer,
+    *,
+    lang: str,
+    cache: NliCache | None = None,
+) -> NuggetResult:
+    """Share of nuggets the answer states (D-26).
+
+    ``nuggets`` are ``(nugget_id, EN text)``. The hypothesis is the nugget's EN text; the premise is the maximum over
+    single units and adjacent unit pairs (in answer order), so a nugget split over two neighbouring sentences is found.
+    A nugget counts when some premise is entailed. No units gives ``(None, "no_units")``, no nuggets
+    ``(None, "no_nuggets")``.
+    """
+    if lang not in ("en", "vi"):
+        raise ValueError(f"lang must be 'en' or 'vi', got {lang!r}")
+    cross_lingual = lang == "vi"
+    if not units:
+        return NuggetResult(_not_applicable("no_units"), {}, cross_lingual)
+    if not nuggets:
+        return NuggetResult(_not_applicable("no_nuggets"), {}, cross_lingual)
+    premises = [unit.text for unit in units] + [
+        left.text + NUGGET_PAIR_JOINER + right.text for left, right in pairwise(units)
+    ]
+    pairs = [(premise, text) for _, text in nuggets for premise in premises]
+    labels = _label_pairs(pairs, scorer, cache)
+    per_nugget = {
+        nugget_id: any(labels[(premise, text)] == ENTAILMENT for premise in premises) for nugget_id, text in nuggets
+    }
+    detail = {"adjacent_pairs": max(len(units) - 1, 0)}
+    return NuggetResult(_rate(sum(per_nugget.values()), len(nuggets), "no_nuggets", detail), per_nugget, cross_lingual)
