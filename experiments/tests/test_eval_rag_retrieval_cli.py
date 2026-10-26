@@ -1924,6 +1924,73 @@ def test_second_test_access_with_new_rcfg_refused(fresh_world: RagWorld, tmp_pat
     assert _run_test_command(world, runs2, second, "score-retrieval").returncode == 0 and _lock_counts(world) == [2]
 
 
+LONG_REASON = "the retrieval floor was lowered after the review of the first held-out access"
+
+
+def _second_campaign(world: RagWorld, tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    """``(runs, first run, runs2, second run)``: the first campaign took access 1; the second has a different frozen joint subject
+    (a retrieval floor of 0.0) with a live rcfg that matches it, so only the lock subject differs (D-10)."""
+    runs = tmp_path / "runs"
+    _dev, first = _joint_campaign(world, runs)
+    taken = _run_test_command(world, runs, first, "retrieve")
+    assert taken.returncode == 0 and json.loads(taken.stdout)["test_access_count"] == 1, taken.stderr
+    write_synthetic_joint_freeze(world, thresholds=PROPOSED, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    runs2 = tmp_path / "runs2"  # a run id is minute-stamped: a second campaign in the same minute needs its own runs directory
+    second = _init(world, runs2, "rag")
+    write_synthetic_m1_sources(second)
+    return runs, first, runs2, second
+
+
+def test_retrieve_takes_the_second_test_access_with_the_flags_and_the_other_commands_repeat_it(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """D-10, F-01: a new campaign starts with retrieve, so retrieve takes --new-test-access/--reason with the rule of pool and
+    annotate; a changed subject is refused without them, the new subject is then repeated by every command without a flag."""
+    world = fresh_world
+    _runs, _first, runs2, second = _second_campaign(world, tmp_path)
+    refused = _run_test_command(world, runs2, second, "retrieve")
+    assert refused.returncode == 2, refused.stderr
+    assert stderr_error(refused)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(refused)["message"]
+    lone = _run_test_command(world, runs2, second, "retrieve", "--reason", "a reason without the flag")
+    assert lone.returncode == 2 and stderr_error(lone)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(lone)["message"]
+    short = _run_test_command(world, runs2, second, "retrieve", "--new-test-access", "--reason", "too short")
+    assert short.returncode == 2 and stderr_error(short)["error"] == "test_access_refused", short.stderr
+    unreasoned = _run_test_command(world, runs2, second, "retrieve", "--new-test-access")
+    assert unreasoned.returncode == 2 and stderr_error(unreasoned)["error"] == "test_access_refused", unreasoned.stderr
+    assert _lock_counts(world) == [1] and not (second / "retrieval" / "R3" / "results.jsonl").exists(), "every refusal leaves the count at 1"
+
+    granted = _run_test_command(world, runs2, second, "retrieve", "--new-test-access", "--reason", LONG_REASON)
+    assert granted.returncode == 0, granted.stderr
+    assert json.loads(granted.stdout)["test_access_count"] == 2 and _lock_counts(world) == [2]
+    lock = json.loads(min((world.eval_locks_dir / "rag_gold_v1").glob("*.json")).read_text(encoding="utf-8"))
+    assert lock["access_count"] == 2
+    for name in ("retrieve", "score-retrieval", "pool"):  # the new subject is the recorded one: no flag, count stays 2
+        repeated = _run_test_command(world, runs2, second, name)
+        assert repeated.returncode == 0, (name, repeated.stderr)
+        assert json.loads(repeated.stdout)["test_access_count"] == 2 and _lock_counts(world) == [2], name
+
+
+def test_score_retrieval_takes_the_second_test_access_with_the_same_flags(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """score-retrieval carries the same flags and the same rule as retrieve (a held-out command may start a new subject)."""
+    world = fresh_world
+    _runs, first, runs2, second = _second_campaign(world, tmp_path)
+    shutil.copytree(first / "retrieval", second / "retrieval")  # rows exist, so scoring is the command that meets the new subject first
+    refused = _run_test_command(world, runs2, second, "score-retrieval")
+    assert refused.returncode == 2, refused.stderr
+    assert stderr_error(refused)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(refused)["message"]
+    lone = _run_test_command(world, runs2, second, "score-retrieval", "--reason", "a reason without the flag")
+    assert lone.returncode == 2 and stderr_error(lone)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(lone)["message"]
+    short = _run_test_command(world, runs2, second, "score-retrieval", "--new-test-access", "--reason", "too short")
+    assert short.returncode == 2 and stderr_error(short)["error"] == "test_access_refused", short.stderr
+    assert _lock_counts(world) == [1], "every refusal leaves the count at 1"
+
+    granted = _run_test_command(world, runs2, second, "score-retrieval", "--new-test-access", "--reason", LONG_REASON)
+    assert granted.returncode == 0, granted.stderr
+    assert json.loads(granted.stdout)["test_access_count"] == 2 and _lock_counts(world) == [2]
+    for name in ("pool", "retrieve", "score-retrieval"):
+        repeated = _run_test_command(world, runs2, second, name)
+        assert repeated.returncode == 0, (name, repeated.stderr)
+        assert _lock_counts(world) == [2], name
+
+
 @pytest.mark.parametrize(("field", "value"), [("tau", 0.3), ("w_kg", 0.9), ("k_vec", 25)])
 def test_config_drift_refused(fresh_world: RagWorld, tmp_path: Path, field: str, value: float) -> None:
     """A retriever change after the joint freeze (the frozen tuned parameters no longer give the frozen rcfg) is config_drift."""
