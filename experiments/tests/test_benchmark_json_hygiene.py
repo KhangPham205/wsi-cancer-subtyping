@@ -78,6 +78,9 @@ MEASUREMENT_SCHEMAS = {
     # Phase 14 (14-01 Task 4, live 2026-10-23): REAL-VERIFIED GPU-arbitration
     # unload shares (role labels and aggregates only, no chunk text/paths).
     "assistant-arbitration-live-unload/1",
+    # Phase 17 (17-39, F-07, D-48): registered in the same commit as the first committed systems_v1.json.
+    "systems-benchmark/1.0",
+    "systems-summary/1.0",
 }
 #: Keys whose value is a free-form object in the shape fixture (``None`` there, a measured block in a real file).
 _FREE_SUBTREES = frozenset({"num_workers_trial"})
