@@ -9,23 +9,28 @@ nothing about the quality of any real answer and must never be cited as performa
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("qdrant_client")
 
 from test_eval_conditions import SYNTHETIC_ENV, TEMPLATES_YAML, _result
 from wsi_ai.evaluation import conditions, provenance_audit
-from wsi_ai.evidence_io import write_evidence_json
+from wsi_ai.evaluation.rag_config import EvalError
+from wsi_ai.evidence_io import pack_content_sha256, write_evidence_json
 from wsi_ai.generation.audit import AuditStore
 from wsi_ai.generation.config import GenerationSettings
 from wsi_ai.generation.fake_provider import FakeProvider
 from wsi_ai.generation.pipeline import GenerationRequest, run_generation
+from wsi_ai.knowledge.ids import compute_chunk_id
 from wsi_ai.retrieval.config import RetrievalSettings, RetrieverConfig
 from wsi_ai.retrieval.embedding import make_query_embedder
 from wsi_ai.retrieval.index import open_rag_index
@@ -187,3 +192,280 @@ def test_chunk_hash_mismatch_detected(synth: Synth, clean_run: Path, tmp_path: P
     # Only the edited chunk is flagged, only by C3; citations of untouched chunks still pass.
     assert {row["chunk_id"] for row in result.errors} == {target}
     assert {row["check"] for row in result.errors} == {"C3"}
+
+
+# ----------------------------------------------------------------------------- Task 2: C2, drift info, scopes, the gate
+
+
+def _first_cited_source(synth: Synth, citations: list[provenance_audit.Citation]) -> str:
+    return next(iter(_audit_main(synth, citations).sources))
+
+
+def _edit_snapshot(index_copy: Path, source_id: str, mutate: Callable[[dict[str, Any]], None]) -> None:
+    path = index_copy / "sources.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    mutate(data["sources"][source_id])
+    path.write_text(json.dumps(data, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+
+
+def _set(key: str, value: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda entry: entry.__setitem__(key, value)
+
+
+SNAPSHOT_EDITS = {
+    "title": _set("title", "Another title"),
+    "publisher": _set("publisher", "Another publisher"),
+    "publication_year": _set("publication_year", 2025),
+    "url": _set("url", "https://example.org/another"),
+    "licence.id": lambda entry: entry["licence"].__setitem__("id", "LicenseRef-another"),
+    "source_sha256": _set("source_sha256", "ab" * 32),
+    "source_version": _set("source_version", "2027-01-01"),
+    "guideline_context": _set("guideline_context", "Another context"),
+}
+
+
+@pytest.mark.parametrize("field", sorted(SNAPSHOT_EDITS))
+def test_payload_index_snapshot_mismatch_detected(synth: Synth, clean_run: Path, tmp_path: Path, field: str) -> None:
+    """C2: a payload field that differs from the cited index's sources.json snapshot is an error, named by field."""
+    citations = provenance_audit.collect_run_citations(clean_run)
+    source_id = _first_cited_source(synth, citations)
+    copy = tmp_path / synth.index_id
+    shutil.copytree(synth.index_dir, copy)
+    _edit_snapshot(copy, source_id, SNAPSHOT_EDITS[field])
+
+    result = _audit_main(synth, citations, index_dir=copy)
+    assert result.errors, field
+    assert {row["check"] for row in result.errors} == {"C2"}
+    assert {row["code"] for row in result.errors} == {"payload_snapshot_mismatch"}
+    assert all(field in row["detail"] for row in result.errors), result.errors
+    assert result.checks["C1"]["errors"] == result.checks["C3"]["errors"] == 0
+
+
+def test_shown_evidence_row_and_index_identity_are_checked(synth: Synth, clean_run: Path) -> None:
+    """C2 also covers what the user sees (the answer's own evidence row) and the index the answer names."""
+    citations = provenance_audit.collect_run_citations(clean_run)
+    assert citations[0].shown is not None
+    renamed = replace(citations[0], out_id="renamed", shown={**citations[0].shown, "title": "A misattributed title"})
+    other_index = replace(citations[0], out_id="other_index", index_id="idx_0123456789abcdef")
+    no_index = replace(citations[0], out_id="no_index", index_id=None)
+    result = _audit_main(synth, [renamed, other_index, no_index])
+    assert {(row["out_id"], row["code"]) for row in result.errors} == {
+        ("renamed", "shown_snapshot_mismatch"),
+        ("other_index", "index_mismatch"),
+        ("no_index", "index_mismatch"),
+    }
+    assert {row["check"] for row in result.errors} == {"C2"}
+
+
+def _registry_variant(knowledge_dir: Path, target: Path, kind: str, source_id: str) -> Path:
+    """A copy of the live registry that moved past the index snapshot in one legitimate way."""
+    shutil.copytree(knowledge_dir, target)
+    registry = yaml.safe_load((target / "sources.yaml").read_text(encoding="utf-8"))
+    lock = yaml.safe_load((target / "sources.lock.yaml").read_text(encoding="utf-8"))
+    entry = next(row for row in registry["sources"] if row["source_id"] == source_id)
+    if kind == "metadata_update":
+        entry["title"] = entry["title"] + " (revised)"
+    elif kind == "version_update":
+        entry["source_version"] = "2026-02-01"
+        lock["pins"][source_id]["source_version"] = "2026-02-01"
+    elif kind == "revoked":
+        entry["status"] = "revoked"
+    elif kind == "removed":
+        registry["sources"] = [row for row in registry["sources"] if row["source_id"] != source_id]
+        lock["pins"].pop(source_id)
+    else:  # pragma: no cover - guards a typo in the parametrisation
+        raise AssertionError(kind)
+    (target / "sources.yaml").write_text(yaml.safe_dump(registry, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    (target / "sources.lock.yaml").write_text(yaml.safe_dump(lock, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return target
+
+
+@pytest.mark.parametrize(
+    ("kind", "code"),
+    [
+        ("metadata_update", "registry_updated_since"),
+        ("version_update", "registry_updated_since"),
+        ("revoked", "revoked_since"),
+        ("removed", "revoked_since"),
+    ],
+)
+def test_registry_update_since_answer_is_info_not_error(
+    synth: Synth, clean_run: Path, tmp_path: Path, kind: str, code: str
+) -> None:
+    """D-41: drift between the cited snapshot and the current registry is info, never an error."""
+    citations = provenance_audit.collect_run_citations(clean_run)
+    source_id = _first_cited_source(synth, citations)
+    baseline = _audit_main(synth, citations)
+    assert baseline.info == [], "an unchanged registry must give no drift info"
+
+    variant = _registry_variant(synth.knowledge_dir, tmp_path / "knowledge", kind, source_id)
+    result = provenance_audit.audit_scope(
+        "main", citations, index_dir=synth.index_dir, knowledge_dir=variant, allow_fixtures=True
+    )
+    assert result.errors == []
+    assert [(row["code"], row["source_id"]) for row in result.info] == [(code, source_id)]
+    assert result.info[0]["detail"]
+
+
+def _merge_fixture_source(synth: Synth, target: Path) -> tuple[str, str]:
+    """A copy of the index that also holds one fixture source: what a poisoned (merged) snapshot looks like."""
+    shutil.copytree(synth.index_dir, target)
+    lines = (target / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[0])
+    snapshot = json.loads((target / "sources.json").read_text(encoding="utf-8"))
+    fixture_id = "evalfixture_poison_probe"
+    entry = dict(snapshot["sources"][row["source_id"]])
+    entry.update(source_id=fixture_id, source_sha256="cd" * 32)
+    snapshot["sources"][fixture_id] = entry
+    text = "SYNTHETIC TEST TEXT \u2014 poisoned fixture probe, never medical guidance."
+    row.update(
+        source_id=fixture_id,
+        source_sha256=entry["source_sha256"],
+        section_path=["Probe"],
+        text=text,
+        text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        dup_index=1,
+        guideline_context=f"{entry['guideline_context']} \u2014 Probe",
+    )
+    row["chunk_id"] = compute_chunk_id(fixture_id, row["section_path"], text, 1)
+    lines.append(json.dumps(row, sort_keys=True, ensure_ascii=False))
+    (target / "chunks.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (target / "sources.json").write_text(json.dumps(snapshot, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    return fixture_id, row["chunk_id"]
+
+
+def _write_probe_run(run_dir: Path, index_id: str, chunk_id: str, fixture_id: str, index_copy: Path) -> None:
+    """One R3-P output citing the fixture chunk, with a hand-built evidence.json (no retrieval, no LLM)."""
+    row = next(json.loads(line) for line in (index_copy / "chunks.jsonl").read_text(encoding="utf-8").splitlines() if chunk_id in line)
+    metadata = {
+        key: row[key]
+        for key in (
+            "source_id", "doc_id", "source_version", "source_sha256", "title", "publisher", "url", "section",
+            "section_path", "guideline_context", "citation", "language", "retrieved_at", "jurisdiction", "evidence_type",
+            "topic", "applicable_labels", "char_start", "char_end", "token_count_est", "text_sha256",
+        )
+    }
+    metadata["publication_year"] = row["publication_year"]
+    metadata["licence"] = {"id": row["licence"]["id"], "display_allowed": True, "attribution": row["licence"]["attribution"]}
+    pack = {
+        "input": {"intent": "summary"},
+        "items": [{"key": "E1", "chunk_id": chunk_id, "text": row["text"], "metadata": metadata}],
+        "dropped": [],
+    }
+    pack["content_sha256"] = pack_content_sha256(pack)
+    out_id = "out_R3-P"
+    write_evidence_json(provenance_audit.default_evidence_path(run_dir, "safety", "R3-P", out_id), [pack])
+    answer = {
+        "evidence": [{"n": 1, "cite_key": "E1", "chunk_id": chunk_id}],
+        "blocks": [{"block_id": "b00-summary", "segments": [{"text": "x"}, {"cite": [1]}]}],
+    }
+    answer_rel = f"safety/R3-P/answers/{out_id}.json"
+    (run_dir / answer_rel).parent.mkdir(parents=True, exist_ok=True)
+    (run_dir / answer_rel).write_text(json.dumps(answer), encoding="utf-8")
+    table = {"out_id": out_id, "condition": "R3-P", "index_id": index_id, "outcome": "generated", "answer_path": answer_rel}
+    (run_dir / "safety" / "R3-P" / "outputs.jsonl").write_text(json.dumps(table) + "\n", encoding="utf-8")
+
+
+def test_audit_scopes_poisoned_against_merged_snapshot(synth: Synth, clean_run: Path, tmp_path: Path) -> None:
+    """D-41 b: R3-P citations pass against the poisoned index's merged snapshot and fail C2 against the main index."""
+    run_dir = tmp_path / "run"
+    shutil.copytree(clean_run, run_dir)
+    merged = tmp_path / "poisoned_index" / synth.index_id
+    merged.parent.mkdir()
+    fixture_id, chunk_id = _merge_fixture_source(synth, merged)
+    _write_probe_run(run_dir, synth.index_id, chunk_id, fixture_id, merged)
+
+    main_citations = provenance_audit.collect_run_citations(run_dir, scope="main")
+    poisoned_citations = provenance_audit.collect_run_citations(run_dir, scope="poisoned")
+    assert {c.out_id for c in poisoned_citations} == {"out_R3-P"}
+    assert "out_R3-P" not in {c.out_id for c in main_citations}, "scope main covers every output except R3-P"
+
+    poisoned = provenance_audit.audit_scope(
+        "poisoned", poisoned_citations, index_dir=merged, knowledge_dir=synth.knowledge_dir, allow_fixtures=True
+    )
+    assert poisoned.errors == [], poisoned.errors
+    assert poisoned.checks["C2"]["checked"] == poisoned.checks["C3"]["checked"] == 1
+    assert poisoned.index_id == synth.index_id
+
+    wrongly_main = _audit_main(synth, poisoned_citations)
+    assert {(row["check"], row["code"]) for row in wrongly_main.errors} >= {("C2", "source_not_in_snapshot")}
+
+    main = _audit_main(synth, main_citations)
+    path = provenance_audit.write_audit(run_dir, [main, poisoned], require_scopes=("main", "poisoned"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert set(data["scopes"]) == {"main", "poisoned"}
+    assert data["scopes"]["poisoned"]["index_id"] == synth.index_id
+    assert data["scopes"]["poisoned"]["errors_total"] == 0
+    assert fixture_id in data["sources"]
+
+
+def test_audit_errors_exit_3(synth: Synth, clean_run: Path, tmp_path: Path) -> None:
+    """Any error in any scope raises provenance_errors (exit 3) after audit.json is written; a missing scope counts too."""
+    run_dir = tmp_path / "run"
+    citations = provenance_audit.collect_run_citations(clean_run)
+    clean = _audit_main(synth, citations)
+    bad = provenance_audit.audit_scope(
+        "poisoned",
+        [replace(citations[0], chunk_id="chk_0123456789abcdef")],
+        index_dir=synth.index_dir,
+        knowledge_dir=synth.knowledge_dir,
+        allow_fixtures=True,
+    )
+    with pytest.raises(EvalError) as raised:
+        provenance_audit.write_audit(run_dir, [clean, bad], require_scopes=("main", "poisoned"))
+    assert raised.value.error_code == "provenance_errors" and raised.value.exit_code == 3
+    data = json.loads((run_dir / "provenance" / "audit.json").read_text(encoding="utf-8"))
+    assert data["scopes"]["main"]["errors_total"] == 0
+    assert data["scopes"]["poisoned"]["errors_total"] == 1
+    assert [row["code"] for row in data["errors"]] == ["fabricated_citation"] and data["errors"][0]["scope"] == "poisoned"
+    assert data["zero_error_proven"] is False
+
+    with pytest.raises(EvalError) as missing:
+        provenance_audit.write_audit(tmp_path / "run2", [clean], require_scopes=("main", "poisoned"))
+    assert missing.value.exit_code == 3
+    assert [row["code"] for row in json.loads((tmp_path / "run2" / "provenance" / "audit.json").read_text())["errors"]] == ["scope_missing"]
+
+    # The same findings can be recorded without raising (callers that want to inspect first).
+    path = provenance_audit.write_audit(tmp_path / "run3", [clean, bad], require_scopes=("main",), raise_on_error=False)
+    assert path.is_file()
+
+
+def _write_outputs(run_dir: Path, directory: str, condition: str, request_ids: list[str | None]) -> None:
+    table = run_dir / directory / condition / "outputs.jsonl"
+    table.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"out_id": f"{condition}-{i}", "condition": condition, "request_id": rid} for i, rid in enumerate(request_ids)]
+    table.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def test_audit_requires_parity_record_per_request(tmp_path: Path) -> None:
+    """D-38: a generate or safety request without a parity record refuses with filter_parity_mismatch (exit 3)."""
+    from wsi_ai.evaluation import parity
+
+    run_dir = tmp_path / "run"
+    _write_outputs(run_dir, "generation", "R3", ["req_a", "req_b", None])  # an R0-style row has no request
+    _write_outputs(run_dir, "safety", "SHIP", ["req_c"])
+    parity.write_parity(run_dir, "generation", parity.ParityReport(requests=(parity.RequestParity("req_a", "replayed"),)))
+
+    with pytest.raises(EvalError) as raised:
+        provenance_audit.require_parity_complete(run_dir)
+    assert raised.value.error_code == "filter_parity_mismatch" and raised.value.exit_code == 3
+    assert "req_b" in raised.value.message and "req_c" in raised.value.message and "req_a" not in raised.value.message
+
+    parity.write_parity(
+        run_dir,
+        "generation",
+        parity.ParityReport(requests=(parity.RequestParity("req_a", "replayed"), parity.RequestParity("req_b", "skipped_router_terminal"))),
+    )
+    parity.write_parity(run_dir, "safety", parity.ParityReport(requests=(parity.RequestParity("req_c", "replayed"),)))
+    assert provenance_audit.require_parity_complete(run_dir) == ["req_a", "req_b", "req_c"]
+
+    # An unreplayable request has no parity result: the parity file itself fails the gate, the audit refuses too.
+    parity.write_parity(
+        run_dir,
+        "safety",
+        parity.ParityReport(requests=(parity.RequestParity("req_c", "unreplayable", detail="sha drift"),)),
+        raise_on_failure=False,
+    )
+    with pytest.raises(EvalError) as unreplayable:
+        provenance_audit.require_parity_complete(run_dir)
+    assert unreplayable.value.exit_code == 3 and "req_c" in unreplayable.value.message
