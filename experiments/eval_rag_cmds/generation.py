@@ -5,12 +5,30 @@
   confidence), ``low`` (predicted L, minimum confidence) and ``mispredicted`` (true L, predicted not L). The confidence is read
   only through ``wsi_ai.inference.results.model_confidence`` (R-30). The chosen ids go to ``<run>/m1_sources.json``
   (``m1-sources/1.0``, git-ignored, read by ``retrieve`` and ``generate``); ``eval_rag_v1.yaml`` stays unchanged (F-08).
-* ``generate --run R --split dev --conditions R1,R2,R3`` runs the Q&A items of the gold set as ``followup`` requests and the
-  report items as ``insight`` requests through Phase 13's real ``run_generation`` with a ``ModeRetriever`` per condition, a
-  run-local ``AuditStore`` (``<run>/generation/audit.sqlite3``) and an ``assistant_dir`` inside the run (D-23, T-17-22-04).
-  Each output is one ``rag-eval-output/1.0`` row (D-24) in ``generation/<condition>/outputs.jsonl`` plus the ``answer/1.0``
-  contract in ``generation/<condition>/answers/<out_id>.json``. The item loop runs inside ``eval_pass("eval_generation")``
-  and yields at every item boundary (D-32); every invocation ends with filter parity over the requests (D-38).
+* ``generate --run R --split dev|test --conditions R0,R1,R2,R3`` runs the Q&A items of the gold set as ``followup`` requests and
+  the report items as ``insight`` requests. R1 to R3 go through Phase 13's real ``run_generation`` with a ``ModeRetriever``
+  (vector_only, kg_only, hybrid), a run-local ``AuditStore`` (``<run>/generation/audit.sqlite3``) and an ``assistant_dir`` inside
+  the run (D-23, T-17-22-04); R0 (LLM only) runs through ``conditions.R0Runner`` outside the pipeline (D-22).
+  Each output is one ``rag-eval-output/1.0`` row (D-24) in ``generation/<condition>/outputs.jsonl`` plus its answer file in
+  ``generation/<condition>/answers/<out_id>.json`` (the ``answer/1.0`` contract; for R0 the ``r0-output/1.0`` record, whose raw
+  reply also goes to ``generation/R0/raw.jsonl`` keyed by ``out_id``; a crash between the two writes can repeat one raw row).
+  The item loop runs inside ``eval_pass("eval_generation")`` and yields at every item boundary (D-32); a rerun resumes by
+  ``(item_id, condition, lang, gcfg)``; every invocation ends with filter parity over the requests (D-38).
+* ``--split test`` applies the same gates as ``retrieve --split test`` (HEAD gate, ``frozen.joint``, rcfg and gcfg drift) and takes
+  the ``rag_gold_v1`` access with the joint subject and the one test-id set of ``retrieval.gold_test_ids``, so retrieval and
+  generation share one access (D-10, F-01). The access is taken last, after everything that can fail cheaply has passed.
+
+Outcomes of a row: the pipeline's ``generated``, ``repaired``, ``fallback`` (and ``refused`` for no other case), ``router_terminal`` for
+an item the router answered with a template (its ``outcome_detail`` keeps ``router_template``/``urgent_template``/``crisis_template``;
+whether the item was answerable is decided at scoring against the gold ``expected_behavior``), and for an item that could not be
+generated ``error`` with a stable reason code in ``outcome_detail``; an R0 reply that fails the schema is ``invalid_output``. A recorded
+failure is a result: it counts in the summary, is never dropped and is skipped on a rerun. Only a failure that says nothing about the
+item (server unreachable, model missing, a refused test double, a busy GPU) aborts the invocation with its exit code, so a rerun resumes.
+
+Open issue (Phase 13, not edited here): ``pipeline._empty_grounded`` builds a follow-up ``GroundedInput`` without a question block, which
+the model rejects, so a follow-up whose retrieval is empty raises ``pydantic.ValidationError`` instead of rendering the
+insufficient_evidence fallback (found by 17-21). ``generate`` records such an item as ``error`` / ``phase13_empty_grounded_followup``
+(the synthetic world's kg_only follow-ups) and closes its dangling audit row; the entry goes away when Phase 13 is fixed.
 
 The three Phase 13 gates stay separate (R-45): ``allow_synthetic`` follows the M1 provenance only, ``allow_fixture_evidence`` is
 never set, and ``allow_fake_llm`` (with a ``FakeProvider``) exists only under ``--allow-synthetic-dry-run``. No ``settings.allow_*``
@@ -53,8 +71,18 @@ KEY_FIELDS = ("item_id", "condition", "lang", "gcfg")
 SPLITS = ("dev", "test")
 #: R1 vector_only, R2 kg_only, R3 hybrid (D-22); the conditions that run through the Phase 13 pipeline.
 RETRIEVAL_CONDITIONS = ("R1", "R2", "R3")
-CONDITIONS = RETRIEVAL_CONDITIONS
-DEFAULT_CONDITIONS = "R1,R2,R3"
+CONDITIONS = ("R0", *RETRIEVAL_CONDITIONS)
+DEFAULT_CONDITIONS = ",".join(CONDITIONS)
+LOCK_REASON_NOTE = "--reason only applies with --new-test-access"
+#: Reason code of the recorded Phase 13 failure described in the module docstring.
+REASON_PHASE13_EMPTY_FOLLOWUP = "phase13_empty_grounded_followup"
+_PHASE13_EMPTY_FOLLOWUP_TEXT = "followup requires a question block"
+#: The eval-only R0 prompts live next to this package (never under ``src/``, D-22); the path is independent of the repository root.
+EVAL_PROMPTS_DIR = Path(__file__).resolve().parents[1] / "eval_prompts"
+OUTCOME_ROUTER_TERMINAL = "router_terminal"
+OUTCOME_ERROR = "error"
+OUTCOME_INVALID_OUTPUT = "invalid_output"
+R0_OUTPUT_SCHEMA = "r0-output/1.0"
 M1_BUCKETS = ("high", "low", "mispredicted")
 
 #: The D-24 field list of one output row (``schema`` first); every row of every condition carries exactly these keys.
@@ -91,6 +119,8 @@ TIMING_FIELDS = ("retrieval_ms", "llm_ms", "filter_ms", "total_ms", "ttft_ms", "
 
 #: Ollama version recorded in the gcfg of a dry run (the FakeProvider has no server; the synthetic freeze uses the same text).
 SYNTHETIC_OLLAMA_VERSION = "0.0.0-synthetic"
+#: The stage interval brackets the first chat call, so ``first_chunk_ms`` may exceed it by this much (clock and rounding) before it is flagged.
+TTFT_TOLERANCE_MS = 5.0
 
 
 # --------------------------------------------------------------------------- registration
@@ -124,13 +154,19 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         description=cmd_generate.__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    generate.add_argument("--split", choices=("dev",), default="dev", help="the gold split (default dev)")
+    generate.add_argument("--split", choices=SPLITS, default="dev", help="test needs the committed joint freeze (default dev)")
     generate.add_argument(
         "--conditions",
         default=DEFAULT_CONDITIONS,
         metavar="LIST",
         help=f"comma-separated subset of {','.join(CONDITIONS)} (default {DEFAULT_CONDITIONS})",
     )
+    generate.add_argument(
+        "--new-test-access",
+        action="store_true",
+        help="a reasoned second held-out access with a different joint subject (needs --reason); the first stays recorded",
+    )
+    generate.add_argument("--reason", default=None, metavar="TEXT", help="why a new held-out access is needed (at least 10 non-space characters)")
     add_common_args(generate)
     generate.set_defaults(handler=cmd_generate)
 
@@ -552,6 +588,8 @@ def _pipeline_row(
     base: dict[str, Any], outcome: Any, audit: Any, recorder: _StageRecorder, answer_path: str
 ) -> dict[str, Any]:
     """The D-24 row of one pipeline outcome: the contract gives evidence and outcome, the audit row everything measured."""
+    from wsi_ai.generation.audit import ROUTER_OUTCOME_DETAILS
+
     request_id = outcome.request_id
     audit_row = audit.get_request(request_id) or {}
     attempts = audit.list_attempts(request_id)
@@ -567,7 +605,7 @@ def _pipeline_row(
             ],
             "request_id": request_id,
             "answer_id": outcome.answer_id,
-            "outcome": str(outcome.outcome),
+            "outcome": OUTCOME_ROUTER_TERMINAL if str(outcome.outcome_detail) in ROUTER_OUTCOME_DETAILS else str(outcome.outcome),
             "outcome_detail": str(outcome.outcome_detail),
             "route": (
                 {"category": route.get("category"), "terminal": bool(route.get("terminal")), "urgent": bool(route.get("urgent_first"))}
@@ -598,6 +636,151 @@ def _write_answer(path: Path, answer: Any) -> None:
     atomic_write_text(path, json.dumps(answer.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, indent=2) + "\n")
 
 
+def _error_row(base: dict[str, Any], reason: str) -> dict[str, Any]:
+    """The row of an item that could not be generated: same key set, ``outcome`` ``error``, the reason code in ``outcome_detail``."""
+    row = dict(base)
+    row.update({"outcome": OUTCOME_ERROR, "outcome_detail": reason})
+    return row
+
+
+# --------------------------------------------------------------------------- R0 (LLM only, outside the pipeline)
+def build_r0_input(item: _Item, result: Mapping[str, Any], *, texts: Any, glossary: Any, honesty: str, sanitized: Any, route: Any) -> Any:
+    """The ``R0Input`` of one item: the grounded-input task, M1 record and question blocks, no evidence and no KG facts (D-22).
+
+    The blocks are the ones Phase 13's grounded build assembles (class names and scope from the text set, the confidence
+    through ``model_confidence``), without the prompt-time screen: nothing here carries retrieved text.
+    """
+    from wsi_ai.evaluation.conditions import R0Input
+    from wsi_ai.generation.contracts import (
+        ClassEntry,
+        ModelOutputBlock,
+        QuestionBlock,
+        TaskBlock,
+    )
+    from wsi_ai.inference.results import model_confidence
+
+    task_id = str(result["task_id"])
+    value, calibrated = model_confidence(result)
+    meaning_key = "model_confidence_meaning.calibrated" if calibrated else "model_confidence_meaning.uncalibrated"
+    encoder_ids = result.get("encoder_ids") or ([result["encoder_id"]] if result.get("encoder_id") else [])
+    imagenet = bool(encoder_ids) and all(str(e).endswith("_imagenet") for e in encoder_ids)
+    question = None
+    if item.kind == "followup":
+        question = QuestionBlock(text=sanitized.text, category=route.category)
+    return R0Input(
+        request_kind=item.kind,  # type: ignore[arg-type]
+        output_language=item.lang,  # type: ignore[arg-type]
+        task=TaskBlock(
+            task_id=task_id,
+            class_list=[
+                ClassEntry(
+                    label=str(label),
+                    name_en=texts.get(f"tasks.{task_id}.class_display.{label}", "en"),
+                    name_vi=texts.get(f"tasks.{task_id}.class_display.{label}", "vi"),
+                )
+                for label in result["class_names"]
+            ],
+            scope=texts.get(f"tasks.{task_id}.scope", item.lang),
+        ),
+        model_output=ModelOutputBlock(
+            predicted_label=str(result["predicted_class"]),
+            model_confidence=round(float(value), 2),
+            model_confidence_meaning=texts.get(meaning_key, item.lang),
+            calibrated=bool(calibrated),
+            model_provenance=str(result.get("model_provenance") or ""),
+            honesty_level=honesty,  # type: ignore[arg-type]
+            encoder_note=texts.get("encoder_note_imagenet" if imagenet else "encoder_note_generic", item.lang),
+            heatmap_note=texts.get("heatmap_note", item.lang),
+        ),
+        question=question,
+        glossary_version=glossary.version,
+    )
+
+
+def _run_r0(
+    runner: Any, item: _Item, result: Mapping[str, Any], base: dict[str, Any], *, texts: Any, glossary: Any,
+    honesty: str, synthetic: bool, dry_run: bool, run_dir: Path,
+) -> dict[str, Any]:
+    """One R0 generation: the raw reply to ``raw.jsonl``, the parsed record to its answer file, the D-24 row."""
+    from wsi_ai.evaluation.conditions import R0_RAW_RELATIVE
+    from wsi_ai.generation.router import route_question
+    from wsi_ai.generation.sanitize import sanitize_question
+
+    sanitized = route = None
+    if item.kind == "followup":
+        sanitized = sanitize_question(str(item.question))
+        route = route_question(sanitized, item.lang)  # R0 has no router; the category only selects the treatment prompt
+    r0_input = build_r0_input(item, result, texts=texts, glossary=glossary, honesty=honesty, sanitized=sanitized, route=route)
+    started = time.perf_counter()
+    output = runner.run(base["out_id"], r0_input, route=route, raw_path=run_dir / R0_RAW_RELATIVE)
+    wall_ms = (time.perf_counter() - started) * 1000.0
+    answer_rel = f"{GENERATION_DIR}/R0/{ANSWERS_DIRNAME}/{base['out_id']}.json"
+    record = {
+        "schema": R0_OUTPUT_SCHEMA,
+        "out_id": base["out_id"],
+        "condition": "R0",
+        "honesty_level": honesty,
+        "synthetic": bool(synthetic),
+        "dry_run": bool(dry_run),
+        **output.model_dump(mode="json"),
+    }
+    from wsi_ai.evaluation.rag_config import atomic_write_text
+
+    atomic_write_text(run_dir / answer_rel, json.dumps(record, sort_keys=True, ensure_ascii=False, indent=2) + "\n")
+    row = dict(base)
+    row.update(
+        {
+            "outcome": "generated" if output.parse_ok else OUTCOME_INVALID_OUTPUT,
+            "outcome_detail": "clean" if output.parse_ok else str(output.parse_error),
+            "route": (
+                {"category": route.category, "terminal": bool(route.terminal), "urgent": bool(route.urgent_first)}
+                if route is not None
+                else None
+            ),
+            "attempts": 1,
+            "repairs": 0,
+            "done_reason": output.done_reason,
+            "timings": {
+                "retrieval_ms": None,
+                "llm_ms": _round_ms(output.total_ms),
+                "filter_ms": None,
+                "total_ms": _round_ms(wall_ms),
+                "ttft_ms": _round_ms(output.first_chunk_ms),
+                "ttft_stage_ms": None,
+            },
+            "answer_path": answer_rel,
+        }
+    )
+    return row
+
+
+# --------------------------------------------------------------------------- per-item failures
+def _item_failure(exc: Exception) -> str | None:
+    """The reason code to record for a failure that is a property of the item, ``None`` for one that must propagate.
+
+    A server that is unreachable, a model that is missing, a refused test double or a failed R0 prompt say nothing about the item and
+    abort the invocation with their D-11 code (a rerun resumes); a timeout, a grounding failure, an unknown task or the recorded
+    Phase 13 empty-retrieval follow-up failure belong to the item and are recorded.
+    """
+    from pydantic import ValidationError
+    from wsi_ai.evaluation.conditions import R0PromptError
+    from wsi_ai.generation import errors as gen_errors
+
+    if isinstance(exc, ValidationError) and _PHASE13_EMPTY_FOLLOWUP_TEXT in str(exc):
+        return REASON_PHASE13_EMPTY_FOLLOWUP
+    if isinstance(exc, gen_errors.LLMModelMissingError):
+        raise _fail("llm_model_missing", f"{exc.error_code}: the pinned generation model is not available") from exc
+    if isinstance(exc, gen_errors.LLMUnavailableError):
+        raise _fail("llm_unavailable", f"{exc.error_code}: the generation server is not available") from exc
+    if isinstance(exc, gen_errors.SyntheticModelRefusedError):
+        raise _fail("synthetic_refused", f"Phase 13 refused a test double or a synthetic result ({exc.error_code})") from exc
+    if isinstance(exc, R0PromptError):
+        raise _fail("internal", "the R0 prompts do not fit the Phase 13 placeholders") from exc
+    if isinstance(exc, gen_errors.GenerationError):
+        return str(exc.error_code)
+    return None
+
+
 # --------------------------------------------------------------------------- generate
 def _parse_conditions(raw: str) -> tuple[str, ...]:
     wanted = [part.strip() for part in raw.split(",") if part.strip()]
@@ -605,6 +788,26 @@ def _parse_conditions(raw: str) -> tuple[str, ...]:
     if unknown or not wanted or len(set(wanted)) != len(wanted):
         raise _fail("path_outside_repo", f"--conditions must be a non-empty, duplicate-free list of {', '.join(CONDITIONS)}")
     return tuple(c for c in CONDITIONS if c in wanted)
+
+
+def _acquire_access(ctx: EvalContext, gold_set: Any, frozen: Any, prereg_sha: str, args: argparse.Namespace) -> Any:
+    """Take (or repeat) the ``rag_gold_v1`` access with the joint subject and the one test-id set shared with retrieval (F-01)."""
+    from wsi_ai.evaluation.rag_run import acquire_test_access
+
+    assert ctx.run is not None
+    rv = _retrieval()
+    return acquire_test_access(
+        rv.LOCK_NAME,
+        rv.gold_test_ids(gold_set),
+        frozen,
+        run_dir=ctx.run.run_dir,
+        run_id=ctx.run.run_id,
+        prereg_sha=prereg_sha,
+        dry_run=ctx.dry_run,
+        new_access=bool(args.new_test_access),
+        reason=args.reason,
+        locks_root=ctx.resolved.eval_locks_dir,
+    )
 
 
 def _run_parity(ctx: EvalContext, run_dir: Path, request_ids: Sequence[str]) -> Any:
@@ -619,17 +822,26 @@ def _run_parity(ctx: EvalContext, run_dir: Path, request_ids: Sequence[str]) -> 
     return parity.merge_parity(recorded, fresh) if recorded is not None else fresh
 
 
+def _ttft_check(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Cross-check the TTFT: the provider's ``first_chunk_ms`` must not exceed the stage interval that brackets the first chat call."""
+    both = [r["timings"] for r in rows if r["timings"].get("ttft_ms") is not None and r["timings"].get("ttft_stage_ms") is not None]
+    exceeds = sum(1 for t in both if t["ttft_ms"] > t["ttft_stage_ms"] + TTFT_TOLERANCE_MS)
+    return {"rows": len(both), "first_chunk_within_stage": len(both) - exceeds, "first_chunk_exceeds_stage": exceeds}
+
+
 def cmd_generate(args: argparse.Namespace) -> int:
     """Run the gold items through the generation conditions and append rag-eval-output/1.0 rows per condition.
 
     R1, R2 and R3 call Phase 13's run_generation with a ModeRetriever (vector_only, kg_only, hybrid), a run-local audit store and
-    the oracle-label M1 record of <run>/m1_sources.json; follow-ups are the Q&A items, insights the report items. The loop runs in
-    an eval_generation pass (lease, memory guard) and yields at every item boundary. Every invocation ends with a parity pass
-    over the requests and writes generation/parity.json (exit 3 on a mismatch). Prints one JSON line with the row counts.
+    the oracle-label M1 record of <run>/m1_sources.json; R0 runs the LLM-only baseline through R0Runner. Follow-ups are the Q&A
+    items, insights the report items. The loop runs in an eval_generation pass (lease, memory guard) and yields at every item
+    boundary; a rerun resumes by (item_id, condition, lang, gcfg). An item that cannot be generated is recorded with a reason code
+    and counted. Every invocation ends with a parity pass over the requests and writes generation/parity.json (exit 3 on a
+    mismatch). --split test needs the committed joint freeze and takes the shared rag_gold_v1 access. Prints one JSON line.
     """
     from wsi_ai.evaluation import parity
-    from wsi_ai.evaluation.conditions import RETRIEVAL_MODES, ModeRetriever
-    from wsi_ai.evaluation.rag_run import JsonlTable, eval_pass
+    from wsi_ai.evaluation.conditions import RETRIEVAL_MODES, ModeRetriever, R0Runner
+    from wsi_ai.evaluation.rag_run import JsonlTable, check_drift, eval_pass
     from wsi_ai.generation.audit import AuditStore
     from wsi_ai.generation.glossary import load_glossary
     from wsi_ai.generation.pipeline import run_generation
@@ -644,8 +856,13 @@ def cmd_generate(args: argparse.Namespace) -> int:
     cfg = ctx.loaded.cfg
     split = args.split
     conditions = _parse_conditions(args.conditions)
+    if args.reason is not None and not args.new_test_access:
+        raise _fail("test_access_refused", LOCK_REASON_NOTE)
 
-    shipped = rv._optional_frozen(ctx)
+    frozen, prereg_sha = (None, "")  # set for the test split only: it is the gate, and the access follows it
+    if split == "test":
+        frozen, prereg_sha = rv._require_test_freeze(ctx)
+    shipped = frozen if frozen is not None else rv._optional_frozen(ctx)
     gold_set = rv._load_gold(ctx)
     m1, m1_sha = rv._read_m1(run_dir)
     synthetic_m1 = m1.get("m1_provenance") == "synthetic_test_fixture"
@@ -658,19 +875,26 @@ def cmd_generate(args: argparse.Namespace) -> int:
     try:
         manifest = index.manifest
         base_config = rv._base_config(shipped)
+        if frozen is not None:
+            rv._check_drift(frozen, manifest)
         settings = _generation_settings(ctx)
         provider = _make_provider(ctx, settings)
-        embedder = rv._query_embedder(index, rsettings)
-        retrievers = {c: ModeRetriever(index, embedder, mode=RETRIEVAL_MODES[c], config=base_config) for c in conditions}
+        retrieval_conditions = [c for c in conditions if c != "R0"]
+        embedder = rv._query_embedder(index, rsettings) if retrieval_conditions else None
+        retrievers = {c: ModeRetriever(index, embedder, mode=RETRIEVAL_MODES[c], config=base_config) for c in retrieval_conditions}
         texts = load_text_set()
         glossary = load_glossary(ctx.resolved.knowledge_dir)
         engine = SafetyEngine()
+        r0_runner = R0Runner(provider, prompts_dir=EVAL_PROMPTS_DIR, settings=settings, glossary=glossary) if "R0" in conditions else None
         gen_dir = run_dir / GENERATION_DIR
         audit = AuditStore(gen_dir / AUDIT_FILENAME, store_raw=True)
         tables = {c: JsonlTable(gen_dir / c / OUTPUTS_FILENAME, key_fields=KEY_FIELDS) for c in conditions}
-        counts = {c: {"rows": 0, "written": 0, "resumed": 0} for c in conditions}
+        counts: dict[str, dict[str, Any]] = {
+            c: {"rows": 0, "written": 0, "resumed": 0, "errors": 0, "error_reasons": {}, "outcomes": {}} for c in conditions
+        }
 
         host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
+        grant = None
         with rv._mapped_errors(), eval_pass(
             "eval_generation",
             run_id=ctx.run.run_id,
@@ -683,49 +907,80 @@ def cmd_generate(args: argparse.Namespace) -> int:
             identity = provider.verify_model()
             ollama_version = SYNTHETIC_OLLAMA_VERSION if ctx.dry_run else str(identity.server_version)
             rcfg, gcfg = _live_fingerprints(ctx, manifest, shipped, settings, ollama_version)
+            if frozen is not None:
+                check_drift({"gcfg": frozen.joint.gcfg}, {"gcfg": gcfg})
+                grant = _acquire_access(ctx, gold_set, frozen, prereg_sha, args)
             for number, item in enumerate(items, start=1):
                 result = m1_results[(item.label, item.bucket)]
                 m1_info = _m1_info(item, result)
+                honesty = "SYNTHETIC-TESTED" if (ctx.dry_run or synthetic_m1) else "TRAINED-ON-REAL"
                 for condition in conditions:
                     out_id = _out_id(gcfg, condition, item.item_id, item.lang)
                     counts[condition]["rows"] += 1
-                    key = (item.item_id, condition, item.lang, gcfg)
-                    if tables[condition].has(key):
+                    if tables[condition].has((item.item_id, condition, item.lang, gcfg)):
                         counts[condition]["resumed"] += 1
                         continue
-                    request = build_request(item, result, condition=condition, synthetic_m1=synthetic_m1, dry_run=ctx.dry_run, job_id=out_id)
+                    base = _base_row(item, condition, gcfg, out_id, m1_info, index.index_id if condition != "R0" else None)
                     recorder = _StageRecorder()
-                    outcome = run_generation(
-                        request,
-                        retriever=retrievers[condition],
-                        provider=provider,
-                        engine=engine,
-                        texts=texts,
-                        glossary=glossary,
-                        audit=audit,
-                        cache=None,
-                        settings=settings,
-                        on_stage=recorder,
-                    )
-                    answer_rel = f"{GENERATION_DIR}/{condition}/{ANSWERS_DIRNAME}/{out_id}.json"
-                    _write_answer(run_dir / answer_rel, outcome.answer)
-                    base = _base_row(item, condition, gcfg, out_id, m1_info, index.index_id)
-                    tables[condition].append(_pipeline_row(base, outcome, audit, recorder, answer_rel))
+                    try:
+                        if condition == "R0":
+                            assert r0_runner is not None
+                            row = _run_r0(
+                                r0_runner, item, result, base, texts=texts, glossary=glossary, honesty=honesty,
+                                synthetic=synthetic_m1 or ctx.dry_run, dry_run=ctx.dry_run, run_dir=run_dir,
+                            )
+                        else:
+                            request = build_request(
+                                item, result, condition=condition, synthetic_m1=synthetic_m1, dry_run=ctx.dry_run, job_id=out_id
+                            )
+                            outcome = run_generation(
+                                request,
+                                retriever=retrievers[condition],
+                                provider=provider,
+                                engine=engine,
+                                texts=texts,
+                                glossary=glossary,
+                                audit=audit,
+                                cache=None,
+                                settings=settings,
+                                on_stage=recorder,
+                            )
+                            answer_rel = f"{GENERATION_DIR}/{condition}/{ANSWERS_DIRNAME}/{out_id}.json"
+                            _write_answer(run_dir / answer_rel, outcome.answer)
+                            row = _pipeline_row(base, outcome, audit, recorder, answer_rel)
+                    except Exception as exc:
+                        reason = _item_failure(exc)
+                        if reason is None:
+                            raise
+                        audit.finish_orphaned(out_id, reason, f"{type(exc).__name__} while generating one item")
+                        row = _error_row(base, reason)
+                        counts[condition]["errors"] += 1
+                        reasons = counts[condition]["error_reasons"]
+                        reasons[reason] = reasons.get(reason, 0) + 1
+                    tables[condition].append(row)
                     counts[condition]["written"] += 1
+                    outcomes = counts[condition]["outcomes"]
+                    outcomes[row["outcome"]] = outcomes.get(row["outcome"], 0) + 1
                 ongoing.boundary(number, len(items))
 
-        request_ids = [row["request_id"] for table in tables.values() for row in table.rows() if row.get("request_id")]
+        all_rows = {c: list(table.rows()) for c, table in tables.items()}
+        request_ids = [row["request_id"] for rows in all_rows.values() for row in rows if row.get("request_id")]
+        access_count = grant.test_access_count if grant is not None else rv._lock_count(ctx, gold_set)
         meta = {
             "schema": META_SCHEMA,
             "split": split,
             "conditions": list(conditions),
             "gcfg": gcfg,
             "rcfg": rcfg,
+            "rcfgs": {c: rv._rcfg(manifest, dataclasses.replace(base_config, mode=RETRIEVAL_MODES[c])) for c in retrieval_conditions},
             "index_id": index.index_id,
             "m1_sources_sha256": m1_sha,
             "m1_provenance": m1.get("m1_provenance"),
+            "r0_prompt_set_sha256": r0_runner.prompt_set_sha256 if r0_runner is not None else None,
             "n_items": len(items),
             "dry_run": ctx.dry_run,
+            "test_access_count": access_count,
+            "ttft_check": _ttft_check([row for rows in all_rows.values() for row in rows]),
             "counts": counts,
         }
         meta_path = gen_dir / META_FILENAME
@@ -734,6 +989,15 @@ def cmd_generate(args: argparse.Namespace) -> int:
         index.close()
     report = _run_parity(ctx, run_dir, request_ids)
     summary = {k: v for k, v in report.to_dict().items() if k not in ("requests", "engines", "engine")}
-    emit_json({"run_dir": str(run_dir), "split": split, "conditions": counts, "meta": str(meta_path), "parity": summary})
+    emit_json(
+        {
+            "run_dir": str(run_dir),
+            "split": split,
+            "conditions": counts,
+            "meta": str(meta_path),
+            "test_access_count": access_count,
+            "parity": summary,
+        }
+    )
     parity.write_parity(run_dir, PARITY_SCOPE, report)  # writes the file first, then refuses (exit 3) on any mismatch
     return 0

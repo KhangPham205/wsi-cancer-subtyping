@@ -125,7 +125,7 @@ def test_generate_writes_rag_eval_output_records_and_answers(gen_world: GenWorld
         assert set(row["m1"]) == set(gen.M1_FIELDS) and row["m1"]["provenance"] == "synthetic_test_fixture"
         assert set(row["timings"]) == set(gen.TIMING_FIELDS)
         assert row["request_id"].startswith("gen_") and row["answer_id"][:4] in {"ins_", "ans_"}
-        assert row["outcome"] in {"generated", "repaired", "fallback", "refused"}
+        assert row["outcome"] in {"generated", "repaired", "fallback", "router_terminal"}
         answer_path = run_dir / row["answer_path"]
         assert answer_path.name == f"{row['out_id']}.json" and answer_path.parent.name == "answers"
         contract = AnswerContract.model_validate_json(answer_path.read_text(encoding="utf-8"))
@@ -413,7 +413,8 @@ def test_generate_resumable_skips_done_items(gen_world: GenWorld, tmp_path: Path
     path = run_dir / "generation" / "R3" / "outputs.jsonl"
     lines = path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 10
-    path.write_text("\n".join(lines[:2]) + "\n", encoding="utf-8")  # the state after a kill following two items
+    path.write_text("\n".join(lines[:2]) + "\n", encoding="utf-8")  # the state after a kill following two items:
+    (run_dir / "generation" / "parity.json").unlink()  # two rows are on disk and the parity pass at the end never ran
     resumed = generate(gen_world, runs, run_dir, "--conditions", "R3")
     assert resumed.returncode == 0, resumed.stderr
     counts = json.loads(resumed.stdout)["conditions"]["R3"]
@@ -425,6 +426,7 @@ def test_generate_resumable_skips_done_items(gen_world: GenWorld, tmp_path: Path
     assert json.loads(again.stdout)["conditions"]["R3"]["written"] == 0
     report = json.loads((run_dir / "generation" / "parity.json").read_text(encoding="utf-8"))
     assert report["n_requests"] == 10 and report["verdict_mismatches"] == 0, "parity covers every row's request, once"
+    assert {r["request_id"] for r in report["requests"]} == {row["request_id"] for row in rows}
 
 
 def test_generate_yields_at_every_item_boundary(
