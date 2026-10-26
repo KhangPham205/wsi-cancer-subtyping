@@ -1,0 +1,28 @@
+# Isolated CPU evaluator environment (Phase 17, D-28). Hand-edited; the resolved,
+# hash-locked closure is requirements-eval.lock. Resolve from the repository root
+# (the ./src/ai path is relative to it), in a throwaway venv created with
+# /usr/bin/python3.12 -m venv, with the PyTorch CPU index as an EXTRA index:
+#
+#   pip install --dry-run --ignore-installed --quiet --report report.json \
+#       --extra-index-url https://download.pytorch.org/whl/cpu \
+#       -r experiments/requirements-eval.in
+#
+# Install only after the user approves the exact pins (user action 1):
+#
+#   /usr/bin/python3.12 -m venv experiments/.venv-eval
+#   experiments/.venv-eval/bin/python -m pip install --require-hashes \
+#       --extra-index-url https://download.pytorch.org/whl/cpu \
+#       -r experiments/requirements-eval.lock
+#   experiments/.venv-eval/bin/python -m pip install --no-deps -e src/ai
+#
+# Every pin is exact. Releases are at least 30 days old at pin time (2026-10-26)
+# where the resolver permits: tokenizers is pinned to 0.23.2 (2026-09-03), not the
+# newer 0.23.3 (2026-10-09), which is inside the 30-day window.
+./src/ai[dev]
+torch==2.14.0+cpu
+transformers==5.16.1
+sentencepiece==0.2.2
+tokenizers==0.23.2
+huggingface_hub==1.33.0
+safetensors==0.8.0
+protobuf==7.36.2

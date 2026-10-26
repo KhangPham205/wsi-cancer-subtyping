@@ -257,6 +257,8 @@ playwright-report/
 src/backend/.env
 src/backend/.venv/
 .venv/
+# Isolated CPU evaluator env (Phase 17, D-28); the .venv patterns above do not match this name
+experiments/.venv-eval/
 
 # Test / perf artifacts
 perf_results/
