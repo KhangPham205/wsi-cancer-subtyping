@@ -1296,3 +1296,112 @@ def test_kg_compile_twice_identical_sha(synth: Synth, monkeypatch: pytest.Monkey
     assert result["compile_sha256"] == [hashlib.sha256(seen[0]).hexdigest()] * 2
     assert result["checks"]["compile_determinism"]["errors"] == 0
     assert result["checks"]["frozen_matches_compile"]["errors"] == 0
+
+
+# ----------------------------------------------------------------------------- 17-30: semantic audit, task 2 RED
+
+
+def _sample_edges(n: int, relations: int = 1) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"edge_{i:04d}", "source": "subtype:luad", "target": f"feature:f{i}",
+            "relation": f"relation_{i % relations}", "status": "active",
+            "evidence": [{"source_id": "synthetic_guideline_a", "quote": "Synthetic evidence quote for a test edge.",
+                          "chunk_ids": [f"chunk_{i}"], "text": "MUST NEVER WRITE CHUNK TEXT"}],
+        }
+        for i in range(n)
+    ]
+
+
+@pytest.mark.parametrize("n", [0, 150, 199, 200])
+def test_kg_audit_covers_all_edges_below_200(n: int) -> None:
+    from wsi_ai.evaluation import kg_audit
+    sample = kg_audit.semantic_sample(_sample_edges(n))
+    assert kg_audit.SEMANTIC_ALL_EDGES_BELOW == 200
+    assert len(sample) == n and sample.deviations == []
+    assert {item["edge_id"] for item in sample} == {row["id"] for row in _sample_edges(n)}
+    if n:
+        item = sample[0]
+        assert item["subject"] == "subtype:luad" and item["object"] == "feature:f0"
+        assert item["relation"] == "relation_0"
+        assert item["evidence"][0]["chunk_ids"] == ["chunk_0"]
+        assert item["evidence"][0]["quote"] == "Synthetic evidence quote for a test edge."
+        assert "text" not in item["evidence"][0]
+
+
+def test_kg_cap_above_200_recorded_as_deviation() -> None:
+    from wsi_ai.evaluation.kg_audit import semantic_sample
+    edges = _sample_edges(250)
+    assert len(semantic_sample(edges)) == 250  # no implicit cap
+    capped = semantic_sample(edges, cap=200)
+    assert len(capped) == 200
+    assert capped.deviations == [{"kind": "kg_semantic_sample_capped", "total_edges": 250, "cap": 200, "seed": 1337}]
+    assert list(capped) == list(semantic_sample(list(reversed(edges)), cap=200))
+    with pytest.raises(ValueError, match="below"):
+        semantic_sample(_sample_edges(199), cap=100)
+
+
+def test_edge_precision_wilson() -> None:
+    from wsi_ai.evaluation.kg_audit import edge_precision
+    from wsi_ai.evaluation.rag_stats import wilson95
+    result = edge_precision(["supported"] * 18 + ["partial"] * 2 + ["unsupported"] * 2)
+    assert result["precision"] == {"value": 18 / 22, "ci95": list(wilson95(18, 22)[0]), "ci_method": "Wilson", "n": 22, "reason": None}
+    assert result["partial"] == 2 and result["unsupported"] == 2
+    empty = edge_precision([])
+    assert empty["precision"]["value"] is None and empty["precision"]["ci95"] is None
+    with pytest.raises(ValueError, match="label"):
+        edge_precision(["supported", "unknown"])
+
+
+def test_kg_reaudit_sample_20pct_by_relation() -> None:
+    from collections import Counter
+    from wsi_ai.evaluation.kg_audit import reaudit_sample
+    edges = _sample_edges(50, relations=5)
+    sample = reaudit_sample(edges)
+    assert len(sample) == 10
+    assert Counter(row["relation"] for row in sample) == dict.fromkeys([f"relation_{i}" for i in range(5)], 2)
+    assert sample == reaudit_sample(list(reversed(edges)))
+    assert len({row["id"] for row in sample}) == 10
+    # Largest-remainder allocation preserves the total even with tiny strata.
+    assert len(reaudit_sample(_sample_edges(12, relations=5))) == 3
+    with pytest.raises(ValueError, match="frac"):
+        reaudit_sample(edges, frac=1.1)
+
+
+def test_nugget_reachability_2hops() -> None:
+    from types import SimpleNamespace
+    from wsi_ai.evaluation.kg_audit import nugget_reachability
+    graph = {
+        "nodes": [{"id": "subtype:luad", "task_labels": {"tcga_nsclc_luad_lusc": "LUAD"}}],
+        "edges": [
+            {"source": "subtype:luad", "target": "feature:one", "status": "active", "evidence_chunk_ids": ["chunk_one"]},
+            {"source": "feature:one", "target": "feature:two", "status": "active", "evidence_chunk_ids": ["chunk_two"]},
+            {"source": "feature:two", "target": "feature:three", "status": "active", "evidence_chunk_ids": ["chunk_three"]},
+            {"source": "subtype:luad", "target": "feature:old", "status": "retired", "evidence_chunk_ids": ["chunk_old"]},
+        ],
+    }
+    item = SimpleNamespace(qid="q-en", group_id="g-one", label="LUAD", nuggets=tuple(SimpleNamespace(nid=f"n{i}") for i in range(4)))
+    parallel = SimpleNamespace(qid="q-vi", group_id=item.group_id, label=item.label, nuggets=item.nuggets)
+    relevant = {item.group_id: {"n0": {"chunk_one"}, "n1": {"chunk_two"}, "n2": {"chunk_three"}, "n3": {"chunk_old"}}}
+    result = nugget_reachability([item, parallel], graph, relevant)
+    assert result["value"] == 0.5 and result["n"] == 4 and result["reachable"] == 2
+    assert result["hops"] == 2
+    assert nugget_reachability([item], graph, relevant, hops=3)["reachable"] == 3
+    assert nugget_reachability([], graph, {})["value"] is None
+    with pytest.raises(ValueError, match="hops"):
+        nugget_reachability([item], graph, relevant, hops=-1)
+
+
+def test_write_kg_outputs_sanitizes_sample_and_preserves_semantic_results(tmp_path: Path) -> None:
+    from wsi_ai.evaluation import kg_audit
+    sample = kg_audit.semantic_sample(_sample_edges(2))
+    # Even a caller bypassing semantic_sample must not persist full chunk text.
+    sample[0]["evidence"][0]["text"] = "MUST NEVER WRITE CHUNK TEXT"
+    semantic = kg_audit.edge_precision(["supported", "partial"])
+    semantic["reaudit_kappa"] = {"value": 0.75, "n": 10}
+    target = kg_audit.write_kg_outputs(tmp_path / "run", {"checks": {}, "errors_total": 0}, sample=sample, semantic=semantic, reachability={"value": 0.5, "n": 2})
+    output = json.loads(target.read_text())
+    assert output["semantic"] == semantic and output["reachability"]["value"] == 0.5
+    rows = (target.parent / "audit_sample.jsonl").read_text()
+    assert "MUST NEVER WRITE CHUNK TEXT" not in rows
+    assert json.loads(rows.splitlines()[0])["evidence"][0]["quote"] == "Synthetic evidence quote for a test edge."
