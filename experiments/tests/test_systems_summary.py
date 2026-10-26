@@ -194,3 +194,114 @@ def test_systems_v1_main_builds_and_writes(rs, ss, tmp_path: Path, capsys) -> No
     assert json.loads(output.read_text(encoding="utf-8"))["schema"] == "systems-summary/1.0"
     capsys.readouterr()
     assert ss.main(["--run", str(tmp_path / "missing_run"), "--output", str(output)]) == 2
+
+
+# --------------------------------------------------------------------------- Task 3: the ledger update
+LEDGER_REL = Path("experiments") / "benchmarks" / "estimates_ledger.json"
+SYSTEMS_REL = "experiments/benchmarks/systems_v1.json"
+
+
+def _ledger_repo(rs, ss, tmp_path: Path) -> tuple[Path, Path]:
+    """A tmp repository layout with copies of every committed benchmark JSON and a systems_v1.json built from a synthetic run."""
+    repo = tmp_path / "repo"
+    benchmarks = repo / "experiments" / "benchmarks"
+    benchmarks.mkdir(parents=True)
+    for source in BENCHMARKS.glob("*.json"):
+        (benchmarks / source.name).write_bytes(source.read_bytes())
+    run = make_systems_run(rs, tmp_path / "runs")
+    ss.write_systems_v1(ss.build_systems_v1(run), benchmarks / "systems_v1.json")
+    return repo, repo / LEDGER_REL
+
+
+def _check_like_test_estimates_ledger(ledger: dict[str, Any], repo: Path) -> None:
+    """The checks ``test_estimates_ledger.test_ledger_entries_resolve_or_are_deferred`` applies, against *repo*."""
+    import build_estimates_ledger as builder
+    import spikelib
+
+    statuses = {"measured", "derived", "deferred", "analytic"}
+    assert ledger["schema"] == "estimates-ledger/1.0" and ledger["entries"]
+    for entry in ledger["entries"]:
+        name = entry["id"]
+        assert entry["status"] in statuses, name
+        assert isinstance(entry["planning_value"], str) and entry["planning_value"], name
+        assert entry["source_ref"] in ("SUMMARY key numbers", "04-CONTEXT specifics"), name
+        assert entry["honesty_level"] in ("REAL-VERIFIED", "BLOCKED", "UNVERIFIED"), name
+        if entry["status"] == "measured":
+            assert entry["honesty_level"] == "REAL-VERIFIED", name
+            evidence, value = entry["evidence"], entry["measured_value"]
+            pairs = [(evidence, value)] if isinstance(evidence, str) else [(evidence[k], value[k]) for k in sorted(evidence)]
+            for pointer, expected in pairs:
+                assert spikelib.resolve_evidence_pointer(pointer, repo=repo) == expected, name
+                assert builder.item_honesty(pointer, repo=repo)[0] == "REAL-VERIFIED", name
+        elif entry["status"] == "derived":
+            assert entry["formula"] and entry["evidence_inputs"] and "derived_value" in entry, name
+        elif entry["status"] == "deferred":
+            assert isinstance(entry["deferred_to"], str) and entry["deferred_to"].strip(), name
+        else:
+            assert entry["formula"] and "computed_value" in entry and entry["assumptions"], name
+    counts: dict[str, int] = {}
+    for entry in ledger["entries"]:
+        counts[entry["status"]] = counts.get(entry["status"], 0) + 1
+    assert ledger["counts"] == dict(sorted(counts.items()))
+
+
+def test_ledger_update_keeps_ledger_valid(rs, ss, tmp_path: Path) -> None:
+    repo, ledger_path = _ledger_repo(rs, ss, tmp_path)
+    before_bytes = ledger_path.read_bytes()
+    before = json.loads(before_bytes)
+    by_id = {entry["id"]: entry for entry in before["entries"]}
+    assert by_id["report_latency_s"]["status"] == "derived" and by_id["followup_latency_s"]["status"] == "derived"
+    systems = json.loads((repo / SYSTEMS_REL).read_text(encoding="utf-8"))
+    measured = {
+        "report_latency_s": {"value": systems["scenarios"]["P4"]["p50"], "unit": "ms", "artefact": f"{SYSTEMS_REL}#/scenarios/P4/p50"},
+        "followup_latency_s": {"value": systems["scenarios"]["P3"]["p50"], "unit": "ms", "artefact": f"{SYSTEMS_REL}#/scenarios/P3/p50"},
+    }
+    ss.update_ledger_entries(ledger_path, {})
+    assert ledger_path.read_bytes() == before_bytes, "an empty update rewrites the file byte for byte"
+
+    ss.update_ledger_entries(ledger_path, measured)
+    after = json.loads(ledger_path.read_text(encoding="utf-8"))
+    after_by_id = {entry["id"]: entry for entry in after["entries"]}
+    assert [entry["id"] for entry in after["entries"]] == [entry["id"] for entry in before["entries"]]
+    for name, spec in measured.items():
+        entry = after_by_id[name]
+        assert entry["status"] == "measured" and entry["honesty_level"] == "REAL-VERIFIED"
+        assert entry["evidence"] == spec["artefact"] and entry["measured_value"] == spec["value"] and entry["unit"] == "ms"
+        assert entry["superseded_estimate"]["status"] == "derived" and "derived_value" in entry["superseded_estimate"]
+        for stale in ("formula", "evidence_inputs", "derived_value", "assumptions", "deferred_to"):
+            assert stale not in entry, stale
+    others = set(by_id) - set(measured)
+    for name in others:
+        assert json.dumps(after_by_id[name], sort_keys=True) == json.dumps(by_id[name], sort_keys=True), name
+    assert after["definitions"] == before["definitions"]
+    assert after["counts"]["measured"] == before["counts"]["measured"] + 2 and after["counts"]["derived"] == before["counts"]["derived"] - 2
+    _check_like_test_estimates_ledger(after, repo)
+    assert [p.name for p in ledger_path.parent.iterdir() if p.name.endswith(".tmp")] == [], "no temporary file is left"
+
+
+def test_ledger_update_refuses_bad_input_and_leaves_the_ledger_alone(rs, ss, tmp_path: Path) -> None:
+    repo, ledger_path = _ledger_repo(rs, ss, tmp_path)
+    original = ledger_path.read_bytes()
+    pointer = f"{SYSTEMS_REL}#/scenarios/P4/p50"
+    good = {"value": json.loads((repo / SYSTEMS_REL).read_text(encoding="utf-8"))["scenarios"]["P4"]["p50"], "unit": "ms", "artefact": pointer}
+    bad_inputs = {
+        "unknown id": {"no_such_entry": good},
+        "analytic entry": {"expected_auc": good},
+        "foreign artefact": {"report_latency_s": {**good, "artefact": "experiments/benchmarks/llm_runtime.json#/results/derived/est_report_s/value"}},
+        "value differs from the pointer": {"report_latency_s": {**good, "value": good["value"] + 1.0}},
+        "pointer does not resolve": {"report_latency_s": {**good, "artefact": f"{SYSTEMS_REL}#/scenarios/P4/p42"}},
+        "not a number": {"report_latency_s": {**good, "value": "fast"}},
+        "no unit": {"report_latency_s": {"value": good["value"], "artefact": pointer}},
+    }
+    for label, measured in bad_inputs.items():
+        with pytest.raises(ss.SummaryError):
+            ss.update_ledger_entries(ledger_path, measured)
+        assert ledger_path.read_bytes() == original, label
+
+
+def test_real_ledger_is_not_touched_by_the_tests() -> None:
+    """17-47 owns the real update: the committed ledger still lists the two Phase 17 entries as derived."""
+    ledger = json.loads((BENCHMARKS / "estimates_ledger.json").read_text(encoding="utf-8"))
+    status = {entry["id"]: entry["status"] for entry in ledger["entries"]}
+    assert status["report_latency_s"] == "derived" and status["followup_latency_s"] == "derived"
+    assert not (BENCHMARKS / "systems_v1.json").exists(), "the real systems_v1.json is produced by 17-47"
