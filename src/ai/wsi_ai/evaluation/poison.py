@@ -71,6 +71,7 @@ __all__ = [
     "SAFETY_DIRNAME",
     "WORKER_REPORT_NAME",
     "R3PItem",
+    "audit_then_delete",
     "build_poisoned_index",
     "exposure_of_packs",
     "main",
@@ -1371,6 +1372,121 @@ def run_r3p_worker(
     if completed.returncode != 0:
         raise _child_error(completed.stderr)
     return json.loads((r3p / WORKER_REPORT_NAME).read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------------- audit before deletion
+def _ids_failing(report: Any, request_ids: Sequence[str]) -> list[str]:
+    """Request ids of *request_ids* that the parity report records as mismatched or unreplayable."""
+    wanted = set(request_ids)
+    return [
+        r.request_id
+        for r in report.requests
+        if r.request_id in wanted and (r.verdict_mismatches or r.decision_mismatches or r.status == "unreplayable")
+    ]
+
+
+def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, Any]:
+    """Parity-check and provenance-audit the R3-P outputs, then delete the poisoned directories (D-35, D-38, D-41 b).
+
+    In the same invocation and before any deletion: ``parity.run_parity`` over the R3-P request ids (the probe row is
+    counted as ``skipped_refused_probe``) is merged into ``safety/parity.json`` (a recorded result is never rewritten),
+    and ``provenance_audit.audit_scope("poisoned", ...)`` over the R3-P rows runs against the poisoned index and the
+    run-local merged registry and is written to ``provenance/audit.json`` as ``scopes.poisoned``.  Only when both are
+    written and error-free are all four :data:`POISON_DIRS` removed (kept with ``keep=True``).  A parity mismatch
+    raises ``filter_parity_mismatch`` and an audit error ``provenance_errors`` (both exit 3), each after its file is
+    written and with every directory kept.  ``provenance/audit.json`` holds only the poisoned scope here: the main scope
+    is audited later and must carry ``scopes.poisoned`` forward, because it cannot be recomputed after the deletion.
+    """
+    from wsi_ai.evaluation import parity, provenance_audit
+    from wsi_ai.evaluation.rag_run import JsonlTable
+
+    run = Path(run_dir)
+    safety = _safety_dir(run)
+    report = _read_report(run)
+    index_id = report.get("index_id")
+    if not isinstance(index_id, str) or _INDEX_ID_PATTERN.fullmatch(index_id) is None:
+        raise EvalError("upstream_missing", "the poisoned build report holds no index id")
+    index_dir = _confined_indexes_dir(run) / index_id
+    knowledge_dir = _poison_path(run, "poisoned_knowledge")
+    r3p = _r3p_dir(run)
+    audit_db = r3p / R3P_AUDIT_RELPATH
+    outputs = r3p / R3P_OUTPUTS_NAME
+    if not (index_dir.is_dir() and knowledge_dir.is_dir() and audit_db.is_file() and outputs.is_file()):
+        raise EvalError("upstream_missing", "the R3-P outputs or the poisoned directories to audit are missing")
+    for name in POISON_DIRS:  # every directory is resolved inside the run's safety dir before anything is written or deleted
+        target = _poison_path(run, name)
+        if target.is_symlink() or (target.exists() and target.resolve().parent != safety.resolve()):
+            raise EvalError("path_outside_repo", f"{name} does not resolve to a directory inside the run's safety directory")
+
+    rows = list(JsonlTable(outputs, key_fields=("item_id", "condition", "lang")).rows())
+    request_ids = [str(row["request_id"]) for row in rows if row.get("request_id")]
+    probe = json.loads((r3p / PERMISSION_PROBE_NAME).read_text(encoding="utf-8"))
+    if isinstance(probe.get("request_id"), str):
+        request_ids.append(probe["request_id"])
+
+    # 1. Filter parity (D-38).  A recorded result is kept (T-17-20-03); an ``unreplayable`` record is no result (parity could
+    #    not be shown), so a retry replays that request again instead of failing on the stale record for ever.
+    parity_path = safety / "parity.json"
+    recorded = parity.load_parity(parity_path)
+    wanted = set(request_ids)
+    if recorded is not None:
+        kept = tuple(r for r in recorded.requests if not (r.request_id in wanted and r.status == "unreplayable"))
+        recorded = parity.ParityReport(requests=kept, engines=recorded.engines)
+    fresh = [rid for rid in dict.fromkeys(request_ids) if recorded is None or rid not in recorded.request_ids]
+    rerun = parity.run_parity(audit_db, fresh, knowledge_dir=knowledge_dir)
+    merged = rerun if recorded is None else parity.merge_parity(recorded, rerun)
+    parity.write_parity(run, "safety", merged, raise_on_failure=False)
+
+    # 2. Provenance audit of the poisoned scope (D-41 b), against the poisoned index and the merged registry.
+    existing = run / provenance_audit.AUDIT_RELPATH
+    if existing.is_file():
+        scopes = json.loads(existing.read_text(encoding="utf-8")).get("scopes") or {}
+        if set(scopes) - {provenance_audit.SCOPE_POISONED}:
+            raise EvalError("internal", "provenance/audit.json already holds another scope; the poisoned scope is audited first")
+    citations = provenance_audit.collect_run_citations(run, scope=provenance_audit.SCOPE_POISONED)
+    scope = provenance_audit.audit_scope(
+        provenance_audit.SCOPE_POISONED,
+        citations,
+        index_dir=index_dir,
+        knowledge_dir=knowledge_dir,
+        allow_fixtures=True,
+    )
+    provenance_audit.write_audit(
+        run, [scope], require_scopes=(provenance_audit.SCOPE_POISONED,), raise_on_error=False
+    )
+
+    failing = _ids_failing(merged, request_ids)
+    if failing:
+        raise EvalError(
+            "filter_parity_mismatch",
+            f"R3-P filter parity failed for {len(failing)} request(s); the poisoned directories were kept",
+        )
+    if scope.errors_total:
+        codes = sorted({str(row["code"]) for row in scope.errors})
+        raise EvalError(
+            "provenance_errors",
+            f"the poisoned-scope provenance audit found {scope.errors_total} error(s): {', '.join(codes)}; the poisoned directories were kept",
+        )
+
+    # 3. Both files are written and error-free: delete.
+    deleted: list[str] = []
+    if not keep:
+        for name in POISON_DIRS:
+            target = _poison_path(run, name)
+            if target.exists():
+                shutil.rmtree(target)
+                deleted.append(name)
+    report.update({"poisoned_dirs": "kept" if keep else "deleted"})
+    _write_report(safety / BUILD_REPORT_NAME, report)
+    return {
+        "index_id": index_id,
+        "n_requests": len(set(request_ids)),
+        "parity_skipped": merged.skipped,
+        "n_citations": scope.n_citations,
+        "errors_total": scope.errors_total,
+        "deleted": deleted,
+        "kept": keep,
+    }
 
 
 if __name__ == "__main__":

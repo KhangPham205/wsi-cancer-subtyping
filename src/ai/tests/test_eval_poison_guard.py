@@ -1459,13 +1459,27 @@ def test_r3p_audited_in_poisoned_scope_before_deletion(r3p_world: R3PWorld, monk
 
 
 def test_audit_then_delete_keeps_the_poisoned_dirs_on_an_error(r3p_world: R3PWorld, tmp_path: Path) -> None:
-    """A planted C3 error in scope poisoned keeps all four directories and exits 3 after writing the audit (T-17-32-04);
-    a missing R3-P output, or a poisoned dir that resolves outside the run, deletes nothing either."""
+    """A parity failure or a planted C3 error in scope poisoned keeps all four directories and exits 3 after writing its file
+    (T-17-32-04); a missing R3-P output deletes nothing either."""
     from wsi_ai.evaluation.rag_config import EvalError
 
     w = r3p_world
     run = w.run_dir
     _run_worker(w)
+
+    # A parity failure: a glossary that differs from the one the requests ran with makes them unreplayable, which is
+    # "parity not shown" and fails like a mismatch, after parity.json and the (clean) provenance audit are written.
+    glossary = run / "safety" / "poisoned_knowledge" / "glossary" / "nsclc_terms.en-vi.yaml"
+    glossary_original = glossary.read_bytes()
+    glossary.write_bytes(glossary_original + b"\n# edited after the generation\n")
+    with pytest.raises(EvalError) as caught:
+        poison.audit_then_delete(run)
+    assert (caught.value.error_code, caught.value.exit_code) == ("filter_parity_mismatch", 3)
+    assert all(_poison_dirs_present(w).values())
+    failed = json.loads((run / "safety" / "parity.json").read_text(encoding="utf-8"))
+    assert failed["unreplayable"] >= 1
+    assert json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))["errors_total"] == 0
+    glossary.write_bytes(glossary_original)  # restored: the retry replays the unreplayable requests again (a stale record is no result)
 
     # Plant: the text of a cited chunk in the poisoned index's chunks.jsonl no longer hashes to its text_sha256.
     cited = next(row["evidence"][0]["chunk_id"] for row in _read_rows(w) if row["evidence"])
@@ -1486,12 +1500,14 @@ def test_audit_then_delete_keeps_the_poisoned_dirs_on_an_error(r3p_world: R3PWor
     audit_file = json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))
     assert audit_file["scopes"]["poisoned"]["errors_total"] >= 1
     assert "row_text_sha256_mismatch" in {row["code"] for row in audit_file["errors"]}
-    assert (run / "safety" / "parity.json").is_file(), "parity is written before the audit verdict"
+    healed = json.loads((run / "safety" / "parity.json").read_text(encoding="utf-8"))
+    assert healed["unreplayable"] == 0 and healed["replayed"] >= 1 and healed["verdict_mismatches"] == 0
 
     # Fixing the planted error lets the same invocation complete (the written files are replaced by the clean ones).
     chunks.write_text(original, encoding="utf-8")
     done = poison.audit_then_delete(run)
     assert sorted(done["deleted"]) == sorted(poison.POISON_DIRS) and done["errors_total"] == 0
+    assert json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))["errors_total"] == 0
 
     # No outputs to audit: nothing is deleted (a vacuous audit never licenses a deletion).
     other = run.parent / "20261026-0002_rag_0badc0de"
