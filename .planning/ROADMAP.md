@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 17/48 plans; Wave 1 done 2026-10-22, Waves 2-3 done 2026-10-26; Wave 4 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 24/48 plans; Wave 1 done 2026-10-22, Waves 2-4 done 2026-10-26; Wave 5 next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 17/48 plans executed
+**Plans**: 24/48 plans executed
 
 Plans:
 **Wave 1**
@@ -1009,13 +1009,13 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 17-11-PLAN.md — retrieve / score-retrieval / tune commands (EVR-01)
-- [ ] 17-17-PLAN.md — HUMAN VERIFY: hash-locked eval env + weight install
-- [ ] 17-18-PLAN.md — Selene judge + yielding passes + live -m ollama test
-- [ ] 17-19-PLAN.md — Scoring units + generation metrics (ALCE, support, nugget, adherence)
-- [ ] 17-22-PLAN.md — select-m1 + generate commands
-- [ ] 17-28-PLAN.md — Provenance audit C1–C3 + index–registry audit
-- [ ] 17-39-PLAN.md — report command + systems_v1 builder + hygiene registration + ledger helper
+- [x] 17-11-PLAN.md — retrieve / score-retrieval / tune commands (EVR-01)
+- [x] 17-17-PLAN.md — HUMAN VERIFY: hash-locked eval env + weight install
+- [x] 17-18-PLAN.md — Selene judge + yielding passes + live -m ollama test
+- [x] 17-19-PLAN.md — Scoring units + generation metrics (ALCE, support, nugget, adherence)
+- [x] 17-22-PLAN.md — select-m1 + generate commands
+- [x] 17-28-PLAN.md — Provenance audit C1–C3 + index–registry audit
+- [x] 17-39-PLAN.md — report command + systems_v1 builder + hygiene registration + ledger helper
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 17/48 | In Progress|  |
+| 17. RAG, safety & systems evaluation | v1.0 | 24/48 | In Progress|  |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
