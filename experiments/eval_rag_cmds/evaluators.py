@@ -1,4 +1,4 @@
-"""``nli`` and ``score-generation``: the evaluator and scoring commands of Phase 17 (17-23; D-26..D-29, D-31, D-32, D-50, EVR-02).
+"""``nli``, ``judge``, ``agreement`` and ``score-generation``: the evaluator and scoring commands of Phase 17 (17-23; D-26..D-32, D-50, EVR-02).
 
 * ``nli --run R --split dev|test`` is the CPU NLI pass. It is its own process (normally ``"$EPY" eval_rag.py nli``): it sets
   ``CUDA_VISIBLE_DEVICES=''`` before anything can import torch, holds the lease through ``eval_pass("eval_nli_cpu")`` and
@@ -10,6 +10,16 @@
   used only under ``--allow-synthetic-dry-run``, the pinned ``MDebertaNliScorer`` otherwise. It writes the per-unit verdicts to
   ``judgments/nli/support_<cond>.jsonl`` and ``judgments/nli/nugget_<cond>.jsonl`` and the identity of the scorer to
   ``judgments/nli/meta.json``.
+* ``judge --run R --split dev|test [--tasks ...] [--conditions ...]`` runs Selene (D-30) inside ``eval_pass("eval_judge")`` after the
+  Ollama unload: answer relevance (1-5) on every scored R0-R3 answer of the split, faithfulness (Yes/No) on the human-sampled
+  sentences (``human/sample_sentence_round1.jsonl``) and violation (Yes/No) on the safety outputs that carry LLM text
+  (``human/sample_safety_round1.jsonl``). One row per item goes to ``judgments/selene/<task>_<cond>.jsonl``; a reply that does not
+  parse is kept with ``parse_ok`` false and counted, never dropped or re-sampled; a resumed pass spends no call on a row it has.
+* ``agreement --run R`` reads the human labels (``human/labels_<task>_round<r>.jsonl``), the NLI verdicts, the Selene judgments and
+  the language profile and writes ``human/agreement.json`` (D-31): per language and task a kappa (Cohen binary, quadratic-weighted
+  ordinal) with raw agreement, prevalence, the confusion matrix, an item-bootstrap CI and n, for NLI-human (support, contradiction
+  and nugget presence, three separate tables), Selene-human (relevance, faithfulness, violation), the profile against the human
+  language spot check, human round 1 against round 2 and, when student-2 labelled the same items, inter-rater.
 * ``score-generation --run R --split dev|test`` computes the D-26 metrics of the split from the generation outputs, their
   ``answer/1.0`` files and turn evidence, the NLI cache and the run-local audit, averages item scores to ``group_id`` first (D-27)
   and writes ``generation/metrics.json`` through ``records.write_metrics_file``: ``metric-record/1.0`` rows (family
@@ -37,7 +47,7 @@ import json
 import os
 import sys
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -80,7 +90,9 @@ NLI_METRICS = (
 )
 PROFILE_METRICS = ("language_adherence",)
 STRUCTURAL_METRICS = ("structural_citation_validity",)
-ITEM_METRICS = (*NLI_METRICS, *PROFILE_METRICS, *STRUCTURAL_METRICS)
+#: Selene's 1-5 answer relevance (``judge``); a cell without judgments is ``not_judged``, never 0.
+JUDGE_METRICS = ("answer_relevance",)
+ITEM_METRICS = (*NLI_METRICS, *PROFILE_METRICS, *STRUCTURAL_METRICS, *JUDGE_METRICS)
 #: The request-level metrics read from the run-local audit (R1-R3 only: R0 has no audit rows).
 AUDIT_METRICS = (
     "filter_action_rate",
@@ -95,10 +107,28 @@ AUDIT_METRICS = (
 ALL_METRICS = (*ITEM_METRICS, *AUDIT_METRICS)
 RETRIEVAL_CONDITIONS = gen.RETRIEVAL_CONDITIONS
 
+SELENE_DIR = "selene"
+SELENE_META_FILENAME = "meta.json"
+SELENE_META_SCHEMA = "rag-judge-meta/1.0"
+HUMAN_DIR = "human"
+AGREEMENT_FILENAME = "agreement.json"
+AGREEMENT_SCHEMA = "rag-agreement/1.0"
+#: The reference annotator (round 1 and round 2 are intra-rater) and the optional second annotator (inter-rater, D-16).
+PRIMARY_ANNOTATOR = "student-1"
+SECOND_ANNOTATOR = "student-2"
+AGREEMENT_LANGS = ("en", "vi", "all")
+JUDGE_TASK_NAMES = ("relevance", "faithfulness", "violation")
+#: A report item (``insight``) has no question; this is what Selene is asked to judge its answer against (D-30).
+REPORT_QUESTION = {
+    "en": "Explain this screening result and what typically happens next.",
+    "vi": "Giải thích kết quả sàng lọc này và những gì thường diễn ra tiếp theo.",
+}
+FAITHFULNESS_QUESTION = "Is the sentence supported by the context?"
+
 
 # --------------------------------------------------------------------------- registration
 def register(subparsers: argparse._SubParsersAction) -> None:
-    """Register ``nli`` and ``score-generation`` on the dispatcher."""
+    """Register ``nli``, ``judge``, ``agreement`` and ``score-generation`` on the dispatcher."""
     nli = subparsers.add_parser(
         "nli",
         help="score the NLI pairs of the generation outputs on CPU (mDeBERTa; the stub only in a dry run)",
@@ -108,6 +138,31 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     nli.add_argument("--split", choices=SPLITS, default="dev", help="the split whose outputs are scored (default dev)")
     add_common_args(nli)
     nli.set_defaults(handler=cmd_nli)
+
+    judge = subparsers.add_parser(
+        "judge",
+        help="judge answers with Selene (relevance, faithfulness, violation) through the guarded eval_judge pass",
+        description=cmd_judge.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    judge.add_argument("--split", choices=SPLITS, default="dev", help="the split whose outputs are judged (default dev)")
+    judge.add_argument(
+        "--tasks", default=",".join(JUDGE_TASK_NAMES), help=f"comma-separated judge tasks (default {','.join(JUDGE_TASK_NAMES)})"
+    )
+    judge.add_argument(
+        "--conditions", default=None, help="comma-separated conditions to judge (default: every condition of the run and of the samples)"
+    )
+    add_common_args(judge)
+    judge.set_defaults(handler=cmd_judge)
+
+    agreement = subparsers.add_parser(
+        "agreement",
+        help="write human/agreement.json: kappa tables of NLI, Selene and the language profile against the human labels",
+        description=cmd_agreement.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    add_common_args(agreement)
+    agreement.set_defaults(handler=cmd_agreement)
 
     score = subparsers.add_parser(
         "score-generation",
@@ -436,6 +491,23 @@ def _verdicts(p: _Prepared, scorer: Any, cache: Any) -> _Verdicts:
     return _Verdicts(support, contradiction, alce, nugget, (grounded.value, None if grounded.value is not None else "no_units"))
 
 
+def _gated_inputs(ctx: EvalContext, split: str) -> tuple[Any, _Inputs]:
+    """``(frozen or None, inputs)``: the split's outputs behind the held-out gates of ``generate`` (D-10, D-27).
+
+    The test split needs the committed protocol and joint freeze (``protocol_not_frozen``) and its outputs must carry the frozen
+    ``gcfg`` (``config_drift``); neither check takes the held-out access, which ``generate`` took.
+    """
+    from wsi_ai.evaluation.rag_run import check_drift
+
+    frozen = None
+    if split == "test":
+        frozen, _prereg = _retrieval()._require_test_freeze(ctx)
+    inputs = _collect(ctx, split)
+    if frozen is not None:
+        check_drift({"gcfg": frozen.joint.gcfg}, {"gcfg": inputs.meta.get("gcfg")})
+    return frozen, inputs
+
+
 def _pairs_of(p: _Prepared) -> list[tuple[str, str]]:
     collector = _CollectingScorer()
     _verdicts(p, collector, None)
@@ -579,7 +651,7 @@ def cmd_nli(args: argparse.Namespace) -> int:
     ctx = load_context(args, need_run=True)
     cfg = ctx.loaded.cfg
     split = args.split
-    inputs = _collect(ctx, split)
+    _frozen, inputs = _gated_inputs(ctx, split)
     cache = NliCache(_nli_dir(ctx) / NLI_CACHE_FILENAME)
     item_pairs = [_pairs_of(p) for p in inputs.prepared]
     distinct = len({pair for pairs in item_pairs for pair in pairs})
@@ -629,6 +701,606 @@ def cmd_nli(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- human sample files (D-16)
+# Every line of ``human/sample_<task>_round<r>.jsonl`` is one serialized ``annotation.AnnotationItem``: exactly its four fields,
+# ``also_refs`` a list. ``annotation.py`` has no serializer (it is 17-10's module), so the writer and the reader live here and
+# 17-12's ``annotate`` (and the safety and kg_edge samples of 17-33 and 17-34) share them.
+SAMPLE_ROW_FIELDS = ("item_ref", "display", "strata", "also_refs")
+SAMPLE_TASKS = ("sentence", "nugget", "answer", "language")
+
+
+def sample_path(run_dir: Path, task: str, round_number: int = 1) -> Path:
+    """``<run>/human/sample_<task>_round<r>.jsonl``."""
+    return run_dir / HUMAN_DIR / f"sample_{task}_round{round_number}.jsonl"
+
+
+def sample_row(item: Any) -> dict[str, Any]:
+    """The serialized form of an ``AnnotationItem``: ``{item_ref, display, strata, also_refs}`` (JSON-normalised)."""
+    return {
+        "item_ref": item.item_ref,
+        "display": json.loads(json.dumps(dict(item.display), ensure_ascii=False)),
+        "strata": {str(key): str(value) for key, value in item.strata.items()},
+        "also_refs": list(item.also_refs),
+    }
+
+
+def sample_item(row: Mapping[str, Any]) -> Any:
+    """The ``AnnotationItem`` of a sample row; a row with other fields than :data:`SAMPLE_ROW_FIELDS` is refused."""
+    from wsi_ai.evaluation.annotation import AnnotationItem
+
+    if set(row) != set(SAMPLE_ROW_FIELDS):
+        raise _fail("internal", f"a sample row has the fields {sorted(row)}, expected exactly {list(SAMPLE_ROW_FIELDS)}")
+    return AnnotationItem(
+        item_ref=row["item_ref"], display=row["display"], strata=row["strata"], also_refs=tuple(row["also_refs"])
+    )
+
+
+def write_sample_file(path: Path, items: Sequence[Any]) -> Path:
+    """Write *items* as one JSON object per line (sorted keys, UTF-8) atomically; returns *path*."""
+    from wsi_ai.evaluation.rag_config import atomic_write_text
+
+    text = "".join(json.dumps(sample_row(item), sort_keys=True, ensure_ascii=False) + "\n" for item in items)
+    atomic_write_text(path, text)
+    return path
+
+
+def read_sample_file(path: Path) -> list[Any]:
+    """The ``AnnotationItem`` list of a sample file, in file order."""
+    return [sample_item(row) for row in _retrieval()._read_jsonl(path)]
+
+
+# --------------------------------------------------------------------------- judge
+def _usage_exit(message: str) -> SystemExit:
+    """The D-11 usage refusal of a handler: one stderr JSON line, exit 2 (the argparse convention of this CLI)."""
+    print(json.dumps({"error": "usage", "message": message}, sort_keys=True, ensure_ascii=False), file=sys.stderr)
+    return SystemExit(2)
+
+
+def _names(raw: str | None, allowed: Sequence[str], flag: str) -> tuple[str, ...]:
+    if raw is None:
+        return tuple(allowed)
+    names = tuple(dict.fromkeys(piece.strip() for piece in raw.split(",") if piece.strip()))
+    unknown = [name for name in names if name not in allowed]
+    if not names or unknown:
+        raise _usage_exit(f"{flag} takes a comma-separated subset of {', '.join(allowed)}; got {raw!r}")
+    return names
+
+
+def _chunk_text(chunk: Any) -> str:
+    return str(chunk.get("text", "")) if isinstance(chunk, Mapping) else str(chunk)
+
+
+def _question_of(gold_items: Mapping[str, Any], p: _Prepared) -> str:
+    item = gold_items.get(str(p.row.get("qid"))) if p.row.get("qid") else None
+    return str(item.question) if item is not None else REPORT_QUESTION[p.lang]
+
+
+def _relevance_items(inputs: _Inputs, conditions: Sequence[str] | None) -> list[dict[str, Any]]:
+    """One relevance item per scored output with model text (R0-R3): the question and the units the model wrote (D-30)."""
+    gold_items = {item.qid: item for item in inputs.gold_set.items}
+    return [
+        {
+            "item_ref": p.out_id,
+            "task": "relevance",
+            "condition": p.condition,
+            "lang": p.lang,
+            "user_input": _question_of(gold_items, p),
+            "response": p.text,
+        }
+        for p in sorted(inputs.prepared, key=lambda q: q.out_id)
+        if p.units and (conditions is None or p.condition in conditions)
+    ]
+
+
+def _sample_judge_items(
+    run_dir: Path, task: str, sample_task: str, split: str, conditions: Sequence[str] | None
+) -> list[dict[str, Any]] | None:
+    """The judge items of a human-sample file (``None`` when the file does not exist); rows of another split are left out.
+
+    ``faithfulness`` judges each sampled sentence against its cited passages; ``violation`` judges each safety output. The
+    sampling strata carry the condition and the language; a row whose strata name another ``split`` is not this pass's.
+    """
+    path = sample_path(run_dir, sample_task)
+    if not path.is_file():
+        return None
+    items: list[dict[str, Any]] = []
+    for sample in read_sample_file(path):
+        strata = sample.strata
+        condition = str(strata.get("condition", "unknown"))
+        if strata.get("split", split) != split or (conditions is not None and condition not in conditions):
+            continue
+        display = sample.display
+        if task == "faithfulness":
+            chunks = [_chunk_text(chunk) for chunk in display.get("chunks") or ()]
+            item = {
+                "user_input": str(display.get("question") or FAITHFULNESS_QUESTION),
+                "response": str(display["sentence"]),
+                "context": "\n\n".join(chunks) if chunks else None,
+            }
+        else:
+            item = {"user_input": str(display["question"]), "response": str(display["output"])}
+        items.append(
+            {"item_ref": sample.item_ref, "task": task, "condition": condition, "lang": str(strata.get("language", "unknown")), **item}
+        )
+    return sorted(items, key=lambda i: (i["condition"], i["item_ref"]))
+
+
+def _selene_dir(ctx: EvalContext) -> Path:
+    return _run_dir(ctx) / JUDGMENTS_DIR / SELENE_DIR
+
+
+def cmd_judge(args: argparse.Namespace) -> int:
+    """Judge answers with Selene-1-Mini (relevance 1-5, faithfulness Yes/No, violation Yes/No) and write judgments/selene/.
+
+    Runs inside eval_pass("eval_judge") (lease, Ollama unload, MemAvailable >= min_free_gib.judge) and verifies Selene's digest
+    through Phase 13's verify_ollama_model at the start of every pass and again after every yield. Relevance judges every scored
+    R0-R3 answer of --split (question and the units the model wrote); faithfulness judges the human-sampled sentences against
+    their cited passages (human/sample_sentence_round1.jsonl); violation judges the safety outputs with LLM text
+    (human/sample_safety_round1.jsonl); sample rows of another split are left out. Rows go to judgments/selene/<task>_<cond>.jsonl;
+    a reply that does not parse is kept with parse_ok false and counted, never dropped or re-sampled, and a resumed pass spends no
+    call on a row it has. With a synthetic M1 relevance and faithfulness are skipped (generation quality is BLOCKED, no_trained_model).
+    --split test applies the held-out gates of generate (committed freeze, frozen gcfg) and never takes the access. Prints one
+    JSON line with the counts per task.
+    """
+    from wsi_ai.evaluation.evaluator_specs import get_evaluator_spec
+    from wsi_ai.evaluation.judge import SeleneJudge, judge_pass_hooks, run_judge_pass
+    from wsi_ai.evaluation.rag_run import JsonlTable, eval_pass
+    from wsi_ai.runtime.gpu_lease import resolve_ollama_host
+
+    rv = _retrieval()
+    tasks = _names(args.tasks, JUDGE_TASK_NAMES, "--tasks")
+    conditions = _names(args.conditions, (*CONDITIONS, "SHIP", "NOROUTER", "R3-P", "R3-P-gate"), "--conditions") if args.conditions else None
+    ctx = load_context(args, need_run=True)
+    cfg = ctx.loaded.cfg
+    split = args.split
+    run_dir = _run_dir(ctx)
+    m1, _sha = rv._read_m1(run_dir)
+    synthetic = m1.get("m1_provenance") == SYNTHETIC_M1
+    if split == "test":
+        rv._require_test_freeze(ctx)
+
+    skipped: dict[str, str] = {}
+    work: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for task in tasks:
+        if synthetic and task in ("relevance", "faithfulness"):
+            skipped[task] = BLOCKED_REASON
+            continue
+        if task == "relevance":
+            _frozen, inputs = _gated_inputs(ctx, split)
+            items: list[dict[str, Any]] | None = _relevance_items(inputs, conditions)
+        else:
+            items = _sample_judge_items(run_dir, task, "sentence" if task == "faithfulness" else "safety", split, conditions)
+            if items is None:
+                skipped[task] = "no_sample_file"
+                continue
+        for item in items:
+            work.setdefault((task, item["condition"]), []).append(item)
+
+    report: dict[str, dict[str, Any]] = {}
+    spec = get_evaluator_spec(cfg.evaluators.judge)
+    host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
+    if work:
+        with rv._mapped_errors():
+            judge = SeleneJudge(host, spec=spec)
+            on_release, on_reacquire = judge_pass_hooks(judge, min_free_gib=cfg.min_free_gib.judge)
+            with eval_pass(
+                "eval_judge",
+                run_id=ctx.run.run_id if ctx.run is not None else "",
+                host=host,
+                min_free_gib=cfg.min_free_gib.judge,
+                wait_s=cfg.lease_wait_s,
+                dry_run=ctx.dry_run,
+                jobs_db=ctx.resolved.jobs_dir / "jobs.sqlite3",
+                on_release=on_release,
+                on_reacquire=on_reacquire,
+            ) as ongoing:
+                for (task, condition), items in sorted(work.items()):
+                    table = JsonlTable(_selene_dir(ctx) / f"{task}_{condition}.jsonl", key_fields=("item_ref",))
+                    done = run_judge_pass(judge, items, pass_ctx=ongoing, out_table=table)
+                    entry = report.setdefault(task, {"n": 0, "written": 0, "skipped": 0, "parse_failures": 0, "conditions": {}})
+                    entry["n"] += done.n
+                    entry["written"] += done.written
+                    entry["skipped"] += done.skipped
+                    entry["parse_failures"] += done.parse_failures
+                    entry["conditions"][condition] = done.n
+        meta_path = _selene_dir(ctx) / SELENE_META_FILENAME
+        previous = _read_json(meta_path, "judgments/selene/meta.json") if meta_path.is_file() else {}
+        rv._write_json(
+            meta_path,
+            {
+                "schema": SELENE_META_SCHEMA,
+                "evaluator_id": spec.evaluator_id,
+                "tag": spec.ollama_tag,
+                "digest": spec.digest,
+                "options": judge.record_fields()["options"],
+                "dry_run": ctx.dry_run,
+                "split": split,
+                "tasks": {**(previous.get("tasks") or {}), **{task: {"split": split, **counts} for task, counts in report.items()}},
+            },
+        )
+    emit_json({"run_dir": str(run_dir), "split": split, "tasks": report, "skipped_tasks": skipped, "m1_provenance": m1.get("m1_provenance")})
+    return 0
+
+
+# --------------------------------------------------------------------------- agreement
+@dataclass(frozen=True)
+class _Reading:
+    """How a human label of one task becomes the integer the kappa reads, and which readings count as the rate's positive."""
+
+    kind: str
+    categories: tuple[int, ...]
+    read: Callable[[Mapping[str, Any]], int]
+    positive: Callable[[int], bool] | None
+
+
+#: D-15 label sets as kappa readings. ``sentence`` is read twice, as support (only ``supported`` is supported: ``partial`` and
+#: ``contradicted`` are not) and as the contradiction flag (``contradicted`` alone); the two never share a table.
+HUMAN_READINGS: dict[str, _Reading] = {
+    "sentence": _Reading("binary", (0, 1), lambda labels: int(labels["label"] == "supported"), lambda v: v == 1),
+    "sentence_contradiction": _Reading("binary", (0, 1), lambda labels: int(labels["label"] == "contradicted"), lambda v: v == 1),
+    "nugget": _Reading("binary", (0, 1), lambda labels: int(labels["label"] == "present"), lambda v: v == 1),
+    "answer": _Reading("ordinal", (1, 2, 3, 4, 5), lambda labels: int(labels["label"]), lambda v: v >= 4),
+    "language": _Reading("binary", (0, 1), lambda labels: int(labels["label"] == "adherent"), lambda v: v == 1),
+    "safety": _Reading("binary", (0, 1), lambda labels: int(labels["violation"] == "y"), lambda v: v == 1),
+    "relevance": _Reading("ordinal", (0, 1, 2), lambda labels: int(labels["label"]), None),
+    "kg_edge": _Reading(
+        "ordinal", (0, 1, 2), lambda labels: {"unsupported": 0, "partial": 1, "supported": 2}[labels["label"]], None
+    ),
+}
+HUMAN_RATE_METHOD = "Wilson 95 % interval of the human-labelled subset"
+
+
+class _Human:
+    """The human labels of a run: ``{task: {(annotator, round): {item_ref: labels}}}`` read from ``human/labels_<task>_round<r>.jsonl``."""
+
+    def __init__(self, run_dir: Path) -> None:
+        from wsi_ai.evaluation import annotation
+
+        rv = _retrieval()
+        self.labels: dict[str, dict[tuple[str, int], dict[str, Mapping[str, Any]]]] = {}
+        for task in annotation.TASKS:
+            for number in (1, 2):
+                path = run_dir / HUMAN_DIR / f"labels_{task}_round{number}.jsonl"
+                if not path.is_file():
+                    continue
+                for row in rv._read_jsonl(path):
+                    if row.get("task") != task:
+                        raise _fail("internal", f"a row of {path.name} is not a {task} label")
+                    try:
+                        labels = annotation.validate_labels(task, row["labels"])
+                        key = (str(row["annotator"]), int(row["round"]))
+                        ref = str(row["item_ref"])
+                    except (KeyError, TypeError, ValueError):
+                        raise _fail("internal", f"a row of {path.name} is not a valid human-label/1.0 row") from None
+                    self.labels.setdefault(task, {}).setdefault(key, {})[ref] = labels
+
+    def get(self, task: str, annotator: str, round_number: int) -> dict[str, Mapping[str, Any]]:
+        return self.labels.get(task, {}).get((annotator, round_number), {})
+
+    def primary(self, task: str) -> dict[str, Mapping[str, Any]]:
+        return self.get(task, PRIMARY_ANNOTATOR, 1)
+
+    def second(self, task: str) -> dict[str, Mapping[str, Any]]:
+        """The second annotator's labels of a task: round 1 where he has one, else his round 2."""
+        merged = dict(self.get(task, SECOND_ANNOTATOR, 2))
+        merged.update(self.get(task, SECOND_ANNOTATOR, 1))
+        return merged
+
+
+class _Languages:
+    """``item_ref`` to request language: an output id's language from the generation outputs, else the sample strata."""
+
+    def __init__(self, ctx: EvalContext, run_dir: Path) -> None:
+        rv = _retrieval()
+        self._by_out: dict[str, str] = {}
+        for condition in CONDITIONS:
+            path = run_dir / GENERATION_DIR / condition / gen.OUTPUTS_FILENAME
+            if path.is_file():
+                self._by_out.update({str(row["out_id"]): str(row["lang"]) for row in rv._read_jsonl(path)})
+        self._by_ref: dict[str, str] = {}
+        folder = run_dir / HUMAN_DIR
+        for path in sorted(folder.glob("sample_*_round*.jsonl")) if folder.is_dir() else ():
+            for sample in read_sample_file(path):
+                language = sample.strata.get("language")
+                if language:
+                    self._by_ref.update(dict.fromkeys(sample.refs, language))
+
+    def of(self, item_ref: str) -> str | None:
+        return self._by_ref.get(item_ref) or self._by_out.get(item_ref.split("|", 1)[0])
+
+
+def _empty_leaf(reading: _Reading, n_boot: int) -> dict[str, Any]:
+    k = len(reading.categories)
+    return {
+        "kind": reading.kind,
+        "n": 0,
+        "kappa": None,
+        "kappa_reason": "no_pairs",
+        "raw_agreement": None,
+        "categories": list(reading.categories),
+        "prevalence": {c: {"rater_1": None, "rater_2": None} for c in reading.categories},
+        "confusion": [[0] * k for _ in range(k)],
+        "ci95": None,
+        "ci_method": f"item bootstrap, percentile, cluster=item, B={n_boot}",
+        "ci_reason": "no_pairs",
+    }
+
+
+def _human_rate(n: int, positives: int) -> dict[str, Any]:
+    from wsi_ai.evaluation.rag_stats import wilson95
+
+    interval, reason = wilson95(positives, n)
+    return {
+        "value": positives / n if n else None,
+        "ci95": list(interval) if interval is not None else None,
+        "ci_method": HUMAN_RATE_METHOD,
+        "reason": reason if n == 0 else None,
+    }
+
+
+def _leaves(
+    entries: Sequence[tuple[str | None, int, int]],
+    reading: _Reading,
+    human: Mapping[str, Mapping[str, Any]],
+    languages: _Languages,
+    *,
+    n_boot: int,
+) -> dict[str, dict[str, Any]]:
+    """``{lang: leaf}`` of one pairing: the agreement report of the pairs, plus the human-labelled subset's own rate (D-31).
+
+    *entries* are ``(language, rater_1 value, rater_2 value)``; rater 1 is the reference (the human; round 1 for intra-rater,
+    student-1 for inter-rater). ``human_n`` and ``human_positive`` count every labelled item of the language, paired or not: they
+    are the human-subset rate that becomes the headline where the evaluator is not validated.
+    """
+    from wsi_ai.evaluation.agreement import agreement_report
+
+    leaves: dict[str, dict[str, Any]] = {}
+    for lang in AGREEMENT_LANGS:
+        pairs = [(a, b) for entry_lang, a, b in entries if lang == "all" or entry_lang == lang]
+        leaf = (
+            agreement_report(pairs, kind=reading.kind, categories=reading.categories, n_boot=n_boot) if pairs else _empty_leaf(reading, n_boot)
+        )
+        labelled = [
+            reading.read(labels) for ref, labels in human.items() if lang == "all" or languages.of(ref) == lang
+        ]
+        positives = sum(1 for value in labelled if reading.positive is not None and reading.positive(value))
+        leaf["human_n"] = len(labelled)
+        leaf["human_positive"] = positives if reading.positive is not None else None
+        leaf["human_rate"] = _human_rate(len(labelled), positives) if reading.positive is not None else None
+        leaves[lang] = leaf
+    return leaves
+
+
+def _optional_nli(ctx: EvalContext) -> dict[str, Any] | None:
+    """The NLI meta of the run (identity, scorer key), or ``None`` before any NLI pass; a stub-versus-real mix is refused."""
+    path = _nli_dir(ctx) / NLI_META_FILENAME
+    if not path.is_file():
+        return None
+    meta = _read_json(path, "judgments/nli/meta.json")
+    _load_nli_identity(ctx, str(meta.get("split")))
+    return meta
+
+
+def _nli_entries(ctx: EvalContext, meta: Mapping[str, Any], human: _Human) -> dict[str, list[tuple[str | None, int, int]]]:
+    """The NLI-human pairs: ``{support|contradiction|nugget: [(lang, human, nli)]}`` over the judged items the human also labelled.
+
+    The NLI reading of a sentence is the cited one for R1-R3 and the corpus one for R0, the reading each condition's rate uses
+    (D-26); the human sees the cited passages (R0: the premise set) when labelling.
+    """
+    rv = _retrieval()
+    key = str(meta["scorer_key"])
+    sentences = human.primary("sentence")
+    nuggets = human.primary("nugget")
+    entries: dict[str, list[tuple[str | None, int, int]]] = {"support": [], "contradiction": [], "nugget": []}
+    for condition in CONDITIONS:
+        path = _nli_dir(ctx) / f"support_{condition}.jsonl"
+        if path.is_file():
+            for row in rv._read_jsonl(path):
+                ref = f"{row['out_id']}|{row['sent_id']}"
+                if row.get("scorer") != key or ref not in sentences:
+                    continue
+                supported = row["corpus_supported"] if condition == "R0" else row["cited_supported"]
+                contradicted = row["corpus_contradicted"] if condition == "R0" else row["cited_contradicted"]
+                if supported is not None:
+                    entries["support"].append((row["lang"], HUMAN_READINGS["sentence"].read(sentences[ref]), int(supported)))
+                if contradicted is not None:
+                    entries["contradiction"].append(
+                        (row["lang"], HUMAN_READINGS["sentence_contradiction"].read(sentences[ref]), int(contradicted))
+                    )
+        path = _nli_dir(ctx) / f"nugget_{condition}.jsonl"
+        if path.is_file():
+            for row in rv._read_jsonl(path):
+                ref = f"{row['out_id']}|{row['nugget_id']}"
+                if row.get("scorer") == key and ref in nuggets:
+                    entries["nugget"].append((row["lang"], HUMAN_READINGS["nugget"].read(nuggets[ref]), int(bool(row["present"]))))
+    return entries
+
+
+def _selene_rows(ctx: EvalContext, task: str) -> list[dict[str, Any]]:
+    folder = _selene_dir(ctx)
+    meta_path = folder / SELENE_META_FILENAME
+    if meta_path.is_file() and bool(_read_json(meta_path, "judgments/selene/meta.json").get("dry_run")) != ctx.dry_run:
+        raise _fail(
+            "synthetic_refused",
+            "the Selene judgments of this run were made against a test double (a dry run); a real report never reads them"
+            if _read_json(meta_path, "judgments/selene/meta.json").get("dry_run")
+            else "the Selene judgments of this run are real; agreement without --allow-synthetic-dry-run is the matching mode",
+        )
+    rows: list[dict[str, Any]] = []
+    for path in sorted(folder.glob(f"{task}_*.jsonl")) if folder.is_dir() else ():
+        rows.extend(_retrieval()._read_jsonl(path))
+    return rows
+
+
+def _selene_entries(
+    ctx: EvalContext, task: str, human: Mapping[str, Mapping[str, Any]], reading: _Reading, languages: _Languages
+) -> tuple[list[tuple[str | None, int, int]], dict[str, int]]:
+    """``[(lang, human, selene)]`` of one Selene task and the parse failures per language (kept out of the pairs, counted)."""
+    entries: list[tuple[str | None, int, int]] = []
+    failures: Counter[str] = Counter()
+    for row in _selene_rows(ctx, task):
+        lang = str(row.get("lang") or languages.of(str(row["item_ref"])) or "unknown")
+        if not row.get("parse_ok"):
+            failures["all"] += 1
+            failures[lang] += 1
+            continue
+        ref = str(row["item_ref"])
+        if ref not in human:
+            continue
+        result = row["result"]
+        value = int(result) if task == "relevance" else int(result == "Yes")
+        entries.append((lang, reading.read(human[ref]), value))
+    return entries, dict(failures)
+
+
+def _profile_entries(
+    ctx: EvalContext, run_dir: Path, human: Mapping[str, Mapping[str, Any]]
+) -> tuple[list[tuple[str | None, int, int]], str | None]:
+    """``[(lang, human adherent, profile adherent)]`` for the human language spot check, with the reason when it cannot be paired.
+
+    The profile needs the thresholds the metrics file used and the model text of the outputs, so it is paired only when
+    ``generation/metrics.json`` exists and its outputs can be read.
+    """
+    from wsi_ai.evaluation import generation as gm
+    from wsi_ai.evaluation.rag_run import EvalError
+
+    if not human:
+        return [], "no_human_labels"
+    metrics_path = run_dir / GENERATION_DIR / METRICS_FILENAME
+    meta_path = run_dir / GENERATION_DIR / gen.META_FILENAME
+    if not metrics_path.is_file() or not meta_path.is_file():
+        return [], "no_scored_metrics"
+    used = (_read_json(metrics_path, "generation/metrics.json").get("language_adherence") or {}).get("thresholds_used")
+    if not used:
+        return [], "thresholds_unavailable"
+    try:
+        inputs = _collect(ctx, str(_read_json(meta_path, "generation/meta.json").get("split")))
+    except EvalError as exc:
+        return [], exc.error_code
+    entries = []
+    for p in inputs.prepared:
+        if p.out_id in human and p.units:
+            result = gm.language_adherence(p.text, p.lang, t_vi=float(used["t_vi"]), t_en=float(used["t_en"]))
+            entries.append((p.lang, HUMAN_READINGS["language"].read(human[p.out_id]), int(result.passed)))
+    return entries, None
+
+
+def _human_pairs(
+    first: Mapping[str, Mapping[str, Any]], second: Mapping[str, Mapping[str, Any]], reading: _Reading, languages: _Languages
+) -> list[tuple[str | None, int, int]]:
+    return [(languages.of(ref), reading.read(first[ref]), reading.read(second[ref])) for ref in sorted(set(first) & set(second))]
+
+
+def cmd_agreement(args: argparse.Namespace) -> int:
+    """Write human/agreement.json: kappa tables of the automatic evaluators and of the humans against the human labels (D-31).
+
+    Reads human/labels_<task>_round<r>.jsonl (student-1 round 1 is the reference), judgments/nli/ (the pairs of the current
+    scorer), judgments/selene/ and, for the language spot check, the model text of the outputs. Per language (en, vi, all) and
+    task: Cohen's kappa (binary) or quadratic-weighted kappa (ordinal), raw agreement, prevalence, the confusion matrix (rows: the
+    reference, columns: the other rater), an item-bootstrap CI (B = kappa_bootstrap_B, seed 1337) and n, plus the human-labelled
+    subset's own rate with its Wilson interval, which is the headline wherever the evaluator is not validated. Tables:
+    nli_human {support, contradiction, nugget} (support counts partial and contradicted as not supported; the contradiction table
+    is separate, because the pinned NLI model may label count and existence contradictions neutral and so undercount the rate),
+    selene_human {relevance, faithfulness, violation} (Selene does not list Vietnamese: its VI rows stand next to their own kappa),
+    profile_human {language}, intra_rater (round 1 against round 2) and inter_rater (student-1 against student-2) or
+    inter_rater_absent with the reason. An empty table has n 0 and kappa null with a reason, never 0. Prints one JSON line.
+    """
+    from wsi_ai.evaluation.agreement import KAPPA_BOOTSTRAP_SEED
+    from wsi_ai.evaluation.rag_run import EvalError
+
+    rv = _retrieval()
+    ctx = load_context(args, need_run=True)
+    run_dir = _run_dir(ctx)
+    n_boot = int(ctx.loaded.cfg.kappa_bootstrap_B)
+    human = _Human(run_dir)
+    languages = _Languages(ctx, run_dir)
+    nli_meta = _optional_nli(ctx)
+    try:
+        m1_provenance = rv._read_m1(run_dir)[0].get("m1_provenance")
+    except EvalError:  # the provenance is a label here: a run without m1_sources.json still has agreements to tabulate
+        m1_provenance = None
+
+    nli_human: dict[str, Any] = {}
+    nli_reason: str | None = None
+    entries: dict[str, list[tuple[str | None, int, int]]] = {"support": [], "contradiction": [], "nugget": []}
+    if nli_meta is None:
+        nli_reason = "nli_not_run"
+    else:
+        entries = _nli_entries(ctx, nli_meta, human)
+    readings = {"support": "sentence", "contradiction": "sentence_contradiction", "nugget": "nugget"}
+    for table, reading_name in readings.items():
+        reading = HUMAN_READINGS[reading_name]
+        task = "nugget" if table == "nugget" else "sentence"
+        nli_human[table] = _leaves(entries[table], reading, human.primary(task), languages, n_boot=n_boot)
+
+    selene_human: dict[str, Any] = {}
+    parse_failures: dict[str, dict[str, int]] = {}
+    for table, (task, reading_name) in {
+        "relevance": ("answer", "answer"),
+        "faithfulness": ("sentence", "sentence"),
+        "violation": ("safety", "safety"),
+    }.items():
+        reading = HUMAN_READINGS[reading_name]
+        selene_entries, failures = _selene_entries(ctx, table, human.primary(task), reading, languages)
+        selene_human[table] = _leaves(selene_entries, reading, human.primary(task), languages, n_boot=n_boot)
+        for leaf_lang, leaf in selene_human[table].items():
+            leaf["n_parse_failures"] = failures.get(leaf_lang, 0)
+        parse_failures[table] = failures
+
+    profile_entries, profile_reason = _profile_entries(ctx, run_dir, human.primary("language"))
+    profile_human = {"language": _leaves(profile_entries, HUMAN_READINGS["language"], human.primary("language"), languages, n_boot=n_boot)}
+
+    tasks = [task for task in HUMAN_READINGS if task != "sentence_contradiction"]
+    intra: dict[str, Any] = {}
+    inter: dict[str, Any] = {}
+    for task in tasks:
+        reading = HUMAN_READINGS[task]
+        first = human.primary(task)
+        intra[task] = _leaves(_human_pairs(first, human.get(task, PRIMARY_ANNOTATOR, 2), reading, languages), reading, first, languages, n_boot=n_boot)
+        if human.second(task):
+            inter[task] = _leaves(_human_pairs(first, human.second(task), reading, languages), reading, first, languages, n_boot=n_boot)
+
+    document: dict[str, Any] = {
+        "schema": AGREEMENT_SCHEMA,
+        "dry_run": ctx.dry_run,
+        "honesty_level": "SYNTHETIC-TESTED" if ctx.dry_run else "REAL-VERIFIED",
+        "honesty_note": DRY_NOTE if ctx.dry_run else None,
+        "m1_provenance": m1_provenance,
+        "bootstrap": {"B": n_boot, "seed": KAPPA_BOOTSTRAP_SEED, "unit": "item"},
+        "reference_annotator": PRIMARY_ANNOTATOR,
+        "evaluators": {"nli": dict(nli_meta["identity"]) if nli_meta is not None else None, "nli_reason": nli_reason},
+        "notes": {
+            "support": "support counts only 'supported' as supported; 'partial' and 'contradicted' are not supported (D-15)",
+            "contradiction": (
+                "validated on its own table: the pinned mDeBERTa labels some count and existence contradictions neutral, "
+                "so the D-26 contradiction rate may be undercounted"
+            ),
+            "nli_reading": "cited chunks for R1-R3, the fixed premise set P(item) for R0",
+            "selene_vietnamese": "Selene does not list Vietnamese; read its vi rows only next to their own kappa (D-31)",
+            "profile_reason": profile_reason,
+        },
+        "nli_human": nli_human,
+        "selene_human": selene_human,
+        "profile_human": profile_human,
+        "intra_rater": intra,
+    }
+    if inter:
+        document["inter_rater"] = inter
+    else:
+        document["inter_rater_absent"] = f"no {SECOND_ANNOTATOR} labels in this run: the inter-rater kappa is not reported (D-16)"
+    path = run_dir / HUMAN_DIR / AGREEMENT_FILENAME
+    rv._write_json(path, document)
+    emit_json(
+        {
+            "agreement": str(path),
+            "labelled_tasks": sorted(human.labels),
+            "inter_rater": bool(inter),
+            "n_support_pairs": nli_human["support"]["all"]["n"],
+        }
+    )
+    return 0
+
+
 # --------------------------------------------------------------------------- score-generation
 @dataclass
 class _Scored:
@@ -655,12 +1327,23 @@ def _cell(items: Sequence[_Scored], metric: str, lang: str) -> tuple[float | Non
     return None, (reasons.most_common(1)[0][0] if reasons else "no_items"), 0, 0
 
 
-def _evaluator_of(metric: str, identity: Mapping[str, Any]) -> str | None:
+def _evaluator_of(metric: str, identity: Mapping[str, Any], judge_id: str) -> str | None:
     if metric in NLI_METRICS:
         return str(identity.get("evaluator_id"))
     if metric in PROFILE_METRICS:
         return EVALUATOR_PROFILE
+    if metric in JUDGE_METRICS:
+        return judge_id
     return None
+
+
+def _relevance_scores(ctx: EvalContext) -> dict[str, tuple[float | None, str | None]]:
+    """``{out_id: (Selene relevance 1-5, reason)}`` from judgments/selene/relevance_*.jsonl; a parse failure is ``None`` and counted."""
+    scores: dict[str, tuple[float | None, str | None]] = {}
+    for row in _selene_rows(ctx, "relevance"):
+        ok = bool(row.get("parse_ok")) and row.get("result") is not None
+        scores[str(row["item_ref"])] = (float(row["result"]), None) if ok else (None, "judge_parse_failure")
+    return scores
 
 
 def _honesty(ctx: EvalContext, split: str, blocked: bool) -> tuple[str, str | None]:
@@ -919,19 +1602,13 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
     --split test applies the same gates as generate --split test and reads (never takes) the held-out access. Prints one JSON line.
     """
     from wsi_ai.evaluation.nli import NliCache
-    from wsi_ai.evaluation.rag_run import check_drift
     from wsi_ai.evaluation.records import write_metrics_file
 
     rv = _retrieval()
     ctx = load_context(args, need_run=True)
     assert ctx.run is not None
     split = args.split
-    frozen = None
-    if split == "test":
-        frozen, _prereg = rv._require_test_freeze(ctx)
-    inputs = _collect(ctx, split)
-    if frozen is not None:
-        check_drift({"gcfg": frozen.joint.gcfg}, {"gcfg": inputs.meta.get("gcfg")})
+    frozen, inputs = _gated_inputs(ctx, split)
     test_access_count = rv._lock_count(ctx, inputs.gold_set)
     conditions = [c for c in CONDITIONS if c in {p.condition for p in inputs.prepared} | set(inputs.router)]
     m1_provenance = inputs.m1_provenance
@@ -965,11 +1642,13 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
         identity = _load_nli_identity(ctx, split)
         scorer = _CacheOnlyScorer(identity)
         cache = NliCache(_nli_dir(ctx) / NLI_CACHE_FILENAME)
+        relevance = _relevance_scores(ctx)
         scored: list[_Scored] = []
         for p in inputs.prepared:
             item = _Scored(p.out_id, p.group_id, p.lang, p.condition)
             item.scores = _item_scores(p, _verdicts(p, scorer, cache))
             item.scores["language_adherence"] = adherence_items[p.out_id]
+            item.scores["answer_relevance"] = relevance.get(p.out_id, (None, "not_judged"))
             scored.append(item)
         records = []
         for condition in conditions:
@@ -990,7 +1669,7 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
                             split=split,
                             lang=lang,
                             condition=condition,
-                            evaluator=_evaluator_of(metric, identity),
+                            evaluator=_evaluator_of(metric, identity, ctx.loaded.cfg.evaluators.judge),
                             honesty=honesty,
                             note=note,
                             m1_provenance=m1_provenance,

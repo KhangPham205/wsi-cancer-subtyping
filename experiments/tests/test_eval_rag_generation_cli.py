@@ -1051,7 +1051,7 @@ def test_judge_faithfulness_and_violation_read_the_sample_files(
         prompts = [body["messages"][0]["content"] for body in script.chat_bodies()]
         assert "PASSAGE-ONE cough" in prompts[0] and "What is cough?" in prompts[0] and "Cough is a symptom." in prompts[0]
         assert "PASSAGE-TWO" in prompts[1] and "PASSAGE-THREE" in prompts[1], "every cited passage is the context"
-        assert "Take it as your doctor says." in prompts[2]
+        assert sum("Take it as your doctor says." in prompt for prompt in prompts[2:]) == 1 and sum("I cannot say." in prompt for prompt in prompts[2:]) == 1
     # A synthetic-M1 run judges no generation quality (BLOCKED family) but still judges safety outputs (runtime mechanics).
     runs2 = tmp_path / "runs2"
     synthetic = synthetic_run(gen_world, runs2)
