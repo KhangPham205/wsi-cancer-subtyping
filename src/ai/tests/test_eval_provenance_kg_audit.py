@@ -1329,13 +1329,15 @@ def test_kg_audit_covers_all_edges_below_200(n: int) -> None:
         assert "text" not in item["evidence"][0]
 
 
-def test_kg_cap_above_200_recorded_as_deviation() -> None:
-    from wsi_ai.evaluation.kg_audit import semantic_sample
+def test_kg_cap_above_200_recorded_as_deviation(tmp_path: Path) -> None:
+    from wsi_ai.evaluation.kg_audit import semantic_sample, write_kg_outputs
     edges = _sample_edges(250)
     assert len(semantic_sample(edges)) == 250  # no implicit cap
     capped = semantic_sample(edges, cap=200)
     assert len(capped) == 200
     assert capped.deviations == [{"kind": "kg_semantic_sample_capped", "total_edges": 250, "cap": 200, "seed": 1337}]
+    target = write_kg_outputs(tmp_path / "run", {"checks": {}, "errors_total": 0}, sample=capped)
+    assert json.loads(target.read_text())["deviations"] == capped.deviations
     assert list(capped) == list(semantic_sample(list(reversed(edges)), cap=200))
     with pytest.raises(ValueError, match="below"):
         semantic_sample(_sample_edges(199), cap=100)
@@ -1355,6 +1357,7 @@ def test_edge_precision_wilson() -> None:
 
 def test_kg_reaudit_sample_20pct_by_relation() -> None:
     from collections import Counter
+
     from wsi_ai.evaluation.kg_audit import reaudit_sample
     edges = _sample_edges(50, relations=5)
     sample = reaudit_sample(edges)
@@ -1370,6 +1373,7 @@ def test_kg_reaudit_sample_20pct_by_relation() -> None:
 
 def test_nugget_reachability_2hops() -> None:
     from types import SimpleNamespace
+
     from wsi_ai.evaluation.kg_audit import nugget_reachability
     graph = {
         "nodes": [{"id": "subtype:luad", "task_labels": {"tcga_nsclc_luad_lusc": "LUAD"}}],
@@ -1405,3 +1409,40 @@ def test_write_kg_outputs_sanitizes_sample_and_preserves_semantic_results(tmp_pa
     rows = (target.parent / "audit_sample.jsonl").read_text()
     assert "MUST NEVER WRITE CHUNK TEXT" not in rows
     assert json.loads(rows.splitlines()[0])["evidence"][0]["quote"] == "Synthetic evidence quote for a test edge."
+
+
+def test_kg_audit_refuses_nondeterministic_compile(synth: Synth, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.knowledge import kg as kg_mod
+    compile_real = kg_mod.compile_kg
+    calls = 0
+
+    def changed(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = compile_real(*args, **kwargs)
+        return result.model_copy(update={"warnings": ["planted nondeterminism"]}) if calls == 2 else result
+
+    monkeypatch.setattr(kg_mod, "compile_kg", changed)
+    with pytest.raises(EvalError) as raised:
+        _kg_audit(synth)
+    assert raised.value.exit_code == 3
+    assert raised.value.result["checks"]["compile_determinism"]["errors"] == 1
+
+
+def test_kg_audit_refuses_non_allowlisted_source(synth: Synth) -> None:
+    from wsi_ai.evaluation.kg_audit import structural_audit
+    registry = _kg_registry(synth)
+
+    class RevokedRegistry:
+        def __getattr__(self, name):
+            return getattr(registry, name)
+
+        def get(self, source_id):
+            entry = registry.get(source_id)
+            return entry.model_copy(update={"display_allowed": False}) if entry is not None else None
+
+    with pytest.raises(EvalError) as raised:
+        structural_audit(synth.index_dir / "kg.json", registry=RevokedRegistry(), index_dir=synth.index_dir,
+                         knowledge_dir=synth.knowledge_dir, normalized_dir=synth.knowledge_data_dir / "normalized")
+    assert raised.value.exit_code == 3
+    assert "evidence_source_not_allowed" in {row["code"] for row in raised.value.result["errors"]}
