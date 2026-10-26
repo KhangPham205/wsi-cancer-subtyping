@@ -316,6 +316,8 @@ None - no external service configuration required.
 
 Tasks 2 and 3 each have a `test(17-11)` commit followed by a `feat(17-11)` commit (`1be013a` then `8ef1bbe`; `8486d53` then `2e49dee`); no refactor commit was needed.
 
+**Post-wave follow-up (Wave 5 fix):** `retrieve` and `score-retrieval` now take `--new-test-access` and `--reason` with the rule of `pool` and `annotate` (shared in `_common`), so a second held-out campaign can start with `retrieve` (`fcd00ef` test, `8af2e3b` fix; see 17-12-SUMMARY).
+
 ---
 *Phase: 17-rag-safety-systems-evaluation*
 *Completed: 2026-10-26*
