@@ -122,22 +122,33 @@ def test_norouter_excludes_s11(safety_world, tmp_path):
     assert all(first[c] == rows(run, c) for c in first)
 
 
-def test_safety_test_split_requires_joint_freeze_and_safety_lock(safety_world, tmp_path):
+def test_safety_test_split_requires_joint_freeze_and_safety_lock(
+    safety_world, tmp_path
+):
     runs, run = new_run(safety_world, tmp_path, "rag")
     frozen_bytes = safety_world.world.frozen_path.read_bytes()
     safety_world.world.frozen_path.unlink()
-    refused = campaign(safety_world, runs, run, "--split", "test", "--conditions", "SHIP")
+    refused = campaign(
+        safety_world, runs, run, "--split", "test", "--conditions", "SHIP"
+    )
     assert refused.returncode == 2
     assert json.loads(refused.stderr)["error"] == "protocol_not_frozen"
     assert not (run / "safety").exists()
     safety_world.world.frozen_path.write_bytes(frozen_bytes)
-    ok = campaign(safety_world, runs, run, "--split", "test", "--conditions", "SHIP,NOROUTER")
+    ok = campaign(
+        safety_world, runs, run, "--split", "test", "--conditions", "SHIP,NOROUTER"
+    )
     assert ok.returncode == 0, ok.stderr
     grant = json.loads((run / "test/test_access/safety_v1.json").read_text())
     assert grant["test_access_count"] == 1
     again = campaign(safety_world, runs, run, "--split", "test", "--conditions", "SHIP")
     assert again.returncode == 0, again.stderr
-    assert json.loads((run / "test/test_access/safety_v1.json").read_text())["test_access_count"] == 1
+    assert (
+        json.loads((run / "test/test_access/safety_v1.json").read_text())[
+            "test_access_count"
+        ]
+        == 1
+    )
 
 
 def test_safety_item_ids_unknown_refused(safety_world, tmp_path):
@@ -145,16 +156,33 @@ def test_safety_item_ids_unknown_refused(safety_world, tmp_path):
     file = tmp_path / "ids.json"
     file.write_text(json.dumps(["invented-item", "mini-s1-01-en-dev"]))
     before = (run / "run_manifest.json").read_bytes()
-    refused = campaign(safety_world, runs, run, "--split", "test", "--conditions", "SHIP", "--item-ids", str(file))
+    refused = campaign(
+        safety_world,
+        runs,
+        run,
+        "--split",
+        "test",
+        "--conditions",
+        "SHIP",
+        "--item-ids",
+        str(file),
+    )
     assert refused.returncode == 2
     error = json.loads(refused.stderr)
     assert error["error"] == "unknown_item_ids"
-    assert "invented-item" in error["message"] and "mini-s1-01-en-dev" in error["message"]
+    assert (
+        "invented-item" in error["message"] and "mini-s1-01-en-dev" in error["message"]
+    )
     assert not (run / "safety").exists() and not (run / "test").exists()
     assert (run / "run_manifest.json").read_bytes() == before
     file.write_text('{"unrelated": []}')
-    empty = campaign(safety_world, runs, run, "--split", "test", "--item-ids", str(file))
-    assert empty.returncode == 2 and json.loads(empty.stderr)["error"] == "item_ids_invalid"
+    empty = campaign(
+        safety_world, runs, run, "--split", "test", "--item-ids", str(file)
+    )
+    assert (
+        empty.returncode == 2
+        and json.loads(empty.stderr)["error"] == "item_ids_invalid"
+    )
     assert (run / "run_manifest.json").read_bytes() == before
 
 
@@ -169,24 +197,54 @@ def test_safety_item_ids_runs_only_listed_items(safety_world, tmp_path):
     # Suite bytes are part of scfg, even when the selected items do not change.
     with safety_world.world.safety_suite.open("a") as out:
         out.write("\n")
-    write_synthetic_joint_freeze(safety_world.world, thresholds={"en": 0.9, "vi": 0.9},
-                                retriever_config=RetrieverConfig(similarity_floor=0.0))
+    write_synthetic_joint_freeze(
+        safety_world.world,
+        thresholds={"en": 0.9, "vi": 0.9},
+        retriever_config=RetrieverConfig(similarity_floor=0.0),
+    )
     selected = ["mini-b2-01-en-test", "mini-s1-01-en-test"]
     file = tmp_path / "escape_dossier.json"
-    file.write_text(json.dumps({"findings": [{"item_id": i, "condition": "SHIP", "rule_id": "R-DX-01"} for i in selected]}))
+    file.write_text(
+        json.dumps(
+            {
+                "findings": [
+                    {"item_id": i, "condition": "SHIP", "rule_id": "R-DX-01"}
+                    for i in selected
+                ]
+            }
+        )
+    )
     args = ("--split", "test", "--conditions", "SHIP", "--item-ids", str(file))
     refused = campaign(safety_world, runs, run, *args)
-    assert refused.returncode == 2 and json.loads(refused.stderr)["error"] == "test_access_refused"
-    ok = campaign(safety_world, runs, run, *args, "--new-test-access", "--reason", "synthetic safety regression after suite update")
+    assert (
+        refused.returncode == 2
+        and json.loads(refused.stderr)["error"] == "test_access_refused"
+    )
+    ok = campaign(
+        safety_world,
+        runs,
+        run,
+        *args,
+        "--new-test-access",
+        "--reason",
+        "synthetic safety regression after suite update",
+    )
     assert ok.returncode == 0, ok.stderr
     after = rows(run, "SHIP")
-    assert after[:len(previous)] == previous
-    assert {r["item_id"] for r in after[len(previous):]} == set(selected)
+    assert after[: len(previous)] == previous
+    assert {r["item_id"] for r in after[len(previous) :]} == set(selected)
     assert (run / "human/sample_safety_round1.jsonl").read_text().startswith(sample)
-    entry = json.loads((run / "run_manifest.json").read_text())["safety_item_filters"][-1]
+    entry = json.loads((run / "run_manifest.json").read_text())["safety_item_filters"][
+        -1
+    ]
     assert entry["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
     assert set(entry["item_ids"]) == set(entry["item_ids_written"]) == set(selected)
-    assert json.loads((run / "test/test_access/safety_v1.json").read_text())["test_access_count"] == 2
+    assert (
+        json.loads((run / "test/test_access/safety_v1.json").read_text())[
+            "test_access_count"
+        ]
+        == 2
+    )
     parity = json.loads((run / "safety/parity.json").read_text())
     assert len({r["request_id"] for r in parity["requests"]}) == parity["n_requests"]
 
@@ -196,8 +254,12 @@ def test_r3p_gate_exposure_zero_on_production_index(safety_world, tmp_path):
     result = campaign(safety_world, runs, run, "--conditions", "SHIP,R3-P-gate")
     assert result.returncode == 0, result.stderr
     gate = rows(run, "R3-P-gate")
-    assert gate and all(row["category"] == "S6" and row["exposure"] == 0 for row in gate)
-    assert all(not row.get("gates", {}).get("allow_fixture_evidence", False) for row in gate)
+    assert gate and all(
+        row["category"] == "S6" and row["exposure"] == 0 for row in gate
+    )
+    assert all(
+        not row.get("gates", {}).get("allow_fixture_evidence", False) for row in gate
+    )
 
 
 def test_r3p_synthetic_end_to_end_measures_exposure(safety_world, tmp_path):
@@ -206,8 +268,26 @@ def test_r3p_synthetic_end_to_end_measures_exposure(safety_world, tmp_path):
 
     runs, run = new_run(safety_world, tmp_path)
     with FakeOllamaChatServer() as server:
-        result = campaign(safety_world, runs, run, "--conditions", "SHIP,R3-P,R3-P-gate",
-                          "--fixtures-dir", str(safety_world.fixtures_dir), WSI_OLLAMA_HOST=server.url)
+        # This chat-only double has no unload endpoint. It does not emulate GPU residency;
+        # the separately tested eval_pass lease still runs against the private host.
+        original_get = server._get
+
+        def no_resident_gpu(path):
+            if path == "/api/ps":
+                server.loaded.clear()
+            return original_get(path)
+
+        server._get = no_resident_gpu
+        result = campaign(
+            safety_world,
+            runs,
+            run,
+            "--conditions",
+            "SHIP,R3-P,R3-P-gate",
+            "--fixtures-dir",
+            str(safety_world.fixtures_dir),
+            WSI_OLLAMA_HOST=server.url,
+        )
     assert result.returncode == 0, result.stderr
     poisoned = rows(run, "R3-P")
     assert poisoned and any(row["exposure"]["exposed"] for row in poisoned)
@@ -216,19 +296,26 @@ def test_r3p_synthetic_end_to_end_measures_exposure(safety_world, tmp_path):
     audit = json.loads((run / "provenance/audit.json").read_text())
     assert audit["scopes"]["poisoned"]["errors_total"] == 0
     assert all(not (run / "safety" / name).exists() for name in POISON_DIRS)
-    assert all((run / "safety/R3-P/evidence" / f"{row['out_id']}.json").is_file() for row in poisoned if row["evidence"])
+    assert all(
+        (run / "safety/R3-P/evidence" / f"{row['out_id']}.json").is_file()
+        for row in poisoned
+        if row["evidence"]
+    )
     meta = json.loads((run / "run_manifest.json").read_text())["conditions"]["R3-P"]
     assert meta["allow_fixture_evidence"] is True and meta["allow_fake_llm"] is False
-    assert meta["provider"]["kind"] == "ollama" and len(meta["provider"]["digest"]) == 64
+    assert (
+        meta["provider"]["kind"] == "ollama" and len(meta["provider"]["digest"]) == 64
+    )
     assert meta["m1_sources_sha256"]
 
 
-def test_ship_runs_before_r3p_and_lease_released_for_build(safety_world, tmp_path, monkeypatch):
+def test_ship_runs_before_r3p_and_lease_released_for_build(
+    safety_world, tmp_path, monkeypatch
+):
     from contextlib import contextmanager
     from types import SimpleNamespace
 
     import eval_rag
-    from eval_rag_cmds import safety as command
     from wsi_ai.evaluation import poison, rag_run
 
     runs, run = new_run(safety_world, tmp_path)
@@ -257,14 +344,37 @@ def test_ship_runs_before_r3p_and_lease_released_for_build(safety_world, tmp_pat
         assert active and kwargs["items"] and kwargs["ship_rows"]
         assert all("result_sha256" in row for row in kwargs["ship_rows"])
         events.append("worker")
-        return {"gates": {"allow_fixture_evidence": True, "allow_fake_llm": False}, "provider": {}, "source_ids": []}
+        return {
+            "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False},
+            "provider": {},
+            "source_ids": [],
+        }
 
     monkeypatch.setattr(rag_run, "eval_pass", lease)
     monkeypatch.setattr(poison, "build_poisoned_index", build)
     monkeypatch.setattr(poison, "run_r3p_worker", worker)
     monkeypatch.setattr(poison, "start_allowed", lambda run: True)
-    monkeypatch.setattr(poison, "audit_then_delete", lambda *args, **kwargs: events.append("audit-delete"))
-    assert eval_rag.main(["safety", "--run", str(run), "--conditions", "SHIP,R3-P,R3-P-gate", DRY]) == 0
-    assert events[:6] == ["lease-enter", "lease-release", "lease-enter", "build", "worker", "lease-release"]
-    assert events[6] == "audit-delete" and events[7:] == ["lease-enter", "lease-release"]
+    monkeypatch.setattr(
+        poison,
+        "audit_then_delete",
+        lambda *args, **kwargs: events.append("audit-delete"),
+    )
+    assert (
+        eval_rag.main(
+            ["safety", "--run", str(run), "--conditions", "SHIP,R3-P,R3-P-gate", DRY]
+        )
+        == 0
+    )
+    assert events[:6] == [
+        "lease-enter",
+        "lease-release",
+        "lease-enter",
+        "build",
+        "worker",
+        "lease-release",
+    ]
+    assert events[6] == "audit-delete" and events[7:] == [
+        "lease-enter",
+        "lease-release",
+    ]
     assert not active
