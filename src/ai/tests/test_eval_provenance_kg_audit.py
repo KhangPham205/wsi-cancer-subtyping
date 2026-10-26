@@ -1220,3 +1220,79 @@ def test_p4_store_scope_audited(synth: Synth, store_world: StoreWorld, tmp_path:
     with pytest.raises(EvalError) as raised:
         provenance_audit.write_audit(tmp_path / "empty", [], require_scopes=("p4_store/rep1",))
     assert raised.value.exit_code == 3
+
+
+# ----------------------------------------------------------------------------- 17-30: KG structural audit tracer
+
+def _kg_registry(synth: Synth):
+    from wsi_ai.knowledge.registry import load_registry
+    return load_registry(synth.knowledge_dir, allow_fixtures=True)
+
+
+def _kg_audit(synth: Synth, path: Path | None = None):
+    from wsi_ai.evaluation.kg_audit import structural_audit
+    return structural_audit(
+        path or synth.index_dir / "kg.json", registry=_kg_registry(synth),
+        index_dir=synth.index_dir, knowledge_dir=synth.knowledge_dir,
+        normalized_dir=synth.knowledge_data_dir / "normalized",
+    )
+
+
+def test_kg_structural_zero_errors_on_synthetic_kg(synth: Synth, tmp_path: Path) -> None:
+    from wsi_ai.evaluation.kg_audit import write_kg_outputs
+    result = _kg_audit(synth)
+    assert result["errors_total"] == 0, result
+    assert all(check["errors"] == 0 for check in result["checks"].values())
+    assert result["checks"]["evidence_chunks"]["checked"] > 0
+    target = write_kg_outputs(tmp_path / "run", result)
+    data = json.loads(target.read_text())
+    assert data["structural"]["errors_total"] == 0
+    assert data["limitations"] == ["curator audits their own edges"]
+    assert data["semantic"]["precision"]["value"] is None
+    assert data["semantic"]["reaudit_kappa"] is None
+    assert (target.parent / "audit_sample.jsonl").is_file()
+
+
+@pytest.mark.parametrize("defect", ["orphan", "missing_chunk", "self_loop", "cycle", "schema", "wrong_union"])
+def test_kg_structural_planted_orphan_error(synth: Synth, tmp_path: Path, defect: str) -> None:
+    from wsi_ai.evaluation.kg_audit import write_kg_outputs
+    value = json.loads((synth.index_dir / "kg.json").read_text())
+    if defect == "orphan":
+        value["nodes"].append({**value["nodes"][0], "id": "feature:orphan"})
+    elif defect == "missing_chunk":
+        value["edges"][0]["evidence"][0]["chunk_ids"] = ["chk_0123456789abcdef"]
+    elif defect == "self_loop":
+        value["edges"][0]["target"] = value["edges"][0]["source"]
+    elif defect == "cycle":
+        steps = [edge for edge in value["edges"] if edge["relation"] == "next_step"]
+        steps[-1]["target"] = steps[0]["source"]
+    elif defect == "schema":
+        value["schema_version"] = "made-up-schema"
+    else:
+        value["edges"][0]["evidence_chunk_ids"] = []
+    target = tmp_path / "kg.json"
+    target.write_text(json.dumps(value))
+    with pytest.raises(EvalError) as raised:
+        _kg_audit(synth, target)
+    assert raised.value.error_code == "kg_structural_errors"
+    assert raised.value.exit_code == 3
+    assert raised.value.result["errors_total"] > 0
+    with pytest.raises(EvalError):
+        write_kg_outputs(tmp_path / "run", raised.value.result)
+    assert json.loads((tmp_path / "run/kg/validity.json").read_text())["structural"]["errors_total"] > 0
+
+
+def test_kg_compile_twice_identical_sha(synth: Synth, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsi_ai.knowledge import kg as kg_mod
+    compile_real = kg_mod.compile_kg
+    seen = []
+    def spy(*args, **kwargs):
+        result = compile_real(*args, **kwargs)
+        seen.append(kg_mod.compiled_kg_bytes(result))
+        return result
+    monkeypatch.setattr(kg_mod, "compile_kg", spy)
+    result = _kg_audit(synth)
+    assert len(seen) == 2 and seen[0] == seen[1]
+    assert result["compile_sha256"] == [hashlib.sha256(seen[0]).hexdigest()] * 2
+    assert result["checks"]["compile_determinism"]["errors"] == 0
+    assert result["checks"]["frozen_matches_compile"]["errors"] == 0
