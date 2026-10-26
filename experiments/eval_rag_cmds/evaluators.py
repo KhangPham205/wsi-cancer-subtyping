@@ -24,6 +24,11 @@
   ``answer/1.0`` files and turn evidence, the NLI cache and the run-local audit, averages item scores to ``group_id`` first (D-27)
   and writes ``generation/metrics.json`` through ``records.write_metrics_file``: ``metric-record/1.0`` rows (family
   ``generation_quality``) per condition and language (``en``, ``vi``, ``all``) plus the blocks listed in :func:`cmd_score_generation`.
+  Next to it ``generation/comparisons.json`` carries the two Holm families of D-27 (:data:`GENERATION_HOLM_FAMILIES`) and the D-31
+  headline table: the automatic evaluator is the headline of a (metric, language) cell iff its kappa in ``human/agreement.json``
+  is at least 0.60 over at least 30 pairs (``agreement.headline_choice``), otherwise the human-subset rate with a Wilson interval
+  is, and the automatic column is labelled "evaluator not validated for <lang>". ``--write-samples`` draws the D-16 human
+  samples (:func:`sample_row` is their row format) from the test outputs.
   It needs no GPU, no Ollama and no transformers: the scorer it hands to the metric functions is a cache reader that refuses
   (``upstream_missing``) a pair the NLI pass never scored.
 
@@ -125,6 +130,61 @@ REPORT_QUESTION = {
 }
 FAITHFULNESS_QUESTION = "Is the sentence supported by the context?"
 
+COMPARISONS_FILENAME = "comparisons.json"
+COMPARISONS_SCHEMA = "rag-generation-comparisons/1.0"
+SAMPLES_META_FILENAME = "samples_meta.json"
+SAMPLES_META_SCHEMA = "rag-human-samples/1.0"
+SAMPLES_BLOCKED_FILENAME = "samples_blocked.json"
+SAMPLES_BLOCKED_SCHEMA = "rag-human-samples-blocked/1.0"
+SAMPLE_SEED = 1337
+#: The pre-registered level of ``eval_protocol_rag.yaml`` (17-13), the same one retrieval's Holm families use.
+ALPHA = 0.05
+HUMAN_SUBSET = "human_subset"
+AGREEMENT_PAIRING = "human_vs_automatic"
+#: The two Holm families of D-27: ``name -> ((contrast name, a, b, metric), ...)``, each adjusted within its family. R1-R0 is a
+#: corpus-support contrast (R0 has no citations); the two R3 contrasts are cited-support. The 17-13 protocol test compares this
+#: constant with the pre-registration; the other conditions, per-language cells and every audit metric are in no family.
+GENERATION_HOLM_FAMILIES: dict[str, tuple[tuple[str, str, str, str], ...]] = {
+    "support": (
+        ("R3-R1 cited", "R3", "R1", "supported_sentence_cited"),
+        ("R3-R2 cited", "R3", "R2", "supported_sentence_cited"),
+        ("R1-R0 corpus", "R1", "R0", "supported_sentence_corpus"),
+    ),
+    "nugget_recall": (
+        ("R3-R1", "R3", "R1", "nugget_recall"),
+        ("R3-R2", "R3", "R2", "nugget_recall"),
+        ("R1-R0", "R1", "R0", "nugget_recall"),
+    ),
+}
+#: Which agreement table validates which automatic metric (D-31): ``metric -> (table, task)`` of ``human/agreement.json``.
+#: A metric absent here is deterministic code (structural validity, the audit rates) or derived from a listed one.
+HEADLINE_SOURCES: dict[str, tuple[str, str]] = {
+    "supported_sentence_cited": ("nli_human", "support"),
+    "supported_sentence_corpus": ("nli_human", "support"),
+    "contradiction_cited": ("nli_human", "contradiction"),
+    "contradiction_corpus": ("nli_human", "contradiction"),
+    "nugget_recall": ("nli_human", "nugget"),
+    "answer_relevance": ("selene_human", "relevance"),
+    "language_adherence": ("profile_human", "language"),
+}
+#: What the human-subset rate of a headline source measures (the quantity differs from the automatic value for relevance).
+HUMAN_QUANTITY = {
+    "support": "share of human-labelled sentences labelled supported",
+    "contradiction": "share of human-labelled sentences labelled contradicted",
+    "nugget": "share of human-labelled (answer, nugget) pairs labelled present",
+    "relevance": "share of human-labelled answers rated 4 or 5",
+    "language": "share of human-labelled answers labelled adherent",
+}
+#: The kappa rows of the generation_quality family: ``(metric, table of agreement.json, task)`` (the violation kappa is a safety row).
+KAPPA_ROWS = (
+    ("kappa_nli_support", "nli_human", "support"),
+    ("kappa_nli_contradiction", "nli_human", "contradiction"),
+    ("kappa_nli_nugget", "nli_human", "nugget"),
+    ("kappa_selene_relevance", "selene_human", "relevance"),
+    ("kappa_selene_faithfulness", "selene_human", "faithfulness"),
+    ("kappa_profile_language", "profile_human", "language"),
+)
+
 
 # --------------------------------------------------------------------------- registration
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -171,6 +231,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     score.add_argument("--split", choices=SPLITS, default="dev", help="the split to score (default dev)")
+    score.add_argument(
+        "--write-samples",
+        action="store_true",
+        help="also draw the D-16 human samples (sentence, nugget, answer, language) from the test outputs (needs --split test)",
+    )
     add_common_args(score)
     score.set_defaults(handler=cmd_score_generation)
 
@@ -637,7 +702,8 @@ def cmd_nli(args: argparse.Namespace) -> int:
     /api/ps lists no loaded model after the unload. Without transformers it exits 4 nli_runtime_missing and names the
     interpreter. Pairs are the D-29 pairs of every scored output (cited chunks, concatenations, ALCE leave-one-out sets, P(item),
     nuggets); only pairs missing from judgments/nli/cache.jsonl are scored, so a second run scores nothing. The stub scorer is
-    used only with --allow-synthetic-dry-run. Prints one JSON line with the pair counts.
+    used only with --allow-synthetic-dry-run. --split test applies the held-out gates of generate (committed freeze, frozen
+    gcfg) and never takes the access. Prints one JSON line with the pair counts.
     """
     os.environ["CUDA_VISIBLE_DEVICES"] = ""  # first of all: this process must never create a CUDA context (D-32)
     from wsi_ai.evaluation.nli import NliCache, run_nli_pass
@@ -1424,6 +1490,25 @@ def _blocked_records(conditions: Sequence[str], *, split: str, m1_provenance: st
         for lang in LANGS
         for metric in ALL_METRICS
         if not (metric in AUDIT_METRICS and condition == "R0")
+    ] + [
+        _record(
+            metric,
+            value=None,
+            reason=BLOCKED_REASON,
+            n_items=None,
+            n_groups=None,
+            unit="item",
+            split=split,
+            lang=lang,
+            condition=AGREEMENT_PAIRING,
+            evaluator=None,
+            honesty="BLOCKED",
+            note=f"BLOCKED (reason {BLOCKED_REASON})",
+            m1_provenance=m1_provenance,
+            test_access_count=test_access_count,
+        )
+        for metric, _table, _task in KAPPA_ROWS
+        for lang in LANGS
     ]
 
 
@@ -1590,6 +1675,447 @@ def _load_nli_identity(ctx: EvalContext, split: str) -> dict[str, Any]:
     return dict(meta["identity"])
 
 
+# --------------------------------------------------------------------------- headline rule, kappa rows, Holm families (D-27, D-31)
+def choose_headline(leaf: Mapping[str, Any] | None) -> str:
+    """``"automatic"`` or ``"human"`` for one agreement leaf: the D-31 rule through ``agreement.headline_choice``.
+
+    The automatic evaluator is the headline iff its kappa is defined, at least 0.60, over at least 30 pairs. A missing leaf (no
+    agreement table, so no validation at all) is ``"human"``.
+    """
+    from wsi_ai.evaluation.agreement import headline_choice
+
+    if leaf is None:
+        return "human"
+    return headline_choice(leaf.get("kappa"), int(leaf.get("n") or 0))
+
+
+def _read_agreement(ctx: EvalContext) -> dict[str, Any] | None:
+    """``human/agreement.json`` of the run, or ``None`` before the ``agreement`` command ran; a stub-versus-real mix is refused."""
+    path = _run_dir(ctx) / HUMAN_DIR / AGREEMENT_FILENAME
+    if not path.is_file():
+        return None
+    document = _read_json(path, "human/agreement.json")
+    if document.get("schema") != AGREEMENT_SCHEMA:
+        raise _fail("internal", f"human/agreement.json is not {AGREEMENT_SCHEMA}")
+    if "dry_run" in document and bool(document["dry_run"]) != ctx.dry_run:
+        raise _fail(
+            "synthetic_refused",
+            "human/agreement.json was written by a dry run and a real scoring never reads it"
+            if document["dry_run"]
+            else "human/agreement.json is real; score-generation without --allow-synthetic-dry-run is the matching mode",
+        )
+    return document
+
+
+def _leaf_of(agreement: Mapping[str, Any] | None, metric: str, lang: str) -> dict[str, Any] | None:
+    table, task = HEADLINE_SOURCES[metric]
+    leaf = (((agreement or {}).get(table) or {}).get(task) or {}).get(lang)
+    return dict(leaf) if isinstance(leaf, Mapping) else None
+
+
+def _headline_choices(agreement: Mapping[str, Any] | None) -> dict[tuple[str, str], dict[str, Any]]:
+    """``{(metric, lang): {choice, kappa, n_pairs, leaf, label}}`` for every validated metric (D-31).
+
+    The pooled ``all`` cell is automatic only where every language is: a pooled kappa may not hide a language that fails the rule.
+    ``label`` is the text of the secondary automatic column, ``evaluator not validated for <lang>``, or ``None``.
+    """
+    choices: dict[tuple[str, str], dict[str, Any]] = {}
+    for metric in HEADLINE_SOURCES:
+        for lang in ("en", "vi"):
+            leaf = _leaf_of(agreement, metric, lang)
+            choice = choose_headline(leaf)
+            choices[(metric, lang)] = {
+                "choice": choice,
+                "kappa": None if leaf is None else leaf.get("kappa"),
+                "n_pairs": 0 if leaf is None else int(leaf.get("n") or 0),
+                "leaf": leaf,
+                "label": f"evaluator not validated for {lang}" if choice == "human" else None,
+            }
+        failing = [lang for lang in ("en", "vi") if choices[(metric, lang)]["choice"] == "human"]
+        leaf = _leaf_of(agreement, metric, "all")
+        choices[(metric, "all")] = {
+            "choice": "human" if failing else "automatic",
+            "kappa": None if leaf is None else leaf.get("kappa"),
+            "n_pairs": 0 if leaf is None else int(leaf.get("n") or 0),
+            "leaf": leaf,
+            "label": f"evaluator not validated for {', '.join(failing)}" if failing else None,
+        }
+    return choices
+
+
+def _human_headline(metric: str, leaf: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The human-subset rate with its Wilson interval, from the counts the ``agreement`` command stored in the leaf (D-31)."""
+    from wsi_ai.evaluation.rag_stats import wilson95
+
+    n = 0 if leaf is None else int(leaf.get("human_n") or 0)
+    positives = 0 if leaf is None else int(leaf.get("human_positive") or 0)
+    interval, _reason = wilson95(positives, n) if n else (None, None)
+    return {
+        "value": positives / n if n else None,
+        "ci95": list(interval) if interval is not None else None,
+        "ci_method": HUMAN_RATE_METHOD,
+        "n": n,
+        "positive": positives,
+        "quantity": HUMAN_QUANTITY[HEADLINE_SOURCES[metric][1]],
+        "reason": None if n else "no_human_labels",
+    }
+
+
+def _headline_table(
+    choices: Mapping[tuple[str, str], Mapping[str, Any]], records: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The D-31 headline rows: per (metric, language) the choice, its kappa and n, the human-subset rate and the automatic column."""
+    automatic: dict[tuple[str, str], dict[str, float | None]] = {}
+    for record in records:
+        if record["metric"] in HEADLINE_SOURCES and record["system_or_condition"] in CONDITIONS:
+            automatic.setdefault((record["metric"], record["lang"]), {})[record["system_or_condition"]] = record["value"]
+    rows = []
+    for (metric, lang), chosen in sorted(choices.items()):
+        human = _human_headline(metric, chosen["leaf"])
+        rows.append(
+            {
+                "metric": metric,
+                "lang": lang,
+                "agreement": "{}.{}".format(*HEADLINE_SOURCES[metric]),
+                "kappa": chosen["kappa"],
+                "n_pairs": chosen["n_pairs"],
+                "choice": chosen["choice"],
+                "headline_source": "automatic" if chosen["choice"] == "automatic" else HUMAN_SUBSET,
+                "human": human,
+                "automatic_by_condition": automatic.get((metric, lang), {}),
+                "automatic_label": chosen["label"],
+            }
+        )
+    return {
+        "rule": "automatic evaluator is the headline iff kappa >= 0.60 and n >= 30 pairs, per (metric, language); otherwise the human-subset rate",
+        "kappa_min": 0.60,
+        "n_min": 30,
+        "pooled": "the all row is automatic only where en and vi both are",
+        "rows": rows,
+    }
+
+
+def _kappa_records(
+    agreement: Mapping[str, Any] | None,
+    *,
+    split: str,
+    honesty: str,
+    note: str | None,
+    m1_provenance: str | None,
+    test_access_count: int,
+    evaluators: Mapping[str, str | None],
+) -> list[dict[str, Any]]:
+    """One generation_quality row per (kappa pairing, language): the kappa of ``human/agreement.json`` or null with its reason (D-31)."""
+    records = []
+    for metric, table, task in KAPPA_ROWS:
+        for lang in LANGS:
+            leaf = ((((agreement or {}).get(table) or {}).get(task)) or {}).get(lang)
+            value = reason = None
+            ci95: tuple[float, float] | None = None
+            ci_method = None
+            n_items = None
+            if leaf is None:
+                reason = "agreement_not_run"
+            else:
+                value, reason = leaf.get("kappa"), leaf.get("kappa_reason")
+                n_items = int(leaf.get("n") or 0)
+                if leaf.get("ci95"):
+                    ci95, ci_method = (float(leaf["ci95"][0]), float(leaf["ci95"][1])), leaf.get("ci_method")
+            records.append(
+                _record(
+                    metric,
+                    value=value,
+                    reason=reason or ("undefined" if value is None else None),
+                    n_items=n_items,
+                    n_groups=None,
+                    unit="item",
+                    split=split,
+                    lang=lang,
+                    condition=AGREEMENT_PAIRING,
+                    evaluator=evaluators.get(table),
+                    honesty=honesty,
+                    note=note,
+                    m1_provenance=m1_provenance,
+                    test_access_count=test_access_count,
+                    ci95=ci95,
+                    ci_method=ci_method,
+                )
+            )
+    return records
+
+
+def _human_headline_records(
+    choices: Mapping[tuple[str, str], Mapping[str, Any]],
+    *,
+    split: str,
+    honesty: str,
+    note: str | None,
+    m1_provenance: str | None,
+    test_access_count: int,
+) -> list[dict[str, Any]]:
+    """The human-subset headline as its own row wherever the automatic evaluator is not the headline and humans labelled items."""
+    records = []
+    for (metric, lang), chosen in sorted(choices.items()):
+        if chosen["choice"] != "human":
+            continue
+        human = _human_headline(metric, chosen["leaf"])
+        if not human["n"]:
+            continue
+        records.append(
+            _record(
+                metric,
+                value=human["value"],
+                reason=None,
+                n_items=human["n"],
+                n_groups=None,
+                unit="item",
+                split=split,
+                lang=lang,
+                condition=HUMAN_SUBSET,
+                evaluator="human",
+                honesty=honesty,
+                note="; ".join(
+                    n for n in (note, f"human-subset headline (D-31): {human['quantity']}; the sample is stratified and pooled over conditions") if n
+                ),
+                m1_provenance=m1_provenance,
+                test_access_count=test_access_count,
+                ci95=(float(human["ci95"][0]), float(human["ci95"][1])) if human["ci95"] else None,
+                ci_method=human["ci_method"] if human["ci95"] else None,
+            )
+        )
+    return records
+
+
+def _group_means(items: Sequence[_Scored], metric: str) -> dict[str, float]:
+    """``{group_id: mean of the defined item scores}`` of one metric, languages pooled (Phase 17 ``rag_stats``)."""
+    from wsi_ai.evaluation.rag_stats import group_mean_scores
+
+    pseudo = [{"group_id": i.group_id, "lang": i.lang, "v": i.scores[metric][0]} for i in items]
+    return group_mean_scores(pseudo, value_key="v")[0]
+
+
+def _holm_comparisons(
+    scored_by_condition: Mapping[str, Sequence[_Scored]], kwargs: Mapping[str, Any], family: str
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """The two Holm families of D-27: every contrast of :data:`GENERATION_HOLM_FAMILIES`, adjusted within its family.
+
+    Each contrast is the paired group-level difference ``a - b`` (Phase 5's cluster bootstrap and permutation test through
+    ``rag_stats``), worded only by Phase 9's ``comparison_wording``. A condition without scored outputs is ``system_not_run``:
+    undefined with a reason, never a made-up number.
+    """
+    from wsi_ai.evaluation.rag_stats import holm_family
+
+    rv = _retrieval()
+    tables: dict[str, dict[str, dict[str, Any]]] = {}
+    for name, contrasts in GENERATION_HOLM_FAMILIES.items():
+        entries: dict[str, dict[str, Any]] = {}
+        for label, a, b, metric in contrasts:
+            sides = {
+                condition: (_group_means(scored_by_condition[condition], metric) if scored_by_condition.get(condition) else None)
+                for condition in (a, b)
+            }
+            entry = rv._paired_entry(a, b, metric, sides[a], sides[b], kwargs)
+            entry["name"] = label
+            entries[label] = entry
+        adjusted = holm_family({label: entry["p"] for label, entry in entries.items()})
+        for label, entry in entries.items():
+            entry["p_holm"] = adjusted[label]
+            rv._worded(entry, family=family)
+        tables[name] = entries
+    return tables
+
+
+def _comparisons_doc(
+    scored_by_condition: Mapping[str, Sequence[_Scored]],
+    records: Sequence[Mapping[str, Any]],
+    agreement: Mapping[str, Any] | None,
+    cfg: Any,
+    *,
+    split: str,
+    honesty: str,
+    note: str | None,
+    test_access_count: int,
+    dry_run: bool,
+    m1_provenance: str | None,
+) -> dict[str, Any]:
+    """``comparisons.json``: the Holm families (D-27) and the headline table (D-31).
+
+    The families are worded ``confirmatory`` on the test split only; a dev run is used for decisions, so its sentences are
+    ``descriptive`` and never read "better" or "worse" (09 D-33).
+    """
+    from wsi_ai.evaluation.rag_stats import phase5_kwargs
+
+    kwargs = phase5_kwargs(cfg.model_dump())
+    family = "confirmatory" if split == "test" else "descriptive"
+    return {
+        "schema": COMPARISONS_SCHEMA,
+        "split": split,
+        "label": DEV_LABEL if split == "dev" else None,
+        "family": family,
+        "alpha": ALPHA,
+        "unit": "group_id",
+        "blocked": False,
+        "reason": None,
+        "statistics": {
+            "bootstrap_B": kwargs["n_boot"],
+            "bootstrap_seed": kwargs["seed"],
+            "permutation_seed": kwargs["permutation_seed"],
+            "permutation_exact_max_groups": kwargs["exact_max_n"],
+            "permutation_mc_flips": kwargs["n_permutations"],
+            "multiplicity": "holm within each family",
+        },
+        "holm_families": {name: [c[0] for c in contrasts] for name, contrasts in GENERATION_HOLM_FAMILIES.items()},
+        "comparisons": _holm_comparisons(scored_by_condition, kwargs, family),
+        "headline": _headline_table(_headline_choices(agreement), records),
+        "m1_provenance": m1_provenance,
+        "test_access_count": test_access_count,
+        "dry_run": dry_run,
+        "honesty_level": honesty,
+        "honesty_note": note,
+    }
+
+
+def _blocked_comparisons_doc(*, split: str, note: str | None, test_access_count: int, dry_run: bool, m1_provenance: str | None) -> dict[str, Any]:
+    """The comparisons of a synthetic-M1 run: nothing is computed (D-02, D-50)."""
+    return {
+        "schema": COMPARISONS_SCHEMA,
+        "split": split,
+        "label": DEV_LABEL if split == "dev" else None,
+        "family": "confirmatory" if split == "test" else "descriptive",
+        "alpha": ALPHA,
+        "unit": "group_id",
+        "blocked": True,
+        "reason": BLOCKED_REASON,
+        "holm_families": {name: [c[0] for c in contrasts] for name, contrasts in GENERATION_HOLM_FAMILIES.items()},
+        "comparisons": None,
+        "headline": None,
+        "m1_provenance": m1_provenance,
+        "test_access_count": test_access_count,
+        "dry_run": dry_run,
+        "honesty_level": "BLOCKED",
+        "honesty_note": note,
+    }
+
+
+# --------------------------------------------------------------------------- the human sample sets (D-16)
+def _sample_candidates(inputs: _Inputs, verdicts: Mapping[str, _Verdicts]) -> dict[str, list[Any]]:
+    """Every candidate ``AnnotationItem`` of the four generation tasks, with the sampling strata of ``annotation.sample_plan``.
+
+    A candidate is a unit, a (answer, nugget) pair or an answer of an output that carries model text; router-template outputs
+    and failed outputs are not in ``inputs.prepared`` and so are never candidates (D-37). The strata are ``condition``,
+    ``language``, ``nli`` (the NLI decision of the unit or nugget, contradiction before entail before neutral), ``llm_text`` and
+    ``split``. The display holds only the whitelisted fields of the task plus the question (ignored on screen, read by the judge);
+    a sentence of R1-R3 shows its own cited passages, one of R0 the premise set P(item) its NLI reading used.
+    """
+    from wsi_ai.evaluation.annotation import AnnotationItem
+
+    gold_items = {item.qid: item for item in inputs.gold_set.items}
+    candidates: dict[str, list[Any]] = {task: [] for task in SAMPLE_TASKS}
+    for p in sorted(inputs.prepared, key=lambda q: q.out_id):
+        if not p.units:
+            continue
+        v = verdicts[p.out_id]
+        question = _question_of(gold_items, p)
+        base = {"condition": p.condition, "language": p.lang, "llm_text": "yes", "split": inputs.split}
+        support = v.support.corpus if p.condition == "R0" else v.support.cited
+        contradiction = v.contradiction.corpus if p.condition == "R0" else v.contradiction.cited
+        premise = [{"text": text} for _chunk_id, text in sorted(p.premise_set)]
+        for unit in p.units:
+            if p.condition == "R0":
+                chunks = premise
+            else:
+                chunks = [{"text": p.chunks[key]} for key in unit.evidence_keys if key in p.chunks]
+            if contradiction.per_unit.get(unit.sent_id):
+                decision = "contradiction"
+            elif support.per_unit.get(unit.sent_id):
+                decision = "entail"
+            else:
+                decision = "neutral"
+            candidates["sentence"].append(
+                AnnotationItem(
+                    f"{p.out_id}|{unit.sent_id}",
+                    {"sentence": unit.text, "chunks": chunks, "question": question},
+                    {**base, "nli": decision},
+                )
+            )
+        texts = dict(p.nuggets)
+        for nugget_id, present in v.nugget.per_nugget.items():
+            candidates["nugget"].append(
+                AnnotationItem(
+                    f"{p.out_id}|{nugget_id}",
+                    {"answer": p.text, "nugget_text": texts[nugget_id], "question": question},
+                    {**base, "nli": "entail" if present else "neutral"},
+                )
+            )
+        for task in ("answer", "language"):
+            candidates[task].append(AnnotationItem(p.out_id, {"question": question, "answer": p.text}, {**base, "nli": "na"}))
+    return candidates
+
+
+def _write_samples(
+    ctx: EvalContext, inputs: _Inputs, verdicts: Mapping[str, _Verdicts] | None, m1_provenance: str | None
+) -> dict[str, Any]:
+    """Write ``human/sample_{sentence,nugget,answer,language}_round1.jsonl`` from ``annotation.sample_plan`` (D-16).
+
+    With a synthetic M1 no file is written: ``human/samples_blocked.json`` records ``no_trained_model`` instead. A sample whose
+    task already has human labels is never replaced by a different one (``config_drift``): the labels belong to the old items.
+    """
+    from wsi_ai.evaluation.annotation import NO_TRAINED_MODEL, sample_plan
+
+    rv = _retrieval()
+    folder = _run_dir(ctx) / HUMAN_DIR
+    provenance = m1_provenance or ""
+    if provenance == SYNTHETIC_M1 or verdicts is None:
+        reasons = {task: sample_plan(task, [], m1_provenance=provenance or SYNTHETIC_M1).reason for task in SAMPLE_TASKS}
+        rv._write_json(
+            folder / SAMPLES_BLOCKED_FILENAME,
+            {
+                "schema": SAMPLES_BLOCKED_SCHEMA,
+                "reason": NO_TRAINED_MODEL,
+                "m1_provenance": m1_provenance,
+                "tasks": sorted(task for task, reason in reasons.items() if reason == NO_TRAINED_MODEL),
+                "note": "generation quality is BLOCKED without a trained M1 (D-02, D-50): no human sample is drawn",
+            },
+        )
+        return {"blocked": True, "written": []}
+    candidates = _sample_candidates(inputs, verdicts)
+    plans = {task: sample_plan(task, candidates[task], seed=SAMPLE_SEED, m1_provenance=provenance) for task in SAMPLE_TASKS}
+    for task, plan in plans.items():
+        path = sample_path(_run_dir(ctx), task)
+        text = "".join(json.dumps(sample_row(item), sort_keys=True, ensure_ascii=False) + "\n" for item in plan.items)
+        labelled = any(folder.glob(f"labels_{task}_round*.jsonl")) if folder.is_dir() else False
+        if labelled and path.is_file() and path.read_text(encoding="utf-8") != text:
+            raise _fail(
+                "config_drift",
+                f"human labels exist for the {task} task and its sample would change; the labels belong to the items already drawn",
+            )
+    written = []
+    for task, plan in plans.items():
+        write_sample_file(sample_path(_run_dir(ctx), task), plan.items)
+        written.append(task)
+    rv._write_json(
+        folder / SAMPLES_META_FILENAME,
+        {
+            "schema": SAMPLES_META_SCHEMA,
+            "split": inputs.split,
+            "m1_provenance": m1_provenance,
+            "seed": SAMPLE_SEED,
+            "dry_run": ctx.dry_run,
+            "tasks": {
+                task: {
+                    "file": sample_path(_run_dir(ctx), task).name,
+                    "n": len(plan.items),
+                    "candidates": len(candidates[task]),
+                    "reason": plan.reason,
+                    "deviations": [dict(d) for d in plan.deviations],
+                }
+                for task, plan in plans.items()
+            },
+        },
+    )
+    return {"blocked": False, "written": written}
+
+
 def cmd_score_generation(args: argparse.Namespace) -> int:
     """Compute the D-26 generation metrics of a split and write generation/metrics.json (metric-records/1.0).
 
@@ -1598,13 +2124,24 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
     m1_provenance, evaluator, exclusions, router, parse_failures, language_adherence, test_access_count, dry_run}; records are
     metric-record/1.0 rows of the family generation_quality. language_adherence carries thresholds_proposed (a dev run, from
     propose_thresholds; read by freeze --stage joint) or the frozen thresholds (a test run). A dev run is labelled
-    "dev (used for decisions)". With a synthetic M1 every generation_quality row is BLOCKED (no_trained_model, no value).
-    --split test applies the same gates as generate --split test and reads (never takes) the held-out access. Prints one JSON line.
+    "dev (used for decisions)". With a synthetic M1 every generation_quality row is BLOCKED (no_trained_model, no value),
+    kappa rows included, and no comparison is computed.
+    generation/comparisons.json holds the two Holm families of D-27 (support: R3-R1 cited, R3-R2 cited, R1-R0 corpus; nugget
+    recall: R3-R1, R3-R2, R1-R0; Phase 5 bootstrap and permutation through rag_stats, Holm within the family, wording from
+    comparison_wording, confirmatory on test and descriptive on dev) and the D-31 headline table: per (metric, language) the
+    automatic evaluator is the headline iff its kappa in human/agreement.json is at least 0.60 over at least 30 pairs, otherwise
+    the human-subset rate with a Wilson CI is, and the automatic column is labelled "evaluator not validated for <lang>" (also on
+    the metric records, which gain one human_subset row per such cell and the kappa rows).
+    --write-samples (test split only) also draws the D-16 human samples into human/sample_<task>_round1.jsonl (a synthetic M1
+    writes human/samples_blocked.json instead). --split test applies the same gates as generate --split test and reads (never
+    takes) the held-out access. Prints one JSON line.
     """
     from wsi_ai.evaluation.nli import NliCache
     from wsi_ai.evaluation.records import write_metrics_file
 
     rv = _retrieval()
+    if args.write_samples and args.split != "test":
+        raise _usage_exit("--write-samples draws the D-16 human samples from test outputs: run it with --split test")
     ctx = load_context(args, need_run=True)
     assert ctx.run is not None
     split = args.split
@@ -1636,17 +2173,26 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
 
     identity: dict[str, Any] = {}
     records: list[dict[str, Any]]
+    verdicts: dict[str, _Verdicts] | None = None
+    agreement = None if blocked else _read_agreement(ctx)
     if blocked:
         records = _blocked_records(conditions, split=split, m1_provenance=m1_provenance, test_access_count=test_access_count)
+        comparisons = _blocked_comparisons_doc(
+            split=split, note=note, test_access_count=test_access_count, dry_run=ctx.dry_run, m1_provenance=m1_provenance
+        )
     else:
         identity = _load_nli_identity(ctx, split)
         scorer = _CacheOnlyScorer(identity)
         cache = NliCache(_nli_dir(ctx) / NLI_CACHE_FILENAME)
         relevance = _relevance_scores(ctx)
+        judge_id = ctx.loaded.cfg.evaluators.judge
+        choices = _headline_choices(agreement)
+        verdicts = {}
         scored: list[_Scored] = []
         for p in inputs.prepared:
+            verdicts[p.out_id] = _verdicts(p, scorer, cache)
             item = _Scored(p.out_id, p.group_id, p.lang, p.condition)
-            item.scores = _item_scores(p, _verdicts(p, scorer, cache))
+            item.scores = _item_scores(p, verdicts[p.out_id])
             item.scores["language_adherence"] = adherence_items[p.out_id]
             item.scores["answer_relevance"] = relevance.get(p.out_id, (None, "not_judged"))
             scored.append(item)
@@ -1658,6 +2204,7 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
                     continue
                 for metric in ITEM_METRICS:
                     value, reason, n_items, n_groups = _cell(of_condition, metric, lang)
+                    label = choices[(metric, lang)]["label"] if (metric, lang) in choices else None
                     records.append(
                         _record(
                             metric,
@@ -1669,15 +2216,35 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
                             split=split,
                             lang=lang,
                             condition=condition,
-                            evaluator=_evaluator_of(metric, identity, ctx.loaded.cfg.evaluators.judge),
+                            evaluator=_evaluator_of(metric, identity, judge_id),
                             honesty=honesty,
-                            note=note,
+                            note="; ".join(n for n in (note, label) if n) or None,
                             m1_provenance=m1_provenance,
                             test_access_count=test_access_count,
                         )
                     )
         records += _audit_records(
             ctx, inputs.prepared, split=split, honesty=honesty, note=note, m1_provenance=m1_provenance, test_access_count=test_access_count
+        )
+        evaluators = {"nli_human": str(identity.get("evaluator_id")), "selene_human": judge_id, "profile_human": EVALUATOR_PROFILE}
+        records += _kappa_records(
+            agreement, split=split, honesty=honesty, note=note, m1_provenance=m1_provenance, test_access_count=test_access_count, evaluators=evaluators
+        )
+        records += _human_headline_records(
+            choices, split=split, honesty=honesty, note=note, m1_provenance=m1_provenance, test_access_count=test_access_count
+        )
+        scored_by_condition = {c: [s for s in scored if s.condition == c] for c in conditions}
+        comparisons = _comparisons_doc(
+            {c: items for c, items in scored_by_condition.items() if items},
+            records,
+            agreement,
+            ctx.loaded.cfg,
+            split=split,
+            honesty=honesty,
+            note=note,
+            test_access_count=test_access_count,
+            dry_run=ctx.dry_run,
+            m1_provenance=m1_provenance,
         )
     path = write_metrics_file(
         _run_dir(ctx) / GENERATION_DIR / METRICS_FILENAME,
@@ -1695,15 +2262,23 @@ def cmd_score_generation(args: argparse.Namespace) -> int:
         test_access_count=test_access_count,
         dry_run=ctx.dry_run,
     )
+    comparisons_path = _run_dir(ctx) / GENERATION_DIR / COMPARISONS_FILENAME
+    rv._write_json(comparisons_path, comparisons)
+    samples = _write_samples(ctx, inputs, verdicts, m1_provenance) if args.write_samples else None
     emit_json(
         {
             "metrics": str(path),
+            "comparisons": str(comparisons_path),
             "split": split,
             "conditions": conditions,
             "n_records": len(records),
             "blocked": blocked,
             "label": DEV_LABEL if split == "dev" else None,
             "test_access_count": test_access_count,
+            "headline": None
+            if blocked
+            else dict(Counter(row["headline_source"] for row in comparisons["headline"]["rows"])),
+            "samples": samples,
         }
     )
     return 0

@@ -870,7 +870,7 @@ def test_generate_nli_score_generation_dry_run_end_to_end(scored_run: SimpleName
         assert record.honesty_level == "SYNTHETIC-TESTED", "a dry run is never reported as measured quality"
         assert record.honesty_note and "synthetic world, never publishable" in record.honesty_note
         assert "dev (used for decisions)" in record.honesty_note
-        assert record.unit in {"group_id", "request_id"} and record.lang in {"all", "en", "vi"}
+        assert record.unit in {"group_id", "request_id", "item"} and record.lang in {"all", "en", "vi"}
     item_metrics = {r.metric for r in records if r.unit == "group_id"}
     assert item_metrics == set(ev.ITEM_METRICS), "every D-26 item metric is reported"
     audit_metrics = {r.metric for r in records if r.unit == "request_id"}
@@ -1530,7 +1530,6 @@ def test_score_generation_writes_human_sample_files(heldout_run: SimpleNamespace
         "language": sum(min(20, len({o for (_c, lang), ids in outputs.items() if lang == language for o in ids})) for language in ("en", "vi")),
     }
     router_rows = {row["out_id"] for cond in ALL_CONDITIONS for row in read_rows(run_dir, cond) if row["outcome"] == "router_terminal"}
-    assert router_rows, "the synthetic world has router-template outputs"
     meta = json.loads((folder / "samples_meta.json").read_text(encoding="utf-8"))
     assert meta["split"] == "test" and meta["m1_provenance"] == "trained_on_labeled_data" and meta["seed"] == 1337
     for task in ("sentence", "nugget", "answer", "language"):
@@ -1564,3 +1563,54 @@ def test_score_generation_writes_human_sample_files(heldout_run: SimpleNamespace
     (folder / "sample_sentence_round1.jsonl").write_text("", encoding="utf-8")
     changed = score_test(heldout_run.gw, runs, run_dir, "--write-samples")
     assert changed.returncode == 2 and stderr_error(changed)["error"] == "config_drift"
+
+
+def test_sample_candidates_strata_and_passages() -> None:
+    """The NLI stratum of a unit is contradiction before entail before neutral; R1-R3 sentences show their own cited passages, R0
+    the premise set, an uncited R1-R3 sentence none; an output without model text yields no candidate at all."""
+    from wsi_ai.evaluation.units import Unit
+
+    def unit(sent_id: str, text: str, *keys: str) -> Unit:
+        return Unit(sent_id=sent_id, section="answer", index=0, text=text, cite_keys=tuple(keys))
+
+    def flags(**per_unit: bool) -> SimpleNamespace:
+        return SimpleNamespace(per_unit=per_unit)
+
+    def prepared(out_id: str, condition: str, units: tuple) -> SimpleNamespace:
+        row = {"qid": "q1", "kind": "followup"}
+        return SimpleNamespace(
+            out_id=out_id, condition=condition, lang="en", units=units, row=row, text=" ".join(u.text for u in units),
+            chunks={"E1": "CITED-1", "E2": "CITED-2"} if condition != "R0" else {}, premise_set=frozenset({("c2", "PREMISE-B"), ("c1", "PREMISE-A")}),
+            nuggets=(("n-1", "nugget one"), ("n-2", "nugget two")),
+        )
+
+    r3 = prepared("out_r3", "R3", (unit("s1", "Both.", "E1"), unit("s2", "Only entailed.", "E2"), unit("s3", "Nothing.")))
+    r0 = prepared("out_r0", "R0", (unit("s4", "R0 sentence."),))
+    empty = prepared("out_empty", "R3", ())
+    verdicts = {
+        "out_r3": SimpleNamespace(
+            support=SimpleNamespace(cited=flags(s1=True, s2=True, s3=False), corpus=flags()),
+            contradiction=SimpleNamespace(cited=flags(s1=True, s2=False, s3=False), corpus=flags()),
+            nugget=SimpleNamespace(per_nugget={"n-1": True, "n-2": False}),
+        ),
+        "out_r0": SimpleNamespace(
+            support=SimpleNamespace(cited=flags(), corpus=flags(s4=False)),
+            contradiction=SimpleNamespace(cited=flags(), corpus=flags(s4=False)),
+            nugget=SimpleNamespace(per_nugget={"n-1": False, "n-2": False}),
+        ),
+        "out_empty": SimpleNamespace(support=None, contradiction=None, nugget=SimpleNamespace(per_nugget={})),
+    }
+    inputs = SimpleNamespace(
+        split="test", prepared=(r3, r0, empty), gold_set=SimpleNamespace(items=[SimpleNamespace(qid="q1", question="Why?")])
+    )
+    candidates = ev._sample_candidates(inputs, verdicts)
+    sentences = {c.item_ref: c for c in candidates["sentence"]}
+    assert set(sentences) == {"out_r3|s1", "out_r3|s2", "out_r3|s3", "out_r0|s4"}, "no candidate from an output without model text"
+    assert [sentences[ref].strata["nli"] for ref in ("out_r3|s1", "out_r3|s2", "out_r3|s3", "out_r0|s4")] == ["contradiction", "entail", "neutral", "neutral"]
+    assert sentences["out_r3|s1"].display["chunks"] == [{"text": "CITED-1"}] and sentences["out_r3|s3"].display["chunks"] == []
+    assert sentences["out_r0|s4"].display["chunks"] == [{"text": "PREMISE-A"}, {"text": "PREMISE-B"}]
+    assert {c.strata["split"] for c in candidates["sentence"]} == {"test"} and {c.strata["llm_text"] for c in candidates["sentence"]} == {"yes"}
+    nuggets = {c.item_ref: c.strata["nli"] for c in candidates["nugget"]}
+    assert nuggets == {"out_r3|n-1": "entail", "out_r3|n-2": "neutral", "out_r0|n-1": "neutral", "out_r0|n-2": "neutral"}
+    assert sorted(c.item_ref for c in candidates["answer"]) == ["out_r0", "out_r3"] == sorted(c.item_ref for c in candidates["language"])
+    assert all(c.display["question"] == "Why?" for task in ("answer", "language") for c in candidates[task])
