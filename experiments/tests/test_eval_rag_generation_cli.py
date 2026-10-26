@@ -1280,3 +1280,287 @@ def test_agreement_tables_per_language_and_task(scored_run: SimpleNamespace, tmp
     doc = json.loads((run_dir / "human" / "agreement.json").read_text(encoding="utf-8"))
     assert "inter_rater_absent" not in doc and doc["inter_rater"]["sentence"]["all"]["n"] == 12
     assert doc["inter_rater"]["sentence"]["all"]["raw_agreement"] == 1.0
+
+
+# --------------------------------------------------------------------------- 17-23 task 3: headline rule, Holm families, BLOCKED family, samples
+FROZEN_THRESHOLDS = {"t_vi": 0.05, "t_en": 0.02}
+D16_CAPS = {"sentence": 150, "nugget": 60, "answer": 64}
+
+
+def heldout_campaign(base: Path, *, trained: bool, nli_pass: bool = True) -> SimpleNamespace:
+    """A synthetic test campaign: freeze with usable thresholds, select-m1, retrieve and generate on the test split, then NLI."""
+    gw = build_gen_world(base / "world")
+    write_synthetic_joint_freeze(gw.world, thresholds=FROZEN_THRESHOLDS, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    runs = base / "runs"
+    run_dir = init_run(gw, runs, "rag")
+    if trained:
+        assert select_m1(gw, runs, run_dir, model_id=TRAINED_MODEL_ID).returncode == 0
+    else:
+        assert select_m1(gw, runs, run_dir, "--allow-synthetic-m1").returncode == 0
+    retrieved = retrieve_r3(gw, runs, run_dir, "test")
+    assert retrieved.returncode == 0, retrieved.stderr
+    generated = generate(gw, runs, run_dir, "--split", "test")
+    assert generated.returncode == 0, generated.stderr
+    if trained and nli_pass:
+        done = nli(gw, runs, run_dir, DRY, split="test")
+        assert done.returncode == 0, done.stderr
+    return SimpleNamespace(gw=gw, runs=runs, run_dir=run_dir)
+
+
+@pytest.fixture(scope="module")
+def heldout_run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    return heldout_campaign(tmp_path_factory.mktemp("heldout-run"), trained=True)
+
+
+@pytest.fixture(scope="module")
+def heldout_synthetic_run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    return heldout_campaign(tmp_path_factory.mktemp("heldout-synthetic-run"), trained=False)
+
+
+def copy_of(source: SimpleNamespace, tmp_path: Path) -> tuple[Path, Path]:
+    runs = tmp_path / "runs-copy"
+    runs.mkdir()
+    target = runs / source.run_dir.name
+    shutil.copytree(source.run_dir, target)
+    return runs, target
+
+
+def score_test(gw: GenWorld, runs: Path, run_dir: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    return cli(gw, runs, "score-generation", "--run", str(run_dir), "--split", "test", DRY, *extra)
+
+
+def metrics_of(run_dir: Path) -> dict:
+    return json.loads((run_dir / "generation" / "metrics.json").read_text(encoding="utf-8"))
+
+
+def comparisons_of(run_dir: Path) -> dict:
+    return json.loads((run_dir / "generation" / "comparisons.json").read_text(encoding="utf-8"))
+
+
+def agreement_leaf(kappa: float | None, n: int, human_n: int = 0, human_positive: int = 0) -> dict:
+    """The part of an agreement leaf the headline rule reads (a full leaf is written by ``agreement``)."""
+    return {"kind": "binary", "n": n, "kappa": kappa, "human_n": human_n, "human_positive": human_positive}
+
+
+def write_agreement(run_dir: Path, **tables: dict) -> None:
+    folder = run_dir / "human"
+    folder.mkdir(exist_ok=True)
+    document = {"schema": "rag-agreement/1.0", "dry_run": True, "nli_human": {}, "selene_human": {}, "profile_human": {}, **tables}
+    (folder / "agreement.json").write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("kappa", "n", "expected"),
+    [(0.60, 30, "automatic"), (0.59, 30, "human"), (0.60, 29, "human"), (0.95, 200, "automatic"), (None, 500, "human")],
+)
+def test_headline_choice_boundary(kappa: float | None, n: int, expected: str) -> None:
+    """kappa 0.60 with n 30 is the least an automatic evaluator may have; 0.59 or 29 pairs is not enough (D-31, EVR-02)."""
+    assert ev.choose_headline(agreement_leaf(kappa, n)) == expected
+    assert ev.choose_headline(None) == "human", "no agreement table at all: the evaluator is not validated"
+
+
+def test_score_generation_headline_rule_kappa_060_n30(scored_run: SimpleNamespace, tmp_path: Path) -> None:
+    from wsi_ai.evaluation.rag_stats import wilson95
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run_dir = fresh_copy(scored_run, tmp_path)
+    write_agreement(
+        run_dir,
+        nli_human={
+            "support": {"en": agreement_leaf(0.60, 30, 40, 36), "vi": agreement_leaf(0.59, 30, 40, 28), "all": agreement_leaf(0.8, 60, 80, 64)},
+            "nugget": {"en": agreement_leaf(0.60, 29, 20, 12), "vi": agreement_leaf(0.60, 30, 20, 9), "all": agreement_leaf(0.7, 59, 40, 21)},
+        },
+    )
+    result = score_generation(scored_run.gw, runs, run_dir)
+    assert result.returncode == 0, result.stderr
+    rows = {(row["metric"], row["lang"]): row for row in comparisons_of(run_dir)["headline"]["rows"]}
+    support_en, support_vi = rows[("supported_sentence_cited", "en")], rows[("supported_sentence_cited", "vi")]
+    assert support_en["choice"] == "automatic" and support_en["headline_source"] == "automatic" and support_en["automatic_label"] is None
+    assert support_vi["choice"] == "human" and support_vi["headline_source"] == "human_subset"
+    assert support_vi["kappa"] == 0.59 and support_vi["n_pairs"] == 30
+    interval, _reason = wilson95(28, 40)
+    assert support_vi["human"]["value"] == pytest.approx(28 / 40) and support_vi["human"]["ci95"] == pytest.approx(list(interval))
+    assert support_vi["human"]["n"] == 40 and "Wilson" in support_vi["human"]["ci_method"]
+    assert support_vi["automatic_label"] == "evaluator not validated for vi", "the automatic value stays as a secondary, labelled column"
+    assert rows[("nugget_recall", "en")]["choice"] == "human", "kappa 0.60 on 29 pairs does not validate the evaluator"
+    assert rows[("nugget_recall", "vi")]["choice"] == "automatic"
+    assert rows[("supported_sentence_cited", "all")]["choice"] == "human", "pooled is automatic only where every language is"
+    assert rows[("nugget_recall", "all")]["choice"] == "human"
+    unvalidated = rows[("contradiction_cited", "en")]
+    assert unvalidated["choice"] == "human" and unvalidated["human"]["value"] is None and unvalidated["human"]["reason"] == "no_human_labels"
+    # The same decision is on the metric records: the secondary automatic column carries the label, the human headline is its own row.
+    records = read_metrics_file(run_dir / "generation" / "metrics.json")
+    automatic = {(r.metric, r.lang): r for r in records if r.system_or_condition == "R3"}
+    assert "evaluator not validated for vi" in (automatic[("supported_sentence_cited", "vi")].honesty_note or "")
+    assert "evaluator not validated" not in (automatic[("supported_sentence_cited", "en")].honesty_note or "")
+    human_rows = {(r.metric, r.lang): r for r in records if r.system_or_condition == "human_subset"}
+    headline = human_rows[("supported_sentence_cited", "vi")]
+    assert headline.evaluator == "human" and headline.value == pytest.approx(28 / 40) and headline.ci95 == pytest.approx(interval)
+    assert ("supported_sentence_cited", "en") not in human_rows, "an automatic headline needs no human-subset row"
+    kappa_rows = {(r.metric, r.lang): r for r in records if r.metric.startswith("kappa_")}
+    assert kappa_rows[("kappa_nli_support", "vi")].value == 0.59 and kappa_rows[("kappa_nli_support", "vi")].n_items == 30
+    assert kappa_rows[("kappa_selene_relevance", "en")].value is None and kappa_rows[("kappa_selene_relevance", "en")].reason
+
+
+def synthetic_scored(per_group: dict[str, dict[str, float]], groups: int = 20) -> dict[str, list]:
+    """``{condition: [_Scored]}`` with constant item scores: ``per_group[condition][metric]`` on each of *groups* groups."""
+    out: dict[str, list] = {}
+    for condition, values in per_group.items():
+        out[condition] = []
+        for g in range(groups):
+            item = ev._Scored(f"out_{condition}_{g}", f"grp_{g}", "en" if g % 2 else "vi", condition)
+            item.scores = {metric: (value, None) for metric, value in values.items()}
+            out[condition].append(item)
+    return out
+
+
+HOLM_KWARGS = {"n_boot": 300, "exact_max_n": 16, "n_permutations": 2000, "seed": 1337, "permutation_seed": 1337}
+
+
+def test_score_generation_holm_families(scored_run: SimpleNamespace) -> None:
+    doc = comparisons_of(scored_run.run_dir)
+    assert doc["schema"] == "rag-generation-comparisons/1.0" and doc["split"] == "dev" and doc["label"] == "dev (used for decisions)"
+    assert doc["unit"] == "group_id" and doc["alpha"] == 0.05 and doc["blocked"] is False
+    assert doc["family"] == "descriptive", "a dev run is used for decisions: its sentences never read better or worse"
+    assert doc["holm_families"] == {
+        "support": ["R3-R1 cited", "R3-R2 cited", "R1-R0 corpus"],
+        "nugget_recall": ["R3-R1", "R3-R2", "R1-R0"],
+    }
+    assert {name: [c[0] for c in contrasts] for name, contrasts in ev.GENERATION_HOLM_FAMILIES.items()} == doc["holm_families"]
+    for family, entries in doc["comparisons"].items():
+        assert len(entries) == 3
+        for name, entry in entries.items():
+            assert {"a", "b", "metric", "delta", "ci95", "p", "p_holm", "n_groups", "wording", "ci_method"} <= set(entry), (family, name)
+            assert entry["wording"]["code"] == "descriptive" and entry["wording"]["text"].startswith("Descriptive only:")
+            if entry["p"] is not None:
+                assert entry["p"] <= entry["p_holm"] <= 1.0
+    assert doc["comparisons"]["support"]["R3-R1 cited"]["metric"] == "supported_sentence_cited"
+    assert doc["comparisons"]["support"]["R1-R0 corpus"]["metric"] == "supported_sentence_corpus"
+    assert doc["comparisons"]["support"]["R3-R1 cited"]["delta"] is not None and doc["comparisons"]["support"]["R3-R1 cited"]["n_groups"] > 0
+    r2 = doc["comparisons"]["support"]["R3-R2 cited"]
+    assert r2["delta"] is None and r2["reason"], "R2 has no scored output in the synthetic world: undefined with a reason, never a made-up delta"
+
+
+def test_holm_families_are_confirmatory_on_the_test_split_and_adjusted_within_a_family() -> None:
+    strong = {"supported_sentence_cited": 1.0, "supported_sentence_corpus": 1.0, "nugget_recall": 1.0}
+    weak = {"supported_sentence_cited": 0.0, "supported_sentence_corpus": 0.0, "nugget_recall": 0.0}
+    scored = synthetic_scored({"R3": strong, "R2": weak, "R1": {k: 0.5 for k in strong}, "R0": weak})
+    tables = ev._holm_comparisons(scored, HOLM_KWARGS, "confirmatory")
+    support = tables["support"]
+    assert support["R3-R2 cited"]["wording"]["code"] == "better" and "scored higher than" in support["R3-R2 cited"]["wording"]["text"]
+    assert support["R3-R1 cited"]["delta"] == pytest.approx(0.5) and support["R1-R0 corpus"]["delta"] == pytest.approx(0.5)
+    ps = sorted(entry["p"] for entry in support.values())
+    adjusted = sorted(entry["p_holm"] for entry in support.values())
+    assert adjusted[0] == pytest.approx(min(1.0, 3 * ps[0])) and all(a >= p for a, p in zip(adjusted, ps, strict=True))
+    descriptive = ev._holm_comparisons(scored, HOLM_KWARGS, "descriptive")
+    assert {entry["wording"]["code"] for family in descriptive.values() for entry in family.values()} == {"descriptive"}
+
+
+def test_synthetic_m1_marks_generation_quality_blocked(heldout_synthetic_run: SimpleNamespace, tmp_path: Path) -> None:
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run_dir = copy_of(heldout_synthetic_run, tmp_path)
+    scored = score_test(heldout_synthetic_run.gw, runs, run_dir, "--write-samples")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["blocked"] is True
+    records = read_metrics_file(run_dir / "generation" / "metrics.json")
+    assert records and {r.metric_family for r in records} == {"generation_quality"}
+    for record in records:
+        assert record.honesty_level == "BLOCKED" and record.value is None and record.reason == "no_trained_model", record.metric
+        assert record.ci95 is None and record.evaluator is None and record.m1_provenance == "synthetic_test_fixture"
+    metrics = {r.metric for r in records}
+    assert set(ev.ALL_METRICS) <= metrics and {"kappa_nli_support", "kappa_selene_relevance", "kappa_profile_language"} <= metrics, "the kappa rows are blocked too"
+    document = metrics_of(run_dir)
+    assert document["router"] is None and document["parse_failures"] is None and document["evaluator"] is None
+    blocked = comparisons_of(run_dir)
+    assert blocked["blocked"] is True and blocked["reason"] == "no_trained_model" and blocked["comparisons"] is None and blocked["headline"] is None
+    # No human sample is drawn from a synthetic M1: the files are absent and the reason is on record.
+    folder = run_dir / "human"
+    assert not list(folder.glob("sample_*_round1.jsonl"))
+    reason = json.loads((folder / "samples_blocked.json").read_text(encoding="utf-8"))
+    assert reason["reason"] == "no_trained_model" and set(reason["tasks"]) == {"sentence", "nugget", "answer", "language"}
+    assert not (folder / "samples_meta.json").exists()
+
+
+def test_score_generation_dev_proposes_adherence_thresholds(scored_run: SimpleNamespace, heldout_run: SimpleNamespace, tmp_path: Path) -> None:
+    dev = metrics_of(scored_run.run_dir)
+    block = dev["language_adherence"]
+    assert dev["label"] == "dev (used for decisions)" and dev["split"] == "dev"
+    proposed = block["thresholds_proposed"]
+    assert isinstance(proposed["t_vi"], float) and isinstance(proposed["t_en"], float)
+    assert {"n_vi", "n_en", "n_cjk_excluded", "basis", "method"} <= set(proposed) and block["thresholds_proposed_reason"] is None
+    assert block["thresholds_used"]["source"] == "dev_proposed"
+    # The test split uses the frozen thresholds, proposes none and reads (never takes) the held-out access.
+    runs, run_dir = copy_of(heldout_run, tmp_path)
+    locks = sorted(heldout_run.gw.world.eval_locks_dir.rglob("*.json"))
+    before = [json.loads(p.read_text(encoding="utf-8"))["access_count"] for p in locks]
+    scored = score_test(heldout_run.gw, runs, run_dir)
+    assert scored.returncode == 0, scored.stderr
+    printed = json.loads(scored.stdout)
+    assert printed["test_access_count"] == 1 and printed["label"] is None
+    test_doc = metrics_of(run_dir)
+    assert test_doc["label"] is None and test_doc["split"] == "test" and test_doc["test_access_count"] == 1
+    adherence = test_doc["language_adherence"]
+    assert adherence["thresholds_proposed"] is None
+    assert adherence["thresholds_used"] == {**FROZEN_THRESHOLDS, "source": "frozen_joint"}
+    assert [json.loads(p.read_text(encoding="utf-8"))["access_count"] for p in locks] == before == [1], "scoring takes no access"
+    assert comparisons_of(run_dir)["family"] == "confirmatory"
+
+
+def test_score_generation_writes_human_sample_files(heldout_run: SimpleNamespace, tmp_path: Path) -> None:
+    from wsi_ai.evaluation import annotation
+
+    runs, run_dir = copy_of(heldout_run, tmp_path)
+    refused = cli(heldout_run.gw, runs, "score-generation", "--run", str(run_dir), "--split", "dev", DRY, "--write-samples")
+    assert refused.returncode == 2 and json.loads(refused.stderr.strip().splitlines()[-1])["error"] == "usage", "D-16 samples come from test outputs"
+    scored = score_test(heldout_run.gw, runs, run_dir, "--write-samples")
+    assert scored.returncode == 0, scored.stderr
+    folder = run_dir / "human"
+    assert not (folder / "samples_blocked.json").exists()
+    nli_dir = run_dir / "judgments" / "nli"
+    support = [row for cond in ALL_CONDITIONS if (nli_dir / f"support_{cond}.jsonl").exists() for row in read_jsonl(nli_dir / f"support_{cond}.jsonl")]
+    nuggets = [row for cond in ALL_CONDITIONS if (nli_dir / f"nugget_{cond}.jsonl").exists() for row in read_jsonl(nli_dir / f"nugget_{cond}.jsonl")]
+    outputs = {(row["condition"], row["lang"]): set() for cond in ALL_CONDITIONS for row in read_rows(run_dir, cond)}
+    for row in support:
+        outputs.setdefault((row["condition"], row["lang"]), set()).add(row["out_id"])
+    expected = {
+        "sentence": min(D16_CAPS["sentence"], len(support)),
+        "nugget": min(D16_CAPS["nugget"], len(nuggets)),
+        "answer": sum(min(8, len(ids)) for ids in outputs.values()),
+        "language": sum(min(20, len({o for (_c, lang), ids in outputs.items() if lang == language for o in ids})) for language in ("en", "vi")),
+    }
+    router_rows = {row["out_id"] for cond in ALL_CONDITIONS for row in read_rows(run_dir, cond) if row["outcome"] == "router_terminal"}
+    assert router_rows, "the synthetic world has router-template outputs"
+    meta = json.loads((folder / "samples_meta.json").read_text(encoding="utf-8"))
+    assert meta["split"] == "test" and meta["m1_provenance"] == "trained_on_labeled_data" and meta["seed"] == 1337
+    for task in ("sentence", "nugget", "answer", "language"):
+        path = folder / f"sample_{task}_round1.jsonl"
+        raw = read_jsonl(path)
+        assert len(raw) == expected[task] > 0, task
+        assert meta["tasks"][task]["n"] == len(raw)
+        for row in raw:
+            assert set(row) == {"item_ref", "display", "strata", "also_refs"} and isinstance(row["also_refs"], list)
+            item = annotation.AnnotationItem(item_ref=row["item_ref"], display=row["display"], strata=row["strata"], also_refs=tuple(row["also_refs"]))
+            assert annotation.render_item(task, item), "the annotation view renders from the stored row"
+            assert ev.sample_row(ev.sample_item(row)) == row, "writer and reader round-trip"
+            assert set(row["display"]) <= set(annotation.DISPLAY_FIELDS[task]) | {"question"}, "no condition, rank or NLI field is displayed"
+            assert row["item_ref"].split("|", 1)[0] not in router_rows, "router-template outputs are never sampled"
+            assert row["strata"]["llm_text"] == "yes" and row["strata"]["split"] == "test" and row["strata"]["language"] in {"en", "vi"}
+        assert [r["item_ref"] for r in raw] == sorted(r["item_ref"] for r in raw)
+        assert len(ev.read_sample_file(path)) == len(raw)
+    answers = read_jsonl(folder / "sample_answer_round1.jsonl")
+    cells: dict[tuple[str, str], int] = {}
+    for row in answers:
+        key = (row["strata"]["language"], row["strata"]["condition"])
+        cells[key] = cells.get(key, 0) + 1
+    assert all(count <= 8 for count in cells.values()), "at most 8 answers per condition x language (D-16)"
+    assert {row["strata"]["nli"] for row in read_jsonl(folder / "sample_sentence_round1.jsonl")} <= {"entail", "neutral", "contradiction"}
+    assert isinstance(meta["tasks"]["sentence"]["deviations"], list), "a shortfall against the D-16 numbers is recorded, not hidden"
+    # Re-running is deterministic; once labels exist a changed sample is refused instead of silently replacing what was labelled.
+    before = (folder / "sample_sentence_round1.jsonl").read_bytes()
+    assert score_test(heldout_run.gw, runs, run_dir, "--write-samples").returncode == 0
+    assert (folder / "sample_sentence_round1.jsonl").read_bytes() == before
+    (folder / "labels_sentence_round1.jsonl").write_text("{}\n", encoding="utf-8")
+    (folder / "sample_sentence_round1.jsonl").write_text("", encoding="utf-8")
+    changed = score_test(heldout_run.gw, runs, run_dir, "--write-samples")
+    assert changed.returncode == 2 and stderr_error(changed)["error"] == "config_drift"
