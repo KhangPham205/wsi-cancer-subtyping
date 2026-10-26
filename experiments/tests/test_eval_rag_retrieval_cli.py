@@ -1955,6 +1955,117 @@ def test_config_drift_refused_for_a_joint_rcfg_that_the_live_index_no_longer_giv
     assert _lock_counts(world) == []
 
 
+# --------------------------------------------------------------------------- dry-run path hazard (Wave 5 fix of 17-12)
+def _stand_in_for_the_checkout(monkeypatch: pytest.MonkeyPatch, world: RagWorld, runs: Path) -> None:
+    """Make the world's tmp repository stand in for the project checkout, for commands run in this process.
+
+    ``repo_root()`` is the world's repository (as in every subprocess test) and the checkout that holds the code is the world's
+    repository too, which is the situation of a developer who runs ``--allow-synthetic-dry-run`` in the real checkout: the default
+    ``knowledge/eval/qrels`` and ``knowledge/eval/labels`` then name the tracked trees. Nothing here points at the real tree.
+    """
+    from wsi_ai.runtime import paths as rt_paths
+
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    for name in [name for name in os.environ if name.startswith("WSI_")]:
+        monkeypatch.delenv(name)
+    for name, value in world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if name.startswith("WSI_"):
+            monkeypatch.setenv(name, value)
+    monkeypatch.chdir(world.repo)
+    monkeypatch.setattr(rt_paths, "__file__", str(world.repo / "src" / "ai" / "wsi_ai" / "runtime" / "paths.py"))
+
+
+def _eval_main(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    """``eval_rag.main(argv)`` in this process: ``(exit code, stdout, stderr)``."""
+    import eval_rag
+
+    capsys.readouterr()
+    code = eval_rag.main(list(argv))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _dry_dev_world_with_rows(world: RagWorld, runs: Path) -> Path:
+    """A dev run of the world whose qrels were dropped (as in the real checkout, where none exist yet) and that has retrieval rows."""
+    _floor_zero_world(world)
+    _drop_world_qrels(world)
+    run_dir = _dev_run(world, runs)
+    done = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
+    assert done.returncode == 0, done.stderr
+    return run_dir
+
+
+def test_dry_run_defaults_inside_the_project_checkout_are_refused_and_write_nothing(
+    fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dry run never writes (or reads) the tracked knowledge/eval tree of the checkout by default: pool, annotate,
+    score-retrieval and tune --apply refuse the default qrels and labels paths with path_outside_repo and name the flag."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _dry_dev_world_with_rows(world, runs)
+    _stand_in_for_the_checkout(monkeypatch, world, runs)
+    eval_tree = world.repo / "knowledge" / "eval"
+    before = _tree_state(eval_tree)
+    elsewhere = tmp_path / "elsewhere"
+    attempts = {
+        "pool": (("pool", "--run", str(run_dir), "--split", "dev", DRY), "--qrels"),
+        "annotate qrels": (
+            ("annotate", "--run", str(run_dir), "--task", "relevance", "--annotator", REFERENCE, "--labels-dir", str(elsewhere / "labels"), DRY),
+            "--qrels",
+        ),
+        "annotate labels": (
+            ("annotate", "--run", str(run_dir), "--task", "relevance", "--annotator", REFERENCE, "--qrels", str(elsewhere / "q.jsonl"), DRY),
+            "--labels-dir",
+        ),
+        "score-retrieval": (("score-retrieval", "--run", str(run_dir), "--split", "dev", DRY), "--qrels"),
+        "tune --apply": (("tune", "--run", str(run_dir), "--apply", DRY), "--qrels"),
+    }
+    for name, (argv, flag) in attempts.items():
+        code, _out, err = _eval_main(capsys, *argv)
+        assert code == 2, f"{name} was not refused (exit {code})"
+        error = json.loads([line for line in err.splitlines() if line.strip()][-1])
+        assert error["error"] == "path_outside_repo", (name, err)
+        assert flag in error["message"] and "dry run" in error["message"], (name, error)
+        assert _tree_state(eval_tree) == before, f"{name} touched the tracked knowledge/eval tree"
+    assert not elsewhere.exists(), "a refusal writes nothing at all"
+
+
+def test_dry_run_with_explicit_paths_writes_and_scores_the_same_qrels(
+    fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With --qrels and --labels-dir named, a dry run in the checkout works end to end: pool writes the to-do file next to the
+    qrels file, annotate writes the qrels and the exports where told, score-retrieval reads what annotate wrote, and the tracked
+    tree stays as it was."""
+    import io
+
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _dry_dev_world_with_rows(world, runs)
+    _stand_in_for_the_checkout(monkeypatch, world, runs)
+    eval_tree = world.repo / "knowledge" / "eval"
+    before = _tree_state(eval_tree)
+    qrels, labels = tmp_path / "dry" / "qrels_v1.jsonl", tmp_path / "dry" / "labels"
+
+    code, out, err = _eval_main(capsys, "pool", "--run", str(run_dir), "--split", "dev", "--qrels", str(qrels), DRY)
+    assert code == 0, err
+    pooled = json.loads(out)
+    assert Path(pooled["todo"]).parent == qrels.parent and pooled["n_unjudged"] > 0
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("2\n" * pooled["n_unjudged"]))
+    code, out, err = _eval_main(
+        capsys, "annotate", "--run", str(run_dir), "--task", "relevance", "--annotator", REFERENCE, "--qrels", str(qrels), "--labels-dir", str(labels), DRY
+    )
+    assert code == 0, err
+    summary = json.loads(out)
+    assert summary["qrels"] == str(qrels) and summary["qrels_judgments"] == pooled["n_unjudged"] and qrels.is_file()
+    assert summary["exports"] and all(Path(path).parent == labels for path in summary["exports"])
+
+    code, out, err = _eval_main(capsys, "score-retrieval", "--run", str(run_dir), "--split", "dev", "--qrels", str(qrels), DRY)
+    assert code == 0, err
+    assert (run_dir / "retrieval" / "metrics.json").is_file(), "the dry run scored against the qrels it wrote"
+    assert _tree_state(eval_tree) == before, "the tracked knowledge/eval tree is as it was"
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
