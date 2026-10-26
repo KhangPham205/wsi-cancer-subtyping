@@ -85,6 +85,22 @@ def add_common_args(parser: argparse.ArgumentParser, *, run: str = "required") -
     )
 
 
+def add_new_test_access_args(parser: argparse.ArgumentParser) -> None:
+    """Add ``--new-test-access`` and ``--reason`` to a held-out command (D-10, F-01): ``retrieve``, ``score-retrieval``, ``pool``, ``annotate``."""
+    parser.add_argument(
+        "--new-test-access",
+        action="store_true",
+        help="a reasoned second held-out access with a different joint subject (needs --reason); the first stays recorded",
+    )
+    parser.add_argument("--reason", default=None, metavar="TEXT", help="why a new held-out access is needed (at least 10 non-space characters)")
+
+
+def check_new_test_access_args(args: argparse.Namespace) -> None:
+    """``--reason`` belongs to ``--new-test-access``; the length of the reason is checked by ``acquire_test_access`` (one rule for every command)."""
+    if getattr(args, "reason", None) is not None and not getattr(args, "new_test_access", False):
+        raise EvalError("test_access_refused", "--reason only applies with --new-test-access")
+
+
 # --------------------------------------------------------------------------- output
 def emit_error(code: str, message: str) -> int:
     """Print the D-11 stderr line ``{"error": code, "message": text}`` and return the exit code of *code*."""

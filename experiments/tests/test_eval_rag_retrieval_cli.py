@@ -1904,7 +1904,7 @@ def test_second_test_access_with_new_rcfg_refused(fresh_world: RagWorld, tmp_pat
     assert error["error"] == "test_access_refused" and "--new-test-access" in error["message"], error
     assert _lock_counts(world) == [1] and not (second / "retrieval" / "R3" / "results.jsonl").exists()
 
-    # pool carries the flags (retrieve and score-retrieval repeat whatever subject the lock holds); the first run's rows are enough for it
+    # pool takes the second access on the first run's rows here (retrieve and score-retrieval carry the same flags: see the two tests below)
     assert _run_test_command(world, runs, rag, "pool").returncode == 2
     lone = _run_test_command(world, runs, rag, "pool", "--reason", "a reason without the flag")
     assert lone.returncode == 2 and stderr_error(lone)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(lone)["message"]

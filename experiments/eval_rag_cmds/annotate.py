@@ -35,6 +35,8 @@ from typing import Any
 
 from eval_rag_cmds._common import (
     add_common_args,
+    add_new_test_access_args,
+    check_new_test_access_args,
     emit_json,
     is_contained,
     load_context,
@@ -107,12 +109,7 @@ def _add_qrels_and_access_args(parser: argparse.ArgumentParser) -> None:
             "a dry run in the project checkout must name its own)"
         ),
     )
-    parser.add_argument(
-        "--new-test-access",
-        action="store_true",
-        help="a reasoned second held-out access with a different joint subject (needs --reason); the first stays recorded",
-    )
-    parser.add_argument("--reason", default=None, metavar="TEXT", help="why a new held-out access is needed (at least 10 non-space characters)")
+    add_new_test_access_args(parser)
 
 
 # --------------------------------------------------------------------------- shared helpers
@@ -150,28 +147,13 @@ def _label(path: Path) -> str:
 
 
 def _check_access_args(args: argparse.Namespace) -> None:
-    """``--reason`` belongs to ``--new-test-access`` (the generation command has the same rule)."""
-    if args.reason is not None and not args.new_test_access:
-        raise _fail("test_access_refused", "--reason only applies with --new-test-access")
+    """``--reason`` belongs to ``--new-test-access``: the rule of ``retrieve`` and ``score-retrieval`` (``_common``)."""
+    check_new_test_access_args(args)
 
 
 def _acquire(ctx: Any, gold_set: Any, frozen: Any, prereg_sha: str, args: argparse.Namespace) -> Any:
     """Take (or repeat) the ``rag_gold_v1`` access with the joint subject and the one test-id set shared with retrieval (F-01)."""
-    from wsi_ai.evaluation.rag_run import acquire_test_access
-
-    rv = _rv()
-    return acquire_test_access(
-        rv.LOCK_NAME,
-        rv.gold_test_ids(gold_set),
-        frozen,
-        run_dir=ctx.run.run_dir,
-        run_id=ctx.run.run_id,
-        prereg_sha=prereg_sha,
-        dry_run=ctx.dry_run,
-        new_access=bool(args.new_test_access),
-        reason=args.reason,
-        locks_root=ctx.resolved.eval_locks_dir,
-    )
+    return _rv()._acquire_test_access(ctx, gold_set, frozen, prereg_sha, args)
 
 
 def _human_dir(ctx: Any) -> Path:

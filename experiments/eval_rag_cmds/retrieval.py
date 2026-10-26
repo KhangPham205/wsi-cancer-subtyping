@@ -14,7 +14,10 @@
 * ``retrieve --split test`` and ``score-retrieval --split test`` refuse (exit 2) unless the protocol and the freeze file pass
   the HEAD gate and ``frozen.joint`` exists, recompute ``rcfg`` from the live index and refuse ``config_drift`` against
   ``frozen.joint.rcfg``, then take the ``rag_gold_v1`` access with the joint subject (D-10, D-21, XR-18). The held-out access
-  is taken last, after everything that could fail cheaply has passed.
+  is taken last, after everything that could fail cheaply has passed. A different joint subject (a changed ``rcfg``) is a second
+  access only with ``--new-test-access --reason TEXT`` (at least 10 non-space characters): ``retrieve`` and ``score-retrieval``
+  carry the same two flags and the same rule as ``pool`` and ``annotate`` (``_common``), so a new campaign can start with
+  ``retrieve``; without the flags the refusal stays ``config_drift`` or ``test_access_refused``.
 * ``score-retrieval --run R --split dev|test`` scores the rows against the group-level qrels (D-14) with the D-19 metrics,
   averages item scores to group means (the unit is ``group_id``) and writes ``retrieval/metrics.json`` as ``metric-record/1.0``
   rows (family ``retrieval``) plus the exclusion, empty-ranking, drop-count and latency blocks. It also writes
@@ -51,6 +54,8 @@ from typing import Any
 from eval_rag_cmds._common import (
     EvalContext,
     add_common_args,
+    add_new_test_access_args,
+    check_new_test_access_args,
     emit_json,
     is_contained,
     load_context,
@@ -128,6 +133,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         metavar="LIST",
         help="comma-separated subset of B0,R1,R2,R3 (default: the config systems, plus B0 when baseline_bm25 is true)",
     )
+    add_new_test_access_args(retrieve)
     add_common_args(retrieve)
     retrieve.set_defaults(handler=cmd_retrieve)
 
@@ -144,6 +150,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         metavar="JSONL",
         help=f"qrels file (default {DEFAULT_QRELS} against the repository root; a relative value is taken from the CWD; a dry run in the project checkout must name its own)",
     )
+    add_new_test_access_args(score)
     add_common_args(score)
     score.set_defaults(handler=cmd_score_retrieval)
 
@@ -474,8 +481,12 @@ def _check_drift(frozen: Any, manifest: Any) -> None:
     check_drift({"rcfg": frozen.joint.rcfg}, {"rcfg": live})
 
 
-def _acquire_test_access(ctx: EvalContext, gold_set: Any, frozen: Any, prereg_sha: str) -> Any:
-    """Take (or repeat) the ``rag_gold_v1`` access with the joint subject, shared by every held-out retrieval command."""
+def _acquire_test_access(ctx: EvalContext, gold_set: Any, frozen: Any, prereg_sha: str, args: argparse.Namespace | None = None) -> Any:
+    """Take (or repeat) the ``rag_gold_v1`` access with the joint subject, shared by every held-out retrieval command.
+
+    ``--new-test-access`` and ``--reason`` of *args* (``retrieve``, ``score-retrieval``, ``pool``, ``annotate``) reach
+    ``acquire_test_access`` unchanged: a different joint subject is a second access only with both, and the first stays recorded.
+    """
     from wsi_ai.evaluation.rag_run import acquire_test_access
 
     assert ctx.run is not None
@@ -487,6 +498,8 @@ def _acquire_test_access(ctx: EvalContext, gold_set: Any, frozen: Any, prereg_sh
         run_id=ctx.run.run_id,
         prereg_sha=prereg_sha,
         dry_run=ctx.dry_run,
+        new_access=bool(getattr(args, "new_test_access", False)),
+        reason=getattr(args, "reason", None),
         locks_root=ctx.resolved.eval_locks_dir,
     )
 
@@ -641,7 +654,8 @@ def cmd_retrieve(args: argparse.Namespace) -> int:
     """Run the gold items of a split through R1, R2, R3 (and B0) and append the rows to retrieval/<system>/results.jsonl.
 
     --split test needs the committed protocol and freeze file with a joint block, an unchanged live rcfg and takes the
-    rag_gold_v1 access with the joint subject (after the index and the M1 record were read, so a refusal never spends it).
+    rag_gold_v1 access with the joint subject (after the index and the M1 record were read, so a refusal never spends it);
+    a different subject needs --new-test-access --reason TEXT.
     A run without m1_sources.json is refused. Prints one JSON line with the per-system row counts.
     """
     import time
@@ -655,6 +669,7 @@ def cmd_retrieve(args: argparse.Namespace) -> int:
     assert ctx.run is not None
     cfg = ctx.loaded.cfg
     split = args.split
+    check_new_test_access_args(args)
     systems = _parse_systems(args.systems, cfg)
 
     frozen, prereg_sha = (None, "")  # frozen is set for the test split only: it is the gate, and the access follows it
@@ -683,7 +698,7 @@ def cmd_retrieve(args: argparse.Namespace) -> int:
         depth = _depth(cfg)
         tables = {s: JsonlTable(_retrieval_dir(ctx) / s / "results.jsonl", key_fields=KEY_FIELDS) for s in systems}
 
-        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha) if frozen is not None else None
+        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha, args) if frozen is not None else None
         counts = {s: {"rows": 0, "written": 0, "resumed": 0, "empty": 0} for s in systems}
         host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
         with _mapped_errors(), eval_pass(
@@ -1215,6 +1230,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     assert ctx.run is not None
     cfg = ctx.loaded.cfg
     split = args.split
+    check_new_test_access_args(args)
     _qrels_path(ctx, args.qrels)  # settle where the qrels live first: a dry run in the checkout must name them
 
     frozen, prereg_sha = (None, "")
@@ -1245,7 +1261,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         )
 
     if frozen is not None:
-        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha)
+        grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha, args)
         test_access_count = grant.test_access_count
     else:
         test_access_count = _lock_count(ctx, gold_set)
