@@ -302,6 +302,18 @@ None for this plan. The real campaign still needs user action 9 (a registered tr
 - Ready for the 17-02 style dev campaign steps that consume `generation/<cond>/outputs.jsonl` (17-23 reports, 17-24 and later scorers) and for 17-42 (`generate --split test` after the joint freeze, sharing the retrieval access).
 - Concerns: the Phase 13 empty-retrieval follow-up failure (above); the stage-based TTFT cannot be a first-token time with the current pipeline hook placement.
 
+## Post-wave follow-up (Wave 4 fix)
+
+Cross-plan gap found by the Wave 4 review (coverage D7): 17-28's provenance audit (D-41) reads `<run>/generation/<cond>/evidence/<out_id>.json` for every cite of every R1-R3 output, but `generate` wrote only the answer file, so every output of a real run would have failed the audit with `evidence_unavailable`. Fixed by `test(17-22)` `4609b91` (RED) and `fix(17-22)` `c77b4e0` (GREEN); no Phase 12/13 code and no `provenance_audit.py` contract was changed.
+
+- **New run-dir file:** `generation/<cond>/evidence/<out_id>.json` for R1-R3, written by Phase 12's `write_evidence_json` from the outcome's `evidence_packs` (as received, request order), at the path of `provenance_audit.default_evidence_path` (imported inside `cmd_generate`, so the two plans cannot drift). It is written before the answer file and the output row. The `rag-eval-output/1.0` row and the schema version are unchanged (the sha256 is not added to the row; it is recomputable from the file).
+- **Cache hit:** `generate` passes `cache=None` to `run_generation`, so a Phase 13 cache hit (empty `evidence_packs`) cannot occur; pinned by a static test. Should an outcome ever carry no packs, `_write_turn_evidence` writes nothing (never an empty file), so any cite of that answer fails the audit closed.
+- **R0:** no retrieval, no evidence directory; the audit skips R0 (`NO_EVIDENCE_CONDITIONS`).
+- **router_terminal rows:** no retrieval, `evidence_packs` is empty, no file; the answers carry no chunk cites, so the audit counts none.
+- **Error rows** (including `phase13_empty_grounded_followup`): no answer path, no file; `collect_run_citations` skips them (they are counted in the summary, not passed by the audit).
+- **Resume:** a recorded row is skipped before anything is written, so an existing evidence file keeps its bytes and a row whose file is missing (a run made before this fix) is not regenerated: the audit reports `evidence_unavailable` (fail closed). A crash between the evidence write and the row append re-runs that item and rewrites both its files consistently.
+- **Tests** (`experiments/tests/test_eval_rag_generation_cli.py`, 6 new): end-to-end select-m1, generate, audit with zero C1-C3 errors; a deleted evidence file gives `evidence_unavailable` for exactly that output; R0, router_terminal and error rows get no file; no empty file; `cache=None`; resume bytes and fail-closed resume.
+
 ## TDD Gate Compliance
 
 Tasks 2 and 3 each have a `test(17-22)` commit followed by a `feat(17-22)` commit (`29707f6` then `88a9c65`; `346f27f` then `c24742e`); no refactor commit was needed. Task 1 is a tracer (a `feat` commit with its two tests).

@@ -211,6 +211,8 @@ None - no external service configuration required.
 - Plan verification: `pytest -q tests/test_eval_provenance_kg_audit.py` 24 passed; with the five cross-phase guard suites and `test_eval_parity.py` 79 passed, 0 failed, 0 skipped; `ruff check` clean on both files (repo root and `src/ai` configs); `git diff --name-only e8665e9 HEAD -- src/ai/wsi_ai/knowledge/` prints nothing.
 - TDD gates: `test(17-28)` RED commits precede the `feat(17-28)` GREEN commits for Tasks 2 and 3.
 
+- Post-wave note: the 17-22 evidence gap (coverage D7; `generate` did not persist `evidence.json`) is closed by `c77b4e0` `fix(17-22)`, which writes `generation/<cond>/evidence/<out_id>.json` at `default_evidence_path`; see the follow-up section of 17-22-SUMMARY.md.
+
 ---
 *Phase: 17-rag-safety-systems-evaluation*
 *Completed: 2026-10-26*
