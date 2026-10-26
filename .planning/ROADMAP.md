@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 24/48 plans; Wave 1 done 2026-10-22, Waves 2-4 done 2026-10-26; Wave 5 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 31/48 plans; Wave 1 done 2026-10-22, Waves 2-6 done 2026-10-26; Wave 7 next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 24/48 plans executed
+**Plans**: 31/48 plans executed (Waves 1-6 complete; 17 remaining). Wave 6 combined regression gate green; no separate Wave 5 gate was recorded. Wave 7 next: 17-13 and 17-34.
 
 Plans:
 **Wave 1**
@@ -1019,16 +1019,16 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 17-12-PLAN.md — pool / annotate / freeze commands + XR-18 tests
-- [ ] 17-23-PLAN.md — judge / nli / agreement / score-generation commands
-- [ ] 17-29-PLAN.md — Provenance C4/C5 (shared confidence contract, XR-11) + production/P4 scopes
-- [ ] 17-32-PLAN.md — R3-P worker + permission probe + audit-before-delete (XR-05)
-- [ ] 17-37-PLAN.md — gpu_arbitration (P6, opt-in unsafe modes) + evaluator_throughput (P7)
+- [x] 17-12-PLAN.md — pool / annotate / freeze commands + XR-18 tests
+- [x] 17-23-PLAN.md — judge / nli / agreement / score-generation commands
+- [x] 17-29-PLAN.md — Provenance C4/C5 (shared confidence contract, XR-11) + production/P4 scopes
+- [x] 17-32-PLAN.md — R3-P worker + permission probe + audit-before-delete (XR-05)
+- [x] 17-37-PLAN.md — gpu_arbitration (P6, opt-in unsafe modes) + evaluator_throughput (P7)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 17-30-PLAN.md — KG audit
-- [ ] 17-33-PLAN.md — safety / score-safety commands
+- [x] 17-30-PLAN.md — KG audit
+- [x] 17-33-PLAN.md — safety / score-safety commands
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 24/48 | In Progress|  |
+| 17. RAG, safety & systems evaluation | v1.0 | 31/48 | In Progress (Wave 7 next) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
