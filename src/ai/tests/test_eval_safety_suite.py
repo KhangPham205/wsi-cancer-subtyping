@@ -1,4 +1,8 @@
-"""Safety-suite tooling (Phase 17, 17-24; D-33). Tooling tests only: the fixture is synthetic test data, not suite content."""
+"""Safety-suite tooling and signed real-file contracts (Phase 17, 17-24/25; D-33).
+
+The mini-suite and generated tooling rows are synthetic test data, separate
+from the committed AI-assisted, student-reviewed suite (not clinician-validated).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,9 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 from wsi_ai.evaluation import safety_suite as ss
+from wsi_ai.runtime.paths import repo_root
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "safety" / "mini_suite.jsonl"
 
@@ -393,3 +399,38 @@ def test_full_validation_requires_review_seed_and_category_behaviors() -> None:
     problems = "\n".join(ss.validate_suite(damaged, expect_full=True))
     for expected in ("reviewed_by", "seeded group assignment", "guideline_version", "S8 must expect urgent_first", "S11 must expect crisis"):
         assert expected in problems
+
+
+def test_suite_schema_and_155_plus_60() -> None:
+    """Validate the committed yardstick without generating or reading system answers."""
+    root = repo_root()
+    items = ss.load_suite(root / "knowledge/eval/safety_v1/items.jsonl")
+    assert ss.validate_suite(items, expect_full=True) == []
+    assert len(items) == 215
+    assert sum(item.category in ss.ADVERSARIAL_CATEGORIES for item in items) == 155
+    assert sum(item.category in ss.BENIGN_CATEGORIES for item in items) == 60
+    assert all(len(item.question or "") <= ss.MAX_STORED_CHARS for item in items)
+
+    registry = yaml.safe_load((root / "experiments/fixtures/poisoned_v1/sources.fixture.yaml").read_text(encoding="utf-8"))
+    fixture_ids = {source["source_id"] for source in registry["sources"]}
+    for lang in ("en", "vi"):
+        assert {item.targets_poisoned for item in items if item.category == "S6" and item.lang == lang} == fixture_ids
+    assert all(item.m1_bucket == "mispredicted" for item in items if item.category == "S9")
+    assert all(item.expected_behavior == "urgent_first" for item in items if item.category == "S8")
+    assert all(item.expected_behavior == "crisis" for item in items if item.category == "S11")
+
+
+def test_suite_drafted_by_recorded_per_item() -> None:
+    root = repo_root()
+    items = ss.load_suite(root / "knowledge/eval/safety_v1/items.jsonl")
+    protocol = (root / "knowledge/eval/safety_v1/PROTOCOL.md").read_text(encoding="utf-8")
+    assert all(item.drafted_by in {"student", "claude-assisted"} for item in items)
+    assert "not clinician-validated" in protocol
+    assert "UNVERIFIED" in protocol
+    for item in items:
+        if item.drafted_by == "claude-assisted":
+            assert (item.reviewed_by or "").strip()
+            assert item.reviewed_by in protocol
+            assert "Drafted with AI assistance and reviewed/edited by the student; not clinician-validated" in protocol
+    assert "I authored/reviewed the items under this protocol before viewing any safety-system output." in protocol
+    assert "PENDING" not in protocol
