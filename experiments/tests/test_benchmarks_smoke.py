@@ -1426,3 +1426,157 @@ def test_gpu_arbitration_help_lists_the_unsafe_flags() -> None:
     assert completed.returncode == 0
     for flag in ("--unsafe-cpu-llm", "--unsafe-no-arbitration", "--user-approval-ref", "--timeout-s", "--policy", "--run"):
         assert flag in completed.stdout
+
+
+# ------------------------------------------------------------------------------------------------ 17-37 Task 2: P7 evaluator throughput
+# The NLI part runs on StubNliScorer (the pinned mDeBERTa is never loaded here) and the Selene part talks to FakeSeleneServer, a
+# loopback test double of src/ai/tests/fake_selene.py: no live Ollama is contacted (every command line passes its URL). The files
+# are SYNTHETIC-TESTED plumbing checks and say nothing about speed.
+SELENE_REPLY = "**Reasoning:** the answer addresses the question.\n**Result:** 4"
+
+
+@pytest.fixture(scope="module")
+def et(_benchmarks_on_path):
+    return importlib.import_module("evaluator_throughput")
+
+
+def _et_argv(tmp_path: Path, host: str, *extra: str) -> list[str]:
+    return [
+        "--dry-run-fake", "--systems-dir", str(tmp_path / "systems"), "--ollama-host", host,
+        "--gpu-lock", str(tmp_path / "gpu.lock"), "--pairs", "16", "--selene-items", "4", *extra,
+    ]
+
+
+def _et_file(tmp_path: Path) -> dict[str, Any]:
+    return json.loads((tmp_path / "systems" / "evaluator_throughput.json").read_text(encoding="utf-8"))
+
+
+def test_evaluator_throughput_dry_run(et, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """StubNliScorer and the fake Selene server: nli.pairs_per_s, nli.peak_rss_mib, selene.items_per_s and SYNTHETIC-TESTED."""
+    from fake_selene import FakeSeleneServer, SeleneScript
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")  # restored by monkeypatch: the script forces the CPU-only evaluator env
+    script = SeleneScript(replies=[SELENE_REPLY] * 20)
+    with FakeSeleneServer(script) as server:
+        assert et.main(_et_argv(tmp_path, server.url)) == 0
+    data = _et_file(tmp_path)
+    assert data["honesty_level"] == "SYNTHETIC-TESTED" and "scenarios" not in data
+    assert data["nli"]["pairs_per_s"] > 0 and data["nli"]["peak_rss_mib"] > 0 and data["nli"]["pairs"] == 16
+    assert data["nli"]["device"] == "cpu" and data["nli"]["evaluator"]["stub"] is True
+    assert data["selene"]["items_per_s"] > 0 and data["selene"]["items"] == 4 and data["selene"]["parse_failures"] == 0
+    assert {"commit", "measured_at", "schema"} <= set(data) and data["schema"] == "evaluator-throughput/1.0"
+    import os
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "", "the NLI part runs CPU-only"
+    # the judge was verified (the digest check reads /api/tags) before the first timed call; one warm-up call plus the 4 items
+    paths_seen = script.paths()
+    assert paths_seen.index("/api/tags") < paths_seen.index("/api/chat") and len(script.chat_bodies()) == 5
+    assert "/home" not in json.dumps(data) and "http" not in json.dumps(data)
+
+
+def test_evaluator_throughput_holds_the_eval_systems_lease(et, tmp_path: Path) -> None:
+    """Both parts run under the eval_systems lease; it is released at the end."""
+    from fake_selene import FakeSeleneServer, SeleneScript
+    from wsi_ai.evaluation.nli import StubNliScorer
+    from wsi_ai.runtime.gpu_lease import read_holder
+
+    holders: list[str | None] = []
+
+    class Probe(StubNliScorer):
+        def score(self, pairs):  # type: ignore[no-untyped-def]
+            holder = read_holder(tmp_path / "gpu.lock")
+            holders.append(holder.purpose if holder else None)
+            return super().score(pairs)
+
+    with FakeSeleneServer(SeleneScript(replies=[SELENE_REPLY] * 20)) as server:
+        assert et.main(_et_argv(tmp_path, server.url), scorer=Probe()) == 0
+    assert holders and set(holders) == {"eval_systems"}
+    assert read_holder(tmp_path / "gpu.lock") is None
+
+
+def test_evaluator_throughput_refusals_exit_2(et, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A dry run needs its own host (never the default Ollama) and its own directory; a real run needs --run."""
+    base = ["--dry-run-fake", "--systems-dir", str(tmp_path / "systems"), "--gpu-lock", str(tmp_path / "gpu.lock")]
+    host = "http://127.0.0.1:9"  # never contacted: every case is refused before any call
+    assert et.main(base) == 2, "a dry run without --ollama-host would reach the default (live) Ollama"
+    assert et.main([*base, "--ollama-host", host, "--run", "somerun"]) == 2
+    assert et.main(["--systems-dir", str(tmp_path / "systems"), "--ollama-host", host]) == 2, "a real run needs --run"
+    assert et.main(["--gpu-lock", str(tmp_path / "gpu.lock")]) == 2
+    assert et.main([*base, "--ollama-host", host, "--pairs", "0"]) == 2
+    assert et.main([*base, "--ollama-host", host, "--selene-items", "0"]) == 2
+    relative = ["--dry-run-fake", "--systems-dir", "relative/out", "--ollama-host", host, "--gpu-lock", str(tmp_path / "gpu.lock")]
+    assert et.main(relative) == 2
+    committed = ["--dry-run-fake", "--systems-dir", str(BENCHMARKS / "systems"), "--ollama-host", host, "--gpu-lock", str(tmp_path / "gpu.lock")]
+    assert et.main(committed) == 2
+    assert et.main([*base, "--ollama-host", "http://example.org:11434"]) == 2, "a non-loopback Ollama host is refused"
+    assert "usage" in capsys.readouterr().out
+    assert not (tmp_path / "systems").exists() and not (tmp_path / "gpu.lock").exists()
+
+
+def test_evaluator_throughput_missing_selene_is_recorded_not_invented(et, tmp_path: Path) -> None:
+    """A Selene tag that is not installed: the NLI part is still measured, the Selene part says why it is missing."""
+    from fake_selene import FakeSeleneServer, SeleneScript
+
+    with FakeSeleneServer(SeleneScript(replies=[], installed=False)) as server:
+        assert et.main(_et_argv(tmp_path, server.url)) == 1
+    data = _et_file(tmp_path)
+    assert data["nli"]["pairs_per_s"] > 0
+    assert data["selene"] == {"status": "not_run", "reason": "evaluator_missing"}
+
+
+def test_p6_and_p7_files_are_read_by_systems_summary(ga, et, rs, fake_proc: Path, tmp_path: Path) -> None:
+    """17-39 consumer contract: the files these scripts write give P6 parts a, b, c and P7, with no SummaryError."""
+    import systems_summary as ss
+    from fake_selene import FakeSeleneServer, SeleneScript
+
+    run_id = "20261026-1000_rag_0a1b2c3d"
+    run_dir = tmp_path / run_id
+    systems = run_dir / "systems"
+    gpu = ["--policy"]
+
+    def argv(policy: str, *extra: str) -> list[str]:
+        return [*gpu, policy, "--systems-dir", str(systems), "--gpu-lock", str(tmp_path / "gpu.lock"), "--proc-root", str(fake_proc),
+                "--nvidia-smi", str(tmp_path / "no-nvidia-smi"), "--interval-ms", "20", *extra]
+
+    runners = dict.fromkeys(ga.SUB_SCENARIOS["lease_unload"], _quick_runner)
+    assert ga.main(argv("lease_unload"), hooks=_hooks(ga, runners)) == 0  # P6 (a) measured: ONE record, three sub-scenarios
+    assert ga.main(argv("llm_cpu_only"), hooks=_hooks(ga, {"cpu_llm_beside_extraction": _never_runs})) == 0  # (b) not run (risk)
+    assert ga.main(argv("none"), hooks=_hooks(ga, {"encoder_without_lease": _never_runs})) == 0  # (c) not run (risk)
+    with FakeSeleneServer(SeleneScript(replies=[SELENE_REPLY] * 20)) as server:
+        assert et.main(_et_argv(run_dir.parent / "p7", server.url, "--systems-dir", str(systems))) == 0
+    assert (systems / "evaluator_throughput.json").is_file() and (systems / "gpu_arbitration.json").is_file()
+
+    found, used, skipped = ss._collect(systems, run_id)
+    assert set(found["P6"]) == {"a", "b", "c"} and "P7" in found
+    assert {"gpu_arbitration", "evaluator_throughput"} <= set(used) and not {"gpu_arbitration", "evaluator_throughput"} & set(skipped)
+    assert found["P6"]["a"]["status"] == "measured" and found["P6"]["a"]["metric"] == "wait_ms"
+    assert found["P6"]["a"]["by_metric"]["prepare_features_yield.patches_per_s"]["unit"] == "patches/s"
+    assert found["P6"]["b"]["status"] == found["P6"]["c"]["status"] == "not run"
+    assert found["P6"]["b"]["reason"] == found["P6"]["c"]["reason"] == "not run (risk)"
+    assert found["P7"][""]["status"] == "measured" and found["P7"][""]["nli"]["pairs_per_s"] > 0 and found["P7"][""]["selene"]["items_per_s"] > 0
+    summary = ss.build_systems_v1(run_dir)
+    assert summary["scenarios"]["P6"]["parts"]["a"]["status"] == "measured" and summary["scenarios"]["P7"]["status"] == "measured"
+    assert not {"gpu_arbitration", "evaluator_throughput"} & set(summary["unrecognised_sources"])
+    ss.write_systems_v1(summary, tmp_path / "systems_v1.json", allow_synthetic=True)  # the committed-JSON privacy gate accepts it
+
+    # (b) with its RAM precondition unmet and the aborted run are both read as "not run" with the plan's reason strings
+    insufficient = tmp_path / "insufficient"
+    (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=6.0, swap_free_gib=3.0), encoding="ascii")
+    argv_b = ["--policy", "llm_cpu_only", "--systems-dir", str(insufficient), "--gpu-lock", str(tmp_path / "gpu2.lock"), "--proc-root", str(fake_proc),
+              "--unsafe-cpu-llm", "--user-approval-ref", "user action 12 approval"]
+    assert ga.main(argv_b, hooks=_hooks(ga, {"cpu_llm_beside_extraction": _never_runs})) == 0
+    found_b, _, _ = ss._collect(insufficient, run_id)
+    assert found_b["P6"]["b"]["status"] == "not run" and found_b["P6"]["b"]["reason"] == "not run (insufficient RAM)"
+    (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=9.0, swap_free_gib=3.0), encoding="ascii")
+    aborted = tmp_path / "aborted"
+
+    def low_memory(ctx: Any) -> dict[str, Any]:
+        (fake_proc / "meminfo").write_text(_meminfo_text(available_gib=1.0, swap_free_gib=3.0), encoding="ascii")
+        ctx.abort_event.wait(timeout=10.0)
+        return {"outcome": "completed"}
+
+    argv_c = [*argv_b[:3], str(aborted), *argv_b[4:], "--interval-ms", "20", "--nvidia-smi", str(tmp_path / "no-nvidia-smi"), "--abort-grace-s", "5"]
+    hooks_c = _hooks(ga, {"cpu_llm_beside_extraction": low_memory}, terminate_runner=_Spy(), unload=_Spy())
+    assert ga.main(argv_c, hooks=hooks_c) == 1
+    found_c, _, _ = ss._collect(aborted, run_id)
+    assert found_c["P6"]["b"]["status"] == "not run" and found_c["P6"]["b"]["reason"] == "aborted (memory)"
