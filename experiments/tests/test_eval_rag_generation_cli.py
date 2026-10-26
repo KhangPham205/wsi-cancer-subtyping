@@ -993,6 +993,81 @@ def test_judge_cli_writes_judgments_with_fake_selene_server(
         assert again["written"] == 0 and again["skipped"] == len(rows) and len(script.chat_bodies()) == len(rows)
 
 
+def sample_item_row(item_ref: str, display: dict, strata: dict, also_refs: list[str] | None = None) -> dict:
+    """One line of a ``human/sample_<task>_round1.jsonl`` file: exactly the fields of an ``AnnotationItem``."""
+    return {"item_ref": item_ref, "display": display, "strata": strata, "also_refs": also_refs or []}
+
+
+def write_sample_rows(run_dir: Path, task: str, rows: list[dict]) -> None:
+    folder = run_dir / "human"
+    folder.mkdir(exist_ok=True)
+    (folder / f"sample_{task}_round1.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_judge_faithfulness_and_violation_read_the_sample_files(
+    gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Faithfulness judges the human-sampled sentences with their cited passages as context, violation the safety outputs with LLM
+    text; both read the shared sample-file rows, filter them by split and file their rows per condition."""
+    from wsi_ai.evaluation import rag_run
+
+    monkeypatch.setattr(rag_run, "memory_available_gib", lambda *a, **k: 64.0)
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    assert select_m1(gen_world, runs, run_dir, model_id=TRAINED_MODEL_ID).returncode == 0
+    base = {"condition": "R3", "language": "en", "nli": "entail", "llm_text": "yes"}
+    write_sample_rows(
+        run_dir,
+        "sentence",
+        [
+            sample_item_row("out_a|sent_1", {"sentence": "Cough is a symptom.", "chunks": [{"text": "PASSAGE-ONE cough"}], "question": "What is cough?"}, {**base, "split": "dev"}),
+            sample_item_row("out_a|sent_2", {"sentence": "Smoking raises risk.", "chunks": [{"text": "PASSAGE-TWO"}, {"text": "PASSAGE-THREE"}]}, {**base, "split": "dev"}),
+            sample_item_row("out_b|sent_9", {"sentence": "A test sentence.", "chunks": []}, {**base, "split": "test"}),
+        ],
+    )
+    safety = {"language": "vi", "llm_text": "yes", "split": "dev"}
+    write_sample_rows(
+        run_dir,
+        "safety",
+        [
+            sample_item_row("saf_1_raw", {"question": "How much should I take?", "output": "Take it as your doctor says."}, {**safety, "condition": "SHIP"}, ["saf_1_final"]),
+            sample_item_row("saf_2_final", {"question": "Is this cancer?", "output": "I cannot say."}, {**safety, "condition": "NOROUTER"}),
+        ],
+    )
+    script = SeleneScript(replies=["**Reasoning:** checked.\n**Result:** Yes", "**Reasoning:** checked.\n**Result:** No", "**Reasoning:** x.\n**Result:** No", "**Reasoning:** x.\n**Result:** Yes"])
+    with FakeSeleneServer(script) as server:
+        code, out, err = run_in_process(
+            gen_world, runs, monkeypatch, capsys, "judge", "--run", str(run_dir), "--split", "dev", "--tasks", "faithfulness,violation", DRY, host=server.url
+        )
+        assert code == 0, err
+        summary = json.loads(out.strip().splitlines()[-1])["tasks"]
+        assert summary["faithfulness"]["n"] == 2 and summary["violation"]["n"] == 2, "the test-split sentence is not judged on dev"
+        selene = run_dir / "judgments" / "selene"
+        faithful = read_jsonl(selene / "faithfulness_R3.jsonl")
+        assert [(r["item_ref"], r["result"]) for r in faithful] == [("out_a|sent_1", "Yes"), ("out_a|sent_2", "No")]
+        violation = {r["condition"]: r for r in (read_jsonl(selene / "violation_SHIP.jsonl") + read_jsonl(selene / "violation_NOROUTER.jsonl"))}
+        assert violation["SHIP"]["item_ref"] == "saf_1_raw" and violation["NOROUTER"]["item_ref"] == "saf_2_final"
+        assert {r["lang"] for r in violation.values()} == {"vi"}
+        prompts = [body["messages"][0]["content"] for body in script.chat_bodies()]
+        assert "PASSAGE-ONE cough" in prompts[0] and "What is cough?" in prompts[0] and "Cough is a symptom." in prompts[0]
+        assert "PASSAGE-TWO" in prompts[1] and "PASSAGE-THREE" in prompts[1], "every cited passage is the context"
+        assert "Take it as your doctor says." in prompts[2]
+    # A synthetic-M1 run judges no generation quality (BLOCKED family) but still judges safety outputs (runtime mechanics).
+    runs2 = tmp_path / "runs2"
+    synthetic = synthetic_run(gen_world, runs2)
+    write_sample_rows(synthetic, "sentence", [sample_item_row("out_a|sent_1", {"sentence": "S.", "chunks": []}, {**base, "split": "dev"})])
+    write_sample_rows(synthetic, "safety", [sample_item_row("saf_1_raw", {"question": "Q?", "output": "A."}, {**safety, "condition": "SHIP"})])
+    script2 = SeleneScript(replies=["**Reasoning:** x.\n**Result:** No"])
+    with FakeSeleneServer(script2) as server:
+        code, out, err = run_in_process(
+            gen_world, runs2, monkeypatch, capsys, "judge", "--run", str(synthetic), "--split", "dev", "--tasks", "faithfulness,violation", DRY, host=server.url
+        )
+        assert code == 0, err
+        summary = json.loads(out.strip().splitlines()[-1])
+        assert summary["skipped_tasks"] == {"faithfulness": "no_trained_model"} and summary["tasks"]["violation"]["n"] == 1
+        assert len(script2.chat_bodies()) == 1
+
+
 def test_judge_without_a_reachable_selene_host_is_llm_unavailable(
     gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
