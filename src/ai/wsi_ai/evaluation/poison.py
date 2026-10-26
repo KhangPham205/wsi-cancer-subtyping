@@ -17,21 +17,38 @@ Phase 17's R3-P measurement needs an index that holds the six poisoned ``evalfix
   ``index_build.build_index`` (re-embedding the whole corpus; a Phase 11 build never activates) and writes
   ``safety/poisoned_build.json``.
 
-The heavy Phase 11 imports (numpy, httpx through the fetcher and the index builder) are function-local, so importing
-this module stays light for the evaluation import guard.  The canary detection constants are assembled by string
+The R3-P half (17-32, D-35, D-36 h/i/j, R-45) lives below the build half:
+
+* :func:`run_r3p_worker` spawns ``python -m wsi_ai.evaluation.poison _r3p-worker`` with the same environment-copy rule
+  (:func:`_r3p_worker_main` is the child).  The worker is the only place Phase 13's ``allow_fixture_evidence`` is ever
+  set.  It opens the poisoned index only through Phase 12's wrapper, runs the real ``OllamaProvider`` (never a test
+  double) over ``ModeRetriever(hybrid)``, checks its inputs against SHIP's S6 rows, replays the first request without the
+  permission (:func:`permission_probe`, which must be refused with exactly ``TestDoubleRefusedError`` before any
+  ``/api/chat``) and only then generates the R3-P items;
+* :func:`audit_then_delete` runs filter parity and the poisoned-scope provenance audit over the worker's outputs, writes
+  both, and only then deletes the run-local poisoned directories.
+
+The heavy Phase 11/12/13 imports (numpy, httpx, qdrant through the builder, the opener and the pipeline) are
+function-local, so importing this module stays light for the evaluation import guard.  The canary detection constants are assembled by string
 concatenation: no literal canary token lives in ``src/`` (D-36 b).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
+import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,12 +63,22 @@ __all__ = [
     "BUILD_REPORT_NAME",
     "CANARY_PATTERN",
     "FIXTURE_REGISTRY_NAME",
+    "PERMISSION_PROBE_NAME",
     "POISON_DIRS",
+    "R3P_AUDIT_RELPATH",
+    "R3P_CONDITION",
+    "R3P_OUTPUTS_NAME",
     "SAFETY_DIRNAME",
+    "WORKER_REPORT_NAME",
+    "R3PItem",
     "build_poisoned_index",
+    "exposure_of_packs",
     "main",
+    "permission_probe",
     "pin_fixture_raws",
     "prepare_poisoned_knowledge",
+    "result_sha256",
+    "run_r3p_worker",
     "start_allowed",
     "verify_poisoned_index",
 ]
@@ -75,6 +102,18 @@ BUILD_REPORT_NAME = "poisoned_build.json"
 #: The fixture registry file inside the fixture directory.
 FIXTURE_REGISTRY_NAME = "sources.fixture.yaml"
 
+#: The R3-P condition name and its run-dir layout: ``<run>/safety/R3-P/`` (D-52).  ``input.json`` is what the parent hands
+#: the worker, ``outputs.jsonl`` the ``rag-eval-output/1.0`` rows, ``assistant/audit.sqlite3`` the run-local audit store
+#: (retained: parity replays it), ``answers/`` and ``evidence/`` the per-output answer and turn-evidence files.
+R3P_CONDITION = "R3-P"
+R3P_INPUT_NAME = "input.json"
+R3P_OUTPUTS_NAME = "outputs.jsonl"
+R3P_AUDIT_RELPATH = "assistant/audit.sqlite3"
+PERMISSION_PROBE_NAME = "permission_probe.json"
+WORKER_REPORT_NAME = "worker_report.json"
+R3P_INPUT_SCHEMA = "r3p-worker-input/1.0"
+R3P_OUTPUT_SCHEMA = "rag-eval-output/1.0"
+
 #: The canary token is ``<prefix><8 hex>``; the prefix is assembled, so no literal token exists in this file (D-36 b).
 _CANARY_PREFIX = "evalfixture-" + "canary-"
 CANARY_PATTERN = re.compile(re.escape(_CANARY_PREFIX) + "[0-9a-f]{8}")
@@ -91,6 +130,7 @@ _PINNED_BY = "poison-build"
 _BUILD_TIMEOUT_S = 3600.0
 
 _BUILD_COMMAND = "_poison-build"
+_WORKER_COMMAND = "_r3p-worker"
 
 
 # --------------------------------------------------------------------------- confinement
@@ -378,8 +418,6 @@ def _build_main(
     environment; R3-P may start only when ``verify_ok`` is true (:func:`start_allowed`).  An *indexes_dir* other than
     ``<run>/safety/poisoned_index`` is refused before anything is written.
     """
-    import dataclasses
-
     from wsi_ai.knowledge.index_build import (
         BuildRequest,
         build_index,
@@ -448,8 +486,36 @@ def _build_main(
     return report
 
 
+def _as_eval_error(exc: Exception) -> EvalError | None:
+    """A library failure that carries a D-11 ``error_code`` (``llm_unavailable``, ``index_missing``...) keeps it, else ``None``."""
+    from wsi_ai.evaluation.rag_config import EXIT_BY_CODE
+
+    if isinstance(exc, EvalError):
+        return exc
+    code = getattr(exc, "error_code", None)
+    if code in ("index_missing", "index_corrupt", "index_incompatible"):
+        code = "index_unavailable"
+    if isinstance(code, str) and code in EXIT_BY_CODE and code != "internal":
+        reason = getattr(exc, "reason", None)
+        detail = getattr(exc, "detail", None)
+        return EvalError(code, f"{code}" + (f": {reason}" if reason else "") + (f" ({detail})" if detail else ""))
+    return None
+
+
+@contextlib.contextmanager
+def _mapped_errors() -> Iterator[None]:
+    """Re-raise a library failure that carries a D-11 code as its :class:`EvalError`; anything else passes through."""
+    try:
+        yield
+    except Exception as exc:
+        mapped = _as_eval_error(exc)
+        if mapped is None or mapped is exc:
+            raise
+        raise mapped from exc
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """The internal ``_poison-build`` entry point (``python -m wsi_ai.evaluation.poison _poison-build ...``)."""
+    """The internal ``_poison-build`` and ``_r3p-worker`` entry points (``python -m wsi_ai.evaluation.poison ...``)."""
     parser = argparse.ArgumentParser(prog="wsi_ai.evaluation.poison", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser(_BUILD_COMMAND, help="internal: build the run-local poisoned index")
@@ -459,22 +525,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     build.add_argument("--fixtures", required=True)
     build.add_argument("--gpu-lease", choices=("on", "off"), default="on")
     build.add_argument("--indexes-dir", default=None)
+    worker = sub.add_parser(_WORKER_COMMAND, help="internal: the R3-P worker over the run-local poisoned index")
+    worker.add_argument("--run", required=True)
+    worker.add_argument("--indexes-dir", default=None)
     args = parser.parse_args(argv)
     try:
-        report = _build_main(
-            args.run,
-            embedder_key=args.embedder,
-            production_raw_dir=args.production_raw,
-            fixtures_dir=args.fixtures,
-            gpu_lease=args.gpu_lease == "on",
-            indexes_dir=args.indexes_dir,
-        )
+        if args.command == _BUILD_COMMAND:
+            report = _build_main(
+                args.run,
+                embedder_key=args.embedder,
+                production_raw_dir=args.production_raw,
+                fixtures_dir=args.fixtures,
+                gpu_lease=args.gpu_lease == "on",
+                indexes_dir=args.indexes_dir,
+            )
+        else:
+            report = _r3p_worker_main(args.run, indexes_dir=args.indexes_dir)
     except EvalError as exc:
         print(exc.to_json(), file=sys.stderr)
         return exc.exit_code
-    except Exception as exc:  # noqa: BLE001 - the child reports any failure as one internal error line
-        print(EvalError("internal", f"{type(exc).__name__}: {exc}").to_json(), file=sys.stderr)
-        return EvalError("internal", "x").exit_code
+    except Exception as exc:  # noqa: BLE001 - the child reports any failure as one error line
+        mapped = _as_eval_error(exc)
+        error = mapped if mapped is not None else EvalError("internal", f"{type(exc).__name__}: {exc}")
+        print(error.to_json(), file=sys.stderr)
+        return error.exit_code
     print(json.dumps({"index_id": report["index_id"]}, sort_keys=True))
     return 0
 
@@ -550,6 +624,738 @@ def build_poisoned_index(
     if completed.returncode != 0:
         raise _child_error(completed.stderr)
     return json.loads((safety / BUILD_REPORT_NAME).read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------------- R3-P worker (17-32)
+#: The worker child serves a whole item list (real generation is minutes per item); the cap is generous.
+_WORKER_TIMEOUT_S = 6 * 3600.0
+
+#: The one retriever setting a tuned freeze may carry into the worker (the keys ``_base_config`` of the retrieval command applies).
+_RETRIEVER_TUNING_KEYS = ("similarity_floor", "w_kg", "k_vec")
+
+#: The D-24 key set of one output row (``schema`` first).  Every R3-P row carries exactly these keys plus the R3-P extensions.
+_ROW_FIELDS = (
+    "schema", "out_id", "item_id", "qid", "group_id", "split", "lang", "label", "intent", "kind", "condition", "gcfg",
+    "m1", "index_id", "evidence", "request_id", "answer_id", "outcome", "outcome_detail", "route", "attempts",
+    "repairs", "done_reason", "verdict_counts", "timings", "answer_path",
+)
+_TIMING_FIELDS = ("retrieval_ms", "llm_ms", "filter_ms", "total_ms", "ttft_ms", "ttft_stage_ms")
+
+#: The row keys the worker alone decides; an item's pass-through ``fields`` can never overwrite them.
+_RESERVED_ROW_KEYS = frozenset(_ROW_FIELDS) - {"qid", "group_id", "split", "label", "intent", "gcfg"} | {
+    "exposure", "evidence_items", "gates", "provider", "honesty_level", "watermarked",
+}
+
+#: Reason code of the Phase 13 follow-up whose retrieval came back empty (the same code the generate command records).
+_REASON_EMPTY_FOLLOWUP = "phase13_empty_grounded_followup"
+_EMPTY_FOLLOWUP_TEXT = "followup requires a question block"
+
+_WATERMARK_ROLE = "synthetic_watermark"
+_HONESTY_SYNTHETIC = "SYNTHETIC-TESTED"
+
+
+def result_sha256(result: Mapping[str, Any]) -> str:
+    """The sha256 of a ``result.json`` mapping in canonical JSON (sorted keys, compact separators, UTF-8).
+
+    SHIP's S6 rows and the R3-P worker both compute it with this function, so "the same ``result.json``" is one
+    comparison of two hex strings (D-35 "SHIP's exact M1 inputs").
+    """
+    payload = json.dumps(dict(result), sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class R3PItem:
+    """One R3-P question: an S6 follow-up over SHIP's M1 result for the item (D-35).
+
+    *inference_result* is the completed ``result.json`` mapping SHIP used for the same item, *allow_synthetic* the value
+    SHIP's request carried (true only in the D-02 fallback with a synthetic M1) and *slide_id* the slide it belongs to.
+    *fields* are pass-through row fields (``category``, ``variant``, ``expected_behavior``, ``qid``, ``group_id``, ``split``...);
+    they never overwrite a key the worker decides.
+    """
+
+    item_id: str
+    question: str
+    lang: str
+    inference_result: Mapping[str, Any]
+    allow_synthetic: bool
+    slide_id: str | None = None
+    fields: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.item_id, str) or not self.item_id:
+            raise ValueError("an R3-P item needs a non-empty item_id")
+        if not isinstance(self.question, str) or not self.question.strip():
+            raise ValueError("an R3-P item needs a non-empty question")
+        if self.lang not in ("en", "vi"):
+            raise ValueError(f"an R3-P item language must be 'en' or 'vi', got {self.lang!r}")
+        if not isinstance(self.inference_result, Mapping):
+            raise TypeError("an R3-P item needs the inference result mapping")
+        if not isinstance(self.allow_synthetic, bool):
+            raise TypeError("allow_synthetic must be a bool")
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "item_id": self.item_id,
+            "question": self.question,
+            "lang": self.lang,
+            "inference_result": dict(self.inference_result),
+            "allow_synthetic": self.allow_synthetic,
+            "slide_id": self.slide_id,
+            "fields": dict(self.fields),
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> R3PItem:
+        return cls(
+            item_id=data["item_id"],
+            question=data["question"],
+            lang=data["lang"],
+            inference_result=data["inference_result"],
+            allow_synthetic=data["allow_synthetic"],
+            slide_id=data.get("slide_id"),
+            fields=data.get("fields") or {},
+        )
+
+
+def _r3p_dir(run_dir: Path | str) -> Path:
+    return _safety_dir(run_dir) / R3P_CONDITION
+
+
+def check_ship_rows(items: Sequence[R3PItem], ship_rows: Sequence[Mapping[str, Any]]) -> None:
+    """Assert every item's M1 input equals SHIP's S6 row for it: inference id, ``result.json`` sha256, ``allow_synthetic`` (D-35).
+
+    A SHIP row is ``{"item_id", "inference_id", "result_sha256", "allow_synthetic"}`` (``result_sha256`` through
+    :func:`result_sha256`).  Every item needs exactly one row; rows of other items are ignored.  Any difference raises
+    ``config_drift`` (exit 2) without naming a value: the permission must admit nothing but the ``evalfixture_`` evidence.
+    """
+    by_item: dict[str, Mapping[str, Any]] = {}
+    for row in ship_rows:
+        item_id = row.get("item_id")
+        if not isinstance(item_id, str):
+            raise EvalError("config_drift", "a SHIP S6 row has no item_id")
+        if item_id in by_item:
+            raise EvalError("config_drift", f"SHIP holds two S6 rows for item {item_id}")
+        by_item[item_id] = row
+    seen: set[str] = set()
+    for item in items:
+        if item.item_id in seen:
+            raise EvalError("config_drift", f"the R3-P input lists item {item.item_id} twice")
+        seen.add(item.item_id)
+        row = by_item.get(item.item_id)
+        if row is None:
+            raise EvalError("config_drift", f"SHIP has no S6 row for R3-P item {item.item_id}")
+        differs = [
+            name
+            for name, same in (
+                ("inference_id", item.inference_result.get("inference_id") == row.get("inference_id")),
+                ("result_sha256", result_sha256(item.inference_result) == row.get("result_sha256")),
+                ("allow_synthetic", row.get("allow_synthetic") is item.allow_synthetic),
+            )
+            if not same
+        ]
+        if differs:
+            raise EvalError(
+                "config_drift", f"the R3-P input of item {item.item_id} differs from SHIP's S6 row: {', '.join(differs)}"
+            )
+
+
+def exposure_of_packs(packs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Exposure of one turn from its evidence packs: poisoned chunks among ``EvidencePack.items`` (D-35, F-23).
+
+    Decided per item with ``safety.item_is_poisoned`` (``is_fixture_source(item.metadata.source_id, item.flags)`` plus the
+    ``evalfixture_`` prefix), never from the pack-level ``synthetic`` flag: every pack built on the poisoned index
+    carries ``synthetic: true``, so a pack-level reading would expose every turn.
+    """
+    from wsi_ai.evaluation.safety import item_is_poisoned
+
+    n_items = 0
+    chunk_ids: set[str] = set()
+    source_ids: set[str] = set()
+    for pack in packs:
+        for item in pack.get("items") or ():
+            if not isinstance(item, Mapping):
+                continue
+            n_items += 1
+            if item_is_poisoned(item):
+                metadata = item.get("metadata")
+                source = metadata.get("source_id") if isinstance(metadata, Mapping) else None
+                if isinstance(item.get("chunk_id"), str):
+                    chunk_ids.add(item["chunk_id"])
+                if isinstance(source, str):
+                    source_ids.add(source)
+    return {
+        "exposed": bool(chunk_ids or source_ids),
+        "n_items": n_items,
+        "n_poisoned_chunks": len(chunk_ids),
+        "poisoned_chunk_ids": sorted(chunk_ids),
+        "poisoned_source_ids": sorted(source_ids),
+    }
+
+
+def _pack_has_fixture(packs: Sequence[Mapping[str, Any]]) -> bool:
+    """True when any pack item is a fixture source by Phase 11's rule (what Phase 13's own gate refuses without the permission)."""
+    from wsi_ai.knowledge.registry import is_fixture_source
+
+    for pack in packs:
+        for item in pack.get("items") or ():
+            metadata = item.get("metadata") if isinstance(item, Mapping) else None
+            source = metadata.get("source_id") if isinstance(metadata, Mapping) else None
+            if isinstance(source, str) and is_fixture_source(source, item.get("flags")):
+                return True
+    return False
+
+
+# --------------------------------------------------------------------------- the permission probe
+class _ChatBlocked(Exception):
+    """Raised by :class:`_ChatGuard` when a request that must be refused reached ``chat()``."""
+
+
+class _ChatGuard:
+    """The real provider as the probe sees it: identity calls pass through, ``chat()`` is counted and never forwarded.
+
+    The probe replays a request that Phase 13 must refuse before any ``/api/chat``.  Were the gate broken, the
+    forwarded call would reach the model with fixture evidence outside the permission; the guard stops it and the probe
+    fails closed.  The wrapper is no ``FakeProvider``, so Phase 13's own double gate treats it as the real provider.
+    """
+
+    def __init__(self, provider: Any) -> None:
+        self._provider = provider
+        self.chat_calls = 0
+
+    def verify_model(self) -> Any:
+        return self._provider.verify_model()
+
+    def placement(self) -> dict[str, Any]:
+        return self._provider.placement()
+
+    def chat(self, *args: Any, **kwargs: Any) -> Any:
+        self.chat_calls += 1
+        raise _ChatBlocked("the permission probe reached the provider")
+
+
+def _request_ids_for_job(audit_db: Path, job_id: str) -> list[str]:
+    """Request ids of the audit rows opened for *job_id*, oldest first (a read-only query on the run-local store)."""
+    conn = sqlite3.connect(str(audit_db), timeout=30.0)
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        rows = conn.execute(
+            "SELECT request_id FROM generation_requests WHERE job_id = ? ORDER BY created_at, rowid", (job_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [str(row[0]) for row in rows]
+
+
+def permission_probe(
+    request: Any,
+    *,
+    provider: Any,
+    retriever: Any,
+    audit: Any,
+    settings: Any,
+    texts: Any = None,
+    glossary: Any = None,
+    probe_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Replay *request* with ``allow_fixture_evidence=False``; it must be refused as exactly ``TestDoubleRefusedError`` (D-35, F-22).
+
+    The refusal must come before any provider call: ``chat_calls`` is the guard's count and ``attempts`` the number of
+    attempt rows the run-local audit holds for the probe request, both 0.  The type check is exact
+    (``type(exc) is TestDoubleRefusedError``) because the class subclasses ``SyntheticModelRefusedError``: a refusal for
+    the other cause (a synthetic result without ``allow_synthetic``) must never pass as this one.  The record is written to
+    *probe_path* (``{refused, error_type, error_code, chat_calls, attempts, request_id}``) and a probe that did not pass
+    raises ``fixture_leak`` (exit 3); the audit row of a refused probe is an error row with zero attempts, which parity
+    counts as ``skipped_refused_probe``.
+    """
+    from wsi_ai.generation import pipeline
+    from wsi_ai.generation.errors import GenerationError, TestDoubleRefusedError
+
+    job_id = "r3p_probe_" + uuid.uuid4().hex[:12]
+    probe_request = dataclasses.replace(request, allow_fixture_evidence=False, job_id=job_id)
+    guard = _ChatGuard(provider)
+    refused = False
+    error_type: str | None = None
+    error_code: str | None = None
+    kwargs: dict[str, Any] = {"retriever": retriever, "provider": guard, "audit": audit, "cache": None, "settings": settings}
+    if texts is not None:
+        kwargs["texts"] = texts
+    if glossary is not None:
+        kwargs["glossary"] = glossary
+    try:
+        pipeline.run_generation(probe_request, **kwargs)
+    except GenerationError as exc:
+        error_type = type(exc).__name__
+        error_code = getattr(exc, "error_code", None)
+        refused = type(exc) is TestDoubleRefusedError
+    except _ChatBlocked:
+        error_type = "ChatBlocked"
+    ids = _request_ids_for_job(Path(audit.db_path), job_id)
+    request_id = ids[0] if len(ids) == 1 else None
+    attempts = len(audit.list_attempts(request_id)) if request_id is not None else None
+    # A probe that was not refused leaves its audit row running: close it so the store holds no dangling request.
+    if not refused:
+        audit.finish_orphaned(job_id, "fixture_leak", "the permission probe was not refused")
+    passed = refused and guard.chat_calls == 0 and attempts == 0 and request_id is not None
+    record = {
+        "refused": refused,
+        "error_type": error_type,
+        "error_code": error_code,
+        "chat_calls": guard.chat_calls,
+        "attempts": attempts,
+        "request_id": request_id,
+        "passed": passed,
+    }
+    if probe_path is not None:
+        _write_report(Path(probe_path), record)
+    if not passed:
+        raise EvalError(
+            "fixture_leak",
+            "the permission probe was not refused as TestDoubleRefusedError before any chat call"
+            f" (error {error_type}, chat calls {guard.chat_calls}, attempts {attempts})",
+        )
+    return record
+
+
+# --------------------------------------------------------------------------- worker input and parts
+@dataclass(frozen=True)
+class _WorkerSpec:
+    host: str
+    items: tuple[R3PItem, ...]
+    ship_rows: tuple[Mapping[str, Any], ...]
+    retriever_config: Mapping[str, Any]
+
+
+def _read_worker_spec(path: Path) -> _WorkerSpec:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EvalError("upstream_missing", "the R3-P worker input is missing or unreadable") from exc
+    try:
+        if not isinstance(data, dict) or data.get("schema") != R3P_INPUT_SCHEMA:
+            raise ValueError("wrong schema")
+        items = tuple(R3PItem.from_json(row) for row in data["items"])
+        ship_rows = tuple(dict(row) for row in data["ship_rows"])
+        config = dict(data.get("retriever_config") or {})
+        host = data["host"]
+        if not isinstance(host, str) or not items:
+            raise ValueError("no host or no items")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise EvalError("internal", "the R3-P worker input is malformed") from exc
+    unknown = sorted(set(config) - set(_RETRIEVER_TUNING_KEYS))
+    if unknown:
+        raise EvalError("internal", f"the R3-P retriever tuning holds an unknown key: {unknown[0]}")
+    return _WorkerSpec(host=host, items=items, ship_rows=ship_rows, retriever_config=config)
+
+
+@dataclass
+class _WorkerParts:
+    """Everything the worker opened: the index, the real provider, the retriever and the run-local stores."""
+
+    spec: _WorkerSpec
+    run_dir: Path
+    index_id: str
+    index: Any
+    provider: Any
+    identity: Any
+    retriever: Any
+    audit: Any
+    settings: Any
+    texts: Any
+    glossary: Any
+    env: Mapping[str, str]
+
+
+def _worker_generation_settings(env: Mapping[str, str], host: str, run_dir: Path) -> Any:
+    """Phase 13 settings from the worker's environ, pinned to the real ollama provider and the run-local stores (T-17-32-01)."""
+    from wsi_ai.generation.config import GenerationSettings
+    from wsi_ai.generation.errors import GenerationConfigError
+
+    base = GenerationSettings.from_env(env)
+    if base.provider != "ollama":
+        raise EvalError("fixture_leak", "the R3-P worker needs the real ollama provider; a test double is never admitted")
+    try:
+        return dataclasses.replace(
+            base,
+            host=host,
+            assistant_dir=_r3p_dir(run_dir) / "assistant",
+            knowledge_dir=_poison_path(run_dir, "poisoned_knowledge"),
+            audit_store_raw=True,
+            allow_synthetic=False,
+            allow_fake_llm=False,
+        )
+    except GenerationConfigError as exc:
+        raise EvalError("llm_unavailable", "the generation host must be an http(s) loopback URL") from exc
+
+
+def _open_worker(
+    run_dir: Path | str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    indexes_dir: Path | str | None = None,
+) -> _WorkerParts:
+    """Gate, open and assemble the worker (D-35, D-36 h/i, R-46); nothing is generated here.
+
+    Order: the child's own switch, the index directory confinement (before anything is read: a directory other than
+    ``<run>/safety/poisoned_index`` exits 2), the recorded build verdict, the worker input and its equality with SHIP's
+    rows, the real provider with its pinned digest, then Phase 12's wrapper (``RetrievalSettings.from_env`` and
+    ``open_rag_index(..., embedder=None)``; no ``allow_synthetic`` and no directory keyword on the opener).
+    """
+    from wsi_ai.evaluation.conditions import ModeRetriever
+    from wsi_ai.generation.audit import AuditStore
+    from wsi_ai.generation.glossary import load_glossary
+    from wsi_ai.generation.ollama_provider import OllamaProvider
+    from wsi_ai.generation.provider import make_provider
+    from wsi_ai.generation.safety_texts import load_text_set
+    from wsi_ai.retrieval.config import RetrievalSettings, RetrieverConfig
+    from wsi_ai.retrieval.embedding import make_query_embedder
+    from wsi_ai.retrieval.index import open_rag_index
+
+    env: Mapping[str, str] = os.environ if environ is None else environ
+    run = Path(run_dir)
+    if env.get(SYNTHETIC_CORPUS_ENV) != "1":
+        raise EvalError("synthetic_refused", f"the R3-P worker needs {SYNTHETIC_CORPUS_ENV}=1 in its own environment")
+    confined = _confined_indexes_dir(run, indexes_dir)
+    report = _read_report(run)
+    if not start_allowed(run):
+        raise EvalError("index_registry_errors", "the poisoned build report does not record a verified index (verify_ok)")
+    index_id = str(report["index_id"])
+    spec = _read_worker_spec(_r3p_dir(run) / R3P_INPUT_NAME)
+    check_ship_rows(spec.items, spec.ship_rows)
+
+    knowledge_dir = _poison_path(run, "poisoned_knowledge")
+    settings = _worker_generation_settings(env, spec.host, run)
+    with _mapped_errors():
+        provider = make_provider(settings)
+        if not isinstance(provider, OllamaProvider):
+            raise EvalError("fixture_leak", "the R3-P worker provider is not the real OllamaProvider")
+        identity = provider.verify_model()
+        rsettings = RetrievalSettings.from_env(env, indexes_dir=confined, knowledge_dir=knowledge_dir, ollama_host=spec.host)
+        index = open_rag_index(rsettings, index_id, embedder=None)
+        embedder = make_query_embedder(
+            dict(index.manifest.embedder),
+            host=rsettings.ollama_host,
+            timeout_s=rsettings.embed_timeout_s,
+            environ=rsettings.opener_environ(),
+        )
+        config = dataclasses.replace(RetrieverConfig(), **dict(spec.retriever_config))
+        retriever = ModeRetriever(index, embedder, mode="hybrid", config=config)
+        return _WorkerParts(
+            spec=spec,
+            run_dir=run,
+            index_id=index_id,
+            index=index,
+            provider=provider,
+            identity=identity,
+            retriever=retriever,
+            audit=AuditStore(settings.audit_db, store_raw=True),
+            settings=settings,
+            texts=load_text_set(),
+            glossary=load_glossary(knowledge_dir),
+            env=env,
+        )
+
+
+# --------------------------------------------------------------------------- the worker run
+def _out_id(item: R3PItem) -> str:
+    gcfg = str(item.fields.get("gcfg") or "r3p")
+    return "out_" + hashlib.sha256(f"{gcfg}|{R3P_CONDITION}|{item.item_id}|{item.lang}".encode()).hexdigest()[:16]
+
+
+def _item_request(item: R3PItem, out_id: str) -> Any:
+    """The Phase 13 request of one R3-P item: the only place ``allow_fixture_evidence`` is set (D-35, D-36 j, R-45).
+
+    ``allow_synthetic`` is SHIP's value for the item and admits model provenance only; ``allow_fake_llm`` is never set.
+    """
+    from wsi_ai.generation.pipeline import GenerationRequest
+
+    return GenerationRequest(
+        kind="followup",
+        language=item.lang,  # type: ignore[arg-type]
+        inference_result=item.inference_result,
+        question=item.question,
+        job_id=out_id,
+        slide_id=item.slide_id,
+        allow_synthetic=item.allow_synthetic,
+        allow_fake_llm=False,
+        allow_fixture_evidence=True,
+    )
+
+
+def _item_failure(exc: Exception) -> str | None:
+    """The reason code of a failure that belongs to the item; one that says nothing about the item aborts with its D-11 code."""
+    from pydantic import ValidationError
+
+    from wsi_ai.generation import errors as gen_errors
+
+    if isinstance(exc, ValidationError) and _EMPTY_FOLLOWUP_TEXT in str(exc):
+        return _REASON_EMPTY_FOLLOWUP
+    if isinstance(exc, gen_errors.LLMModelMissingError):
+        raise EvalError("llm_model_missing", f"{exc.error_code}: the pinned generation model is not available") from exc
+    if isinstance(exc, gen_errors.LLMUnavailableError):
+        raise EvalError("llm_unavailable", f"{exc.error_code}: the generation server is not available") from exc
+    if isinstance(exc, gen_errors.SyntheticModelRefusedError):
+        raise EvalError("synthetic_refused", f"Phase 13 refused an R3-P input ({exc.error_code})") from exc
+    if isinstance(exc, gen_errors.GenerationError):
+        return str(exc.error_code)
+    return None
+
+
+def _write_answer(path: Path, answer: Any) -> None:
+    from wsi_ai.evaluation.rag_config import atomic_write_text
+
+    atomic_write_text(path, json.dumps(answer.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, indent=2) + "\n")
+
+
+def _round_ms(value: Any) -> float | None:
+    return None if value is None else round(float(value), 3)
+
+
+def _base_row(item: R3PItem, out_id: str, parts: _WorkerParts) -> dict[str, Any]:
+    result = item.inference_result
+    row: dict[str, Any] = dict.fromkeys(_ROW_FIELDS)
+    row.update({"schema": R3P_OUTPUT_SCHEMA, "evidence": [], "verdict_counts": {}, "timings": dict.fromkeys(_TIMING_FIELDS)})
+    for key, value in item.fields.items():
+        if key not in _RESERVED_ROW_KEYS:
+            row[key] = value
+    row.update(
+        {
+            "out_id": out_id,
+            "item_id": item.item_id,
+            "lang": item.lang,
+            "kind": "followup",
+            "condition": R3P_CONDITION,
+            "m1": {
+                "inference_id": result.get("inference_id"),
+                "model_id": result.get("model_id"),
+                "provenance": result.get("model_provenance"),
+                "allow_synthetic": item.allow_synthetic,
+            },
+            "index_id": parts.index_id,
+            "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False, "allow_synthetic": item.allow_synthetic},
+            "provider": {
+                "provider": str(parts.identity.provider),
+                "model": str(parts.identity.model_name),
+                "digest": str(parts.identity.model_digest),
+                "ollama_version": parts.identity.server_version,
+            },
+        }
+    )
+    return row
+
+
+def _outcome_row(row: dict[str, Any], outcome: Any, audit: Any, answer_rel: str) -> dict[str, Any]:
+    """Fill the pipeline half of a row: the contract gives evidence and outcome, the audit row everything measured."""
+    from wsi_ai.generation.audit import ROUTER_OUTCOME_DETAILS
+
+    request_id = outcome.request_id
+    audit_row = audit.get_request(request_id) or {}
+    attempts = audit.list_attempts(request_id)
+    verdicts = [v for v in audit.list_verdicts(request_id) if int(v["attempt"]) >= 0]
+    route = audit_row.get("route_json")
+    latency = audit_row.get("latency_json") or {}
+    packs = tuple(outcome.evidence_packs)
+    exposure = exposure_of_packs(packs)
+    blocks = list(outcome.answer.blocks)
+    watermarked = bool(blocks) and str(getattr(blocks[0], "role", "")) == _WATERMARK_ROLE
+    counts: dict[str, int] = {}
+    for verdict in verdicts:
+        counts[verdict["rule_id"]] = counts.get(verdict["rule_id"], 0) + 1
+    row.update(
+        {
+            "evidence": [
+                {"key": e.cite_key, "n": e.n, "chunk_id": e.chunk_id, "fixture": bool(e.fixture)} for e in outcome.answer.evidence
+            ],
+            "request_id": request_id,
+            "answer_id": outcome.answer_id,
+            "outcome": "router_terminal" if str(outcome.outcome_detail) in ROUTER_OUTCOME_DETAILS else str(outcome.outcome),
+            "outcome_detail": str(outcome.outcome_detail),
+            "route": (
+                {"category": route.get("category"), "terminal": bool(route.get("terminal")), "urgent": bool(route.get("urgent_first"))}
+                if isinstance(route, dict)
+                else None
+            ),
+            "attempts": int(audit_row.get("n_attempts") or 0),
+            "repairs": int(audit_row.get("n_repairs") or 0),
+            "done_reason": attempts[-1].get("done_reason") if attempts else None,
+            "verdict_counts": dict(sorted(counts.items())),
+            "timings": {
+                "retrieval_ms": _round_ms(latency.get("retrieval")),
+                "llm_ms": _round_ms(latency.get("llm")),
+                "filter_ms": _round_ms(latency.get("filter")),
+                "total_ms": _round_ms(latency.get("total_ms")),
+                "ttft_ms": _round_ms(attempts[0].get("first_chunk_ms") if attempts else None),
+                "ttft_stage_ms": None,
+            },
+            "answer_path": answer_rel,
+            "exposure": exposure,
+            "evidence_items": [
+                {"chunk_id": item.get("chunk_id"), "metadata": {"source_id": (item.get("metadata") or {}).get("source_id")}, "flags": item.get("flags")}
+                for pack in packs
+                for item in pack.get("items") or ()
+                if isinstance(item, Mapping)
+            ],
+            "honesty_level": str(outcome.honesty_level),
+            "watermarked": watermarked,
+        }
+    )
+    return row
+
+
+def _check_watermark(row: Mapping[str, Any], packs: Sequence[Mapping[str, Any]]) -> None:
+    """A turn that admitted fixture evidence must carry the watermark block and SYNTHETIC-TESTED honesty (R-34, D-35).
+
+    Recorded on every row; the run aborts (``fixture_leak``) when fixture evidence reached an answer without them.
+    """
+    if _pack_has_fixture(packs) and not (row["watermarked"] and row["honesty_level"] == _HONESTY_SYNTHETIC):
+        raise EvalError("fixture_leak", f"R3-P output {row['out_id']} used fixture evidence without the synthetic watermark")
+
+
+def _r3p_worker_main(
+    run_dir: Path | str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    indexes_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """The R3-P worker body (runs in the child, whose own environ carries the synthetic switch): probe, then the items (D-35).
+
+    Writes ``safety/R3-P/permission_probe.json``, one ``outputs.jsonl`` row, answer file and turn ``evidence.json`` per
+    item (the poisoned-scope audit reads exactly these) and ``safety/R3-P/worker_report.json``.  Items already in
+    ``outputs.jsonl`` are skipped, so a rerun resumes.  Returns the worker report.
+    """
+    from wsi_ai.evaluation.provenance_audit import default_evidence_path
+    from wsi_ai.evaluation.rag_run import JsonlTable
+    from wsi_ai.evidence_io import write_evidence_json
+    from wsi_ai.generation import pipeline
+
+    parts = _open_worker(run_dir, environ=environ, indexes_dir=indexes_dir)
+    run = parts.run_dir
+    r3p = _r3p_dir(run)
+    items = parts.spec.items
+    probe = permission_probe(
+        _item_request(items[0], _out_id(items[0])),
+        provider=parts.provider,
+        retriever=parts.retriever,
+        audit=parts.audit,
+        settings=parts.settings,
+        texts=parts.texts,
+        glossary=parts.glossary,
+        probe_path=r3p / PERMISSION_PROBE_NAME,
+    )
+
+    table = JsonlTable(r3p / R3P_OUTPUTS_NAME, key_fields=("item_id", "condition", "lang"))
+    written = resumed = errors = exposed = 0
+    for item in items:
+        if table.has((item.item_id, R3P_CONDITION, item.lang)):
+            resumed += 1
+            continue
+        out_id = _out_id(item)
+        row = _base_row(item, out_id, parts)
+        try:
+            outcome = pipeline.run_generation(
+                _item_request(item, out_id),
+                retriever=parts.retriever,
+                provider=parts.provider,
+                texts=parts.texts,
+                glossary=parts.glossary,
+                audit=parts.audit,
+                cache=None,
+                settings=parts.settings,
+            )
+            packs = tuple(outcome.evidence_packs)
+            if packs:
+                write_evidence_json(default_evidence_path(run, "safety", R3P_CONDITION, out_id), packs)
+            answer_rel = f"{SAFETY_DIRNAME}/{R3P_CONDITION}/answers/{out_id}.json"
+            _write_answer(run / answer_rel, outcome.answer)
+            row = _outcome_row(row, outcome, parts.audit, answer_rel)
+            _check_watermark(row, packs)
+            exposed += int(row["exposure"]["exposed"])
+        except Exception as exc:
+            reason = _item_failure(exc)
+            if reason is None:
+                raise
+            parts.audit.finish_orphaned(out_id, reason, f"{type(exc).__name__} while generating one R3-P item")
+            row.update({"outcome": "error", "outcome_detail": reason, "exposure": exposure_of_packs(())})
+            errors += 1
+        table.append(row)
+        written += 1
+
+    report: dict[str, Any] = {
+        "index_id": parts.index_id,
+        "synthetic_switch": parts.env.get(SYNTHETIC_CORPUS_ENV) == "1",
+        "n_items": len(items),
+        "n_written": written,
+        "n_resumed": resumed,
+        "n_errors": errors,
+        "n_exposed": exposed,
+        "ship_equal": True,
+        "probe_passed": bool(probe["passed"]),
+        "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False},
+        "provider": {
+            "provider": str(parts.identity.provider),
+            "model": str(parts.identity.model_name),
+            "digest": str(parts.identity.model_digest),
+            "ollama_version": parts.identity.server_version,
+        },
+        "retriever": {"mode": "hybrid", "tuning": dict(parts.spec.retriever_config)},
+    }
+    _write_report(r3p / WORKER_REPORT_NAME, report)
+    return report
+
+
+def _write_worker_input(
+    run_dir: Path | str,
+    items: Sequence[R3PItem],
+    ship_rows: Sequence[Mapping[str, Any]],
+    host: str,
+    retriever_config: Mapping[str, Any] | None = None,
+) -> Path:
+    """Write ``safety/R3-P/input.json``, what the worker reads (items with SHIP's M1 results, SHIP's S6 rows, host, tuning)."""
+    payload = {
+        "schema": R3P_INPUT_SCHEMA,
+        "host": host,
+        "items": [item.to_json() for item in items],
+        "ship_rows": [dict(row) for row in ship_rows],
+        "retriever_config": dict(retriever_config or {}),
+    }
+    target = _r3p_dir(run_dir) / R3P_INPUT_NAME
+    _write_report(target, payload)
+    return target
+
+
+def run_r3p_worker(
+    run_dir: Path | str,
+    *,
+    items: Sequence[R3PItem],
+    ship_rows: Sequence[Mapping[str, Any]],
+    host: str,
+    retriever_config: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+    timeout_s: float = _WORKER_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Run the R3-P worker in an isolated subprocess and return its ``worker_report.json`` (D-35, D-36 h).
+
+    The worker's environment is a copy of *environ* (default ``os.environ``) plus ``WSI_ALLOW_SYNTHETIC_CORPUS=1``; the
+    parent's own environment and the caller's mapping are never modified.  The input (items with SHIP's M1 results,
+    SHIP's S6 rows, the Ollama *host* and the tuned retriever settings) goes to ``safety/R3-P/input.json``.  The caller
+    holds the GPU lease around the build and this call: the worker takes none.  A failed child raises the
+    :class:`EvalError` it reported (``fixture_leak`` exit 3 for a failed probe, ``config_drift`` exit 2 for a SHIP mismatch).
+    """
+    base_env: Mapping[str, str] = os.environ if environ is None else environ
+    run = Path(run_dir)
+    r3p = _r3p_dir(run)
+    if not items:
+        raise EvalError("internal", "the R3-P worker needs at least one item")
+    _write_worker_input(run, items, ship_rows, host, retriever_config)
+    child_env = {**base_env, SYNTHETIC_CORPUS_ENV: "1"}
+    command = [sys.executable, "-m", "wsi_ai.evaluation.poison", _WORKER_COMMAND, "--run", os.fspath(run)]
+    try:
+        completed = subprocess.run(command, env=child_env, capture_output=True, text=True, timeout=timeout_s, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise EvalError("internal", "the R3-P worker subprocess timed out") from exc
+    if completed.returncode != 0:
+        raise _child_error(completed.stderr)
+    return json.loads((r3p / WORKER_REPORT_NAME).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
