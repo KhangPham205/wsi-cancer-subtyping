@@ -1224,6 +1224,20 @@ def test_p4_store_scope_audited(synth: Synth, store_world: StoreWorld, tmp_path:
 
 # ----------------------------------------------------------------------------- 17-30: KG structural audit tracer
 
+def test_empty_store_scope_records_applicability_from_audited_rows(synth: Synth, tmp_path: Path) -> None:
+    from wsi_ai.workers.assistant_store import AssistantStore
+
+    database = tmp_path / "assistant.sqlite3"
+    AssistantStore(database)
+    scope = provenance_audit.audit_store_scope("production", database, tmp_path / "processed",
+                                             index_dir=synth.index_dir, knowledge_dir=synth.knowledge_dir, allow_fixtures=True)
+    assert scope.zero_error_proven is True
+    for check in ("C4", "C5"):
+        assert scope.checks[check]["checked"] == 0
+        assert scope.checks[check]["applicability"] == "no_completed_records"
+    assert any(row["code"] == "no_completed_records" for row in scope.info)
+
+
 def _kg_registry(synth: Synth):
     from wsi_ai.knowledge.registry import load_registry
     return load_registry(synth.knowledge_dir, allow_fixtures=True)
