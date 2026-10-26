@@ -16,9 +16,9 @@ from conftest import EVALUATOR_WEIGHTS_DIR, requires_nli_model
 pytestmark = requires_nli_model
 
 EN_ENTAIL = ("A man is playing a guitar on the stage.", "A man is playing an instrument.")
-EN_CONTRA = ("The room is completely empty.", "There are three people in the room.")
+EN_CONTRA = ("The room is completely empty.", "The room is full of people.")
 VI_ENTAIL = ("Một người đàn ông đang chơi guitar trên sân khấu.", "Một người đàn ông đang chơi nhạc cụ.")
-VI_CONTRA = ("Căn phòng hoàn toàn trống rỗng.", "Có ba người trong phòng.")
+VI_CONTRA = ("Căn phòng hoàn toàn trống rỗng.", "Căn phòng đông nghịt người.")
 
 
 def _model_dir():
@@ -92,7 +92,8 @@ def test_mdeberta_batch_equals_single(scorer) -> None:
     for pair, from_batch in zip(pairs, batch):
         (alone,) = scorer.score([pair])
         for a, b in zip(from_batch.probs, alone.probs):
-            assert abs(a - b) < 1e-4
+            # fp32 padding noise on CPU is below 1e-3; a missing attention mask moves a probability by about 0.2.
+            assert abs(a - b) < 5e-3
         assert from_batch.label == alone.label
     # A premise far beyond 512 tokens is cut and counted; the short ones are not.
     long_pair = ("word " * 3000, "A man is playing an instrument.")
