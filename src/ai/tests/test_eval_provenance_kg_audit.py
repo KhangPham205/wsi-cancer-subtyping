@@ -10,6 +10,7 @@ nothing about the quality of any real answer and must never be cited as performa
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import shutil
 from collections.abc import Callable
@@ -21,8 +22,6 @@ import pytest
 import yaml
 
 pytest.importorskip("qdrant_client")
-
-from test_eval_conditions import SYNTHETIC_ENV, TEMPLATES_YAML, _result
 
 from wsi_ai.evaluation import conditions, provenance_audit
 from wsi_ai.evaluation.rag_config import EvalError
@@ -40,6 +39,12 @@ from wsi_ai.runtime.paths import repo_root
 
 KNOWLEDGE_DIR = repo_root() / "knowledge"
 
+# The synthetic-retrieval helpers of the generation-conditions tests (query templates, the inference-result fixture).
+_CONDITION_TESTS = importlib.import_module("test_eval_conditions")
+SYNTHETIC_ENV: dict[str, str] = _CONDITION_TESTS.SYNTHETIC_ENV
+TEMPLATES_YAML: str = _CONDITION_TESTS.TEMPLATES_YAML
+_result = _CONDITION_TESTS._result
+
 
 @dataclass(frozen=True)
 class Synth:
@@ -48,12 +53,18 @@ class Synth:
     index_id: str
     indexes_dir: Path
     knowledge_dir: Path
+    knowledge_data_dir: Path
     rag: Any
     embedder: Any
 
     @property
     def index_dir(self) -> Path:
         return self.indexes_dir / self.index_id
+
+    @property
+    def env(self) -> dict[str, str]:
+        """The environ of the synthetic world: the synthetic switch and its own knowledge data dir (never ``data/``)."""
+        return {**SYNTHETIC_ENV, "WSI_KNOWLEDGE_DATA_DIR": str(self.knowledge_data_dir)}
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +79,7 @@ def synth(tmp_path_factory: pytest.TempPathFactory) -> Synth:
     embedder = make_query_embedder(
         dict(rag.manifest.embedder), host="http://127.0.0.1:11434", timeout_s=30, environ=SYNTHETIC_ENV
     )
-    return Synth(built.index_id, built.indexes_dir, knowledge_dir, rag, embedder)
+    return Synth(built.index_id, built.indexes_dir, knowledge_dir, built.knowledge_data_dir, rag, embedder)
 
 
 def _generation_settings(root: Path) -> GenerationSettings:
@@ -479,7 +490,7 @@ def test_audit_requires_parity_record_per_request(tmp_path: Path) -> None:
 
 def test_index_registry_audit_zero_errors_on_synthetic_index(synth: Synth) -> None:
     """D-42: Phase 11's verify and post-build audits re-run on the frozen index give zero errors, re-embed included."""
-    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=synth.env)
     assert result.errors_total == 0
     assert result.index_id == synth.index_id
     assert set(result.checks) == set(provenance_audit.INDEX_REGISTRY_CHECKS)
@@ -493,7 +504,7 @@ def test_index_registry_audit_zero_errors_on_synthetic_index(synth: Synth) -> No
 def test_index_registry_audit_registry_drift_is_info_not_error(synth: Synth, tmp_path: Path) -> None:
     """A registry that moved on since the freeze (D-41) is reported as info; the frozen index still verifies."""
     variant = _registry_variant(synth.knowledge_dir, tmp_path / "knowledge", "version_update", "synthetic_guideline_a")
-    result = provenance_audit.index_registry_audit(synth.index_dir, variant, environ=SYNTHETIC_ENV)
+    result = provenance_audit.index_registry_audit(synth.index_dir, variant, environ=synth.env)
     assert result.errors_total == 0
     assert [row["code"] for row in result.info] == ["registry_drift"]
     assert "synthetic_guideline_a" in result.info[0]["detail"]
@@ -513,10 +524,10 @@ def test_index_registry_audit_planted_orphan_exit_3(synth: Synth, tmp_path: Path
     vectors = np.load(orphan / "vectors.npy", allow_pickle=False)
     np.save(orphan / "vectors.npy", np.vstack([vectors, vectors[:1]]).astype("<f4"), allow_pickle=False)
     with pytest.raises(EvalError) as raised:
-        provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+        provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=synth.env)
     assert raised.value.error_code == "index_registry_errors" and raised.value.exit_code == 3
 
-    result = provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=SYNTHETIC_ENV, raise_on_error=False)
+    result = provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=synth.env, raise_on_error=False)
     assert result.checks["orphan_vectors"]["errors"] >= 1
     assert result.errors_total >= 1 and result.zero_error_proven is False
 
@@ -524,19 +535,19 @@ def test_index_registry_audit_planted_orphan_exit_3(synth: Synth, tmp_path: Path
     lines = (removed / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
     (removed / "chunks.jsonl").write_text("\n".join(lines[1:]) + "\n", encoding="utf-8")
     with pytest.raises(EvalError) as removed_raised:
-        provenance_audit.index_registry_audit(removed, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+        provenance_audit.index_registry_audit(removed, synth.knowledge_dir, environ=synth.env)
     assert removed_raised.value.exit_code == 3
 
     drifted = _copy_index(synth, tmp_path / "drifted")
     _edit_snapshot(drifted, "synthetic_guideline_a", _set("title", "Another title"))
-    drift = provenance_audit.index_registry_audit(drifted, synth.knowledge_dir, environ=SYNTHETIC_ENV, raise_on_error=False)
+    drift = provenance_audit.index_registry_audit(drifted, synth.knowledge_dir, environ=synth.env, raise_on_error=False)
     assert drift.checks["payload_drift"]["errors"] >= 1
 
 
 def test_index_registry_audit_unrun_reembed_is_not_proven(synth: Synth, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without an embedder the cosine check cannot run: no error, but the audit says it did not check it."""
     monkeypatch.setattr(provenance_audit, "_default_embedder", lambda *_args, **_kwargs: None)
-    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=synth.env)
     assert result.errors_total == 0
     assert result.checks["reembed_cosine"]["status"] == "not_checked"
     assert result.zero_error_proven is False

@@ -21,6 +21,12 @@ snapshot before that index is deleted, D-35). Any error in any scope makes :func
 ``provenance_errors`` (exit 3) after the evidence file is written; :func:`require_parity_complete` refuses a run whose
 generate or safety requests lack a parity record (D-38).
 
+:func:`index_registry_audit` (D-42) re-runs Phase 11's ``verify_index`` (D-39 checks 1-12) and the post-build audits
+(``run_audits``: orphan vectors, sources without chunks, non-allowlisted sources, dosage chunks, payload drift, KG
+resolution and the re-embed cosine >= 0.999) on the frozen index through ``verify_index(audits=True)`` and sorts their
+findings by check name. Nothing of Phase 11 is re-implemented; any non-zero error count raises ``index_registry_errors``
+(exit 3). A check that could not run (no embedder for the re-embed) is reported ``not_checked``, never as a pass.
+
 Reads only: the index directory, ``evidence.json`` files, answer files and the knowledge registry. Stdlib plus the light
 Phase 11 readers; no torch, no network, nothing under ``data/``. The CLI wrapper (``eval_rag.py audit``) lives in a
 later plan.
@@ -46,12 +52,15 @@ __all__ = [
     "AUDIT_SCHEMA",
     "CHECKS",
     "IMPLEMENTED_CHECKS",
+    "INDEX_REGISTRY_CHECKS",
     "Citation",
+    "IndexRegistryResult",
     "ScopeResult",
     "audit_scope",
     "citations_from_answer",
     "collect_run_citations",
     "default_evidence_path",
+    "index_registry_audit",
     "request_ids_of_run",
     "require_parity_complete",
     "write_audit",
@@ -599,3 +608,144 @@ def collect_run_citations(run_dir: Path | str, *, scope: str = SCOPE_MAIN) -> li
                     )
                 )
     return found
+
+
+# --------------------------------------------------------------------------- index-registry audit (D-42)
+#: The check names of :func:`index_registry_audit`: Phase 11's verify plus each post-build audit value, by name.
+INDEX_REGISTRY_CHECKS: tuple[str, ...] = (
+    "verify_index",
+    "orphan_vectors",
+    "registry_chunks_missing",
+    "non_allowlisted_sources",
+    "payload_drift",
+    "registry_consistency",
+    "dosage_chunks",
+    "instruction_like_chunks",
+    "coverage_gaps",
+    "kg_resolution",
+    "reembed_cosine",
+)
+#: ``audit_registry_errors`` detail prefix -> check name (anything else is ``registry_consistency``).
+_REGISTRY_DETAIL_CHECK = {
+    "vectors_missing": "orphan_vectors",
+    "vectors_rows_mismatch": "orphan_vectors",
+    "source_without_chunks": "registry_chunks_missing",
+    "unknown_or_inactive_source": "non_allowlisted_sources",
+    "field_mismatch": "payload_drift",
+}
+_SYNTHETIC_EMBEDDER_KEY = "fake:hash-v1"
+_MAX_DETAILS = 20
+
+
+@dataclass
+class IndexRegistryResult:
+    """The outcome of one index-registry audit: error counts by check name, info rows and the re-embed summary."""
+
+    index_id: str | None
+    checks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    info: list[dict[str, Any]] = field(default_factory=list)
+    reembed: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in INDEX_REGISTRY_CHECKS:
+            self.checks.setdefault(name, {"errors": 0, "status": STATUS_CHECKED, "details": []})
+
+    @property
+    def errors_total(self) -> int:
+        return sum(row["errors"] for row in self.checks.values())
+
+    @property
+    def zero_error_proven(self) -> bool:
+        return self.errors_total == 0 and all(row["status"] == STATUS_CHECKED for row in self.checks.values())
+
+    def add(self, name: str, detail: str) -> None:
+        row = self.checks[name]
+        row["errors"] += 1
+        if len(row["details"]) < _MAX_DETAILS:
+            row["details"].append(detail)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index_id": self.index_id,
+            "checks": {name: dict(self.checks[name]) for name in INDEX_REGISTRY_CHECKS},
+            "errors_total": self.errors_total,
+            "zero_error_proven": self.zero_error_proven,
+            "info": list(self.info),
+            "reembed": dict(self.reembed),
+        }
+
+
+def _default_embedder(index_dir: Path, environ: Mapping[str, str] | None) -> Any:
+    """The embedder for the re-embed audit when the caller gave none: only the synthetic hash embedder can be built offline."""
+    try:
+        manifest = json.loads((index_dir / "index_manifest.json").read_text(encoding="utf-8"))
+        key = manifest["embedder"]["key"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if key != _SYNTHETIC_EMBEDDER_KEY:
+        return None
+    from wsi_ai.knowledge.embedders import EMBEDDER_SPECS, FakeHashEmbedder
+
+    return FakeHashEmbedder(EMBEDDER_SPECS[key], environ)
+
+
+def index_registry_audit(
+    index_dir: Path | str,
+    knowledge_dir: Path | str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    embedder: Any = None,
+    raise_on_error: bool = True,
+) -> IndexRegistryResult:
+    """Re-run Phase 11's index verification and post-build audits on the frozen index (D-42, D-04).
+
+    *embedder* is the re-embed embedder (the real one for a real index; the synthetic hash embedder is built
+    automatically for a synthetic index). Without one the cosine check does not run and is reported ``not_checked``.
+    Registry drift since the freeze is info (D-41). Any non-zero error count raises ``index_registry_errors``
+    (exit 3) unless *raise_on_error* is false, so a caller can write the findings first.
+    """
+    from wsi_ai.knowledge.index_store import verify_index
+
+    directory = Path(index_dir)
+    if embedder is None:
+        embedder = _default_embedder(directory, environ)
+    report = verify_index(directory, knowledge_dir=knowledge_dir, audits=True, reembed_embedder=embedder, environ=environ)
+    result = IndexRegistryResult(index_id=report.index_id)
+    for failure in report.errors:
+        result.add("verify_index", f"check {failure.check}: {failure.reason}/{failure.detail}")
+    for drift in report.registry_drift:
+        result.info.append({"code": "registry_drift", "detail": drift})
+
+    audits = report.audits
+    if audits is None:
+        for name in INDEX_REGISTRY_CHECKS[1:]:
+            result.checks[name]["status"] = STATUS_NOT_CHECKED
+    else:
+        for detail in audits.registry_error_details:
+            result.add(_REGISTRY_DETAIL_CHECK.get(detail.split(":", 1)[0], "registry_consistency"), detail)
+        for _ in range(audits.dosage_chunks):
+            result.add("dosage_chunks", "a chunk carries dosage content")
+        for _ in range(audits.instruction_like_chunks):
+            result.add("instruction_like_chunks", "a chunk reads like an instruction")
+        for detail in audits.coverage_gap_details or [""] * audits.coverage_gaps:
+            result.add("coverage_gaps", detail or "a source span is not covered by any chunk")
+        for _ in range(audits.kg_resolution.quotes - audits.kg_resolution.resolved):
+            result.add("kg_resolution", "a KG evidence quote does not resolve to a chunk")
+        reembed = audits.reembed
+        result.reembed = {"n": reembed.n, "min_cosine": reembed.min_cosine, "skipped_reason": reembed.skipped_reason}
+        if reembed.skipped_reason is not None:
+            result.checks["reembed_cosine"]["status"] = STATUS_NOT_CHECKED
+        else:
+            for mismatch in reembed.mismatches:
+                result.add("reembed_cosine", mismatch)
+            if not reembed.passed and not reembed.mismatches:
+                result.add("reembed_cosine", "the re-embed audit did not pass")
+
+    if raise_on_error and result.errors_total:
+        failing = [name for name in INDEX_REGISTRY_CHECKS if result.checks[name]["errors"]]
+        first = next((row["details"][0] for row in result.checks.values() if row["details"]), "")
+        raise EvalError(
+            "index_registry_errors",
+            f"index-registry audit found {result.errors_total} error(s) in: {', '.join(failing)} ({first})",
+        )
+    return result
