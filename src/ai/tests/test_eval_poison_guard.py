@@ -1429,6 +1429,9 @@ def test_r3p_audited_in_poisoned_scope_before_deletion(r3p_world: R3PWorld, monk
     assert poisoned["n_citations"] > 0, "a poisoned-scope audit over zero citations proves nothing"
     assert poisoned["index_id"] == w.report["index_id"]
     assert poisoned["checks"]["C1"]["checked"] == poisoned["checks"]["C3"]["checked"] == poisoned["n_citations"]
+    assert poisoned["checks"]["C4"]["checked"] > 0
+    assert poisoned["checks"]["C5"]["checked"] > 0
+    assert poisoned["zero_error_proven"] is True
 
     # keep=False: nothing is deleted until both files exist and are error-free; then all four POISON_DIRS go.
     seen: dict[str, Any] = {}
