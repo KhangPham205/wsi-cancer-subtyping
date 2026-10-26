@@ -1,4 +1,4 @@
-"""``retrieve`` and ``score-retrieval``: the retrieval evaluation of Phase 17 (17-11; D-17..D-21, EVR-01).
+"""``retrieve``, ``score-retrieval`` and ``tune``: the retrieval evaluation of Phase 17 (17-11; D-17..D-21, EVR-01).
 
 * ``retrieve --run R --split dev|test [--systems [B0,]R1,R2,R3]`` runs every gold item of the split (the Q&A questions as
   ``follow_up`` requests and the report items as ``summary`` and ``next_steps`` requests) through Phase 12's shipped
@@ -23,6 +23,13 @@
   nugget_coverage@6} with Phase 5 statistics (``rag_stats``), the paired EN/VI gap, the VI/EN Recall@5 ratio, the descriptive
   B0 and per-intent tables and the report groups in their own "unblinded" table (no test).
 
+* ``tune --run R [--apply] [--challenger-index IDX]`` is the dev-only tuning of D-20, in the two steps the human judgments
+  force. Without ``--apply`` it retrieves: the 9 grid combinations on R3 (``k_vec`` 20) and, when a challenger index is given,
+  R3 at the shipped defaults over that index, all over this run's dev Q&A items, into ``retrieval/tuning/<combo_id>/results.jsonl``
+  (``pool`` collects them for the relevance judgments). With ``--apply``, after the judgments, it scores those rows without
+  retrieving again, applies the pre-registered adoption rules and writes ``retrieval/tuning.json`` and ``retrieval/ADR_draft.md``.
+  ``--split test`` is refused before anything is read; Phase 12 smoke runs are never read.
+
 Top-level imports stay on the standard library and ``eval_rag_cmds._common``; every ``wsi_ai`` import is inside a handler.
 """
 
@@ -32,9 +39,10 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,6 +90,19 @@ RETRIEVAL_HOLM_FAMILIES: dict[str, tuple[str, ...]] = {
 ALPHA = 0.05
 #: A VI/EN Recall@5 ratio below this is a flagged limitation, not a gate (D-21).
 VI_EN_RATIO_FLOOR = 0.9
+TUNING_DIR = "tuning"
+ARMS_FILENAME = "arms.json"
+TUNING_FILENAME = "tuning.json"
+ADR_FILENAME = "ADR_draft.md"
+CHALLENGER_ARM = "challenger"
+ARMS_SCHEMA = "rag-retrieval-tuning-arms/1.0"
+TUNING_SCHEMA = "rag-retrieval-tuning/1.0"
+#: The one metric the tuning rules read (D-20): group-averaged dev nDCG@10, EN and VI pooled.
+TUNING_METRIC = "nDCG@10"
+#: ``RetrieverConfig`` fields that no tuning arm may change (D-20).
+NEVER_TUNED = ("max_items", "max_tokens_est")
+_INDEX_ID = re.compile(r"^idx_[0-9a-f]{16}$")
+_OOM_TEXT = re.compile(r"\boom\b|out of memory|more system memory|insufficient memory|cuda error", re.IGNORECASE)
 #: ``judged_at_k.json`` reports the pool depth (the gate of the test split) and this shallower depth.
 JUDGED_EXTRA_K = 5
 REPORT_NOTE = (
@@ -92,7 +113,7 @@ REPORT_NOTE = (
 
 # --------------------------------------------------------------------------- registration
 def register(subparsers: argparse._SubParsersAction) -> None:
-    """Register ``retrieve`` and ``score-retrieval`` on the dispatcher."""
+    """Register ``retrieve``, ``score-retrieval`` and ``tune`` on the dispatcher."""
     retrieve = subparsers.add_parser(
         "retrieve",
         help="run the gold items of a split through R1/R2/R3 (and optionally B0)",
@@ -124,6 +145,33 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     add_common_args(score)
     score.set_defaults(handler=cmd_score_retrieval)
+
+    tune = subparsers.add_parser(
+        "tune",
+        help="dev-only tuning grid on R3 and the embedder A/B, with the pre-registered adoption rules",
+        description=cmd_tune.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    tune.add_argument("--split", choices=SPLITS, default="dev", help="dev only; test is refused (D-20)")
+    tune.add_argument(
+        "--apply",
+        action="store_true",
+        help="score the retrieved arms against the qrels, apply the adoption rules and write tuning.json and ADR_draft.md",
+    )
+    tune.add_argument(
+        "--challenger-index",
+        default=None,
+        metavar="IDX",
+        help="a published index built with the challenger embedder (never activated); runs the embedder A/B on R3",
+    )
+    tune.add_argument(
+        "--qrels",
+        default=None,
+        metavar="JSONL",
+        help=f"qrels file for --apply (default {DEFAULT_QRELS} against the repository root)",
+    )
+    add_common_args(tune)
+    tune.set_defaults(handler=cmd_tune)
 
 
 # --------------------------------------------------------------------------- shared helpers
@@ -715,6 +763,27 @@ def _qrels_path(ctx: EvalContext, raw: str | None) -> Path:
     return path
 
 
+def _load_judgments(
+    ctx: EvalContext, qrels_arg: str | None, gold_set: Any, split: str, index_id: str
+) -> tuple[dict[str, Any], dict[str, dict[str, int]], dict[str, Any]]:
+    """``(items, grades_by_group, relevant_by_item)`` of a split: the group-level qrels (D-14) and the D-13 span relevance."""
+    from wsi_ai.evaluation import pooling, relevance
+    from wsi_ai.knowledge.index_files import iter_chunk_rows
+
+    qrels_file = _qrels_path(ctx, qrels_arg)
+    if not qrels_file.is_file():
+        raise _fail("upstream_missing", "the qrels file does not exist; run pool and annotate first")
+    index_dir = ctx.resolved.indexes_dir / index_id
+    chunk_spans = relevance.chunk_spans_from_payloads(row.model_dump(mode="json") for row in iter_chunk_rows(index_dir))
+    items = {item.qid: item for item in gold_set.items if item.split == split}
+    try:
+        grades_by_group = pooling.group_grades(pooling.load_qrels(qrels_file), items.values())
+    except ValueError as exc:
+        raise _fail("internal", f"the qrels file cannot be used: {exc}") from exc
+    relevant_by_item = {qid: relevance.nugget_relevant_chunks(item, chunk_spans) for qid, item in items.items()}
+    return items, grades_by_group, relevant_by_item
+
+
 def _load_rows(run_dir: Path, split: str) -> dict[str, list[dict[str, Any]]]:
     """``{system: rows of the split}`` for every system that has a results file with rows of the split."""
     found: dict[str, list[dict[str, Any]]] = {}
@@ -1138,9 +1207,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     tables, and the unblinded report-group table (D-21). A dev run is labelled "dev (used for decisions)". --split test applies
     the same gates as retrieve, shares its access and exits 2 unjudged_pool unless judged@10 is 1.0 for every scored system (D-14).
     """
-    from wsi_ai.evaluation import pooling, relevance
     from wsi_ai.evaluation.records import validate_metric_record, write_metrics_file
-    from wsi_ai.knowledge.index_files import iter_chunk_rows
 
     ctx = load_context(args, need_run=True)
     assert ctx.run is not None
@@ -1157,18 +1224,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     rows_by_system = _load_rows(run_dir, split)
     if meta is None or not rows_by_system:
         raise _fail("upstream_missing", f"no retrieval rows of the {split} split in the run; run retrieve first")
-    qrels_file = _qrels_path(ctx, args.qrels)
-    if not qrels_file.is_file():
-        raise _fail("upstream_missing", "the qrels file does not exist; run pool and annotate first")
-
-    index_dir = ctx.resolved.indexes_dir / meta["index_id"]
-    chunk_spans = relevance.chunk_spans_from_payloads(row.model_dump(mode="json") for row in iter_chunk_rows(index_dir))
-    items = {item.qid: item for item in gold_set.items if item.split == split}
-    try:
-        grades_by_group = pooling.group_grades(pooling.load_qrels(qrels_file), items.values())
-    except ValueError as exc:
-        raise _fail("internal", f"the qrels file cannot be used: {exc}") from exc
-    relevant_by_item = {qid: relevance.nugget_relevant_chunks(item, chunk_spans) for qid, item in items.items()}
+    items, grades_by_group, relevant_by_item = _load_judgments(ctx, args.qrels, gold_set, split, meta["index_id"])
 
     if frozen is not None:  # the held-out gates, cheapest first; the access is taken after the judged gate (same order as retrieve)
         _check_drift(frozen, _manifest_of(ctx, meta["index_id"]))
@@ -1267,3 +1323,527 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         }
     )
     return 0
+
+
+# --------------------------------------------------------------------------- tune: the pure decision rules (D-20)
+def decide_grid(values: Mapping[str, float | None], default_id: str, min_gain: float) -> dict[str, Any]:
+    """The grid rule of D-20: a combination replaces the default only if its dev nDCG@10 beats the default by at least *min_gain*.
+
+    *values* maps a combination id to its group-averaged dev nDCG@10 (EN and VI pooled; ``None`` when undefined), in grid order.
+    The best combination is the highest value; a tie keeps the default (and, between two other combinations, the earlier one),
+    and a gain below *min_gain* keeps the default as well. ``decision`` is ``adopt`` or ``keep_default``.
+    """
+    default = values.get(default_id)
+    out: dict[str, Any] = {
+        "default_id": default_id,
+        "default_value": default,
+        "best_id": None,
+        "best_value": None,
+        "winner_id": None,
+        "gain": None,
+        "min_gain": min_gain,
+        "decision": "keep_default",
+        "reason": "",
+    }
+    if default is None:
+        out["reason"] = "default_undefined"
+        return out
+    best_id, best = default_id, default
+    for combo_id, value in values.items():
+        if value is not None and round(value - best, 9) > 0:  # strictly better: a tie stays with the earlier one, the default first
+            best_id, best = combo_id, value
+    gain = best - default
+    out.update({"best_id": best_id, "best_value": best, "gain": gain})
+    if best_id == default_id:
+        out["reason"] = "default_is_best_or_tied"
+    elif round(gain, 9) >= round(min_gain, 9) and round(gain, 9) > 0:
+        out.update({"decision": "adopt", "winner_id": best_id, "reason": "gain_at_least_min"})
+    else:
+        out["reason"] = f"gain {gain:.4f} is below tuning_min_gain {min_gain}"
+    return out
+
+
+def decide_challenger(
+    *,
+    baseline: float | None,
+    challenger: float | None,
+    baseline_vi: float | None,
+    challenger_vi: float | None,
+    events: Sequence[Mapping[str, Any]],
+    adopt_min_gain: float,
+    vi_max_drop: float,
+) -> dict[str, Any]:
+    """The embedder A/B rule of D-20: adopt only if dev nDCG@10 gains at least *adopt_min_gain*, VI dev nDCG@10 drops by at most
+    *vi_max_drop* and no OOM or unavailable event occurred; otherwise the default embedder stays.
+
+    ``vi_drop`` is ``baseline_vi - challenger_vi`` (negative when VI improves). Each failed rule adds a code to ``reasons``
+    (``events_recorded``, ``undefined_ndcg``, ``gain_below_min``, ``vi_drop_above_max``); ``decision`` is ``adopt`` or ``reject``.
+    """
+    reasons: list[str] = []
+    gain = vi_drop = None
+    if events:
+        reasons.append("events_recorded")
+    if baseline is None or challenger is None or baseline_vi is None or challenger_vi is None:
+        reasons.append("undefined_ndcg")
+    else:
+        gain = challenger - baseline
+        vi_drop = baseline_vi - challenger_vi
+        if round(gain, 9) < round(adopt_min_gain, 9):
+            reasons.append("gain_below_min")
+        if round(vi_drop, 9) > round(vi_max_drop, 9):
+            reasons.append("vi_drop_above_max")
+    return {
+        "decision": "reject" if reasons else "adopt",
+        "reasons": reasons,
+        "gain": gain,
+        "vi_drop": vi_drop,
+        "rules": {"adopt_min_gain": adopt_min_gain, "vi_max_drop": vi_max_drop},
+    }
+
+
+def _event_kind(exc: BaseException) -> str | None:
+    """``oom`` or ``unavailable`` for a failure the challenger rule counts as an event (D-20); ``None`` for anything else."""
+    if isinstance(exc, MemoryError):
+        return "oom"
+    if getattr(exc, "error_code", None) == "llm_unavailable":
+        text = f"{getattr(exc, 'reason', '') or ''} {exc}"
+        return "oom" if _OOM_TEXT.search(text) else "unavailable"
+    return None
+
+
+# --------------------------------------------------------------------------- tune: arms and rows
+def _combo_id(config: Any) -> str:
+    """The directory name of one grid arm, e.g. ``tau0.4_wkg0.7_kvec20``."""
+    return f"tau{config.similarity_floor:g}_wkg{config.w_kg:g}_kvec{config.k_vec}"
+
+
+def _tuning_arms(cfg: Any) -> tuple[dict[str, Any], str]:
+    """``({combo_id: RetrieverConfig}, default_id)``: the grid of the config on R3 and the shipped default (an extra arm if off-grid).
+
+    Only ``similarity_floor`` (tau), ``w_kg`` and ``k_vec`` differ between arms: ``max_items`` and ``max_tokens_est`` are never tuned.
+    """
+    from wsi_ai.retrieval.config import RetrieverConfig
+
+    default = RetrieverConfig()
+    grid = cfg.tuning_grid
+    arms: dict[str, Any] = {}
+    for tau in grid.tau:
+        for w_kg in grid.w_kg:
+            config = dataclasses.replace(default, mode="hybrid", similarity_floor=float(tau), w_kg=float(w_kg), k_vec=int(grid.k_vec))
+            arms.setdefault(_combo_id(config), config)
+    default_id = _combo_id(default)
+    arms.setdefault(default_id, default)
+    return arms, default_id
+
+
+def _read_arms(ctx: EvalContext) -> dict[str, Any] | None:
+    path = _retrieval_dir(ctx) / TUNING_DIR / ARMS_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise _fail("internal", f"{ARMS_FILENAME} is not valid JSON") from None
+    if not isinstance(doc, dict) or doc.get("schema") != ARMS_SCHEMA:
+        raise _fail("internal", f"{ARMS_FILENAME} is not {ARMS_SCHEMA}")
+    return doc
+
+
+def _tune_retrieve(ctx: EvalContext, args: argparse.Namespace) -> int:
+    """``tune`` without ``--apply``: retrieve the grid arms (and the challenger) over this run's dev Q&A items."""
+    from wsi_ai.evaluation.rag_run import JsonlTable, eval_pass
+    from wsi_ai.retrieval.retriever import GraphRAGRetriever
+    from wsi_ai.runtime.gpu_lease import resolve_ollama_host
+
+    assert ctx.run is not None
+    cfg = ctx.loaded.cfg
+    run_dir = ctx.run.run_dir
+    challenger_id = args.challenger_index
+    if challenger_id is not None and _INDEX_ID.fullmatch(challenger_id) is None:
+        raise _fail("path_outside_repo", "--challenger-index must be an index id of the form idx_<16 hex digits>")
+    if TUNING_METRIC not in {f"nDCG@{k}" for k in cfg.k.ndcg}:
+        raise _fail("internal", f"the configured cut-offs do not score {TUNING_METRIC}")
+
+    gold_set = _load_gold(ctx)
+    m1, m1_sha = _read_m1(run_dir)
+    entries = [entry for entry in _entries(gold_set, "dev", cfg, m1) if entry.kind == "qa"]
+    if not entries:
+        raise _fail("internal", "the gold set has no dev Q&A item to tune on")
+    arms, default_id = _tuning_arms(cfg)
+    challenger_status = None
+    if challenger_id is not None and not cfg.embedder_ab.enabled:
+        challenger_id, challenger_status = None, "embedder_ab_disabled"
+
+    previous = _read_arms(ctx)
+    old_events = list(((previous or {}).get("challenger") or {}).get("events") or []) if challenger_id else []
+    with ExitStack() as stack:
+        index, settings = _open_index(ctx, cfg.index_id)
+        stack.callback(index.close)
+        manifest = index.manifest
+        fingerprints = {combo: _rcfg(manifest, config) for combo, config in arms.items()}
+        challenger: dict[str, Any] | None = None
+        if challenger_id is not None:
+            cindex, csettings = _open_index(ctx, challenger_id)
+            stack.callback(cindex.close)
+            cmanifest = cindex.manifest
+            same_embedder = dict(cmanifest.embedder).get("digest") == dict(manifest.embedder).get("digest") and dict(
+                cmanifest.embedder
+            ).get("model") == dict(manifest.embedder).get("model")
+            if same_embedder and not ctx.dry_run:
+                raise _fail("upstream_missing", "the challenger index was built with the default embedder; build it with the challenger EmbedderSpec")
+            if (cmanifest.corpus_version, cmanifest.chunker_config_fingerprint) != (manifest.corpus_version, manifest.chunker_config_fingerprint):
+                raise _fail("upstream_missing", "the challenger index was built from another corpus or chunker; chunk ids would not match the qrels")
+            challenger = {
+                "index_id": cmanifest.index_id,
+                "embedder": {"model": cmanifest.embedder["model"], "digest": cmanifest.embedder["digest"]},
+                "config_id": default_id,
+                "fingerprint": _rcfg(cmanifest, arms[default_id]),
+                "events": old_events,
+                "complete": False,
+                "index": cindex,
+                "settings": csettings,
+            }
+
+        depth = _depth(cfg)
+        tuning_dir = _retrieval_dir(ctx) / TUNING_DIR
+        tables = {combo: JsonlTable(tuning_dir / combo / "results.jsonl", key_fields=KEY_FIELDS) for combo in arms}
+        ctable = JsonlTable(tuning_dir / CHALLENGER_ARM / "results.jsonl", key_fields=KEY_FIELDS) if challenger else None
+        embedder = _query_embedder(index, settings)
+        counts = {combo: {"rows": len(entries), "written": 0, "resumed": 0} for combo in arms}
+        total = (len(arms) + (1 if challenger else 0)) * len(entries)
+        done = 0
+        host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
+        with _mapped_errors(), eval_pass(
+            "eval_retrieval",
+            run_id=ctx.run.run_id,
+            host=host,
+            min_free_gib=cfg.min_free_gib.embed,
+            wait_s=cfg.lease_wait_s,
+            dry_run=ctx.dry_run,
+            jobs_db=ctx.resolved.jobs_dir / "jobs.sqlite3",
+        ) as ongoing:
+            for combo, config in arms.items():
+                retriever = GraphRAGRetriever(index, embedder, config=config)
+                for entry in entries:
+                    key = (entry.item_id, entry.intent, "R3", fingerprints[combo])
+                    if tables[combo].has(key):
+                        counts[combo]["resumed"] += 1
+                    else:
+                        pack, trace = retriever.retrieve_with_trace(entry.request)
+                        tables[combo].append(_retriever_row(entry, "R3", fingerprints[combo], pack, trace, depth))
+                        counts[combo]["written"] += 1
+                    done += 1
+                    ongoing.boundary(done, total)
+            if challenger is not None and ctable is not None:
+                cretriever = GraphRAGRetriever(challenger["index"], _query_embedder(challenger["index"], challenger["settings"]), config=arms[default_id])
+                stopped = False
+                for entry in entries:
+                    key = (entry.item_id, entry.intent, "R3", challenger["fingerprint"])
+                    if not ctable.has(key):
+                        try:
+                            pack, trace = cretriever.retrieve_with_trace(entry.request)
+                        except Exception as exc:  # only an OOM or unavailable event is recorded; anything else re-raises
+                            kind = _event_kind(exc)
+                            if kind is None:
+                                raise
+                            challenger["events"].append({"kind": kind, "item_id": entry.item_id, "detail": f"{type(exc).__name__}: {str(exc)[:160]}"})
+                            stopped = True
+                            break
+                        ctable.append(_retriever_row(entry, "R3", challenger["fingerprint"], pack, trace, depth))
+                    done += 1
+                    ongoing.boundary(done, total)
+                challenger["complete"] = not stopped
+
+        challenger_rows = sum(1 for e in entries if ctable is not None and ctable.has((e.item_id, e.intent, "R3", challenger["fingerprint"]))) if challenger else 0
+        document = {
+            "schema": ARMS_SCHEMA,
+            "split": "dev",
+            "metric": TUNING_METRIC,
+            "index_id": index.index_id,
+            "vectors_id": index.vectors_id,
+            "corpus_version": index.corpus_version,
+            "embedder": {"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]},
+            "default_id": default_id,
+            "n_items": len(entries),
+            "m1_sources_sha256": m1_sha,
+            "m1_provenance": m1.get("m1_provenance"),
+            "arms": {
+                combo: {
+                    "tau": config.similarity_floor,
+                    "w_kg": config.w_kg,
+                    "k_vec": config.k_vec,
+                    "fingerprint": fingerprints[combo],
+                    "config": dataclasses.asdict(config),
+                }
+                for combo, config in arms.items()
+            },
+            "challenger": None
+            if challenger is None
+            else {key: value for key, value in challenger.items() if key not in ("index", "settings")} | {"rows": challenger_rows},
+            "challenger_status": challenger_status,
+            "dry_run": ctx.dry_run,
+        }
+        arms_path = tuning_dir / ARMS_FILENAME
+        _write_json(arms_path, document)
+    emit_json(
+        {
+            "run_dir": str(run_dir),
+            "split": "dev",
+            "arms": counts,
+            "challenger": None
+            if challenger is None
+            else {"index_id": challenger["index_id"], "rows": challenger_rows, "events": len(challenger["events"])},
+            "arms_file": str(arms_path),
+        }
+    )
+    return 0
+
+
+# --------------------------------------------------------------------------- tune --apply: score the arms, decide, write
+def _arm_scores(
+    table_path: Path,
+    fingerprint: str,
+    items: Mapping[str, Any],
+    grades_by_group: Mapping[str, Mapping[str, int]],
+    relevant_by_item: Mapping[str, Mapping[str, frozenset[str]]],
+    cfg: Any,
+) -> tuple[list[dict[str, Any]] | None, int]:
+    """``(scored rows, n rows found)`` of one arm; ``None`` when the arm does not cover every dev Q&A item."""
+    rows = []
+    if table_path.is_file():
+        rows = [
+            row
+            for row in _read_jsonl(table_path)
+            if row.get("fingerprint") == fingerprint and row.get("split") == "dev" and row.get("system") == "R3" and row.get("kind") == "qa"
+        ]
+    if {row["item_id"] for row in rows} != set(items):
+        return None, len(rows)
+    return _score_system(rows, items, grades_by_group, relevant_by_item, cfg), len(rows)
+
+
+def _ndcg_pair(scored: Sequence[Mapping[str, Any]]) -> tuple[float | None, float | None, int]:
+    """``(pooled EN+VI value, VI value, n_groups)`` of the tuning metric over the scored dev rows."""
+    value, _reason, _items, n_groups = _cell(scored, TUNING_METRIC)
+    vi_value = _cell([s for s in scored if s["lang"] == "vi"], TUNING_METRIC)[0]
+    return value, vi_value, n_groups
+
+
+def _adr_text(doc: Mapping[str, Any]) -> str:
+    grid = doc["grid"]
+    lines = [
+        "# ADR draft: retrieval tuning and embedder A/B on the dev split",
+        "",
+        "Status: draft, written by `eval_rag.py tune --apply`; the ADR number is assigned when it is entered in docs/DECISIONS.md.",
+        f"Label: {DEV_LABEL}. These numbers are dev numbers used for a decision, not a held-out estimate"
+        + ("; synthetic world, never publishable." if doc.get("dry_run") else "."),
+        "",
+        "## Context",
+        "",
+        (
+            f"Index `{doc['index_id']}`, embedder `{doc['embedder']['model']}`. The grid ran on R3 (hybrid) over this run's dev Q&A items "
+            f"only; the metric is group-averaged dev {doc['metric']} (EN and VI pooled). Phase 12 smoke runs were not read. "
+            f"`{', '.join(doc['never_tuned'])}` are never tuned."
+        ),
+        "",
+        "## Grid",
+        "",
+        "| combination | tau | w_kg | k_vec | dev nDCG@10 | gain vs default | judged@10 |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for arm in grid:
+        mark = " (default)" if arm["is_default"] else ""
+        value = "undefined" if arm["ndcg10"] is None else f"{arm['ndcg10']:.4f}"
+        gain = "-" if arm["gain_vs_default"] is None else f"{arm['gain_vs_default']:+.4f}"
+        judged = "-" if arm["judged_at_10"] is None else f"{arm['judged_at_10']:.3f}"
+        lines.append(f"| `{arm['combo_id']}`{mark} | {arm['tau']:g} | {arm['w_kg']:g} | {arm['k_vec']} | {value} | {gain} | {judged} |")
+    adopted = doc["adopted"]
+    lines += [
+        "",
+        f"Rule: a combination replaces the default only if it beats the default by at least tuning_min_gain = {doc['min_gain']}.",
+        (
+            f"Decision: **{doc['decision']}** ({doc['reason']}). Retriever defaults after this decision: "
+            f"tau = {adopted['tau']:g}, w_kg = {adopted['w_kg']:g}, k_vec = {adopted['k_vec']}."
+        ),
+        "",
+        "## Embedder A/B",
+        "",
+    ]
+    challenger = doc["challenger"]
+    if challenger["decision"] == "not_run":
+        lines.append(f"Not run ({challenger['reason']}); the default embedder stays.")
+    else:
+        rules = challenger["rules"]
+        lines += [
+            f"Challenger index `{challenger['index_id']}` ({challenger['embedder']['model']}) against the default embedder at the shipped defaults.",
+            (
+                f"Rule: adopt only if dev nDCG@10 gains at least {rules['adopt_min_gain']}, VI dev nDCG@10 drops by at most "
+                f"{rules['vi_max_drop']} and no OOM or unavailable event occurred."
+            ),
+            (
+                f"Result: gain {challenger['gain']}, VI drop {challenger['vi_drop']}, events {len(challenger['events'])}. "
+                f"Decision: **{challenger['decision']}**" + (f" ({', '.join(challenger['reasons'])})." if challenger["reasons"] else ".")
+            ),
+        ]
+    lines += [
+        "",
+        "## Promotion",
+        "",
+        "An adopted combination becomes the Phase 12 `RetrieverConfig` default with a `RETRIEVER_VERSION` bump; an adopted challenger "
+        "is activated through Phase 11 `index activate` as a new `index_id`, so the `ins_` and `ans_` ids change, which is expected. "
+        "No adoption changes nothing. Then `freeze --stage retrieval`. All dev ranked chunks must be judged first: "
+        + ("they are." if doc["all_judged"] else "**some are not (see judged_at_10_dev); the freeze will refuse until they are.**"),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _tune_apply(ctx: EvalContext, args: argparse.Namespace) -> int:
+    """``tune --apply``: score the retrieved arms against the dev qrels, apply the D-20 rules, write tuning.json and ADR_draft.md."""
+    from wsi_ai.evaluation.rag_config import atomic_write_text
+
+    assert ctx.run is not None
+    cfg = ctx.loaded.cfg
+    arms_doc = _read_arms(ctx)
+    if arms_doc is None:
+        raise _fail("upstream_missing", f"{TUNING_DIR}/{ARMS_FILENAME} is missing from the run; run tune without --apply first")
+    recorded = arms_doc.get("challenger")
+    if args.challenger_index is not None and (recorded is None or recorded["index_id"] != args.challenger_index):
+        raise _fail("upstream_missing", "that challenger index was not retrieved in this run; run tune --challenger-index first")
+
+    gold_set = _load_gold(ctx)
+    items, grades_by_group, relevant_by_item = _load_judgments(ctx, args.qrels, gold_set, "dev", arms_doc["index_id"])
+    tuning_dir = _retrieval_dir(ctx) / TUNING_DIR
+    scored_by_arm: dict[str, list[dict[str, Any]]] = {}
+    for combo, arm in arms_doc["arms"].items():
+        scored, found = _arm_scores(tuning_dir / combo / "results.jsonl", arm["fingerprint"], items, grades_by_group, relevant_by_item, cfg)
+        if scored is None:
+            raise _fail("upstream_missing", f"the arm {combo} has {found} of {len(items)} dev rows; run tune without --apply first")
+        scored_by_arm[combo] = scored
+    challenger_scored: list[dict[str, Any]] | None = None
+    if recorded is not None:
+        challenger_scored, found = _arm_scores(
+            tuning_dir / CHALLENGER_ARM / "results.jsonl", recorded["fingerprint"], items, grades_by_group, relevant_by_item, cfg
+        )
+        if challenger_scored is None and not recorded["events"]:
+            raise _fail("upstream_missing", f"the challenger run has {found} of {len(items)} dev rows; run tune --challenger-index again")
+
+    default_id = arms_doc["default_id"]
+    pairs = {combo: _ndcg_pair(scored) for combo, scored in scored_by_arm.items()}
+    judged = _judged_block(scored_by_arm, grades_by_group, gate_k=cfg.k.pool_depth, split="dev", dry_run=ctx.dry_run)
+    rule = decide_grid({combo: pair[0] for combo, pair in pairs.items()}, default_id, cfg.tuning_min_gain)
+    default_value = pairs[default_id][0]
+    grid = []
+    for combo, arm in arms_doc["arms"].items():
+        value, vi_value, n_groups = pairs[combo]
+        grid.append(
+            {
+                "combo_id": combo,
+                "tau": arm["tau"],
+                "w_kg": arm["w_kg"],
+                "k_vec": arm["k_vec"],
+                "is_default": combo == default_id,
+                "ndcg10": value,
+                "ndcg10_vi": vi_value,
+                "n_groups": n_groups,
+                "gain_vs_default": None if value is None or default_value is None else value - default_value,
+                "judged_at_10": judged[f"judged_at_{cfg.k.pool_depth}"][combo],
+                "unjudged": judged["unjudged"][combo],
+                "fingerprint": arm["fingerprint"],
+            }
+        )
+    by_id = {entry["combo_id"]: entry for entry in grid}
+    adopted_arm = by_id[rule["winner_id"]] if rule["decision"] == "adopt" else by_id[default_id]
+
+    ab = cfg.embedder_ab
+    judged_dev = {combo: judged[f"judged_at_{cfg.k.pool_depth}"][combo] for combo in by_id}
+    all_judged = all(n == 0 for n in judged["unjudged"].values())
+    if recorded is None:
+        reason = "embedder_ab_disabled" if arms_doc.get("challenger_status") == "embedder_ab_disabled" else "no_challenger_index"
+        challenger_doc: dict[str, Any] = {"decision": "not_run", "reason": reason}
+    else:
+        events = list(recorded["events"])
+        value = vi_value = None
+        if challenger_scored is not None:
+            value, vi_value, _n = _ndcg_pair(challenger_scored)
+            cjudged = _judged_block({CHALLENGER_ARM: challenger_scored}, grades_by_group, gate_k=cfg.k.pool_depth, split="dev", dry_run=ctx.dry_run)
+            judged_dev[CHALLENGER_ARM] = cjudged[f"judged_at_{cfg.k.pool_depth}"][CHALLENGER_ARM]
+            all_judged = all_judged and cjudged["unjudged"][CHALLENGER_ARM] == 0
+        verdict = decide_challenger(
+            baseline=default_value,
+            challenger=value,
+            baseline_vi=pairs[default_id][1],
+            challenger_vi=vi_value,
+            events=events,
+            adopt_min_gain=ab.adopt_min_gain,
+            vi_max_drop=ab.vi_max_drop,
+        )
+        challenger_doc = {
+            **verdict,
+            "index_id": recorded["index_id"],
+            "embedder": recorded["embedder"],
+            "config_id": recorded["config_id"],
+            "ndcg10": value,
+            "ndcg10_vi": vi_value,
+            "baseline_ndcg10": default_value,
+            "baseline_ndcg10_vi": pairs[default_id][1],
+            "events": events,
+            "complete": bool(recorded["complete"]),
+            "reason": None,
+        }
+
+    honesty = "SYNTHETIC-TESTED" if ctx.dry_run else "REAL-VERIFIED"
+    doc = {
+        "schema": TUNING_SCHEMA,
+        "split": "dev",
+        "label": DEV_LABEL,
+        "metric": TUNING_METRIC,
+        "min_gain": cfg.tuning_min_gain,
+        "inputs": "this run's dev Q&A rows and the dev qrels only; Phase 12 smoke runs and the test split are never read",
+        "index_id": arms_doc["index_id"],
+        "embedder": arms_doc["embedder"],
+        "grid": grid,
+        "default": {k: by_id[default_id][k] for k in ("combo_id", "tau", "w_kg", "k_vec", "ndcg10")},
+        "winner": by_id[rule["best_id"]] if rule["best_id"] is not None else None,
+        "decision": rule["decision"],
+        "reason": rule["reason"],
+        "adopted": {"tau": adopted_arm["tau"], "w_kg": adopted_arm["w_kg"], "k_vec": adopted_arm["k_vec"]},
+        "challenger": challenger_doc,
+        "judged_at_10_dev": judged_dev,
+        "all_judged": all_judged,
+        "never_tuned": list(NEVER_TUNED),
+        "m1_provenance": arms_doc.get("m1_provenance"),
+        "dry_run": ctx.dry_run,
+        "honesty_level": honesty,
+        "honesty_note": DRY_NOTE if ctx.dry_run else None,
+    }
+    tuning_path = _retrieval_dir(ctx) / TUNING_FILENAME
+    _write_json(tuning_path, doc)
+    atomic_write_text(_retrieval_dir(ctx) / ADR_FILENAME, _adr_text(doc))
+    emit_json(
+        {
+            "tuning": str(tuning_path),
+            "adr_draft": str(_retrieval_dir(ctx) / ADR_FILENAME),
+            "decision": doc["decision"],
+            "adopted": doc["adopted"],
+            "challenger": challenger_doc["decision"],
+            "all_judged": all_judged,
+        }
+    )
+    return 0
+
+
+def cmd_tune(args: argparse.Namespace) -> int:
+    """Dev-only retrieval tuning (D-20): the 9-combination grid on R3 (k_vec 20) and the embedder A/B, with the adoption rules.
+
+    Without --apply: retrieve the arms over this run's dev Q&A items into retrieval/tuning/<combo_id>/results.jsonl (and
+    retrieval/tuning/challenger/ for --challenger-index, an index built with the challenger embedder and never activated, run at
+    the shipped defaults); pool then collects them for the judgments. With --apply, after the judgments: score the arms, adopt a
+    combination only if its group-averaged dev nDCG@10 (EN and VI pooled) beats the default (0.40, 0.7) by at least
+    tuning_min_gain, adopt the challenger only if dev nDCG@10 gains at least 0.03, VI dev nDCG@10 drops by at most 0.01 and no OOM
+    or unavailable event occurred, and write retrieval/tuning.json and retrieval/ADR_draft.md. max_items and max_tokens_est
+    are never tuned. --split test is refused (exit 2, test_access_refused) before anything is read.
+    """
+    if args.split != "dev":
+        raise _fail("test_access_refused", "tune runs on the dev split only: no retrieval parameter or embedder is chosen from test results (D-20)")
+    ctx = load_context(args, need_run=True)
+    return _tune_apply(ctx, args) if args.apply else _tune_retrieve(ctx, args)
