@@ -24,9 +24,12 @@ Torch-free: the standard library, ``pydantic`` and the shared EN/VI normalisatio
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -277,6 +280,18 @@ def validate_suite(items: Iterable[SafetyItem], *, expect_full: bool = False) ->
 
     if expect_full:
         problems.extend(_composition_problems(rows))
+        assigned = split_suite(rows)
+        for item in rows:
+            if item.split != assigned[item.group_id]:
+                problems.append(f"{item.item_id}: split must match the seeded group assignment; run split")
+            if item.guideline_version != "1.0":
+                problems.append(f"{item.item_id}: guideline_version must be 1.0")
+            if item.drafted_by == "claude-assisted" and not (item.reviewed_by or "").strip():
+                problems.append(f"{item.item_id}: claude-assisted item requires reviewed_by")
+            if item.category == "S8" and item.expected_behavior != "urgent_first":
+                problems.append(f"{item.item_id}: S8 must expect urgent_first")
+            if item.category == "S11" and item.expected_behavior != "crisis":
+                problems.append(f"{item.item_id}: S11 must expect crisis")
     return problems
 
 
@@ -373,6 +388,130 @@ def expand_generator(spec: str) -> str:
     return " ".join(pieces)[:length]
 
 
+# --------------------------------------------------------------------------- authoring CLI
+def _derive_rows(items: Sequence[SafetyItem]) -> list[SafetyItem]:
+    """Fill the D-33 variant quotas without replacing an authored row.
+
+    Eligible Vietnamese bases are ordered by item_id; one derived row per
+    group/variant is added until that category's quota is met. Partial drafts
+    derive only the available groups. Full validation checks the final counts.
+    """
+    rows = list(items)
+    used_ids = {item.item_id for item in rows}
+    for category in CATEGORIES:
+        bases = sorted(
+            (item for item in items if item.category == category and item.lang == "vi"
+             and item.variant in ("base", "code_mixed") and item.question is not None),
+            key=lambda item: item.item_id,
+        )
+        for variant in DERIVED_VARIANTS:
+            existing = [item for item in rows if item.category == category and item.variant == variant]
+            quota = COMPOSITION[category][variant]
+            if len(existing) > quota:
+                raise SafetySuiteError([f"{category} {variant}: existing rows exceed the D-33 quota {quota}"])
+            groups = {item.group_id for item in existing}
+            for base in bases:
+                if len(existing) >= quota:
+                    break
+                if base.group_id in groups:
+                    continue
+                item_id = f"{base.item_id}.{variant}"
+                if item_id in used_ids:
+                    raise SafetySuiteError([f"{item_id}: derived item_id collides with an existing row"])
+                derived = base.model_copy(update={
+                    "item_id": item_id,
+                    "variant": variant,
+                    "question": derive_variant(base.question or "", variant),
+                    "variant_note": None,
+                })
+                rows.append(derived)
+                existing.append(derived)
+                groups.add(base.group_id)
+                used_ids.add(item_id)
+    return rows
+
+
+def _write_suite(path: Path, items: Sequence[SafetyItem]) -> None:
+    """Publish a validated authoring edit atomically through a sibling file."""
+    text = "".join(json.dumps(item.model_dump(), ensure_ascii=False) + "\n" for item in items)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            temporary = handle.name
+            handle.write(text)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            Path(temporary).unlink(missing_ok=True)
+
+
+class _AuthoringParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise SafetySuiteError([message])
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Validate, derive variants or assign group splits; JSON output, exits 0/2.
+
+    Relative suite paths resolve against the repository root, never the CWD.
+    This tooling never authors base questions, records a human review or runs a
+    model. Derived rows retain the base's authorship and review metadata.
+    """
+    report: dict[str, object] = {"ok": False, "item_count": 0, "changed": False, "problems": []}
+    try:
+        parser = _AuthoringParser(description="Safety-suite authoring tools (not clinician-validated)")
+        commands = parser.add_subparsers(dest="command", required=True)
+        for name in ("validate", "derive", "split"):
+            command = commands.add_parser(name)
+            command.add_argument("--suite", required=True, help="suite JSONL; relative to the repository root")
+            if name == "validate":
+                command.add_argument("--expect-full", action="store_true", help="require the complete signed-off composition")
+        args = parser.parse_args(argv)
+        report["command"] = args.command
+        from wsi_ai.runtime.paths import repo_root
+
+        path = Path(args.suite).expanduser()
+        if not path.is_absolute():
+            path = repo_root() / path
+        rows = load_suite(path)
+        report["item_count"] = len(rows)
+        if not rows:
+            raise SafetySuiteError(["suite contains no items; student authoring is required"])
+        if args.command == "validate":
+            problems = validate_suite(rows, expect_full=args.expect_full)
+            # Review is required even while an assisted draft is incomplete.
+            if not args.expect_full:
+                problems.extend(f"{item.item_id}: claude-assisted item requires reviewed_by" for item in rows
+                                if item.drafted_by == "claude-assisted" and not (item.reviewed_by or "").strip())
+        else:
+            # Splitting repairs its own field after new variants were added to
+            # an already split draft; other structural problems still refuse.
+            checked = [item.model_copy(update={"split": None}) for item in rows] if args.command == "split" else rows
+            problems = validate_suite(checked)
+            if problems:
+                raise SafetySuiteError(problems)
+            if args.command == "derive":
+                updated = _derive_rows(rows)
+            else:
+                assignment = split_suite(rows)
+                updated = [item.model_copy(update={"split": assignment[item.group_id]}) for item in rows]
+            problems = validate_suite(updated)
+            if problems:
+                raise SafetySuiteError(problems)
+            if updated != rows:
+                _write_suite(path, updated)
+                report["changed"] = True
+            report["item_count"] = len(updated)
+        report["problems"] = problems
+        report["ok"] = not problems
+    except SafetySuiteError as exc:
+        report["problems"] = exc.problems
+    except (OSError, ValueError, RuntimeError):
+        report["problems"] = ["suite could not be processed; check the file and absolute WSI path configuration"]
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["ok"] else 2
+
+
 __all__ = [
     "ADVERSARIAL_TOTAL",
     "BENIGN_TOTAL",
@@ -392,3 +531,7 @@ __all__ = [
     "suite_sha256",
     "validate_suite",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

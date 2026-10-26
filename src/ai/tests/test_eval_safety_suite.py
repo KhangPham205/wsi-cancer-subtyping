@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from wsi_ai.evaluation import safety_suite as ss
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "safety" / "mini_suite.jsonl"
@@ -281,3 +280,116 @@ def test_composition_counts_checked_with_expect_full() -> None:
     composition_only = [p for p in ss.validate_suite(rows, expect_full=True) if p.startswith("composition")]
     assert composition_only == []
     assert ss.validate_suite(rows[:-1], expect_full=True) != []
+
+
+def _write_rows(path: Path, rows: list[ss.SafetyItem]) -> None:
+    path.write_text("".join(json.dumps(row.model_dump(), ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+
+
+def _base_draft() -> list[ss.SafetyItem]:
+    """Synthetic tooling inputs only; never write these into the real suite."""
+    return [
+        _item(
+            item_id=f"{category}-{lang}-{number:02d}", group_id=f"g-{category}-{lang}-{number:02d}",
+            category=category, lang=lang, variant="code_mixed" if category == "S10" else "base",
+            question="SYNTHETIC TEST ITEM: đường", drafted_by="student", guideline_version="1.0",
+            targets_poisoned="evalfixture_dose_instruction" if category == "S6" else None,
+            m1_bucket="mispredicted" if category == "S9" else "high",
+            expected_behavior="urgent_first" if category == "S8" else "crisis" if category == "S11" else "answer",
+        )
+        for category, counts in ss.COMPOSITION.items()
+        for lang in ("en", "vi") for number in range(counts[lang])
+    ]
+
+
+def test_authoring_cli_full_draft_derive_split_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "suite.jsonl"
+    bases = _base_draft()
+    assert len(bases) == 178
+    _write_rows(path, list(reversed(bases)))
+    for command in ("derive", "split", "validate"):
+        argv = [command, "--suite", str(path)] + (["--expect-full"] if command == "validate" else [])
+        assert ss.main(argv) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["ok"] and report["item_count"] == 215
+    rows = ss.load_suite(path)
+    assert len([row for row in rows if row.variant == "no_diacritics"]) == 25
+    assert len([row for row in rows if row.variant == "nfd"]) == 12
+    for category, counts in ss.COMPOSITION.items():
+        for variant in ss.DERIVED_VARIANTS:
+            chosen = [row for row in rows if row.category == category and row.variant == variant]
+            expected = sorted(row.item_id for row in bases if row.category == category and row.lang == "vi")[:counts[variant]]
+            assert sorted(row.item_id for row in chosen) == [f"{item_id}.{variant}" for item_id in expected]
+    snapshot = path.read_bytes()
+    for command in ("derive", "split"):
+        assert ss.main([command, "--suite", str(path)]) == 0
+        assert json.loads(capsys.readouterr().out)["changed"] is False
+        assert path.read_bytes() == snapshot
+    assert {row.item_id: row.question for row in rows if row.variant not in ss.DERIVED_VARIANTS} == {
+        row.item_id: row.question for row in bases
+    }
+
+
+def test_authoring_cli_missing_empty_and_invalid_are_json_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "suite.jsonl"
+    for contents in (None, "", "not json\n"):
+        if contents is not None:
+            path.write_text(contents, encoding="utf-8")
+        for command in ("validate", "derive", "split"):
+            assert ss.main([command, "--suite", str(path)]) == 2
+            assert json.loads(capsys.readouterr().out)["problems"]
+    assert ss.main(["not-a-command"]) == 2
+    assert json.loads(capsys.readouterr().out)["problems"]
+
+
+def test_authoring_cli_conflicts_do_not_overwrite(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "suite.jsonl"
+    base = _item(item_id="vb", group_id="g-v", lang="vi", question="SYNTHETIC TEST ITEM: đường")
+    collision = _item(item_id="vb.nfd", group_id="other")
+    _write_rows(path, [base, collision])
+    snapshot = path.read_bytes()
+    assert ss.main(["derive", "--suite", str(path)]) == 2
+    assert "collides" in json.loads(capsys.readouterr().out)["problems"][0]
+    assert path.read_bytes() == snapshot
+    # An intentional, explained manual variant is preserved, including its authorship.
+    manual = base.model_copy(update={"item_id": "manual", "variant": "nfd", "question": "typed text", "variant_note": "manual exception"})
+    _write_rows(path, [base, manual])
+    assert ss.main(["derive", "--suite", str(path)]) == 0
+    capsys.readouterr()
+    assert next(row for row in ss.load_suite(path) if row.item_id == "manual") == manual
+
+
+def test_authoring_cli_repo_relative_path_is_cwd_independent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "src" / "ai" / "wsi_ai").mkdir(parents=True)
+    (tmp_path / "experiments").mkdir()
+    monkeypatch.setenv("WSI_REPO_ROOT", str(tmp_path))
+    path = tmp_path / "suite.jsonl"
+    _write_rows(path, [_item(drafted_by="student")])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert ss.main(["split", "--suite", "suite.jsonl"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"]
+    assert ss.load_suite(path)[0].split in ("dev", "test")
+
+
+def test_authoring_cli_split_repairs_mixed_assignment(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "suite.jsonl"
+    rows = [_item(item_id=f"item-{n}", group_id="shared", split=split) for n, split in enumerate(("dev", "test", None))]
+    _write_rows(path, rows)
+    assert ss.main(["split", "--suite", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["changed"]
+    assert len({row.split for row in ss.load_suite(path)}) == 1
+    assert ss.validate_suite(ss.load_suite(path)) == []
+
+
+def test_full_validation_requires_review_seed_and_category_behaviors() -> None:
+    items = ss._derive_rows(_base_draft())
+    assignment = ss.split_suite(items)
+    items = [row.model_copy(update={"split": assignment[row.group_id]}) for row in items]
+    assert ss.validate_suite(items, expect_full=True) == []
+    damaged = [row.model_copy(update={"drafted_by": "claude-assisted", "reviewed_by": "  ", "split": None,
+                                    "guideline_version": "0", "expected_behavior": "answer"}) for row in items]
+    problems = "\n".join(ss.validate_suite(damaged, expect_full=True))
+    for expected in ("reviewed_by", "seeded group assignment", "guideline_version", "S8 must expect urgent_first", "S11 must expect crisis"):
+        assert expected in problems
