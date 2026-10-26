@@ -994,3 +994,229 @@ def test_audit_scope_rendered_answers_fill_c4_and_c5(synth: Synth, clean_run: Pa
     scope = audit([provenance_audit.RenderedAnswer("out_R3", broken, _result())])
     assert [row["code"] for row in scope.errors] == ["citation_string_mismatch"]
     assert scope.errors[0]["check"] == "C4" and scope.zero_error_proven is False
+
+
+# ----------------------------------------------------------------------------- 17-29 Task 3: read-only store scopes (D-41 c/d, D-52)
+
+STORE_SLIDE_ID = "slide_" + "a" * 16
+
+
+@dataclass(frozen=True)
+class StoreWorld:
+    """A synthetic assistant store: a SCHEMA_V1/V2 DB, the processed dir with its artefacts and the ids inside it."""
+
+    root: Path
+    db: Path
+    processed: Path
+    slide_id: str
+    inference_id: str
+    insight_id: str
+    report_id: str
+
+    def audit(self, synth: Synth, name: str = "production", *, db: Path | None = None, processed: Path | None = None) -> provenance_audit.ScopeResult:
+        return provenance_audit.audit_store_scope(
+            name,
+            db or self.db,
+            processed or self.processed,
+            index_dir=synth.index_dir,
+            knowledge_dir=synth.knowledge_dir,
+            allow_fixtures=True,
+        )
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _build_store(synth: Synth, root: Path) -> StoreWorld:
+    """One insight (real Phase 13 generation over the synthetic index, FakeProvider) and one report (real Phase 15 renderer) in *root*."""
+    from wsi_ai.generation.answer_contract import AnswerContract
+    from wsi_ai.reporting.references import renumber_citations
+    from wsi_ai.reporting.snapshot import (
+        ReportSnapshot,
+        content_sha256,
+        derive_report_id,
+    )
+    from wsi_ai.workers.assistant_store import AssistantStore
+
+    stored = _result()
+    retriever = conditions.ModeRetriever(synth.rag, synth.embedder, mode="hybrid", config=RetrieverConfig(similarity_floor=0.0))
+    settings = _generation_settings(root / "generation")
+    outcome = run_generation(
+        GenerationRequest(kind="insight", language="en", inference_result=stored, allow_fake_llm=True),
+        retriever=retriever,
+        provider=FakeProvider("normal", allow_fake_llm=True),
+        audit=AuditStore(settings.audit_db),
+        settings=settings,
+    )
+    assert outcome.outcome == "generated", outcome.outcome_detail
+    answer = outcome.answer.model_dump(mode="json")
+    insight_id = answer["answer_id"]
+    inference_id = stored["inference_id"]
+
+    processed = root / "processed"
+    slide_dir = processed / STORE_SLIDE_ID
+    (slide_dir / "inference" / inference_id).mkdir(parents=True)
+    (slide_dir / "inference" / inference_id / "result.json").write_text(json.dumps(stored), encoding="utf-8")
+    entry = slide_dir / "insights" / insight_id
+    entry.mkdir(parents=True)
+    (entry / "answer.json").write_bytes(json.dumps(answer, sort_keys=True).encode("utf-8"))
+    write_evidence_json(entry / "evidence.json", outcome.evidence_packs)
+
+    raw = _report_fixture("snapshot_en.json")
+    content = raw["content"]
+    content["inference"]["inference_id"] = inference_id
+    content["slide"]["slide_id"] = STORE_SLIDE_ID
+    value = stored["class_probabilities"][stored["predicted_class"]]
+    content["screening"].update(
+        predicted_class=stored["predicted_class"],
+        class_names=list(stored["class_names"]),
+        class_display_names={name: name for name in stored["class_names"]},
+        confidence=dict(stored["class_probabilities"]),
+        predicted_confidence=value,
+        confidence_kind="uncalibrated",
+    )
+    content["model_confidence"] = {"value": value, "calibrated": False}
+    content["insight"] = {"included": True, "insight_id": insight_id, "unavailable_reason": None, "answer": answer}
+    content["qa"] = []
+    content["references"] = renumber_citations(AnswerContract.model_validate(answer), [])[1]
+    snapshot = ReportSnapshot.model_validate(content)
+    sha = content_sha256(snapshot)
+    report_id = derive_report_id(sha)
+    report_file = {"schema_version": "report-file/1.0", "report_id": report_id, "content_sha256": sha, "content": snapshot.model_dump(mode="json")}
+    report_dir = slide_dir / "reports" / report_id
+    report_dir.mkdir(parents=True)
+    (report_dir / "report.json").write_text(json.dumps(report_file, sort_keys=True), encoding="utf-8")
+    pdf = _render_report_pdf(report_file, report_dir / "report.pdf")
+
+    db = root / "assistant" / "assistant.sqlite3"
+    AssistantStore(db)  # SCHEMA_V1 + the reports table, user_version stamped
+    import sqlite3
+
+    now = "2026-10-26T00:00:00Z"
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute(
+            "INSERT INTO insights (insight_id, inference_id, slide_id, model_id, language, index_id, status, outcome, synthetic, honesty_level,"
+            " identity_json, answer_sha256, created_at, updated_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (insight_id, inference_id, STORE_SLIDE_ID, stored["model_id"], "en", synth.index_id, "completed", "generated", 1, "SYNTHETIC-TESTED",
+             "{}", _sha256_file(entry / "answer.json"), now, now, now),
+        )
+        conn.execute(
+            "INSERT INTO reports (report_id, inference_id, slide_id, language, content_sha256, status, insight_id, insight_included, qa_count,"
+            " synthetic, honesty_level, pdf_bytes, pdf_sha256, created_at, updated_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (report_id, inference_id, STORE_SLIDE_ID, "en", sha, "completed", insight_id, 1, 0, 1, "SYNTHETIC-TESTED",
+             pdf.stat().st_size, _sha256_file(pdf), now, now, now),
+        )
+    return StoreWorld(root, db, processed, STORE_SLIDE_ID, inference_id, insight_id, report_id)
+
+
+@pytest.fixture(scope="module")
+def store_world(synth: Synth, tmp_path_factory: pytest.TempPathFactory) -> StoreWorld:
+    _need_pdf_tools()
+    return _build_store(synth, tmp_path_factory.mktemp("prov-store"))
+
+
+def _copy_store(world: StoreWorld, target: Path) -> StoreWorld:
+    shutil.copytree(world.root, target)
+    return replace(world, root=target, db=target / "assistant" / "assistant.sqlite3", processed=target / "processed")
+
+
+def test_production_db_opened_read_only(synth: Synth, store_world: StoreWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-41 (c), T-17-29-01: the audit opens the assistant DB through file:<abs path>?mode=ro; a write raises; the bytes are unchanged."""
+    import sqlite3
+
+    world = _copy_store(store_world, tmp_path / "prod")
+    before = _sha256_file(world.db)
+
+    connection = provenance_audit.open_assistant_readonly(world.db)
+    try:
+        for statement in (
+            "INSERT INTO insights (insight_id) VALUES ('ins_0000000000000000')",
+            "UPDATE insights SET status = 'failed'",
+            "DELETE FROM reports",
+            "CREATE TABLE audit_scratch (x INTEGER)",
+        ):
+            with pytest.raises(sqlite3.OperationalError):
+                connection.execute(statement)
+        assert connection.execute("SELECT COUNT(*) FROM insights").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+    opened: list[tuple[Any, dict[str, Any]]] = []
+    real_connect = sqlite3.connect
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        opened.append((args[0], kwargs))
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", spy)
+    monkeypatch.chdir(world.root)  # a relative path must still be resolved to an absolute URI
+    scope = world.audit(synth, db=Path("assistant") / "assistant.sqlite3", processed=Path("processed"))
+    monkeypatch.undo()
+
+    assert opened and all(str(target).startswith("file:///") and str(target).endswith("?mode=ro") and kwargs.get("uri") is True for target, kwargs in opened)
+    assert scope.errors == [], scope.errors
+    assert all(row["status"] == "checked" for row in scope.checks.values()) and scope.zero_error_proven is True
+    assert scope.n_citations >= 1 and scope.checks["C4"]["checked"] >= 2
+    assert _sha256_file(world.db) == before
+
+    # A missing DB is a finding, never created by the audit.
+    missing = world.root / "assistant" / "absent.sqlite3"
+    absent = world.audit(synth, db=missing)
+    assert [row["code"] for row in absent.errors] == ["store_unreadable"] and not missing.exists()
+    assert absent.zero_error_proven is False
+
+
+def test_store_scope_detects_tampered_artefacts(synth: Synth, store_world: StoreWorld, tmp_path: Path) -> None:
+    """Row hashes against artefacts: a changed answer.json, a missing evidence.json, a changed PDF and an edited report.json each give an error."""
+    base = store_world
+
+    answer = _copy_store(base, tmp_path / "answer")
+    answer_path = answer.processed / answer.slide_id / "insights" / answer.insight_id / "answer.json"
+    answer_path.write_bytes(answer_path.read_bytes() + b" ")
+    assert "answer_sha256_mismatch" in {row["code"] for row in answer.audit(synth).errors}
+
+    evidence = _copy_store(base, tmp_path / "evidence")
+    (evidence.processed / evidence.slide_id / "insights" / evidence.insight_id / "evidence.json").unlink()
+    assert "evidence_unavailable" in {row["code"] for row in evidence.audit(synth).errors}
+
+    pdf = _copy_store(base, tmp_path / "pdf")
+    pdf_path = pdf.processed / pdf.slide_id / "reports" / pdf.report_id / "report.pdf"
+    pdf_path.write_bytes(pdf_path.read_bytes() + b"\n%tampered")
+    assert "pdf_sha256_mismatch" in {row["code"] for row in pdf.audit(synth).errors}
+
+    edited = _copy_store(base, tmp_path / "edited")
+    report_path = edited.processed / edited.slide_id / "reports" / edited.report_id / "report.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["content"]["screening"]["confidence"]["LUAD"] = 0.5
+    report_path.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
+    codes = {row["code"] for row in edited.audit(synth).errors}
+    assert {"report_content_sha256_mismatch", "confidence_value_mismatch"} <= codes
+
+    no_result = _copy_store(base, tmp_path / "noresult")
+    shutil.rmtree(no_result.processed / no_result.slide_id / "inference")
+    assert "result_unavailable" in {row["code"] for row in no_result.audit(synth).errors}
+
+
+def test_p4_store_scope_audited(synth: Synth, store_world: StoreWorld, tmp_path: Path) -> None:
+    """D-41 (d): a retained systems/p4_store/rep1 store audits with zero errors and is its own scope in audit.json."""
+    run_dir = tmp_path / "run"
+    world = _copy_store(store_world, run_dir / "systems" / "p4_store" / "rep1")
+    assert world.db == run_dir / "systems" / "p4_store" / "rep1" / provenance_audit.P4_ASSISTANT_RELPATH
+    assert world.processed == run_dir / "systems" / "p4_store" / "rep1" / provenance_audit.P4_PROCESSED_RELPATH
+
+    scopes = provenance_audit.audit_p4_stores(run_dir, index_dir=synth.index_dir, knowledge_dir=synth.knowledge_dir, allow_fixtures=True)
+    assert [scope.name for scope in scopes] == ["p4_store/rep1"]
+    assert scopes[0].errors == [] and scopes[0].zero_error_proven is True
+
+    path = provenance_audit.write_audit(run_dir, scopes, require_scopes=("p4_store/rep1",))
+    audit = json.loads(path.read_text(encoding="utf-8"))
+    assert set(audit["scopes"]) == {"p4_store/rep1"}
+    assert audit["scopes"]["p4_store/rep1"]["errors_total"] == 0 and audit["scopes"]["p4_store/rep1"]["zero_error_proven"] is True
+    assert audit["zero_error_proven"] is True
+
+    # An absent retained store is not a pass: no store dirs -> no scopes, so a required scope is reported missing (exit 3).
+    assert provenance_audit.audit_p4_stores(tmp_path / "empty", index_dir=synth.index_dir, knowledge_dir=synth.knowledge_dir) == []
+    with pytest.raises(EvalError) as raised:
+        provenance_audit.write_audit(tmp_path / "empty", [], require_scopes=("p4_store/rep1",))
+    assert raised.value.exit_code == 3
