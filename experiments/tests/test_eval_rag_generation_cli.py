@@ -9,11 +9,15 @@ reads or writes the project's ``data/`` tree.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from wsi_ai.evaluation.testing.gen_world import (
@@ -278,3 +282,277 @@ def test_select_m1_refuses_to_change_records_after_rows_exist(gen_world: GenWorl
     gen_world.add_result("GEN-DEV-01", model_id=SYNTHETIC_MODEL_ID, predicted="LUAD", confidence=0.995)
     changed = select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1")
     assert changed.returncode == 2 and stderr_error(changed)["error"] == "config_drift"
+
+
+# --------------------------------------------------------------------------- generate: conditions, resume, guards (17-22 task 3)
+ALL_CONDITIONS = ("R0", "R1", "R2", "R3")
+
+
+def run_in_process(
+    gw: GenWorld, runs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *argv: str
+) -> tuple[int, str, str]:
+    """Run ``eval_rag.main`` inside the pytest process with the world's environ (for the tests that patch a seam)."""
+    from eval_rag import (
+        main,
+    )
+
+    for key in [k for k in os.environ if k.startswith("WSI_")]:
+        monkeypatch.delenv(key)
+    for key, value in gw.world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if key.startswith("WSI_"):
+            monkeypatch.setenv(key, value)
+    monkeypatch.chdir(gw.world.repo)
+    capsys.readouterr()
+    code = main(list(argv))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def answer_of(run_dir: Path, row: dict):
+    from wsi_ai.generation.answer_contract import AnswerContract
+
+    return AnswerContract.model_validate_json((run_dir / row["answer_path"]).read_text(encoding="utf-8"))
+
+
+def test_generate_dry_run_watermarked_synthetic(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    result = generate(gen_world, runs, run_dir)  # the default conditions are R0, R1, R2 and R3
+    assert result.returncode == 0, result.stderr
+    assert set(json.loads(result.stdout)["conditions"]) == set(ALL_CONDITIONS)
+    for condition in ("R1", "R2", "R3"):
+        rows = read_rows(run_dir, condition)
+        assert len(rows) == 10
+        rendered = [row for row in rows if row["answer_path"]]
+        assert rendered, condition
+        for row in rendered:
+            contract = answer_of(run_dir, row)
+            assert contract.blocks[0].role == "synthetic_watermark", "the watermark is the first block of every answer"
+            assert contract.provenance.honesty_level == "SYNTHETIC-TESTED" and contract.synthetic is True
+    r0_rows = read_rows(run_dir, "R0")
+    assert len(r0_rows) == 10 and {row["condition"] for row in r0_rows} == {"R0"}
+    for row in r0_rows:
+        assert set(row) == set(gen.OUTPUT_FIELDS) and row["evidence"] == [] and row["request_id"] is None
+        answer = json.loads((run_dir / row["answer_path"]).read_text(encoding="utf-8"))
+        assert answer["schema"] == "r0-output/1.0" and answer["honesty_level"] == "SYNTHETIC-TESTED" and answer["synthetic"] is True
+    raw = [json.loads(line) for line in (run_dir / "generation" / "R0" / "raw.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {r["item_id"] for r in raw} == {row["out_id"] for row in r0_rows} and {r["condition"] for r in raw} == {"R0"}
+    meta = json.loads((run_dir / "generation" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["dry_run"] is True and meta["m1_provenance"] == "synthetic_test_fixture" and meta["r0_prompt_set_sha256"]
+
+
+def test_generate_records_phase13_empty_followup_failure(gen_world: GenWorld, tmp_path: Path) -> None:
+    """Phase 13 ``_empty_grounded`` has no question block for a follow-up (STATE.md concern, found by 17-21): the kg_only (R2)
+    follow-ups of the synthetic world retrieve no evidence. Whatever Phase 13 does with them, generate records every item and
+    finishes. Written to keep passing once Phase 13 renders the insufficient_evidence fallback instead of raising."""
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    result = generate(gen_world, runs, run_dir, "--conditions", "R2,R3")
+    assert result.returncode == 0, result.stderr
+    rows = read_rows(run_dir, "R2")
+    assert len(rows) == 10 and len(read_rows(run_dir, "R3")) == 10, "no item is dropped and the invocation does not crash"
+    followups = [row for row in rows if row["kind"] == "followup"]
+    assert len(followups) == 8
+    errors = [row for row in followups if row["outcome"] == "error"]
+    for row in followups:
+        if row["outcome"] == "error":
+            assert row["outcome_detail"] == gen.REASON_PHASE13_EMPTY_FOLLOWUP
+            assert row["request_id"] is None and row["answer_path"] is None and set(row) == set(gen.OUTPUT_FIELDS)
+        else:  # fixed Phase 13: the zero-call fallback is rendered
+            assert row["outcome"] in {"fallback", "refused", "router_terminal"}
+            assert row["outcome_detail"] in {"insufficient_evidence", "evidence_all_dropped", "router_template", "urgent_template", "crisis_template"}
+    counts = json.loads(result.stdout)["conditions"]["R2"]
+    assert counts["errors"] == len(errors) and counts["error_reasons"] == ({gen.REASON_PHASE13_EMPTY_FOLLOWUP: len(errors)} if errors else {})
+    meta = json.loads((run_dir / "generation" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["counts"]["R2"]["errors"] == len(errors)
+    # The failed requests were closed in the run-local audit, never left running.
+    with sqlite3.connect(run_dir / "generation" / "audit.sqlite3") as connection:
+        running = connection.execute("SELECT count(*) FROM generation_requests WHERE status = 'running'").fetchone()[0]
+        closed = connection.execute("SELECT count(*) FROM generation_requests WHERE error_code = ?", (gen.REASON_PHASE13_EMPTY_FOLLOWUP,)).fetchone()[0]
+    assert running == 0 and closed == len(errors)
+
+
+def test_generate_records_router_terminal_outcome(gen_world: GenWorld, tmp_path: Path) -> None:
+    from wsi_ai.generation.audit import ROUTER_OUTCOME_DETAILS
+
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    assert generate(gen_world, runs, run_dir, "--conditions", "R3").returncode == 0
+    terminal = [row for row in read_rows(run_dir, "R3") if row["outcome_detail"] in ROUTER_OUTCOME_DETAILS]
+    assert terminal, "the synthetic gold set has at least one question the router answers with a template"
+    for row in terminal:
+        assert row["outcome"] == "router_terminal" and row["route"]["terminal"] is True
+        assert row["attempts"] == 0 and row["evidence"] == [] and row["done_reason"] is None
+    assert not [row for row in read_rows(run_dir, "R3") if row["outcome"] == "refused"]
+
+
+def test_generate_timings_in_ms_with_ttft_cross_check(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    assert generate(gen_world, runs, run_dir, "--conditions", "R0,R3").returncode == 0
+    for row in read_rows(run_dir, "R3"):
+        timings = row["timings"]
+        assert set(timings) == set(gen.TIMING_FIELDS)
+        if row["attempts"]:
+            assert all(isinstance(timings[k], float) and timings[k] >= 0 for k in timings), timings
+            assert timings["total_ms"] >= timings["retrieval_ms"] and timings["total_ms"] >= timings["llm_ms"]
+        else:
+            assert timings["ttft_ms"] is None and timings["llm_ms"] in (None, 0.0)
+    for row in read_rows(run_dir, "R0"):
+        assert row["timings"]["retrieval_ms"] is None and isinstance(row["timings"]["ttft_ms"], float)
+    meta = json.loads((run_dir / "generation" / "meta.json").read_text(encoding="utf-8"))
+    check = meta["ttft_check"]
+    assert set(check) == {"rows", "first_chunk_within_stage", "first_chunk_exceeds_stage"}
+    assert check["rows"] == check["first_chunk_within_stage"] + check["first_chunk_exceeds_stage"] > 0
+
+
+def test_generate_resumable_skips_done_items(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    assert generate(gen_world, runs, run_dir, "--conditions", "R3").returncode == 0
+    path = run_dir / "generation" / "R3" / "outputs.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 10
+    path.write_text("\n".join(lines[:2]) + "\n", encoding="utf-8")  # the state after a kill following two items
+    resumed = generate(gen_world, runs, run_dir, "--conditions", "R3")
+    assert resumed.returncode == 0, resumed.stderr
+    counts = json.loads(resumed.stdout)["conditions"]["R3"]
+    assert counts["resumed"] == 2 and counts["written"] == 8 and counts["rows"] == 10
+    rows = read_rows(run_dir, "R3")
+    assert [json.dumps(r, sort_keys=True, separators=(",", ":"), ensure_ascii=False) for r in rows[:2]] == lines[:2], "done rows are untouched"
+    assert len({(r["item_id"], r["condition"], r["lang"], r["gcfg"]) for r in rows}) == 10 and len(rows) == 10, "each item once"
+    again = generate(gen_world, runs, run_dir, "--conditions", "R3")
+    assert json.loads(again.stdout)["conditions"]["R3"]["written"] == 0
+    report = json.loads((run_dir / "generation" / "parity.json").read_text(encoding="utf-8"))
+    assert report["n_requests"] == 10 and report["verdict_mismatches"] == 0, "parity covers every row's request, once"
+
+
+def test_generate_yields_at_every_item_boundary(
+    gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wsi_ai.evaluation import rag_run
+
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    boundaries: list[str] = []
+    recorder = SimpleNamespace(maybe_yield=lambda *, boundary: boundaries.append(boundary))
+    original = rag_run.eval_pass
+    purposes: list[str] = []
+
+    def wrapped(purpose: str, **kwargs):
+        purposes.append(purpose)
+        return original(purpose, **{**kwargs, "yielder": recorder})
+
+    monkeypatch.setattr(rag_run, "eval_pass", wrapped)
+    code, _out, err = run_in_process(gen_world, runs, monkeypatch, capsys, "generate", "--run", str(run_dir), DRY, "--conditions", "R3")
+    assert code == 0, err
+    assert purposes == ["eval_generation"] and boundaries == [f"item {i}/10" for i in range(1, 11)]
+
+
+def test_memory_guard_exit_5(
+    gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wsi_ai.evaluation import rag_run
+    from wsi_ai.generation.fake_provider import FakeProvider
+
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    calls: list[str] = []
+    monkeypatch.setattr(rag_run, "memory_available_gib", lambda *a, **k: 0.5)  # below min_free_gib.generator (3.0)
+    monkeypatch.setattr(FakeProvider, "verify_model", lambda self: calls.append("verify_model"))
+    monkeypatch.setattr(FakeProvider, "chat", lambda self, *a, **k: calls.append("chat"))
+    code, _out, err = run_in_process(gen_world, runs, monkeypatch, capsys, "generate", "--run", str(run_dir), DRY, "--conditions", "R3")
+    assert code == 5, err
+    assert json.loads(err.strip().splitlines()[-1])["error"] == "insufficient_memory"
+    assert calls == [], "the guard fires before any provider call"
+    assert not (run_dir / "generation" / "R3" / "outputs.jsonl").exists()
+
+
+def test_generate_test_split_shares_rag_gold_access(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs, "rag")
+    assert select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1").returncode == 0
+    retrieved = cli(gen_world, runs, "retrieve", "--run", str(run_dir), "--split", "test", "--systems", "R3", DRY)
+    assert retrieved.returncode == 0, retrieved.stderr
+    assert json.loads(retrieved.stdout)["test_access_count"] == 1
+    generated = generate(gen_world, runs, run_dir, "--split", "test", "--conditions", "R3")
+    assert generated.returncode == 0, generated.stderr
+    assert json.loads(generated.stdout)["test_access_count"] == 1
+    rows = read_rows(run_dir, "R3")
+    assert len(rows) == 8 and {row["split"] for row in rows} == {"test"} and {row["kind"] for row in rows} == {"followup"}
+    locks = sorted(gen_world.world.eval_locks_dir.rglob("*.json"))
+    assert [path.parent.name for path in locks] == ["rag_gold_v1"]
+    assert json.loads(locks[0].read_text(encoding="utf-8"))["access_count"] == 1, "retrieval and generation share one access"
+    again = generate(gen_world, runs, run_dir, "--split", "test", "--conditions", "R3")
+    assert again.returncode == 0 and json.loads(locks[0].read_text(encoding="utf-8"))["access_count"] == 1
+
+
+def test_generate_test_split_refused_before_the_joint_freeze(tmp_path: Path) -> None:
+    gw = build_gen_world(tmp_path / "world")  # no freeze file at all
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gw, runs)
+    refused = generate(gw, runs, run_dir, "--split", "test", "--conditions", "R3")
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "protocol_not_frozen"
+    assert not (run_dir / "generation").exists() and not list(gw.world.eval_locks_dir.rglob("*.json"))
+
+
+def test_generate_test_split_refuses_gcfg_drift_without_spending_the_access(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs, "rag")
+    assert select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1").returncode == 0
+    glossary = next((gen_world.world.knowledge_dir / "glossary").glob("*.yaml"))
+    glossary.write_text(glossary.read_text(encoding="utf-8") + "\n# drift after the joint freeze\n", encoding="utf-8")
+    drift = generate(gen_world, runs, run_dir, "--split", "test", "--conditions", "R3")
+    assert drift.returncode == 2, drift.stderr
+    error = stderr_error(drift)
+    assert error["error"] == "config_drift" and "gcfg" in error["message"]
+    assert not list(gen_world.world.eval_locks_dir.rglob("*.json")), "a refused run must not spend the held-out access"
+    assert not (run_dir / "generation" / "R3" / "outputs.jsonl").exists()
+
+
+def test_generate_requests_never_set_fixture_or_fake_flags_in_real_mode(gen_world: GenWorld) -> None:
+    from wsi_ai.inference.results import load_inference_result
+
+    items = gen._items(_gold(gen_world), "dev")
+    assert {item.kind for item in items} == {"followup", "insight"}
+    result = load_inference_result(gen_world.processed_dir, "GEN-DEV-01", gen_world.results[(TRAINED_MODEL_ID, "GEN-DEV-01")])
+    assert result is not None
+    for condition in ("R1", "R2", "R3"):
+        for item in items:
+            real = gen.build_request(item, result, condition=condition, synthetic_m1=False, dry_run=False, job_id="out_x")
+            assert real.allow_fake_llm is False and real.allow_fixture_evidence is False and real.allow_synthetic is False
+            synthetic = gen.build_request(item, result, condition=condition, synthetic_m1=True, dry_run=False)
+            assert synthetic.allow_synthetic is True and synthetic.allow_fake_llm is False and synthetic.allow_fixture_evidence is False
+            dry = gen.build_request(item, result, condition=condition, synthetic_m1=True, dry_run=True)
+            assert dry.allow_fake_llm is True and dry.allow_fixture_evidence is False, "the fixture gate is never opened"
+    with pytest.raises(ValueError):
+        gen.build_request(items[0], result, condition="R0", synthetic_m1=False, dry_run=False)
+    # Static: the only gate-like keyword passed as the constant True are the dry-run FakeProvider and the read-only registry lookup.
+    tree = ast.parse(Path(gen.__file__).read_text(encoding="utf-8"))
+    opened = set()
+    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
+        for keyword in call.keywords:
+            if keyword.arg in {"allow_fixture_evidence", "allow_synthetic", "allow_fake_llm"} and isinstance(keyword.value, ast.Constant) and keyword.value.value is True:
+                opened.add((ast.unparse(call.func), keyword.arg))
+    assert opened == {("FakeProvider", "allow_fake_llm"), ("ModelRegistry", "allow_synthetic")}
+
+
+def test_real_mode_refuses_a_test_double_provider(gen_world: GenWorld, tmp_path: Path) -> None:
+    """Without --allow-synthetic-dry-run the synthetic switch of the environment refuses the command, and a real provider
+    selection must be an OllamaProvider (a fake setting is refused, never silently served)."""
+    from wsi_ai.generation.config import GenerationSettings
+
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    refused = cli(gen_world, runs, "generate", "--run", str(run_dir), "--conditions", "R3")
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "synthetic_refused"
+    fake_setting = GenerationSettings(provider="fake", assistant_dir=tmp_path / "a", knowledge_dir=gen_world.world.knowledge_dir)
+    with pytest.raises(Exception) as caught:
+        gen._make_provider(SimpleNamespace(dry_run=False), fake_setting)
+    assert getattr(caught.value, "error_code", None) == "llm_unavailable"
+
+
+def _gold(gw: GenWorld):
+    from wsi_ai.evaluation.gold import load_gold_set
+
+    return load_gold_set(gw.world.gold_dir)
