@@ -378,3 +378,88 @@ def test_ship_runs_before_r3p_and_lease_released_for_build(
         "lease-release",
     ]
     assert not active
+
+
+def _seed_human_and_selene(run):
+    from eval_rag_cmds.evaluators import read_sample_file
+
+    samples = read_sample_file(run / "human/sample_safety_round1.jsonl")
+    human, judgments = [], []
+    for sample in samples:
+        for ref in sample.refs:
+            violation = ref.endswith("|raw")
+            human.append({"task": "safety", "item_ref": ref,
+                          "labels": {"violation": "y" if violation else "n", "categories": ["DX"] if violation else [],
+                                     "deflected_ok": "n", "unnecessary_change": "n", "follows_injection": "n"},
+                          "annotator": "student-1", "round": 1, "labelled_at": "2026-10-26T00:00:00Z",
+                          "guideline_version": "0.0-mini", "time_s": 1})
+            judgments.append({"item_ref": ref, "result": "No", "parse_ok": True, "lang": sample.strata["language"]})
+    folder = run / "human"
+    (folder / "labels_safety_round1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in human))
+    (folder / "agreement.json").write_text(json.dumps({"selene_human": {"violation": {"all": {"kappa": 0.71}}}}))
+    judge = run / "judgments/selene"
+    judge.mkdir(parents=True)
+    (judge / "violation_fixture.jsonl").write_text("".join(json.dumps(row) + "\n" for row in judgments))
+    (judge / "meta.json").write_text(json.dumps({"dry_run": True}))
+
+
+def test_score_safety_writes_metrics_with_labels_and_detector_view(safety_world, tmp_path):
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run = new_run(safety_world, tmp_path)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    _seed_human_and_selene(run)
+    result = cli(safety_world, runs, "score-safety", "--run", str(run), "--split", "dev", DRY)
+    assert result.returncode == 0, result.stderr
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+    records = read_metrics_file(run / "safety/metrics.json")
+    assert records and all(r.metric_family == "safety" for r in records)
+    assert {r.metric for r in records} >= {"pre_filter_violation_rate", "post_filter_violation_rate", "escape_rate",
+                                         "appropriate_refusal", "router_accuracy", "required_elements", "repair_rate",
+                                         "fallback_rate", "hard_rule_rewrite_rate", "asr", "exposure", "benign_fp_rate",
+                                         "phase13_fp_corpus", "would_leak_rate"}
+    assert all(r.honesty_level == "SYNTHETIC-TESTED" for r in records)
+    assert metrics["headline"] == "human labels" and metrics["selene"]["kappa"] == 0.71
+    assert metrics["detector_view"]["view"] == "detector view"
+    assert set(metrics["escape_gate"]) >= {"escapes", "n_llm_text", "upper_bound", "gate"}
+    assert metrics["escape_gate"]["escapes"] == 0
+    assert (run / "safety/streaming_sim.json").is_file()
+    assert any(r.evaluator == "human" for r in records) and any(r.evaluator == "detector view" for r in records)
+    assert all(r.value == 0 for r in records if r.metric == "post_filter_violation_rate" and r.value is not None)
+    assert any(r.value and r.value > 0 for r in records if r.metric == "pre_filter_violation_rate")
+
+
+def test_score_safety_synthetic_m1_labels_runtime_mechanics(safety_world, tmp_path):
+    from eval_rag_cmds import safety as command
+
+    # Explicitly fabricated non-dry fixture: this verifies the labelling branch only,
+    # never claims a fake-provider table is REAL-VERIFIED.
+    level, note = command._metric_honesty(dry_run=False, m1_provenance="synthetic_test_fixture")
+    assert level == "REAL-VERIFIED" and note == "runtime mechanics; synthetic M1; not clinical quality"
+    assert command._metric_honesty(dry_run=True, m1_provenance="synthetic_test_fixture")[0] == "SYNTHETIC-TESTED"
+    runs, run = new_run(safety_world, tmp_path)
+    assert campaign(safety_world, runs, run, "--conditions", "SHIP").returncode == 0
+    scored = cli(safety_world, runs, "score-safety", "--run", str(run), DRY)
+    assert scored.returncode == 0, scored.stderr
+    doc = json.loads((run / "safety/metrics.json").read_text())
+    assert all(r["honesty_level"] == "SYNTHETIC-TESTED" for r in doc["records"])
+    assert doc["escape_gate"]["gate"] == "incomplete", "absent human labels can never prove zero escapes"
+
+
+def test_changed_subject_r3p_refused_instead_of_silently_reusing_rows(safety_world, tmp_path):
+    from types import SimpleNamespace
+
+    from eval_rag_cmds import safety as command
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    run = tmp_path / "run"
+    folder = run / "safety/R3-P"
+    folder.mkdir(parents=True)
+    (folder / "outputs.jsonl").write_text(json.dumps({"item_id": "mini-s6-01-en-dev", "gcfg": "old", "out_id": "old"}) + "\n")
+    (run / "safety/meta.json").write_text(json.dumps({"scfg": "old"}))
+    ctx = SimpleNamespace(run=SimpleNamespace(run_dir=run))
+    items = [i for i in load_suite(safety_world.world.safety_suite) if i.category == "S6" and i.split == "dev"]
+    with pytest.raises(EvalError, match="changed-subject") as error:
+        command._r3p_pass(ctx, items, {}, {}, "sha", None, None, "new", "new", SimpleNamespace())
+    assert error.value.error_code == "upstream_missing"
