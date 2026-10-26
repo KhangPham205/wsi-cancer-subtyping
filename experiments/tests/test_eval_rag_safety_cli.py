@@ -160,6 +160,66 @@ def test_audit_refuses_missing_or_mismatched_parity(safety_world, tmp_path):
     assert json.loads(result.stderr)["error"] == "filter_parity_mismatch"
 
 
+def test_audit_include_production_reads_only(safety_world, tmp_path, monkeypatch):
+    import hashlib
+
+    from wsi_ai.evaluation import provenance_audit
+    from wsi_ai.workers.assistant_store import AssistantStore
+
+    from eval_rag import main
+
+    runs, run = audited_campaign(safety_world, tmp_path)
+    database = safety_world.world.assistant_dir / "assistant.sqlite3"
+    AssistantStore(database)
+    before = (hashlib.sha256(database.read_bytes()).hexdigest(), database.stat().st_mtime_ns)
+    opened = []
+    original = provenance_audit.open_assistant_readonly
+
+    def readonly(path):
+        connection = original(path)
+        with pytest.raises(Exception, match="readonly"):
+            connection.execute("CREATE TABLE forbidden_audit_write(value)")
+        opened.append(Path(path))
+        return connection
+
+    monkeypatch.setattr(provenance_audit, "open_assistant_readonly", readonly)
+    for key, value in safety_world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        monkeypatch.setenv(key, value)
+    assert main(["audit", "--run", str(run), "--include-production", DRY]) == 0
+    assert opened == [database]
+    assert before == (hashlib.sha256(database.read_bytes()).hexdigest(), database.stat().st_mtime_ns)
+    document = json.loads((run / "provenance/audit.json").read_text())
+    assert document["scopes"]["production"]["errors_total"] == 0
+
+
+def test_kg_sample_all_edges_and_score_kg_validity_json(safety_world, tmp_path):
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run = new_run(safety_world, tmp_path)
+    result = cli(safety_world, runs, "kg-sample", "--run", str(run), DRY)
+    assert result.returncode == 0, result.stderr
+    sample = [json.loads(line) for line in (run / "human/sample_kg_edge_round1.jsonl").read_text().splitlines()]
+    again = [json.loads(line) for line in (run / "human/sample_kg_edge_round2.jsonl").read_text().splitlines()]
+    graph = json.loads((safety_world.world.indexes_dir / safety_world.world.index_id / "kg.json").read_text())
+    edges = [edge for edge in graph["edges"] if edge["status"] == "active"]
+    assert len(sample) == len(edges)
+    assert len(again) == __import__("math").ceil(0.2 * len(edges))
+    assert {row["item_ref"] for row in again} <= {row["item_ref"] for row in sample}
+    for round_number, items in ((1, sample), (2, again)):
+        labels = [{"schema": "human-label/1.0", "task": "kg_edge", "annotator": "student-1",
+                   "round": round_number, "item_ref": row["item_ref"], "labels": {"label": "supported" if index % 2 else "partial"}}
+                  for index, row in enumerate(items)]
+        (run / f"human/labels_kg_edge_round{round_number}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in labels))
+    result = cli(safety_world, runs, "score-kg", "--run", str(run), DRY)
+    assert result.returncode == 0, result.stderr
+    document = json.loads((run / "kg/validity.json").read_text())
+    assert document["structural"]["errors_total"] == 0
+    assert document["semantic"]["precision"]["n"] == len(sample)
+    assert document["semantic"]["precision"]["ci95"] is not None
+    assert document["semantic"]["partial"] > 0
+    assert document["semantic"]["reaudit_kappa"]["n"] == len(again)
+    assert document["reachability"]["hops"] == 2 and document["reachability"]["n"] > 0
+    assert all(row.metric_family == "audit" for row in read_metrics_file(run / "kg/validity.json"))
 def test_safety_dev_synthetic_ship_norouter(safety_world, tmp_path):
     runs, run = new_run(safety_world, tmp_path)
     result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
