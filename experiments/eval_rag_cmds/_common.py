@@ -121,6 +121,27 @@ def is_contained(path: Path) -> bool:
     return resolved.is_relative_to(repo) or (resolved != tmp and resolved.is_relative_to(tmp))
 
 
+def refuse_dry_run_default_in_checkout(*, dry_run: bool, what: str, flag: str) -> None:
+    """Refuse the repository-relative default of *what* for a dry run in the checkout that holds this code (Wave 5 fix of 17-12).
+
+    ``qrels_v1.jsonl`` and its meta file, the to-do files and the label exports default to the tracked ``knowledge/eval`` tree of
+    ``repo_root()``. A synthetic dry run that used those defaults in the project checkout would leave synthetic judgments in
+    tracked paths, and a synthetic meta file there makes ``write_qrels`` refuse the real annotation later. So a dry run in the
+    checkout must name the location itself (*flag*); ``pool``, ``annotate``, ``score-retrieval`` and ``tune --apply`` all go through
+    this one rule, so they agree on where a dry run's qrels live. A real run keeps the tracked default. The synthetic worlds of the
+    tests use another repository root (``WSI_REPO_ROOT``), where the default stays usable.
+    """
+    if not dry_run:
+        return
+    checkout = Path(rt_paths.__file__).resolve().parents[4]  # the same formula as the default of ``rt_paths.repo_root``
+    if rt_paths.repo_root().resolve() != checkout:
+        return
+    raise EvalError(
+        "path_outside_repo",
+        f"a synthetic dry run in the project checkout must not use the default {what} (it lies in the tracked knowledge/eval tree); pass {flag}",
+    )
+
+
 def _config_path(raw: str | None) -> Path:
     """The config file as one absolute path: a relative ``--config`` is taken from the CWD once, the default from the repo root."""
     if raw is None:

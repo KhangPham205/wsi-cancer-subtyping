@@ -15,6 +15,10 @@
   judgments are expanded into the Phase 12 ``qrels_v1.jsonl`` and its meta file. Round 2 checks the 7-day window
   (``--force-early`` records a deviation in the run manifest), draws the 20 % sample once with ``sample_round2`` and persists it
   as ``human/sample_<task>_round2.jsonl`` before the first label: a resume reads the file, it never redraws.
+* A dry run (``--allow-synthetic-dry-run``) in the project checkout refuses the repository-relative defaults of the qrels file and
+  the labels directory (``path_outside_repo``): it must name ``--qrels`` and ``--labels-dir``, so synthetic judgments never land in
+  the tracked ``knowledge/eval`` tree (Wave 5 fix of this plan; the rule lives in ``_common.refuse_dry_run_default_in_checkout``
+  and ``score-retrieval`` and ``tune --apply`` share it).
 * The annotation screen goes to stderr and stdin is the input, so stdout stays one JSON result line (D-11).
 
 Top-level imports stay on the standard library and ``eval_rag_cmds._common``; every ``wsi_ai`` import is inside a handler.
@@ -29,7 +33,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from eval_rag_cmds._common import add_common_args, emit_json, is_contained, load_context
+from eval_rag_cmds._common import (
+    add_common_args,
+    emit_json,
+    is_contained,
+    load_context,
+    refuse_dry_run_default_in_checkout,
+)
 
 SPLITS = ("dev", "test")
 TASKS = ("relevance", "sentence", "nugget", "answer", "safety", "kg_edge", "language")
@@ -77,7 +87,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--labels-dir",
         default=None,
         metavar="DIR",
-        help=f"directory of the ids-only exports (default {DEFAULT_LABELS_DIR}/<run_id> against the repository root)",
+        help=(
+            f"directory of the ids-only exports (default {DEFAULT_LABELS_DIR}/<run_id> against the repository root; "
+            "a dry run in the project checkout must name its own)"
+        ),
     )
     _add_qrels_and_access_args(annotate)
     add_common_args(annotate)
@@ -89,7 +102,10 @@ def _add_qrels_and_access_args(parser: argparse.ArgumentParser) -> None:
         "--qrels",
         default=None,
         metavar="JSONL",
-        help="qrels file (default knowledge/eval/qrels/qrels_v1.jsonl against the repository root; the to-do file is written next to it)",
+        help=(
+            "qrels file (default knowledge/eval/qrels/qrels_v1.jsonl against the repository root; the to-do file is written next to it; "
+            "a dry run in the project checkout must name its own)"
+        ),
     )
     parser.add_argument(
         "--new-test-access",
@@ -268,6 +284,7 @@ def cmd_pool(args: argparse.Namespace) -> int:
     assert ctx.run is not None
     run_dir, cfg, split = ctx.run.run_dir, ctx.loaded.cfg, args.split
     _check_access_args(args)
+    qrels_file, qrels_dir = _qrels_dir(ctx, args.qrels)  # a dry run in the checkout must name it; nothing is written before this
 
     frozen, prereg_sha = (None, "")
     if split == "test":
@@ -277,7 +294,6 @@ def cmd_pool(args: argparse.Namespace) -> int:
     meta = _retrieval_meta(run_dir, split)
     index_id = meta["index_id"]
     runs = _result_rows(run_dir, split)
-    qrels_file, qrels_dir = _qrels_dir(ctx, args.qrels)
 
     spans = relevance.chunk_spans_from_payloads(_chunk_payloads(ctx, index_id))
     span_relevant = pooling.span_relevant_by_group(items, spans)
@@ -456,6 +472,7 @@ def _labels_dir(ctx: Any, raw: str | None) -> Path:
     from wsi_ai.runtime import paths as rt_paths
 
     if raw is None:
+        refuse_dry_run_default_in_checkout(dry_run=ctx.dry_run, what="labels directory", flag="--labels-dir with a path of your own")
         return rt_paths.repo_root() / DEFAULT_LABELS_DIR / ctx.run.run_id
     path = Path(raw).expanduser()
     path = path if path.is_absolute() else Path.cwd() / path
@@ -491,6 +508,10 @@ def cmd_annotate(args: argparse.Namespace) -> int:
     assert ctx.run is not None
     run_dir, cfg, split, task = ctx.run.run_dir, ctx.loaded.cfg, args.split, args.task
     _check_access_args(args)
+    # Where the files go is settled before any gate or label: a dry run in the checkout must name the qrels file (relevance only,
+    # the other tasks write none) and the labels directory, and a refusal leaves nothing behind.
+    qrels_file, qrels_dir = _qrels_dir(ctx, args.qrels) if task == "relevance" else (None, None)
+    labels_dir = _labels_dir(ctx, args.labels_dir)
     require_committed(ctx.resolved.protocol, what="protocol")  # D-09: before any human label
 
     frozen, prereg_sha = (None, "")
@@ -498,11 +519,11 @@ def cmd_annotate(args: argparse.Namespace) -> int:
         frozen, prereg_sha = rv._require_test_freeze(ctx)
     gold_set = rv._load_gold(ctx)
     seed = cfg.seeds.human_sample
-    qrels_file, qrels_dir = _qrels_dir(ctx, args.qrels)
 
     index_id: str | None = None
     if task == "relevance":
         index_id, questions, chunks, pointer = _relevance_context(ctx, gold_set, split)
+        assert qrels_dir is not None
         if args.round == 1:
             items = _relevance_items(_todo_pairs(ctx, pointer, qrels_dir), questions, chunks)
         else:
@@ -534,9 +555,9 @@ def cmd_annotate(args: argparse.Namespace) -> int:
     result = session.run()
 
     qrels_written = 0
-    if task == "relevance" and index_id is not None and args.annotator == _ev().PRIMARY_ANNOTATOR:
+    if task == "relevance" and index_id is not None and qrels_file is not None and args.annotator == _ev().PRIMARY_ANNOTATOR:
         qrels_written = _write_qrels(ctx, gold_set, split, index_id, qrels_file)
-    exports = _export(ctx, task, _labels_dir(ctx, args.labels_dir))
+    exports = _export(ctx, task, labels_dir)
     emit_json(
         {
             "run_dir": str(run_dir),

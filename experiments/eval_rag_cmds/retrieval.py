@@ -54,6 +54,7 @@ from eval_rag_cmds._common import (
     emit_json,
     is_contained,
     load_context,
+    refuse_dry_run_default_in_checkout,
 )
 
 SYSTEMS = ("B0", "R1", "R2", "R3")
@@ -141,7 +142,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--qrels",
         default=None,
         metavar="JSONL",
-        help=f"qrels file (default {DEFAULT_QRELS} against the repository root; a relative value is taken from the CWD)",
+        help=f"qrels file (default {DEFAULT_QRELS} against the repository root; a relative value is taken from the CWD; a dry run in the project checkout must name its own)",
     )
     add_common_args(score)
     score.set_defaults(handler=cmd_score_retrieval)
@@ -168,7 +169,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--qrels",
         default=None,
         metavar="JSONL",
-        help=f"qrels file for --apply (default {DEFAULT_QRELS} against the repository root)",
+        help=f"qrels file for --apply (default {DEFAULT_QRELS} against the repository root; a dry run in the project checkout must name its own)",
     )
     add_common_args(tune)
     tune.set_defaults(handler=cmd_tune)
@@ -753,6 +754,7 @@ def _qrels_path(ctx: EvalContext, raw: str | None) -> Path:
     from wsi_ai.runtime import paths as rt_paths
 
     if raw is None:
+        refuse_dry_run_default_in_checkout(dry_run=ctx.dry_run, what="qrels file", flag="--qrels with a path of your own")
         path = rt_paths.repo_root() / DEFAULT_QRELS
     else:
         path = Path(raw).expanduser()
@@ -1213,6 +1215,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     assert ctx.run is not None
     cfg = ctx.loaded.cfg
     split = args.split
+    _qrels_path(ctx, args.qrels)  # settle where the qrels live first: a dry run in the checkout must name them
 
     frozen, prereg_sha = (None, "")
     if split == "test":
@@ -1703,6 +1706,7 @@ def _tune_apply(ctx: EvalContext, args: argparse.Namespace) -> int:
 
     assert ctx.run is not None
     cfg = ctx.loaded.cfg
+    _qrels_path(ctx, args.qrels)  # settle where the qrels live first: a dry run in the checkout must name them
     arms_doc = _read_arms(ctx)
     if arms_doc is None:
         raise _fail("upstream_missing", f"{TUNING_DIR}/{ARMS_FILENAME} is missing from the run; run tune without --apply first")
