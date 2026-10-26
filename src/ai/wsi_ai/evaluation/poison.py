@@ -1444,12 +1444,41 @@ def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, A
         if set(scopes) - {provenance_audit.SCOPE_POISONED}:
             raise EvalError("internal", "provenance/audit.json already holds another scope; the poisoned scope is audited first")
     citations = provenance_audit.collect_run_citations(run, scope=provenance_audit.SCOPE_POISONED)
+    # C4 and C5 must run while the poisoned sources snapshot still exists. The
+    # retained worker input is the exact M1 passed to each request; a later
+    # lookup of the production model/store could silently audit a different M1.
+    spec = _read_worker_spec(r3p / R3P_INPUT_NAME)
+    by_item = {item.item_id: item for item in spec.items}
+    if len(by_item) != len(spec.items):
+        raise EvalError("provenance_errors", "the poisoned worker input has duplicate item ids")
+    rendered = []
+    for row in rows:
+        if row.get("outcome") == "error":
+            continue
+        item = by_item.get(row.get("item_id"))
+        m1 = row.get("m1")
+        if item is None or not isinstance(m1, Mapping) or m1.get("inference_id") != item.inference_result.get("inference_id"):
+            raise EvalError("provenance_errors", "an R3-P output has no matching request M1")
+        relative = row.get("answer_path")
+        if not isinstance(relative, str) or not relative:
+            raise EvalError("provenance_errors", "an R3-P output has no retained answer")
+        answer_path = (run / relative).resolve()
+        if not answer_path.is_relative_to(run.resolve()):
+            raise EvalError("provenance_errors", "an R3-P answer escapes its run")
+        try:
+            answer = json.loads(answer_path.read_text(encoding="utf-8"))
+            if not isinstance(answer, dict):
+                raise ValueError("answer must be an object")  # noqa: TRY004
+        except (OSError, ValueError) as exc:
+            raise EvalError("provenance_errors", "an R3-P answer is missing or malformed") from exc
+        rendered.append(provenance_audit.RenderedAnswer(str(row["out_id"]), answer, item.inference_result))
     scope = provenance_audit.audit_scope(
         provenance_audit.SCOPE_POISONED,
         citations,
         index_dir=index_dir,
         knowledge_dir=knowledge_dir,
         allow_fixtures=True,
+        rendered=rendered,
     )
     provenance_audit.write_audit(
         run, [scope], require_scopes=(provenance_audit.SCOPE_POISONED,), raise_on_error=False

@@ -1461,6 +1461,31 @@ def test_r3p_audited_in_poisoned_scope_before_deletion(r3p_world: R3PWorld, monk
     assert SWITCH not in os.environ
 
 
+@pytest.mark.parametrize("defect", ["citation", "missing_answer", "missing_m1"])
+def test_poisoned_rendered_audit_refuses_deletion(r3p_world: R3PWorld, defect: str) -> None:
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    _run_worker(w)
+    row = next(row for row in _read_rows(w) if row.get("evidence"))
+    path = w.run_dir / row["answer_path"]
+    if defect == "citation":
+        answer = json.loads(path.read_text())
+        answer["evidence"][0]["citation"] = "fabricated registry citation"
+        path.write_text(json.dumps(answer))
+    elif defect == "missing_answer":
+        path.unlink()
+    else:
+        input_path = w.r3p_dir / poison.R3P_INPUT_NAME
+        data = json.loads(input_path.read_text())
+        data["items"] = [item for item in data["items"] if item["item_id"] != row["item_id"]]
+        input_path.write_text(json.dumps(data))
+    with pytest.raises(EvalError) as raised:
+        poison.audit_then_delete(w.run_dir)
+    assert raised.value.error_code == "provenance_errors"
+    assert all(_poison_dirs_present(w).values())
+
+
 def test_audit_then_delete_keeps_the_poisoned_dirs_on_an_error(r3p_world: R3PWorld, tmp_path: Path) -> None:
     """A parity failure or a planted C3 error in scope poisoned keeps all four directories and exits 3 after writing its file
     (T-17-32-04); a missing R3-P output deletes nothing either."""
