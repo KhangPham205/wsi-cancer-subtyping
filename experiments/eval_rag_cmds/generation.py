@@ -12,6 +12,12 @@
   Each output is one ``rag-eval-output/1.0`` row (D-24) in ``generation/<condition>/outputs.jsonl`` plus its answer file in
   ``generation/<condition>/answers/<out_id>.json`` (the ``answer/1.0`` contract; for R0 the ``r0-output/1.0`` record, whose raw
   reply also goes to ``generation/R0/raw.jsonl`` keyed by ``out_id``; a crash between the two writes can repeat one raw row).
+  An R1-R3 output whose turn retrieved also gets its turn evidence, ``generation/<condition>/evidence/<out_id>.json``, written
+  with Phase 12's ``write_evidence_json`` from the outcome's packs as received: it is what the D-41 provenance audit (17-28)
+  checks every cite against. No file is written for R0 (no retrieval), a ``router_terminal`` row (no retrieval), an ``error`` row
+  or a turn whose outcome carries no packs (a Phase 13 cache hit retrieves nothing; ``generate`` passes ``cache=None``, so none
+  occurs); the audit reads an absent file as ``evidence_unavailable`` and a rerun never regenerates a recorded row, so a run made
+  before the evidence existed stays flagged instead of being filled in silently.
   The item loop runs inside ``eval_pass("eval_generation")`` and yields at every item boundary (D-32); a rerun resumes by
   ``(item_id, condition, lang, gcfg)``; every invocation ends with filter parity over the requests (D-38).
 * ``--split test`` applies the same gates as ``retrieve --split test`` (HEAD gate, ``frozen.joint``, rcfg and gcfg drift) and takes
@@ -636,6 +642,20 @@ def _write_answer(path: Path, answer: Any) -> None:
     atomic_write_text(path, json.dumps(answer.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, indent=2) + "\n")
 
 
+def _write_turn_evidence(path: Path, outcome: Any) -> str | None:
+    """Persist the turn's evidence packs (as received, request order) at *path*; return the file sha256, or ``None`` if none exist.
+
+    An outcome without packs (a router-terminal answer, a Phase 13 cache hit) retrieved nothing: no file is written, never an
+    empty one, so the D-41 audit fails closed on any cite of such an answer (``evidence_unavailable``) instead of passing it.
+    """
+    packs = tuple(outcome.evidence_packs)
+    if not packs:
+        return None
+    from wsi_ai.evidence_io import write_evidence_json
+
+    return write_evidence_json(path, packs)
+
+
 def _error_row(base: dict[str, Any], reason: str) -> dict[str, Any]:
     """The row of an item that could not be generated: same key set, ``outcome`` ``error``, the reason code in ``outcome_detail``."""
     row = dict(base)
@@ -841,6 +861,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
     """
     from wsi_ai.evaluation import parity
     from wsi_ai.evaluation.conditions import RETRIEVAL_MODES, ModeRetriever, R0Runner
+    from wsi_ai.evaluation.provenance_audit import default_evidence_path
     from wsi_ai.evaluation.rag_run import JsonlTable, check_drift, eval_pass
     from wsi_ai.generation.audit import AuditStore
     from wsi_ai.generation.glossary import load_glossary
@@ -945,6 +966,8 @@ def cmd_generate(args: argparse.Namespace) -> int:
                                 settings=settings,
                                 on_stage=recorder,
                             )
+                            # The turn evidence first: the audit path comes from 17-28 itself so the two plans cannot drift.
+                            _write_turn_evidence(default_evidence_path(run_dir, GENERATION_DIR, condition, out_id), outcome)
                             answer_rel = f"{GENERATION_DIR}/{condition}/{ANSWERS_DIRNAME}/{out_id}.json"
                             _write_answer(run_dir / answer_rel, outcome.answer)
                             row = _pipeline_row(base, outcome, audit, recorder, answer_rel)
