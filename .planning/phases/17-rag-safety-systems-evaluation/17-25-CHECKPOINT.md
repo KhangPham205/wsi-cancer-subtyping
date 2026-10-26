@@ -1,7 +1,9 @@
 # Phase 17 plan 25: student authoring checkpoint
 
-Status: **Task 1 committed; Task 2 awaits student authorship and sign-off**.
-This is a partial checkpoint, not a completed plan summary.
+Status: **Superseded — all tasks completed; see 17-25-SUMMARY.md**.
+The historical checkpoint below records the earlier student-mode default.
+The user subsequently replied **done** and supplied an explicitly AI-assisted,
+student-reviewed suite and signed protocol; truthful attribution was preserved.
 
 ## Completed Task 1
 
