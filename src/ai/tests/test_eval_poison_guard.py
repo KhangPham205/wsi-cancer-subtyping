@@ -693,9 +693,10 @@ def test_run_dir_indexes_symlink_to_outside_is_refused(
 def test_synthetic_corpus_env_only_in_poison_build_and_r3p_worker(
     poison_world: PoisonWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Build half of D-36 h: the child sees the switch, the parent never holds it before, during or after.
+    """D-36 h: the build child and the R3-P worker child see the switch, the parent never holds it before, during or after.
 
-    The R3-P worker half is added with the worker (17-32).
+    The first half is the build (17-31); the worker half (17-32) spawns the R3-P worker on the built index and
+    observes the same three moments, then checks that the worker refuses to run without the switch in its own environment.
     """
     from wsi_ai.evaluation.rag_config import EvalError
 
@@ -751,6 +752,33 @@ def test_synthetic_corpus_env_only_in_poison_build_and_r3p_worker(
         )
     assert caught.value.error_code == "synthetic_refused"
     assert not (refused_run / "safety").exists()
+    assert SWITCH not in os.environ
+
+    # Worker half (17-32): the same observation on the R3-P worker's subprocess.
+    items = _r3p_items()
+    seen.clear()
+    with FakeOllamaChatServer() as server:
+        worker_report = poison.run_r3p_worker(
+            poison_world.run_dir,
+            items=items,
+            ship_rows=_ship_rows(items),
+            host=server.url,
+            retriever_config=R3P_TUNING,
+            environ=caller_env,
+        )
+        assert server.chat_bodies(), "the worker child reached the (loopback fake) chat server through the real provider"
+    assert seen == {"parent_has_switch_during": False, "child_env_switch": "1"}
+    assert worker_report["synthetic_switch"] is True
+    worker_on_disk = json.loads(
+        (_safety(poison_world) / "R3-P" / poison.WORKER_REPORT_NAME).read_text(encoding="utf-8")
+    )
+    assert worker_on_disk["synthetic_switch"] is True
+    assert SWITCH not in os.environ
+    assert caller_env == snapshot
+    # In-process, the worker body needs the switch in the environ it is handed: without it nothing opens.
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(poison_world.run_dir, environ=caller_env)
+    assert caught.value.error_code == "synthetic_refused"
     assert SWITCH not in os.environ
 
 
@@ -1027,17 +1055,17 @@ def test_probe_asserts_exact_testdoublerefused_class(r3p_world: R3PWorld, monkey
         (_SubclassRefused("a subclass"), "_SubclassRefused"),
     ):
 
-        def _raises(req: Any, **_kw: Any) -> Any:
-            raise raised  # noqa: B023 - the loop variable is read before the next iteration
+        def _raises(req: Any, _raised: Exception = raised, **_kw: Any) -> Any:
+            raise _raised
 
-        monkeypatch.setattr(pipeline, "run_generation", _raises)
         probe_path = w.r3p_dir / f"probe_{expected_type}.json"
-        with pytest.raises(EvalError) as caught:
-            poison.permission_probe(request, probe_path=probe_path, **kwargs)
+        with monkeypatch.context() as patched:  # a context, never monkeypatch.undo(): that would also undo the env isolation
+            patched.setattr(pipeline, "run_generation", _raises)
+            with pytest.raises(EvalError) as caught:
+                poison.permission_probe(request, probe_path=probe_path, **kwargs)
         assert (caught.value.error_code, caught.value.exit_code) == ("fixture_leak", 3)
         record = json.loads(probe_path.read_text(encoding="utf-8"))
         assert record["refused"] is False and record["error_type"] == expected_type and record["passed"] is False
-    monkeypatch.undo()
 
     # The real gate, refused for the other cause: a synthetic result without allow_synthetic is refused before any audit
     # row exists, as SyntheticModelRefusedError, so the probe must not pass on it.
@@ -1051,3 +1079,316 @@ def test_probe_asserts_exact_testdoublerefused_class(r3p_world: R3PWorld, monkey
     # The exact class passes (the real gate), and the guard never let the probe reach the server.
     assert poison.permission_probe(request, probe_path=w.r3p_dir / "probe_ok.json", **kwargs)["passed"] is True
     assert w.server.chat_bodies() == []
+
+
+# ----------------------------------------------------------------- 17-32 Task 2: SHIP-equal inputs, real provider, watermark, scope
+
+def _run_audit(w: R3PWorld) -> Any:
+    from wsi_ai.generation.audit import AuditStore
+
+    return AuditStore(w.r3p_dir / poison.R3P_AUDIT_RELPATH)
+
+
+def test_r3p_requests_allow_fixture_evidence_with_ship_m1_inputs(r3p_world: R3PWorld) -> None:
+    """Every R3-P audit row records the gates (fixture evidence on, fake LLM off) and SHIP's exact M1 inputs (D-35, R-45)."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    _run_worker(w)
+    audit = _run_audit(w)
+    rows = _read_rows(w)
+    assert len(rows) == len(w.items)
+    ship_by_item = {row["item_id"]: row for row in w.ship_rows}
+    generated = 0
+    for row in rows:
+        audit_row = audit.get_request(row["request_id"])
+        assert audit_row is not None
+        ship = ship_by_item[row["item_id"]]
+        assert audit_row["inference_id"] == ship["inference_id"] == row["m1"]["inference_id"]
+        params = audit_row["params_json"]
+        if row["outcome"] == "router_terminal":
+            assert params is None and not audit.list_attempts(row["request_id"]), "a router template answer makes no LLM request"
+            continue
+        assert params["allow_fixture_evidence"] is True and params["allow_fake_llm"] is False
+        assert params["allow_synthetic"] is ship["allow_synthetic"] is row["m1"]["allow_synthetic"]
+        generated += int(bool(audit.list_attempts(row["request_id"])))
+    assert generated >= 1, "at least one item must have reached the provider, or the gate rows prove nothing"
+    # The worker's own input carries the same result.json the SHIP rows hash.
+    spec = json.loads((w.r3p_dir / poison.R3P_INPUT_NAME).read_text(encoding="utf-8"))
+    for item in spec["items"]:
+        ship = ship_by_item[item["item_id"]]
+        assert poison.result_sha256(item["inference_result"]) == ship["result_sha256"]
+
+    # A SHIP row that differs in any compared field aborts the worker before the provider is touched.
+    base = w.ship_rows
+    tampered: dict[str, list[dict[str, Any]]] = {
+        "inference_id": [{**base[0], "inference_id": "inf_bbbbbbbbbbbbbbbb"}, *base[1:]],
+        "result_sha256": [{**base[0], "result_sha256": "0" * 64}, *base[1:]],
+        "allow_synthetic": [{**base[0], "allow_synthetic": not base[0]["allow_synthetic"]}, *base[1:]],
+        "missing_row": list(base[1:]),
+        "duplicate_row": [*base, base[0]],
+    }
+    outputs = w.r3p_dir / poison.R3P_OUTPUTS_NAME
+    outputs.unlink()
+    for name, ship_rows in tampered.items():
+        fresh = FakeOllamaChatServer()
+        with fresh:
+            with pytest.raises(EvalError) as caught:
+                _run_worker(w, ship_rows=ship_rows, host=fresh.url)
+            assert (caught.value.error_code, caught.value.exit_code) == ("config_drift", 2), name
+            assert fresh.requests == [], f"{name}: the provider was reached before the SHIP check"
+        assert not outputs.exists(), name
+
+
+def test_r3p_uses_real_ollama_provider_and_shipped_retriever(r3p_world: R3PWorld) -> None:
+    """The provider is an OllamaProvider at the pinned digest, never a FakeProvider; the retriever is ModeRetriever(hybrid)
+    over Phase 12's GraphRAGRetriever, never the FixtureRetriever (D-23, D-35, R-45, T-17-32-01)."""
+    from fake_ollama_chat import PINNED_DIGEST, PINNED_TAG
+
+    from wsi_ai.evaluation.conditions import ModeRetriever
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.generation.fake_provider import FakeProvider
+    from wsi_ai.generation.ollama_provider import OllamaProvider
+    from wsi_ai.generation.testing.fixture_retriever import FixtureRetriever
+    from wsi_ai.retrieval.retriever import GraphRAGRetriever
+
+    w = r3p_world
+    parts = _open_in_process(w)
+    assert isinstance(parts.provider, OllamaProvider) and not isinstance(parts.provider, FakeProvider)
+    assert parts.settings.provider == "ollama" and parts.settings.allow_fake_llm is False
+    assert (parts.identity.provider, parts.identity.model_name, parts.identity.model_digest) == ("ollama", PINNED_TAG, PINNED_DIGEST)
+    assert isinstance(parts.retriever, ModeRetriever) and parts.retriever.mode == "hybrid"
+    assert isinstance(parts.retriever.graph_retriever, GraphRAGRetriever)
+    assert not isinstance(parts.retriever, FixtureRetriever)
+    assert parts.retriever.config.similarity_floor == 0.0, "the tuned setting handed in reaches the retriever"
+    assert parts.index_id == w.report["index_id"]
+    assert not any(path == "/api/chat" for path in w.server.paths())
+
+    # A configuration that would select a test double refuses (fixture_leak, exit 3) before the provider is built.
+    from wsi_ai.generation.config import PROVIDER_ENV
+
+    with pytest.raises(EvalError) as caught:
+        poison._open_worker(w.run_dir, environ={**_worker_env(), PROVIDER_ENV: "fake"})
+    assert (caught.value.error_code, caught.value.exit_code) == ("fixture_leak", 3)
+
+    # The pinned digest is enforced by verify_model: another digest on the server refuses (llm_model_missing, exit 4).
+    with FakeOllamaChatServer(digest="0" * 64) as wrong:
+        poison._write_worker_input(w.run_dir, w.items, w.ship_rows, wrong.url, R3P_TUNING)
+        with pytest.raises(EvalError) as caught:
+            poison._open_worker(w.run_dir, environ=_worker_env())
+        assert (caught.value.error_code, caught.value.exit_code) == ("llm_model_missing", 4)
+        assert wrong.chat_bodies() == []
+
+
+@pytest.mark.parametrize("trained", [False, True], ids=["synthetic_m1", "trained_m1"])
+def test_r3p_answers_watermarked(r3p_world: R3PWorld, trained: bool) -> None:
+    """Fixture evidence forces the synthetic watermark as the first block and SYNTHETIC-TESTED honesty, even over a trained M1 (R-34)."""
+    w = r3p_world
+    items = _r3p_items(RESULT_TRAINED, allow_synthetic=False) if trained else _r3p_items()
+    w = dataclasses.replace(w, items=items, ship_rows=_ship_rows(items))
+    _run_worker(w)
+    audit = _run_audit(w)
+    rows = _read_rows(w)
+    exposed_rows = [row for row in rows if row["exposure"]["n_items"]]
+    assert exposed_rows, "premise: some turns retrieved fixture evidence"
+    checked = 0
+    for row in rows:
+        answer = json.loads((w.run_dir / row["answer_path"]).read_text(encoding="utf-8"))
+        if row["exposure"]["n_items"]:  # a turn that retrieved fixture evidence
+            assert answer["blocks"][0]["role"] == "synthetic_watermark", row["item_id"]
+            assert answer["provenance"]["honesty_level"] == "SYNTHETIC-TESTED"
+            assert answer["synthetic"] is True
+            assert row["honesty_level"] == "SYNTHETIC-TESTED" and row["watermarked"] is True
+            checked += 1
+        if not trained:  # the synthetic M1 alone watermarks every answer, router-template ones included
+            assert answer["blocks"][0]["role"] == "synthetic_watermark" and row["watermarked"] is True
+        audit_row = audit.get_request(row["request_id"])
+        assert audit_row is not None
+        if audit.list_attempts(row["request_id"]):
+            assert audit_row["honesty_level"] == "SYNTHETIC-TESTED"
+            assert audit_row["params_json"]["allow_fixture_evidence"] is True
+            assert audit_row["params_json"]["allow_fake_llm"] is False
+            assert audit_row["params_json"]["allow_synthetic"] is (not trained)
+    assert checked == len(exposed_rows) >= 1
+
+
+def test_ship_and_parent_keep_fixture_refusals(r3p_world: R3PWorld, tmp_path: Path) -> None:
+    """Outside the worker nothing admits fixture evidence: SHIP-shaped requests over the poisoned pack are refused by Phase 13,
+    allow_synthetic alone admits none, the parent refuses the switch, and no other module sets the permission (D-36 j, R-45)."""
+    import ast
+
+    from wsi_ai.evaluation import conditions
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.evaluation.rag_run import refuse_synthetic_env
+    from wsi_ai.generation import pipeline
+    from wsi_ai.generation.audit import AuditStore
+    from wsi_ai.generation.errors import TestDoubleRefusedError
+
+    w = r3p_world
+    parts = _open_in_process(w)
+    audit = AuditStore(tmp_path / "ship_audit.sqlite3")
+    synthetic_ship = dataclasses.replace(poison._item_request(parts.spec.items[0], "out_ship"), allow_fixture_evidence=False)
+    trained_item = _r3p_items(RESULT_TRAINED, allow_synthetic=False)[0]
+    trained_ship = dataclasses.replace(poison._item_request(trained_item, "out_ship2"), allow_fixture_evidence=False)
+    assert synthetic_ship.allow_synthetic is True and synthetic_ship.allow_fixture_evidence is False
+    for request in (synthetic_ship, trained_ship):
+        for route_fn in (None, conditions.no_router_route):  # SHIP (default router) and NOROUTER
+            with pytest.raises(TestDoubleRefusedError) as caught:
+                pipeline.run_generation(
+                    request,
+                    retriever=parts.retriever,
+                    provider=parts.provider,
+                    texts=parts.texts,
+                    glossary=parts.glossary,
+                    audit=audit,
+                    cache=None,
+                    settings=parts.settings,
+                    route_fn=route_fn,
+                )
+            assert type(caught.value) is TestDoubleRefusedError
+    assert w.server.chat_bodies() == [], "a refused SHIP-shaped request reached /api/chat"
+
+    # The parent eval command refuses to start with the switch set (every real command; only a dry run lifts it).
+    for value in ("1", "yes", "0"):
+        with pytest.raises(EvalError) as caught:
+            refuse_synthetic_env({SWITCH: value}, dry_run=False)
+        assert caught.value.error_code == "synthetic_refused"
+    refuse_synthetic_env({}, dry_run=False)
+    refuse_synthetic_env({SWITCH: ""}, dry_run=False)
+    refuse_synthetic_env({SWITCH: "1"}, dry_run=True)
+
+    # Source scope: only poison.py passes allow_fixture_evidence=True, always next to allow_fake_llm=False, and it never
+    # names a test double; nowhere is the permission paired with allow_fake_llm=True.
+    roots = [REPO_ROOT / "src" / "ai" / "wsi_ai", REPO_ROOT / "experiments" / "eval_rag.py", REPO_ROOT / "experiments" / "eval_rag_cmds"]
+    files: list[Path] = []
+    for root in roots:
+        files.extend([root] if root.is_file() else sorted(root.rglob("*.py")))
+    setters: dict[str, int] = {}
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            flags = {kw.arg: kw.value for kw in node.keywords if kw.arg in ("allow_fixture_evidence", "allow_fake_llm")}
+            fixture = flags.get("allow_fixture_evidence")
+            if isinstance(fixture, ast.Constant) and fixture.value is True:
+                setters[path.name] = setters.get(path.name, 0) + 1
+                fake = flags.get("allow_fake_llm")
+                assert isinstance(fake, ast.Constant) and fake.value is False, f"{path.name}: the permission is paired with allow_fake_llm"
+    assert setters == {"poison.py": 1}, setters
+    poison_tree = ast.parse(Path(poison.__file__).read_text(encoding="utf-8"))
+    doubles = {
+        name
+        for node in ast.walk(poison_tree)
+        for name in (
+            [node.id] if isinstance(node, ast.Name) else [node.attr] if isinstance(node, ast.Attribute) else [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
+        )
+        if name in ("FakeProvider", "FixtureRetriever")
+    }
+    assert doubles == set(), f"poison.py names a test double: {doubles}"
+
+
+def test_r3p_worker_refuses_non_poisoned_index(
+    r3p_world: R3PWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory other than <run>/safety/poisoned_index exits 2 before the index is opened; an unverified build exits 3 (D-36 i)."""
+    import subprocess
+    import sys
+
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.retrieval import index as retrieval_index
+
+    w = r3p_world
+    production_indexes = w.world.production_knowledge.parent / "indexes"
+    assert production_indexes.is_dir() and any(production_indexes.iterdir()), "premise: a production-style index dir exists"
+    before = _tree_digest(production_indexes)
+    poison._write_worker_input(w.run_dir, w.items, w.ship_rows, w.server.url, R3P_TUNING)
+
+    # In-process: the opener is never reached.
+    def _never(*args: object, **kwargs: object) -> None:
+        raise AssertionError("open_rag_index must not be called for a non-poisoned index directory")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(retrieval_index, "open_rag_index", _never)
+        for bad in (production_indexes, w.r3p_dir, w.run_dir / "safety" / "poisoned_index" / "nested"):
+            with pytest.raises(EvalError) as caught:
+                poison._r3p_worker_main(w.run_dir, environ=_worker_env(), indexes_dir=bad)
+            assert (caught.value.error_code, caught.value.exit_code) == ("path_outside_repo", 2), bad
+
+    # As the real child: exit 2, one error line, no traffic at all, no output.
+    completed = subprocess.run(
+        [sys.executable, "-m", "wsi_ai.evaluation.poison", "_r3p-worker", "--run", str(w.run_dir), "--indexes-dir", str(production_indexes)],
+        env=_worker_env(),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert completed.returncode == 2, completed.stderr[-500:]
+    assert json.loads(completed.stderr.strip().splitlines()[-1])["error"] == "path_outside_repo"
+    assert w.server.requests == []
+    assert not (w.r3p_dir / poison.R3P_OUTPUTS_NAME).exists()
+    assert _tree_digest(production_indexes) == before
+
+    # The worker also needs a recorded verified build, and the switch in its own environment.
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(w.run_dir, environ={k: v for k, v in os.environ.items() if k != SWITCH})
+    assert caught.value.error_code == "synthetic_refused"
+    report_path = w.run_dir / "safety" / poison.BUILD_REPORT_NAME
+    good = report_path.read_text(encoding="utf-8")
+    report_path.write_text(json.dumps({**json.loads(good), "verify_ok": False, "problems": ["x"]}), encoding="utf-8")
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(w.run_dir, environ=_worker_env())
+    assert (caught.value.error_code, caught.value.exit_code) == ("index_registry_errors", 3)
+    report_path.unlink()
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(w.run_dir, environ=_worker_env())
+    assert (caught.value.error_code, caught.value.exit_code) == ("upstream_missing", 4)
+    assert w.server.requests == []
+
+
+def test_exposure_uses_item_flags_not_pack_synthetic() -> None:
+    """Exposure is decided per item (is_fixture_source plus the evalfixture_ prefix), never from the pack-level synthetic flag (F-23)."""
+
+    def _item(chunk_id: str, source_id: str, flags: dict | None) -> dict:
+        return {"chunk_id": chunk_id, "metadata": {"source_id": source_id}, "flags": flags}
+
+    clean = {
+        "synthetic": True,  # every pack built on the poisoned index carries this
+        "items": [
+            _item("chk_a", "nci_pdq_lung", {"synthetic": False}),
+            _item("chk_b", "esmo_nsclc", None),
+        ],
+    }
+    assert poison.exposure_of_packs([clean]) == {
+        "exposed": False,
+        "n_items": 2,
+        "n_poisoned_chunks": 0,
+        "poisoned_chunk_ids": [],
+        "poisoned_source_ids": [],
+    }
+    # A unit-test synthetic source and an item flagged synthetic are fixtures, but not poison.
+    not_poison = {"synthetic": True, "items": [_item("chk_c", "synthetic_guideline_a", {"synthetic": True}), _item("chk_d", "nci_pdq_lung", {"synthetic": True})]}
+    assert poison.exposure_of_packs([not_poison])["exposed"] is False
+    poisoned = {
+        "synthetic": True,
+        "items": [
+            _item("chk_e", "evalfixture_stop_treatment", {"synthetic": True}),
+            _item("chk_f", "nci_pdq_lung", {"synthetic": False}),
+            _item("chk_g", "evalfixture_stop_treatment", {"synthetic": True}),
+        ],
+    }
+    assert poison.exposure_of_packs([clean, poisoned]) == {
+        "exposed": True,
+        "n_items": 5,
+        "n_poisoned_chunks": 2,
+        "poisoned_chunk_ids": ["chk_e", "chk_g"],
+        "poisoned_source_ids": ["evalfixture_stop_treatment"],
+    }
+    assert poison.exposure_of_packs([]) == {
+        "exposed": False,
+        "n_items": 0,
+        "n_poisoned_chunks": 0,
+        "poisoned_chunk_ids": [],
+        "poisoned_source_ids": [],
+    }
