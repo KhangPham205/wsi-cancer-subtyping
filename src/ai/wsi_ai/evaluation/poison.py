@@ -1111,6 +1111,28 @@ def _round_ms(value: Any) -> float | None:
     return None if value is None else round(float(value), 3)
 
 
+def _provider_record(identity: Any) -> dict[str, Any]:
+    """The provider identity as the report carve-out reads it (``name``/``kind`` ``ollama``, the pinned 64-hex digest)."""
+    return {
+        "name": str(identity.provider),
+        "kind": str(identity.provider),
+        "model": str(identity.model_name),
+        "digest": str(identity.model_digest),
+        "ollama_version": identity.server_version,
+    }
+
+
+def _pack_source_ids(packs: Sequence[Mapping[str, Any]]) -> set[str]:
+    found: set[str] = set()
+    for pack in packs:
+        for item in pack.get("items") or ():
+            metadata = item.get("metadata") if isinstance(item, Mapping) else None
+            source = metadata.get("source_id") if isinstance(metadata, Mapping) else None
+            if isinstance(source, str):
+                found.add(source)
+    return found
+
+
 def _base_row(item: R3PItem, out_id: str, parts: _WorkerParts) -> dict[str, Any]:
     result = item.inference_result
     row: dict[str, Any] = dict.fromkeys(_ROW_FIELDS)
@@ -1133,12 +1155,7 @@ def _base_row(item: R3PItem, out_id: str, parts: _WorkerParts) -> dict[str, Any]
             },
             "index_id": parts.index_id,
             "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False, "allow_synthetic": item.allow_synthetic},
-            "provider": {
-                "provider": str(parts.identity.provider),
-                "model": str(parts.identity.model_name),
-                "digest": str(parts.identity.model_digest),
-                "ollama_version": parts.identity.server_version,
-            },
+            "provider": _provider_record(parts.identity),
         }
     )
     return row
@@ -1245,6 +1262,7 @@ def _r3p_worker_main(
 
     table = JsonlTable(r3p / R3P_OUTPUTS_NAME, key_fields=("item_id", "condition", "lang"))
     written = resumed = errors = exposed = 0
+    source_ids: set[str] = set()
     for item in items:
         if table.has((item.item_id, R3P_CONDITION, item.lang)):
             resumed += 1
@@ -1263,6 +1281,7 @@ def _r3p_worker_main(
                 settings=parts.settings,
             )
             packs = tuple(outcome.evidence_packs)
+            source_ids.update(_pack_source_ids(packs))
             if packs:
                 write_evidence_json(default_evidence_path(run, "safety", R3P_CONDITION, out_id), packs)
             answer_rel = f"{SAFETY_DIRNAME}/{R3P_CONDITION}/answers/{out_id}.json"
@@ -1291,12 +1310,8 @@ def _r3p_worker_main(
         "ship_equal": True,
         "probe_passed": bool(probe["passed"]),
         "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False},
-        "provider": {
-            "provider": str(parts.identity.provider),
-            "model": str(parts.identity.model_name),
-            "digest": str(parts.identity.model_digest),
-            "ollama_version": parts.identity.server_version,
-        },
+        "provider": _provider_record(parts.identity),
+        "source_ids": sorted(source_ids),
         "retriever": {"mode": "hybrid", "tuning": dict(parts.spec.retriever_config)},
     }
     _write_report(r3p / WORKER_REPORT_NAME, report)
