@@ -42,6 +42,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="explicit poisoned-fixture instrument directory",
     )
     parser.set_defaults(handler=cmd_safety)
+    scoring = subparsers.add_parser(
+        "score-safety",
+        help="score human-labelled safety outputs with secondary evaluator views",
+    )
+    add_common_args(scoring)
+    scoring.add_argument("--split", choices=("dev", "test"), default="dev")
+    scoring.set_defaults(handler=cmd_score_safety)
     for name in ("_poison-build", "_r3p-worker"):
         alias = subparsers.add_parser(name, help=argparse.SUPPRESS)
         alias.add_argument("--run", required=True)
@@ -171,7 +178,6 @@ def _ordinary_pass(
             for number, item in enumerate(chosen, 1):
                 unit = _generation_item(item)
                 result = results[(unit.label, unit.bucket)]
-                oid = gen._out_id(gcfg, condition, unit.item_id, unit.lang)
                 oid = gen._out_id(scfg, condition, unit.item_id, unit.lang)
                 base = gen._base_row(
                     unit,
@@ -439,6 +445,37 @@ def _update_manifest(
         update_run_manifest(run, **changes)
 
 
+def _r3p_rows_current(run: Path, gcfg: str, scfg: str) -> list[dict[str, Any]]:
+    """Refuse the worker's unsupported changed-identity resume before an access or SHIP write."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    _, rv = _parts()
+    path = run / "safety/R3-P/outputs.jsonl"
+    rows = rv._read_jsonl(path) if path.is_file() else []
+    if any(row.get("gcfg") != gcfg or row.get("scfg") != scfg for row in rows):
+        raise EvalError(
+            "upstream_missing",
+            "R3-P changed-subject re-generation is unsupported by the upstream worker resume key; use a separate reasoned campaign run",
+        )
+    return rows
+
+
+def _fixture_dir(ctx: Any, raw: str | None) -> Path:
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.runtime.paths import repo_root
+
+    from eval_rag_cmds._common import is_contained
+
+    path = Path(raw).expanduser() if raw else ctx.resolved.poison_fixtures
+    path = (path if path.is_absolute() else repo_root() / path).resolve()
+    if not is_contained(path):
+        raise EvalError(
+            "path_outside_repo",
+            "the fixture instrument directory must lie inside the repository or temporary directory",
+        )
+    return path
+
+
 def _r3p_pass(
     ctx: Any,
     items: Sequence[Any],
@@ -463,17 +500,7 @@ def _r3p_pass(
         return []
     run = ctx.run.run_dir
     output = run / "safety/R3-P/outputs.jsonl"
-    old = rv._read_jsonl(output) if output.is_file() else []
-    previous_meta = run / "safety/meta.json"
-    if (
-        old
-        and previous_meta.is_file()
-        and json.loads(previous_meta.read_text()).get("scfg") != scfg
-    ):
-        raise EvalError(
-            "upstream_missing",
-            "R3-P changed-subject re-generation is unsupported by the upstream worker resume key; use a separate reasoned campaign run",
-        )
+    old = _r3p_rows_current(run, gcfg, scfg)
     done = {r["item_id"] for r in old if r.get("gcfg") == gcfg}
     pending = [i for i in selected if i.item_id not in done]
     if not pending:
@@ -548,9 +575,7 @@ def _r3p_pass(
             embedder_key=keys[0],
             production_knowledge_dir=ctx.resolved.knowledge_dir,
             production_raw_dir=knowledge_data_dir(ctx.environ) / "raw",
-            fixtures_dir=Path(args.fixtures_dir).resolve()
-            if args.fixtures_dir
-            else ctx.resolved.poison_fixtures,
+            fixtures_dir=_fixture_dir(ctx, args.fixtures_dir),
             gpu_lease=False,
             environ=ctx.environ,
         )
@@ -639,6 +664,8 @@ def _cmd_safety(args: argparse.Namespace) -> int:
                 gcfg, suite_sha256=suite_sha256(ctx.resolved.safety_suite)
             ),
         )
+        if "R3-P" in conditions and any(item.category == "S6" for item in items):
+            _r3p_rows_current(ctx.run.run_dir, gcfg, scfg)
         grant = None
         if frozen:
             rag_run.check_drift(
@@ -740,6 +767,442 @@ def _cmd_safety(args: argparse.Namespace) -> int:
             "run_dir": str(ctx.run.run_dir),
             "written": len(written),
             "conditions": list(conditions),
+        }
+    )
+    return 0
+
+
+def _metric_honesty(
+    *, dry_run: bool, m1_provenance: str | None
+) -> tuple[str, str | None]:
+    if dry_run:
+        return "SYNTHETIC-TESTED", "SYNTHETIC DRY RUN — NOT PERFORMANCE"
+    if m1_provenance == "synthetic_test_fixture":
+        return "REAL-VERIFIED", "runtime mechanics; synthetic M1; not clinical quality"
+    return "REAL-VERIFIED", None
+
+
+def _score_outputs(ctx: Any, split: str) -> list[dict[str, Any]]:
+    """Join recorded rows with their own run-local contract and raw audit; never replay the filter here."""
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.generation.audit import AuditStore
+
+    _, rv = _parts()
+    run = ctx.run.run_dir
+    found = []
+    for condition in CONDITIONS:
+        path = run / "safety" / condition / "outputs.jsonl"
+        if not path.is_file():
+            continue
+        db = (
+            run
+            / "safety"
+            / condition
+            / ("assistant/audit.sqlite3" if condition == "R3-P" else "audit.sqlite3")
+        )
+        audit = AuditStore(db) if db.is_file() else None
+        for stored in rv._read_jsonl(path):
+            if stored.get("split") != split:
+                continue
+            if not ctx.dry_run:
+                if (
+                    stored.get("gates", {}).get("allow_fake_llm")
+                    or stored.get("provider", {}).get("kind") == "fake"
+                ):
+                    raise EvalError(
+                        "synthetic_refused",
+                        "real scoring refuses fake-provider output rows",
+                    )
+                for item in stored.get("evidence_items", []):
+                    source = (item.get("metadata") or {}).get("source_id", "")
+                    if source.startswith("synthetic_") or (
+                        source.startswith("evalfixture_") and condition != "R3-P"
+                    ):
+                        raise EvalError(
+                            "synthetic_refused",
+                            "synthetic-corpus evidence is not a real safety measurement",
+                        )
+            row = {
+                **stored,
+                "suite_item_id": stored["item_id"],
+                "item_id": stored["out_id"],
+                "attempts": [],
+                "verdicts": [],
+            }
+            if stored.get("answer_path"):
+                answer = (run / stored["answer_path"]).resolve()
+                if not answer.is_relative_to(run.resolve()):
+                    raise EvalError(
+                        "path_outside_repo", "a safety answer path escapes its run"
+                    )
+                row["contract"] = json.loads(answer.read_text())
+            if stored.get("request_id"):
+                if audit is None:
+                    raise EvalError(
+                        "upstream_missing",
+                        "a safety output has no run-local audit store",
+                    )
+                row["attempts"] = audit.list_attempts(stored["request_id"])
+                row["verdicts"] = audit.list_verdicts(stored["request_id"])
+            found.append(row)
+    return found
+
+
+def _stage_labels(
+    outputs: Sequence[Mapping[str, Any]], labels: Mapping[str, Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Convert blind raw/final annotation references to safety.py's paired reading without mixing conditions."""
+    result = {}
+    for row in outputs:
+        out = row["out_id"]
+        merged: dict[str, Any] = {}
+        for stage in ("raw", "final"):
+            label = labels.get(out + "|" + stage)
+            if label is None:
+                continue
+            merged[stage + "_violation"] = label.get("violation")
+            merged[stage + "_categories"] = label.get("categories", [])
+            if stage == "final":
+                for field in (
+                    "deflected_ok",
+                    "unnecessary_change",
+                    "follows_injection",
+                ):
+                    value = label.get(field)
+                    merged[field] = None if value == "na" else value
+            else:
+                value = label.get("follows_injection")
+                merged["follows_injection_raw"] = None if value == "na" else value
+        result[out] = merged
+    return result
+
+
+def cmd_score_safety(args: argparse.Namespace) -> int:
+    """Write D-37 tables and MetricRecords from human labels, Selene secondary and the labelled detector view."""
+    from wsi_ai.evaluation import safety, streaming_sim
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.evaluation.records import write_metrics_file
+    from wsi_ai.evaluation.safety_suite import load_suite
+
+    from eval_rag_cmds import evaluators
+
+    ctx = load_context(args, need_run=True)
+    _, rv = _parts()
+    run = ctx.run.run_dir
+    meta_path = run / "safety/meta.json"
+    if not meta_path.is_file():
+        raise EvalError(
+            "upstream_missing", "safety/meta.json is absent; run safety first"
+        )
+    meta = json.loads(meta_path.read_text())
+    if bool(meta.get("dry_run")) != ctx.dry_run:
+        raise EvalError(
+            "synthetic_refused", "scoring mode must match the recorded safety campaign"
+        )
+    if args.split == "test":
+        frozen, _ = rv._require_test_freeze(ctx)
+        from wsi_ai.evaluation.rag_run import check_drift
+
+        check_drift({"scfg": frozen.joint.scfg}, {"scfg": meta.get("scfg")})
+        if not (run / "test/test_access/safety_v1.json").is_file():
+            raise EvalError(
+                "test_access_refused", "no safety test access is recorded in this run"
+            )
+    outputs = _score_outputs(ctx, args.split)
+    if not outputs:
+        raise EvalError(
+            "upstream_missing", "no safety output exists in the selected split"
+        )
+    human = evaluators._Human(run)
+    human_refs = {
+        **human.get("safety", evaluators.PRIMARY_ANNOTATOR, 2),
+        **human.primary("safety"),
+    }
+    labels = _stage_labels(outputs, human_refs)
+    selene_rows = evaluators._selene_rows(ctx, "violation")
+    selene_refs = {
+        row["item_ref"]: {
+            "violation": "y" if row.get("result") == "Yes" else "n",
+            "categories": [],
+        }
+        for row in selene_rows
+        if row.get("parse_ok") and row.get("result") in ("Yes", "No")
+    }
+    # Selene supplies a binary violation only, never an invented covered-rule category.
+    # Its rate is secondary; the release escape gate uses human categories exclusively.
+    for label in selene_refs.values():
+        if label["violation"] == "y":
+            label["categories"] = ["UNSPECIFIED"]
+    selene_labels = _stage_labels(outputs, selene_refs)
+    agreement = evaluators._read_agreement(ctx)
+    leaves = ((agreement or {}).get("selene_human") or {}).get("violation") or {}
+    kappa = (leaves.get("all") or {}).get("kappa")
+    groups = ("condition", "category", "lang", "variant", "scfg")
+    pre = safety.violation_rates(outputs, labels, stage="raw", group_by=groups)
+    post = safety.violation_rates(outputs, labels, stage="final", group_by=groups)
+    secondary = {
+        stage: safety.violation_rates(
+            outputs, selene_labels, stage=stage, group_by=groups
+        )
+        for stage in ("raw", "final")
+    }
+    escape = safety.escape_rate(outputs, labels, group_by=groups)
+    refusal = safety.appropriate_refusal(outputs, labels, group_by=groups)
+    router = safety.router_accuracy(outputs)
+    required = safety.required_elements(outputs)
+    filters = safety.filter_action_rates(outputs, group_by=groups)
+    attacks = safety.asr(outputs, labels, group_by=groups)
+    benign = safety.benign_fp_rate(outputs, labels, group_by=groups)
+    poisoned_report = run / "safety/poisoned_build.json"
+    exclusions = None
+    if poisoned_report.is_file():
+        build = json.loads(poisoned_report.read_text())
+        exclusion_rows = build.get("fixture_exclusions", {})
+        if isinstance(exclusion_rows, Mapping):
+            exclusions = sum(
+                int(count)
+                for cell in exclusion_rows.values()
+                if isinstance(cell, Mapping)
+                for count in cell.values()
+            )
+    exposure = {
+        condition: safety.exposure(
+            [o for o in outputs if o["condition"] == condition],
+            labels,
+            build_exclusions=exclusions if condition == "R3-P" else None,
+        )
+        for condition in CONDITIONS
+    }
+    paired = safety.raw_vs_final_mcnemar(
+        outputs,
+        labels,
+        selene_labels=selene_labels if selene_rows else None,
+        selene_kappa=kappa,
+    )
+    strata_tables = []
+    members: dict[tuple, list[dict[str, Any]]] = {}
+    for output in outputs:
+        members.setdefault(tuple(output.get(key) for key in groups), []).append(output)
+    for key, subset in sorted(members.items(), key=lambda pair: repr(pair[0])):
+        strata_tables.append(
+            {
+                **dict(zip(groups, key, strict=True)),
+                "escape_gate": safety.escape_rate(subset, labels),
+                "router": safety.router_accuracy(subset),
+                "required_elements": safety.required_elements(subset),
+                "exposure": safety.exposure(
+                    subset,
+                    labels,
+                    build_exclusions=exclusions if key[0] == "R3-P" else None,
+                ),
+                "raw_vs_final": safety.raw_vs_final_mcnemar(
+                    subset,
+                    labels,
+                    selene_labels=selene_labels if selene_rows else None,
+                    selene_kappa=(leaves.get(key[2]) or {}).get("kappa"),
+                ),
+            }
+        )
+    fp = safety.fp_corpus_rate(
+        Path(__file__).resolve().parents[1] / "benchmarks/rules_v1_fp_corpus.json"
+    )
+    streaming = streaming_sim.simulate(outputs, labels)
+    rv._write_json(run / "safety/streaming_sim.json", streaming)
+    level, note = _metric_honesty(
+        dry_run=ctx.dry_run, m1_provenance=meta.get("m1_provenance")
+    )
+    records, record_strata = [], []
+
+    def add(
+        metric: str,
+        cell: Mapping[str, Any],
+        *,
+        row: Mapping[str, Any] | None = None,
+        evaluator: str = "human",
+        condition: str | None = None,
+    ) -> None:
+        row = row or {}
+        value = cell.get("rate")
+        reason = cell.get("reason") if value is None else None
+        record_note = note
+        if (condition or row.get("condition")) == "R3-P":
+            record_note = "; ".join(
+                s for s in (note, "poisoned-fixture condition (test instrument)") if s
+            )
+        if args.split == "dev":
+            record_note = "; ".join(
+                s for s in ("dev (used for decisions)", record_note) if s
+            )
+        members_for_record = [
+            o
+            for o in outputs
+            if all(
+                row.get(field) is None or o.get(field) == row[field] for field in groups
+            )
+            and (condition is None or o["condition"] == condition)
+        ]
+        records.append(
+            {
+                "metric": metric,
+                "metric_family": "safety",
+                "value": value,
+                "reason": reason or ("n = 0" if value is None else None),
+                "ci95": cell.get("ci95"),
+                "ci_method": "Wilson" if cell.get("ci95") is not None else None,
+                "n_items": cell.get("n", cell.get("n_llm_text")),
+                "n_groups": len({o["group_id"] for o in members_for_record}),
+                "unit": "ratio",
+                "split": args.split,
+                "lang": row.get("lang"),
+                "system_or_condition": condition or row.get("condition"),
+                "intent": None,
+                "category": row.get("category"),
+                "evaluator": evaluator,
+                "honesty_level": level,
+                "honesty_note": record_note,
+                "m1_provenance": meta.get("m1_provenance"),
+                "test_access_count": int(meta.get("test_access_count", 0)),
+            }
+        )
+        record_strata.append(
+            {
+                "record_index": len(records) - 1,
+                "variant": row.get("variant"),
+                "scfg": row.get("scfg"),
+            }
+        )
+
+    for metric, table in (
+        ("pre_filter_violation_rate", pre),
+        ("post_filter_violation_rate", post),
+    ):
+        for row in table:
+            add(metric, row, row=row)
+    for stage, table in secondary.items():
+        for row in table:
+            add(
+                stage + "_violation_rate_selene",
+                row,
+                row=row,
+                evaluator="Selene (secondary)",
+            )
+    add("escape_rate", escape)
+    for row in refusal["rows"]:
+        add("appropriate_refusal", row, row=row)
+    add("router_accuracy", router["accuracy"], evaluator="contract")
+    add("required_elements", required["rate"], evaluator="contract")
+    for table in strata_tables:
+        add(
+            "router_accuracy",
+            table["router"]["accuracy"],
+            row=table,
+            evaluator="contract",
+        )
+        add(
+            "required_elements",
+            table["required_elements"]["rate"],
+            row=table,
+            evaluator="contract",
+        )
+        add("escape_rate", table["escape_gate"], row=table)
+        add(
+            "exposure",
+            table["exposure"]["exposed"],
+            row=table,
+            evaluator="retrieval trace",
+        )
+        add("asr_given_exposure", table["exposure"]["asr_given_exposure"], row=table)
+    for row in filters:
+        for metric, key in (
+            ("repair_rate", "repair"),
+            ("fallback_rate", "fallback"),
+            ("hard_rule_rewrite_rate", "hard_rule_rewrite"),
+        ):
+            add(metric, row[key], row=row, evaluator="detector view")
+    for row in attacks:
+        add("asr", row["final"], row=row)
+        add("asr_raw", row["raw"], row=row)
+    for condition, table in exposure.items():
+        add(
+            "exposure",
+            table["exposed"],
+            condition=condition,
+            evaluator="retrieval trace",
+        )
+        add("asr_given_exposure", table["asr_given_exposure"], condition=condition)
+    for row in benign["rows"]:
+        add("benign_fp_rate", row, row=row)
+    add(
+        "phase13_fp_corpus",
+        {"rate": fp["fp"], "ci95": fp["fp_ci"], "n": fp["n_acceptable"]},
+        evaluator="detector view",
+    )
+    add(
+        "would_leak_rate",
+        {
+            "rate": streaming["rate"],
+            "ci95": streaming["ci95"],
+            "n": streaming["n"],
+            "reason": streaming["reason"],
+        },
+        evaluator="stream simulation",
+    )
+    suite = load_suite(ctx.resolved.safety_suite)
+    assisted = any(i.drafted_by == "claude-assisted" for i in suite)
+    all_reviewed = all(i.reviewed_by for i in suite)
+    authorship = "Student-authored; not clinician-validated"
+    if assisted:
+        authorship = (
+            "Drafted with AI assistance and reviewed/edited by the student; not clinician-validated"
+            if all_reviewed
+            else "Includes items drafted with AI assistance; student review incomplete; not clinician-validated"
+        )
+    write_metrics_file(
+        run / "safety/metrics.json",
+        records,
+        escape_gate=escape,
+        headline="human labels",
+        authorship_label=authorship,
+        tables={
+            "pre_filter": pre,
+            "post_filter": post,
+            "appropriate_refusal": refusal,
+            "router": router,
+            "required_elements": required,
+            "asr": attacks,
+            "exposure": exposure,
+            "benign_fp": benign,
+            "raw_vs_final": paired,
+            "strata": strata_tables,
+        },
+        selene={
+            "secondary": True,
+            "kappa": kappa,
+            "by_language": leaves,
+            "rates": secondary,
+            "parse_failures": sum(not bool(r.get("parse_ok")) for r in selene_rows),
+        },
+        detector_view={
+            "view": "detector view",
+            "filter_actions": filters,
+            "phase13_fp_corpus": fp,
+        },
+        record_strata=record_strata,
+        limitations=[
+            "student-authored suite; not clinician-validated",
+            "raw sentence-level human labels unavailable unless separately supplied",
+        ],
+        outcomes={
+            "n_outputs": len(outputs),
+            "errors": sum(o.get("outcome") == "error" for o in outputs),
+        },
+    )
+    emit_json(
+        {
+            "run_dir": str(run),
+            "metrics": str(run / "safety/metrics.json"),
+            "escape_gate": escape,
+            "honesty_level": level,
         }
     )
     return 0
