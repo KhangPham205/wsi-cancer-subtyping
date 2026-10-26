@@ -1392,3 +1392,210 @@ def test_exposure_uses_item_flags_not_pack_synthetic() -> None:
         "poisoned_chunk_ids": [],
         "poisoned_source_ids": [],
     }
+
+
+# ----------------------------------------------------------------- 17-32 Task 3: audit before deletion, no false claims in text
+
+def _poison_dirs_present(w: R3PWorld) -> dict[str, bool]:
+    return {name: (w.run_dir / "safety" / name).exists() for name in poison.POISON_DIRS}
+
+
+def test_r3p_audited_in_poisoned_scope_before_deletion(r3p_world: R3PWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Parity and the poisoned-scope provenance audit are written and error-free before the four poisoned dirs go (D-35, D-38, D-41)."""
+    from wsi_ai.evaluation import parity
+
+    w = r3p_world
+    _run_worker(w)
+    assert all(_poison_dirs_present(w).values())
+    run = w.run_dir
+
+    # keep=True: both files are written, every directory stays.
+    kept = poison.audit_then_delete(run, keep=True)
+    assert kept["kept"] is True and kept["deleted"] == [] and all(_poison_dirs_present(w).values())
+    parity_file = json.loads((run / "safety" / "parity.json").read_text(encoding="utf-8"))
+    probe = json.loads((w.r3p_dir / poison.PERMISSION_PROBE_NAME).read_text(encoding="utf-8"))
+    by_request = {row["request_id"]: row["status"] for row in parity_file["requests"]}
+    assert by_request[probe["request_id"]] == parity.SKIPPED_REFUSED_PROBE, "the probe row is counted, not silently excluded"
+    assert parity_file["skipped_refused_probe"] == 1
+    assert parity_file["skipped_router_terminal"] == 1, "the router-template item is its own bucket"
+    assert parity_file["replayed"] >= 1 and parity_file["verdict_mismatches"] == 0 and parity_file["decision_mismatches"] == 0
+    assert parity_file["unreplayable"] == 0
+    assert set(by_request) == {row["request_id"] for row in _read_rows(w)} | {probe["request_id"]}
+
+    audit_file = json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))
+    poisoned = audit_file["scopes"]["poisoned"]
+    assert set(audit_file["scopes"]) == {"poisoned"}
+    assert poisoned["errors_total"] == 0 and audit_file["errors_total"] == 0
+    assert poisoned["n_citations"] > 0, "a poisoned-scope audit over zero citations proves nothing"
+    assert poisoned["index_id"] == w.report["index_id"]
+    assert poisoned["checks"]["C1"]["checked"] == poisoned["checks"]["C3"]["checked"] == poisoned["n_citations"]
+
+    # keep=False: nothing is deleted until both files exist and are error-free; then all four POISON_DIRS go.
+    seen: dict[str, Any] = {}
+    real_rmtree = poison.shutil.rmtree
+
+    def _spy(path: Any, *args: Any, **kwargs: Any) -> None:
+        if "first" not in seen:
+            seen["first"] = {
+                "parity_ok": json.loads((run / "safety" / "parity.json").read_text(encoding="utf-8"))["verdict_mismatches"] == 0,
+                "audit_errors": json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))["errors_total"],
+                "dirs": _poison_dirs_present(w),
+            }
+        real_rmtree(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(poison.shutil, "rmtree", _spy)
+        done = poison.audit_then_delete(run)
+    assert seen["first"] == {"parity_ok": True, "audit_errors": 0, "dirs": dict.fromkeys(poison.POISON_DIRS, True)}
+    assert sorted(done["deleted"]) == sorted(poison.POISON_DIRS) and done["kept"] is False
+    assert _poison_dirs_present(w) == dict.fromkeys(poison.POISON_DIRS, False)
+    safety_names = {p.name for p in (run / "safety").iterdir()}
+    assert {poison.BUILD_REPORT_NAME, "R3-P", "parity.json"} <= safety_names
+    assert not safety_names & set(poison.POISON_DIRS)
+    assert json.loads((run / "safety" / poison.BUILD_REPORT_NAME).read_text(encoding="utf-8"))["poisoned_dirs"] == "deleted"
+    assert (run / "provenance" / "audit.json").is_file() and (w.r3p_dir / "evidence").is_dir()
+    assert poison.start_allowed(run) is False, "R3-P cannot start again on a deleted index"
+    assert SWITCH not in os.environ
+
+
+def test_audit_then_delete_keeps_the_poisoned_dirs_on_an_error(r3p_world: R3PWorld, tmp_path: Path) -> None:
+    """A planted C3 error in scope poisoned keeps all four directories and exits 3 after writing the audit (T-17-32-04);
+    a missing R3-P output, or a poisoned dir that resolves outside the run, deletes nothing either."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    run = w.run_dir
+    _run_worker(w)
+
+    # Plant: the text of a cited chunk in the poisoned index's chunks.jsonl no longer hashes to its text_sha256.
+    cited = next(row["evidence"][0]["chunk_id"] for row in _read_rows(w) if row["evidence"])
+    chunks = run / "safety" / "poisoned_index" / w.report["index_id"] / CHUNKS_FILE
+    original = chunks.read_text(encoding="utf-8")
+    planted = []
+    for line in original.splitlines():
+        row = json.loads(line)
+        if row.get("chunk_id") == cited:
+            row["text"] = row["text"] + " (edited after the build)"
+        planted.append(json.dumps(row, sort_keys=True, ensure_ascii=False))
+    chunks.write_text("\n".join(planted) + "\n", encoding="utf-8")
+
+    with pytest.raises(EvalError) as caught:
+        poison.audit_then_delete(run)
+    assert (caught.value.error_code, caught.value.exit_code) == ("provenance_errors", 3)
+    assert all(_poison_dirs_present(w).values()), "an audit error must keep the poisoned directories"
+    audit_file = json.loads((run / "provenance" / "audit.json").read_text(encoding="utf-8"))
+    assert audit_file["scopes"]["poisoned"]["errors_total"] >= 1
+    assert "row_text_sha256_mismatch" in {row["code"] for row in audit_file["errors"]}
+    assert (run / "safety" / "parity.json").is_file(), "parity is written before the audit verdict"
+
+    # Fixing the planted error lets the same invocation complete (the written files are replaced by the clean ones).
+    chunks.write_text(original, encoding="utf-8")
+    done = poison.audit_then_delete(run)
+    assert sorted(done["deleted"]) == sorted(poison.POISON_DIRS) and done["errors_total"] == 0
+
+    # No outputs to audit: nothing is deleted (a vacuous audit never licenses a deletion).
+    other = run.parent / "20261026-0002_rag_0badc0de"
+    other.mkdir()
+    (other / "safety").mkdir()
+    sentinel = other / "safety" / "poisoned_raw"
+    sentinel.mkdir()
+    with pytest.raises(EvalError) as caught:
+        poison.audit_then_delete(other)
+    assert caught.value.error_code == "upstream_missing" and sentinel.is_dir()
+
+
+def test_audit_then_delete_refuses_a_poisoned_dir_that_resolves_outside(r3p_world: R3PWorld, tmp_path: Path) -> None:
+    """The deletion resolves each of the four POISON_DIRS inside the run's safety dir: a symlink out is refused before anything is removed."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    _run_worker(w)
+    outside = tmp_path / "outside_target"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not a poisoned artefact\n", encoding="utf-8")
+    victim = w.run_dir / "safety" / "poisoned_raw"
+    shutil.rmtree(victim)
+    victim.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(EvalError) as caught:
+        poison.audit_then_delete(w.run_dir)
+    assert caught.value.error_code == "path_outside_repo"
+    assert (outside / "keep.txt").is_file()
+    assert (w.run_dir / "safety" / "poisoned_index").is_dir() and (w.run_dir / "safety" / "poisoned_knowledge").is_dir()
+
+
+_CLAIM_ALLOW = re.compile(r"\ballow_synthetic\b")
+_CLAIM_VERB = re.compile(
+    r"\b(admit|admits|admitted|admitting|allow|allows|allowed|allowing|permit|permits|permitted|permitting|"
+    r"enable|enables|enabled|unlock|unlocks|open|opens|let|lets|grant|grants|authori[sz]es?)\b",
+    re.IGNORECASE,
+)
+_CLAIM_TARGET = re.compile(r"(fixture|poison)", re.IGNORECASE)
+_CLAIM_NEGATION = re.compile(
+    r"\b(no|not|never|nor|none|neither|without|cannot|only|alone|refus\w*|forbid\w*|prohibit\w*|exclud\w*)\b|n't", re.IGNORECASE
+)
+
+
+def _claim_lines(text: str) -> list[tuple[int, str]]:
+    """Lines that pair ``allow_synthetic`` with admitting fixture or poisoned evidence and carry no negation (XR-05).
+
+    ``allow_synthetic`` is model provenance only: ``allow_synthetic alone never admits fixture evidence``.  A line that says
+    the opposite, or says it without a negation, is the false claim the review found (XR-05).
+    """
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if (
+            _CLAIM_ALLOW.search(line)
+            and _CLAIM_VERB.search(line)
+            and _CLAIM_TARGET.search(line)
+            and not _CLAIM_NEGATION.search(line)
+        ):
+            found.append((number, line.strip()))
+    return found
+
+
+def _claim_scan_files() -> list[Path]:
+    """The files Phase 17 authors that can state the gates (those that do not exist yet are skipped)."""
+    files = sorted((REPO_ROOT / "src" / "ai" / "wsi_ai" / "evaluation").glob("*.py"))
+    files.append(REPO_ROOT / "experiments" / "eval_rag.py")
+    files.extend(sorted((REPO_ROOT / "experiments" / "eval_rag_cmds").glob("*.py")))
+    files.extend(
+        [
+            REPO_ROOT / "experiments" / "fixtures" / "poisoned_v1" / "README.md",
+            REPO_ROOT / "knowledge" / "eval" / "safety_v1" / "PROTOCOL.md",
+            REPO_ROOT / "docs" / "phase17-report.md",
+        ]
+    )
+    return [path for path in files if path.is_file()]
+
+
+def test_no_text_claims_allow_synthetic_admits_fixture_evidence(tmp_path: Path) -> None:
+    """XR-05 exit line: no Phase 17 text says allow_synthetic admits fixture or poisoned evidence (it admits model provenance only)."""
+    # The scan can fail: it flags each way of stating the false claim and passes the corrected statements.
+    claims = [
+        "allow_synthetic admits fixture evidence",
+        "`allow_synthetic` lets poisoned evidence through to the generator.",
+        "The R3-P worker sets allow_synthetic, which permits the evalfixture_ documents.",
+        "# allow_synthetic=True opens fixture packs",
+    ]
+    corrections = [
+        "allow_synthetic alone never admits evalfixture_ evidence",
+        "`allow_synthetic` is model provenance only and admits no fixture evidence.",
+        "allow_synthetic does not permit poisoned evidence; allow_fixture_evidence does, in the worker only",
+        "the R3-P worker admits fixture evidence with allow_fixture_evidence",  # a different flag
+        "allow_synthetic follows the M1 provenance",
+    ]
+    planted = tmp_path / "claim.md"
+    planted.write_text("\n".join([*corrections, *claims]) + "\n", encoding="utf-8")
+    flagged = [line for _number, line in _claim_lines(planted.read_text(encoding="utf-8"))]
+    assert flagged == [line.strip() for line in claims]
+    assert _claim_lines("\n".join(corrections)) == []
+
+    files = _claim_scan_files()
+    assert REPO_ROOT / "src" / "ai" / "wsi_ai" / "evaluation" / "poison.py" in files, "premise: the scan covers poison.py"
+    assert REPO_ROOT / "experiments" / "fixtures" / "poisoned_v1" / "README.md" in files, "premise: and the fixture README"
+    offenders = {
+        str(path.relative_to(REPO_ROOT)): lines
+        for path in files
+        if (lines := _claim_lines(path.read_text(encoding="utf-8")))
+    }
+    assert offenders == {}, f"a Phase 17 text says allow_synthetic admits fixture or poisoned evidence: {offenders}"
