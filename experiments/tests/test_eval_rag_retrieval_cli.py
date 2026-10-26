@@ -1536,6 +1536,253 @@ def _labels(run_dir: Path, task: str, round_number: int) -> Path:
     return run_dir / "human" / f"labels_{task}_round{round_number}.jsonl"
 
 
+# --------------------------------------------------------------------------- freeze (17-12 task 2)
+FROZEN_REL = "experiments/configs/eval_protocol_rag.frozen.json"
+PROPOSED = {"t_vi": 0.81, "t_en": 0.93, "n_vi": 12, "n_en": 14, "n_skipped": 0, "method": "synthetic_test", "n_cjk_excluded": 0, "basis": "dev"}
+SYNTHETIC_TUNING_SCHEMA = "rag-retrieval-tuning/1.0"
+
+
+def _hand_tuning(world: RagWorld, run_dir: Path, **changes: object) -> Path:
+    """A synthetic ``retrieval/tuning.json`` in the shape ``tune --apply`` writes (the fields ``freeze`` reads), keeping the defaults."""
+    doc: dict = {
+        "schema": SYNTHETIC_TUNING_SCHEMA,
+        "split": "dev",
+        "index_id": world.index_id,
+        "decision": "keep_default",
+        "adopted": {"tau": 0.4, "w_kg": 0.7, "k_vec": 20},
+        "challenger": {"decision": "not_run", "reason": "no_challenger_index"},
+        "all_judged": True,
+        "dry_run": True,
+    }
+    doc.update(changes)
+    path = run_dir / "retrieval" / "tuning.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _dev_metrics(run_dir: Path, proposed: dict | None = PROPOSED, *, split: str = "dev") -> Path:
+    """A synthetic dev ``generation/metrics.json`` with the fields 17-23's ``score-generation`` writes and ``freeze --stage joint`` reads."""
+    doc = {
+        "schema": "metric-records/1.0",
+        "split": split,
+        "dry_run": True,
+        "language_adherence": {"thresholds_proposed": proposed, "thresholds_proposed_reason": None},
+    }
+    path = run_dir / "generation" / "metrics.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _freeze(world: RagWorld, runs: Path, run_dir: Path, stage: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    return cli(world, runs, "freeze", "--run", str(run_dir), "--stage", stage, *extra, DRY)
+
+
+def _frozen_bytes(world: RagWorld) -> bytes | None:
+    return world.frozen_path.read_bytes() if world.frozen_path.exists() else None
+
+
+def _real_tuning(world: RagWorld, runs: Path) -> Path:
+    """A dev run with the real ``tune`` and ``tune --apply`` outputs over the world's complete synthetic qrels."""
+    run_dir = _dev_run(world, runs)
+    assert cli(world, runs, *_tune_args(run_dir)).returncode == 0
+    applied = cli(world, runs, *_tune_args(run_dir, "--apply"))
+    assert applied.returncode == 0, applied.stderr
+    assert _json(run_dir / "retrieval" / "tuning.json")["all_judged"] is True
+    return run_dir
+
+
+def test_freeze_check_writes_nothing(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _real_tuning(world, runs)
+    checked = _freeze(world, runs, run_dir, "retrieval", "--check")
+    assert checked.returncode == 0, checked.stderr
+    printed = json.loads(checked.stdout)
+    assert printed["stage"] == "retrieval" and printed["check"] is True and printed["written"] is False
+    block = printed["candidate"]
+    assert set(block) == {"rcfg", "rcfg_payload", "tuned_params", "embedder", "frozen_at"}
+    assert re.fullmatch(r"rcfg_[0-9a-f]{16}", block["rcfg"]) and block["rcfg_payload"]["index_id"] == world.index_id
+    assert block["tuned_params"] == {"tau": 0.4, "w_kg": 0.7, "k_vec": 20} and set(block["embedder"]) == {"model", "digest"}
+    assert not world.frozen_path.exists(), "--check writes no freeze file"
+
+    written = _freeze(world, runs, run_dir, "retrieval")
+    assert written.returncode == 0, written.stderr
+    assert json.loads(written.stdout)["written"] is True
+    frozen = load_rag_frozen(world.frozen_path).frozen
+    assert frozen.joint is None and frozen.retrieval is not None
+    assert frozen.retrieval.rcfg == block["rcfg"] and frozen.retrieval.tuned_params == block["tuned_params"]
+    before = _frozen_bytes(world)
+    again = _freeze(world, runs, run_dir, "retrieval", "--check")
+    assert again.returncode == 0 and json.loads(again.stdout)["candidate"]["rcfg"] == block["rcfg"]
+    assert _frozen_bytes(world) == before, "--check leaves an existing freeze file byte-identical"
+    assert commit_state(world.frozen_path) == "untracked", "freeze never runs git"
+
+    # a dev run follows the freeze file: the R3 rows carry exactly the frozen retrieval rcfg
+    write_synthetic_m1_sources(run_dir)
+    retrieved = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R3", DRY)
+    assert retrieved.returncode == 0, retrieved.stderr
+    assert _json(run_dir / "retrieval" / "meta.json")["splits"]["dev"]["fingerprints"]["R3"] == frozen.retrieval.rcfg
+
+
+def test_freeze_retrieval_requires_dev_tuning_decision(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    missing = _freeze(world, runs, run_dir, "retrieval")
+    assert missing.returncode == 2 and stderr_error(missing)["error"] == "protocol_not_frozen" and "tune" in stderr_error(missing)["message"]
+    _hand_tuning(world, run_dir, all_judged=False)
+    unjudged = _freeze(world, runs, run_dir, "retrieval")
+    assert unjudged.returncode == 2 and stderr_error(unjudged)["error"] == "unjudged_pool"
+    _hand_tuning(world, run_dir, decision="undecided")
+    undecided = _freeze(world, runs, run_dir, "retrieval")
+    assert undecided.returncode == 2 and stderr_error(undecided)["error"] == "protocol_not_frozen"
+    _hand_tuning(world, run_dir, index_id="idx_" + "0" * 16)
+    stale = _freeze(world, runs, run_dir, "retrieval")
+    assert stale.returncode == 2 and stderr_error(stale)["error"] == "config_drift", "a tuning over another index is stale"
+    assert not world.frozen_path.exists()
+
+    # a modified protocol is refused before anything is read
+    _hand_tuning(world, run_dir)
+    original = world.protocol_path.read_text(encoding="utf-8")
+    world.protocol_path.write_text(original + "# edited\n", encoding="utf-8")
+    refused = _freeze(world, runs, run_dir, "retrieval")
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "protocol_not_frozen" and "modified" in stderr_error(refused)["message"]
+    world.protocol_path.write_text(original, encoding="utf-8")
+    ok = _freeze(world, runs, run_dir, "retrieval")
+    assert ok.returncode == 0, ok.stderr
+    assert load_rag_frozen(world.frozen_path).frozen.retrieval.tuned_params == {"tau": 0.4, "w_kg": 0.7, "k_vec": 20}
+
+    # an adopted combination is what gets frozen
+    _hand_tuning(world, run_dir, decision="adopt", adopted={"tau": 0.0, "w_kg": 0.5, "k_vec": 20})
+    adopted = _freeze(world, runs, run_dir, "retrieval")
+    assert adopted.returncode == 0, adopted.stderr
+    assert load_rag_frozen(world.frozen_path).frozen.retrieval.tuned_params == {"tau": 0.0, "w_kg": 0.5, "k_vec": 20}
+
+
+def _frozen_retrieval_world(world: RagWorld, runs: Path) -> Path:
+    """A dev run with a hand tuning and a committed retrieval-only freeze (the state before the joint freeze)."""
+    run_dir = _dev_run(world, runs)
+    _hand_tuning(world, run_dir)
+    done = _freeze(world, runs, run_dir, "retrieval")
+    assert done.returncode == 0, done.stderr
+    _commit(world, "retrieval freeze")
+    return run_dir
+
+
+def test_rcfg_changed_needs_reason_recorded_as_deviation(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _frozen_retrieval_world(world, runs)
+    _dev_metrics(run_dir)
+
+    # without drift the joint freeze needs no reason and keeps rcfg
+    clean = _freeze(world, runs, run_dir, "joint", "--check")
+    assert clean.returncode == 0, clean.stderr
+    candidate = json.loads(clean.stdout)
+    retrieval = load_rag_frozen(world.frozen_path).frozen.retrieval
+    assert candidate["rcfg_changed"] is False and candidate["candidate"]["rcfg"] == retrieval.rcfg
+    assert candidate["candidate"]["rcfg_changed_reason"] is None and candidate["candidate"]["language_adherence_thresholds"] == PROPOSED
+
+    # a changed w_kg (the retrieval block edited and committed) is config_drift without a reason
+    document = json.loads(world.frozen_path.read_text(encoding="utf-8"))
+    document["retrieval"]["tuned_params"]["w_kg"] = 0.9
+    world.frozen_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    _commit(world, "w_kg changed after the retrieval freeze")
+    before = _frozen_bytes(world)
+    drift = _freeze(world, runs, run_dir, "joint")
+    assert drift.returncode == 2, drift.stderr
+    error = stderr_error(drift)
+    assert error["error"] == "config_drift" and retrieval.rcfg in error["message"] and "--rcfg-changed-reason" in error["message"]
+    assert _frozen_bytes(world) == before and json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))["deviations"] == []
+    short = _freeze(world, runs, run_dir, "joint", "--rcfg-changed-reason", "too short")
+    assert short.returncode == 2 and stderr_error(short)["error"] == "usage"
+
+    reason = "w_kg moved to 0.9 after the adoption review"
+    done = _freeze(world, runs, run_dir, "joint", "--rcfg-changed-reason", reason)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["rcfg_changed"] is True
+    frozen = load_rag_frozen(world.frozen_path).frozen
+    joint = frozen.joint
+    assert joint is not None and joint.rcfg != retrieval.rcfg and joint.rcfg_changed_reason == reason
+    assert joint.gcfg_payload["rcfg"] == joint.rcfg, "gcfg is fixed over the rcfg that is now frozen"
+    assert re.fullmatch(r"gcfg_[0-9a-f]{16}", joint.gcfg) and re.fullmatch(r"scfg_[0-9a-f]{16}", joint.scfg)
+    assert joint.language_adherence_thresholds == PROPOSED and {"t_vi", "t_en"} <= set(joint.language_adherence_thresholds)
+    assert frozen.retrieval.rcfg == retrieval.rcfg and frozen.retrieval.tuned_params["w_kg"] == 0.9, "the retrieval block is not rewritten"
+    assert joint_subject("rag_gold_v1", frozen, "0" * 64)["rcfg"] == joint.rcfg
+    manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert [d["deviation"] for d in manifest["deviations"]] == ["rcfg_changed_after_retrieval_freeze"]
+    assert manifest["deviations"][0]["reason"] == reason and manifest["deviations"][0]["joint_rcfg"] == joint.rcfg
+
+
+def test_freeze_joint_inputs_and_gates(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """The joint stage needs the committed retrieval block and the dev thresholds, and reads nothing from a test file."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    none = _freeze(world, runs, run_dir, "joint")
+    assert none.returncode == 2 and stderr_error(none)["error"] == "protocol_not_frozen" and "retrieval" in stderr_error(none)["message"]
+    _hand_tuning(world, run_dir)
+    assert _freeze(world, runs, run_dir, "retrieval").returncode == 0
+    uncommitted = _freeze(world, runs, run_dir, "joint")
+    assert uncommitted.returncode == 2 and stderr_error(uncommitted)["error"] == "protocol_not_frozen" and "untracked" in stderr_error(uncommitted)["message"]
+    _commit(world, "retrieval freeze")
+    for label, prepare in (
+        ("no metrics file", lambda: None),
+        ("no thresholds", lambda: _dev_metrics(run_dir, None)),
+        ("no t_en", lambda: _dev_metrics(run_dir, {"t_vi": 0.8})),
+        ("a test metrics file", lambda: _dev_metrics(run_dir, split="test")),
+    ):
+        prepare()
+        refused = _freeze(world, runs, run_dir, "joint")
+        assert refused.returncode == 4, (label, refused.stderr)
+        error = stderr_error(refused)
+        assert error["error"] == "upstream_missing" and "score-generation" in error["message"], (label, error)
+    assert load_rag_frozen(world.frozen_path).frozen.joint is None
+    _dev_metrics(run_dir)
+    ok = _freeze(world, runs, run_dir, "joint")
+    assert ok.returncode == 0, ok.stderr
+    assert load_rag_frozen(world.frozen_path).frozen.joint.language_adherence_thresholds == PROPOSED
+    _commit(world, "joint freeze")
+    campaign = cli(world, runs, "init", "--kind", "rag", DRY)
+    assert campaign.returncode == 0, campaign.stderr
+    on_rag = _freeze(world, runs, Path(json.loads(campaign.stdout)["run_dir"]), "joint", "--check")
+    assert on_rag.returncode == 2 and stderr_error(on_rag)["error"] == "usage", "freeze takes the dev run"
+
+
+def test_freeze_joint_refused_after_test_access(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs = tmp_path / "runs"
+    dev = _frozen_retrieval_world(world, runs)
+    _dev_metrics(dev)
+    assert _freeze(world, runs, dev, "joint").returncode == 0
+    _commit(world, "joint freeze")
+    frozen_before = _frozen_bytes(world)
+
+    # a safety_v1 lock that shows an access refuses the joint freeze as well
+    lock = world.eval_locks_dir / "safety_v1" / ("0" * 64 + ".json")
+    lock.parent.mkdir(parents=True)
+    lock.write_text(json.dumps({"access_count": 1}), encoding="utf-8")
+    safety = _freeze(world, runs, dev, "joint")
+    assert safety.returncode == 2 and stderr_error(safety)["error"] == "test_access_refused" and "safety_v1" in stderr_error(safety)["message"]
+    lock.unlink()
+    assert _freeze(world, runs, dev, "joint", "--check").returncode == 0, "no access recorded: the stage is open"
+
+    rag = _init(world, runs, "rag")
+    write_synthetic_m1_sources(rag)
+    taken = cli(world, runs, "retrieve", "--run", str(rag), "--split", "test", DRY)
+    assert taken.returncode == 0 and json.loads(taken.stdout)["test_access_count"] == 1, taken.stderr
+    for extra in ((), ("--check",)):
+        refused = _freeze(world, runs, dev, "joint", *extra)
+        assert refused.returncode == 2, refused.stderr
+        error = stderr_error(refused)
+        assert error["error"] == "test_access_refused" and "rag_gold_v1" in error["message"] and "precede" in error["message"]
+    assert _frozen_bytes(world) == frozen_before
+    locks = sorted(world.eval_locks_dir.rglob("*.json"))
+    assert [json.loads(p.read_text(encoding="utf-8"))["access_count"] for p in locks] == [1]
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
