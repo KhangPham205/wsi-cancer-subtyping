@@ -9,6 +9,7 @@ reads or writes the project's ``data/`` tree.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 from wsi_ai.evaluation.testing.gen_world import (
     SYNTHETIC_MODEL_ID,
+    TRAINED_MODEL_ID,
     GenWorld,
     build_gen_world,
 )
@@ -144,3 +146,135 @@ def test_generate_runs_parity_at_end(gen_world: GenWorld, tmp_path: Path) -> Non
     request_ids = {row["request_id"] for row in read_rows(run_dir, "R3")}
     assert {r["request_id"] for r in report["requests"]} == request_ids and report["n_requests"] == 10
     assert report["replayed"] + sum(report[k] for k in ("skipped_router_terminal", "skipped_refused_probe", "skipped_no_llm_call")) == 10
+
+
+# --------------------------------------------------------------------------- select-m1 rules (17-22 task 2)
+def chosen(run_dir: Path) -> dict:
+    """The parsed ``m1_sources.json`` of a run."""
+    return json.loads((run_dir / "m1_sources.json").read_text(encoding="utf-8"))
+
+
+def test_select_m1_refuses_test_partition_slide(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    refused = select_m1(gen_world, runs, run_dir, "--slide-id", "GEN-TEST-01", model_id=TRAINED_MODEL_ID)
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "test_slide_refused"
+    assert not (run_dir / "m1_sources.json").exists(), "a refusal writes nothing"
+    # A slide that is not in the cohort CSV is refused too, unless a synthetic model takes the CMU-1 benchmark slide.
+    unknown = select_m1(gen_world, runs, run_dir, "--slide-id", "CMU-1", model_id=TRAINED_MODEL_ID)
+    assert unknown.returncode == 2 and stderr_error(unknown)["error"] == "test_slide_refused"
+    gen_world.add_result("CMU-1", model_id=SYNTHETIC_MODEL_ID, predicted="LUAD", confidence=0.66)
+    cmu = select_m1(gen_world, runs, run_dir, "--slide-id", "CMU-1", "--allow-synthetic-m1")
+    assert cmu.returncode == 0, cmu.stderr
+    assert chosen(run_dir)["buckets"]["LUAD"]["high"]["slide_id"] == "CMU-1"
+    # Without --slide-id the test-slide results (the most confident of the world) are never candidates.
+    runs2 = tmp_path / "runs2"  # a run id has minute resolution: a second run of the same config needs its own runs directory
+    run2 = init_run(gen_world, runs2)
+    ok = select_m1(gen_world, runs2, run2, model_id=TRAINED_MODEL_ID)
+    assert ok.returncode == 0, ok.stderr
+    slides = {entry["slide_id"] for label in chosen(run2)["buckets"].values() for key, entry in label.items() if key != "reasons" and entry}
+    assert slides and not (slides & set(gen_world.test_slides))
+
+
+def test_select_m1_blocked_without_trained_model(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    synthetic_only = select_m1(gen_world, runs, run_dir)  # the registered model is a synthetic_test_fixture, no flag
+    assert synthetic_only.returncode == 2 and stderr_error(synthetic_only)["error"] == "no_trained_model"
+    unregistered = select_m1(gen_world, runs, run_dir, model_id="no_such_model")
+    assert unregistered.returncode == 2 and stderr_error(unregistered)["error"] == "no_trained_model"
+    assert not (run_dir / "m1_sources.json").exists()
+    flagged = select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1")
+    assert flagged.returncode == 0, flagged.stderr
+    assert chosen(run_dir)["m1_provenance"] == "synthetic_test_fixture"
+    runs2 = tmp_path / "runs2"
+    trained = init_run(gen_world, runs2)
+    assert select_m1(gen_world, runs2, trained, model_id=TRAINED_MODEL_ID).returncode == 0
+    assert chosen(trained)["m1_provenance"] == "trained_on_labeled_data"
+
+
+def test_select_m1_buckets_high_low_mispredicted_and_na(gen_world: GenWorld, tmp_path: Path) -> None:
+    from wsi_ai.inference.results import load_inference_result, model_confidence
+
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    selected = select_m1(gen_world, runs, run_dir, model_id=TRAINED_MODEL_ID)
+    assert selected.returncode == 0, selected.stderr
+    buckets = chosen(run_dir)["buckets"]
+    expected = {
+        ("LUAD", "high"): "GEN-DEV-01",  # not the stale 0.97 result and not the 0.99 test slide
+        ("LUAD", "low"): "GEN-DEV-02",
+        ("LUAD", "mispredicted"): "GEN-DEV-05",  # true LUAD, predicted LUSC
+        ("LUSC", "high"): "GEN-DEV-03",
+        ("LUSC", "low"): "GEN-DEV-04",
+    }
+    for (label, bucket), slide in expected.items():
+        entry = buckets[label][bucket]
+        assert entry["slide_id"] == slide, (label, bucket)
+        result = load_inference_result(gen_world.processed_dir, slide, entry["inference_id"])
+        assert result is not None
+        assert (entry["value"], entry["calibrated"]) == model_confidence(result), "the confidence is read through model_confidence only"
+    assert buckets["LUAD"]["high"]["predicted_class"] == "LUAD" and buckets["LUAD"]["mispredicted"]["predicted_class"] == "LUSC"
+    # No LUSC slide was predicted LUAD: nothing is fabricated, the bucket is null with a reason.
+    assert buckets["LUSC"]["mispredicted"] is None and buckets["LUSC"]["reasons"] == {"mispredicted": "not_available"}
+    assert buckets["LUAD"]["reasons"] == {}
+
+
+def test_select_m1_requires_current_pipeline_version(gen_world: GenWorld, tmp_path: Path) -> None:
+    from wsi_ai.inference.results import INFERENCE_PIPELINE_VERSION
+
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    selected = select_m1(gen_world, runs, run_dir, model_id=TRAINED_MODEL_ID)
+    assert selected.returncode == 0, selected.stderr
+    printed = json.loads(selected.stdout)
+    assert printed["skipped"] == {"stale_pipeline_version": 1}, "the 1.0.0 result of GEN-DEV-06 is skipped, not chosen"
+    entries = [e for label in chosen(run_dir)["buckets"].values() for k, e in label.items() if k != "reasons" and e]
+    assert all(e["pipeline_version"] == INFERENCE_PIPELINE_VERSION for e in entries)
+    assert "GEN-DEV-06" not in {e["slide_id"] for e in entries}
+
+
+def test_m1_sources_written_to_run_dir_not_config(gen_world: GenWorld, tmp_path: Path) -> None:
+    config_before = gen_world.world.config_path.read_bytes()
+    runs = tmp_path / "runs"
+    run_dir = init_run(gen_world, runs)
+    selected = select_m1(gen_world, runs, run_dir, model_id=TRAINED_MODEL_ID)
+    assert selected.returncode == 0, selected.stderr
+    sources = run_dir / "m1_sources.json"
+    assert chosen(run_dir)["schema"] == "m1-sources/1.0" and "inf_" in sources.read_text(encoding="utf-8")
+    manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["m1_sources_sha256"] == hashlib.sha256(sources.read_bytes()).hexdigest()
+    assert manifest["m1_provenance"] == "trained_on_labeled_data"
+    assert manifest["status"] == "running" and manifest["kind"] == "ragdev", "the manifest is updated, not replaced"
+    assert "inf_" not in json.dumps(manifest) and "GEN-DEV" not in json.dumps(manifest), "only the sha256 and the provenance reach the manifest"
+    assert gen_world.world.config_path.read_bytes() == config_before and b"inf_" not in config_before
+    assert json.loads(selected.stdout)["m1_sources_sha256"] == manifest["m1_sources_sha256"]
+
+
+def test_m1_sources_accepted_by_retrieve(gen_world: GenWorld, tmp_path: Path) -> None:
+    """The shape select-m1 writes is the one ``retrieve`` reads, and the synthetic writer of 17-11 keeps the same required keys."""
+    from wsi_ai.evaluation.testing.rag_world import write_synthetic_m1_sources
+
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    retrieved = cli(gen_world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R3", DRY)
+    assert retrieved.returncode == 0, retrieved.stderr
+    ours = chosen(run_dir)
+    theirs = json.loads(write_synthetic_m1_sources(init_run(gen_world, tmp_path / "runs2")).read_text(encoding="utf-8"))
+    assert ours["schema"] == theirs["schema"] and set(theirs) <= set(ours)
+    for label in ("LUAD", "LUSC"):
+        for bucket in ("high", "low"):
+            assert {"value", "calibrated", "inference_id", "slide_id", "model_id"} <= set(ours["buckets"][label][bucket])
+            assert {"value", "calibrated", "inference_id", "slide_id", "model_id"} <= set(theirs["buckets"][label][bucket])
+        assert ours["buckets"][label]["mispredicted"] is None or isinstance(ours["buckets"][label]["mispredicted"], dict)
+
+
+def test_select_m1_refuses_to_change_records_after_rows_exist(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = synthetic_run(gen_world, runs)
+    assert generate(gen_world, runs, run_dir, "--conditions", "R3").returncode == 0
+    same = select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1")
+    assert same.returncode == 0, "the identical selection is idempotent"
+    gen_world.add_result("GEN-DEV-01", model_id=SYNTHETIC_MODEL_ID, predicted="LUAD", confidence=0.995)
+    changed = select_m1(gen_world, runs, run_dir, "--allow-synthetic-m1")
+    assert changed.returncode == 2 and stderr_error(changed)["error"] == "config_drift"
