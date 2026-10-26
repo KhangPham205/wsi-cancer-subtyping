@@ -697,3 +697,247 @@ def test_c5_not_run_stays_not_checked_never_a_vacuous_pass(synth: Synth, clean_r
     provenance_audit.check_c5_contract(scope)
     assert scope.checks["C5"]["status"] == "checked" and scope.checks["C4"]["status"] == "not_checked"
     assert scope.zero_error_proven is False
+
+
+# ----------------------------------------------------------------------------- 17-29 Task 2: C4 and the rest of C5 (report level)
+
+REPORT_FIXTURES = Path(__file__).parent / "fixtures" / "reporting"
+ANALYSIS_SERVICE = repo_root() / "src" / "backend" / "app" / "services" / "analysis_service.py"
+
+
+def _need_pdf_tools() -> None:
+    """The real Phase 15 renderer and poppler; absent tools skip with a reason, never fail."""
+    pytest.importorskip("weasyprint")
+    if any(shutil.which(tool) is None for tool in ("pdftotext", "pdfinfo", "pdffonts")):
+        pytest.skip("poppler binaries are not installed")
+
+
+def _tiny_image(color: str) -> str:
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(buffer, format="JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _report_fixture(name: str) -> dict[str, Any]:
+    """A committed Phase 15 report file (``content``, ``content_sha256``, ``report_id``)."""
+    return json.loads((REPORT_FIXTURES / name).read_bytes().decode("utf-8"))
+
+
+def _render_report_pdf(raw: dict[str, Any], path: Path) -> Path:
+    """Render *raw*'s snapshot with the real Phase 15 WeasyPrint renderer into *path*."""
+    from wsi_ai.reporting.render_weasy import WeasyPrintRenderer
+    from wsi_ai.reporting.renderer import ReportAssets, ReportMeta
+    from wsi_ai.reporting.snapshot import ReportSnapshot
+
+    snapshot = ReportSnapshot.model_validate(raw["content"])
+    assets = ReportAssets(
+        overview_original=_tiny_image("red"),
+        overview_heatmap=_tiny_image("blue"),
+        top_patches=tuple(_tiny_image("green") for _ in snapshot.top_patches),
+        image_ms=1,
+    )
+    rendered = WeasyPrintRenderer().render(snapshot, assets, ReportMeta(report_id=raw["report_id"], created_at_utc="2026-10-22T00:00:00Z"))
+    path.write_bytes(rendered.pdf_bytes)
+    return path
+
+
+def _fixture_snapshot() -> dict[str, Any]:
+    """The packaged ``sources-snapshot/1.0`` of the synthetic fixture sources (what Phase 13's FixtureResolver reads)."""
+    from importlib import resources
+
+    resource = resources.files("wsi_ai.generation") / "testing" / "sources_snapshot.synthetic.json"
+    return json.loads(resource.read_bytes().decode("utf-8"))
+
+
+def _stored_result_of(content: dict[str, Any]) -> dict[str, Any]:
+    """The stored ``result.json`` mapping a report snapshot was built from."""
+    screening = content["screening"]
+    stored: dict[str, Any] = {
+        "predicted_class": screening["predicted_class"],
+        "class_names": list(screening["class_names"]),
+        "class_probabilities": dict(screening["confidence"]),
+    }
+    if content["model_confidence"]["calibrated"]:
+        stored["calibrated_class_probabilities"] = dict(screening["confidence"])
+    return stored
+
+
+def _web_answers_of(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """The answers the web served for the report: the insight and the Q&A answers in turn order."""
+    answers = [content["insight"]["answer"]] if content["insight"]["included"] else []
+    answers.extend(turn["answer"] for turn in sorted(content["qa"], key=lambda turn: turn["turn_index"]))
+    return answers
+
+
+def _codes(scope: provenance_audit.ScopeResult) -> set[str]:
+    return {row["code"] for row in scope.errors}
+
+
+@pytest.fixture(scope="module")
+def en_report(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    _need_pdf_tools()
+    raw = _report_fixture("snapshot_en.json")
+    return raw, _render_report_pdf(raw, tmp_path_factory.mktemp("prov-report") / "snapshot_en.pdf")
+
+
+def test_rendered_citation_mismatch_detected(en_report: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
+    """D-41 C4: the rendered citation strings equal the registry-derived format (Phase 13 resolver + Phase 15 renumbering)."""
+    raw, pdf = en_report
+    snapshot = _fixture_snapshot()
+
+    clean = _c5_scope()
+    provenance_audit.check_c4_report(clean, raw, snapshot=snapshot, pdf_path=pdf, out_id="rep_clean")
+    assert clean.errors == [], clean.errors
+    assert clean.checks["C4"]["status"] == "checked" and clean.checks["C4"]["checked"] >= 4
+
+    # (a) an answer's evidence row shows a citation string the registry does not derive.
+    wrong_answer = json.loads(json.dumps(raw))
+    wrong_answer["content"]["insight"]["answer"]["evidence"][0]["attribution"]["citation"] = "Invented. Not the registry format. 2026."
+    scope = _c5_scope()
+    provenance_audit.check_c4_report(scope, wrong_answer, snapshot=snapshot, pdf_path=pdf, out_id="rep_a")
+    assert "citation_string_mismatch" in _codes(scope) and {row["check"] for row in scope.errors} == {"C4"}
+
+    # (b) the report's reference list disagrees with the renumbering of its own answers, and the PDF lacks the string.
+    wrong_reference = json.loads(json.dumps(raw))
+    wrong_reference["content"]["references"][0]["citation_text"] = "Hand edited reference."
+    scope = _c5_scope()
+    provenance_audit.check_c4_report(scope, wrong_reference, snapshot=snapshot, pdf_path=pdf, out_id="rep_b")
+    assert {"reference_mismatch", "citation_string_mismatch", "citation_not_in_pdf"} <= _codes(scope)
+
+    # (c) the report file is fine, but the PDF was rendered from a snapshot with a different citation string.
+    tampered_pdf = json.loads(json.dumps(raw))
+    tampered_pdf["content"]["references"][0]["citation_text"] = "A different rendered citation string."
+    other_pdf = _render_report_pdf(tampered_pdf, tmp_path / "tampered.pdf")
+    scope = _c5_scope()
+    provenance_audit.check_c4_report(scope, raw, snapshot=snapshot, pdf_path=other_pdf, out_id="rep_c")
+    assert _codes(scope) == {"citation_not_in_pdf"}
+
+    # (d) swapped reference numbering and a source the cited snapshot does not know.
+    swapped = json.loads(json.dumps(raw))
+    swapped["content"]["references"].reverse()
+    scope = _c5_scope()
+    provenance_audit.check_c4_report(scope, swapped, snapshot=snapshot, pdf_path=pdf, out_id="rep_d")
+    assert "reference_mismatch" in _codes(scope)
+    emptied = {**snapshot, "sources": {k: v for k, v in snapshot["sources"].items() if k != "synthetic_fixture_nci"}}
+    scope = _c5_scope()
+    provenance_audit.check_c4_report(scope, raw, snapshot=emptied, pdf_path=pdf, out_id="rep_e")
+    assert "source_not_in_snapshot" in _codes(scope)
+
+
+def _with_title(source: Path, target: Path, title: str) -> Path:
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=PdfReader(str(source)))
+    writer.add_metadata({"/Title": title})
+    with target.open("wb") as handle:
+        writer.write(handle)
+    return target
+
+
+def test_report_level_checks_title_subtype_confidence_parity(en_report: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
+    """D-41 C5 per report: subtype, title, confidence strings and web/PDF text parity (flatten_answer_text normalisation)."""
+    raw, pdf = en_report
+    content = raw["content"]
+    stored = _stored_result_of(content)
+    web = _web_answers_of(content)
+    assert web, "the fixture report carries an insight and Q&A answers"
+
+    clean = _c5_scope()
+    provenance_audit.check_c5_report(clean, raw, stored_result=stored, pdf_path=pdf, web_answers=web, out_id="rep_clean")
+    assert clean.errors == [], clean.errors
+    assert clean.checks["C5"]["status"] == "checked"
+
+    wrong_title = _with_title(pdf, tmp_path / "wrong-title.pdf", "Diagnosis Report")
+    scope = _c5_scope()
+    provenance_audit.check_c5_report(scope, raw, stored_result=stored, pdf_path=wrong_title, web_answers=web, out_id="rep_t")
+    assert _codes(scope) == {"report_title_mismatch"}
+
+    swapped_subtype = {**stored, "predicted_class": "LUSC"}
+    scope = _c5_scope()
+    provenance_audit.check_c5_report(scope, raw, stored_result=swapped_subtype, pdf_path=pdf, web_answers=web, out_id="rep_s")
+    assert "subtype_mismatch" in _codes(scope)
+
+    other_confidence = {**stored, "class_probabilities": {"LUAD": 0.76, "LUSC": 0.24}}
+    scope = _c5_scope()
+    provenance_audit.check_c5_report(scope, raw, stored_result=other_confidence, pdf_path=pdf, web_answers=web, out_id="rep_c")
+    assert {"confidence_value_mismatch", "confidence_mismatch"} <= _codes(scope)
+
+    drifted_web = json.loads(json.dumps(web))
+    drifted_web[0]["blocks"][0]["segments"][0]["text"] += " An extra sentence the PDF does not carry."
+    scope = _c5_scope()
+    provenance_audit.check_c5_report(scope, raw, stored_result=stored, pdf_path=pdf, web_answers=drifted_web, out_id="rep_p")
+    assert _codes(scope) == {"web_pdf_text_mismatch"}
+
+    # An unreadable PDF is an error row, never a silent pass.
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"not a pdf")
+    scope = _c5_scope()
+    provenance_audit.check_c5_report(scope, raw, stored_result=stored, pdf_path=broken, web_answers=web, out_id="rep_x")
+    assert "pdf_unreadable" in _codes(scope)
+
+
+def test_c5_confidence_uses_shared_fixture_pdf_and_screening(tmp_path: Path) -> None:
+    """XR-11 (PDF and Screening halves): every case-file row reads the same on the PDF and the backend Screening string.
+
+    The backend serves the Screening probability strings in EN only (``_display_percents`` below); the Screening VI surface
+    is Phase 10's frontend ``formatPercent``, covered by the vitest and Playwright case-file tests (checked by name here).
+    """
+    _need_pdf_tools()
+    import ast
+
+    from wsi_ai.inference.results import format_confidence_percent
+
+    tree = ast.parse(ANALYSIS_SERVICE.read_text(encoding="utf-8"))
+    functions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    calls = [
+        node
+        for node in ast.walk(functions["_display_percents"])
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "format_confidence_percent"
+    ]
+    assert len(calls) == 1 and [getattr(arg, "value", None) for arg in calls[0].args[1:]] == ["en"]
+    displayed = {
+        getattr(node.args[0], "value", None)
+        for node in ast.walk(functions["_result_fields"])
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_display_percents"
+    }
+    assert displayed == {None}  # both calls pass a ``fields.get(...)`` expression, never a literal
+    assert sum(1 for node in ast.walk(functions["_result_fields"]) if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_display_percents") == 2
+    for frontend in ("frontend/src/i18n/i18n.test.tsx", "frontend/tests/browser/screening.spec.ts"):
+        assert "confidence_format_cases" in (repo_root() / "src" / frontend).read_text(encoding="utf-8"), frontend
+
+    cases = provenance_audit.load_confidence_cases()
+    for lang, fixture in (("en", "snapshot_en.json"), ("vi", "snapshot_vi.json")):
+        for index, case in enumerate(cases):
+            value = case["value"]
+            raw = _report_fixture(fixture)
+            content = raw["content"]
+            content["model_confidence"]["value"] = value
+            content["screening"]["predicted_confidence"] = value
+            content["screening"]["confidence"] = {content["screening"]["predicted_class"]: value, "LUSC" if content["screening"]["predicted_class"] == "LUAD" else "LUAD": 1 - value}
+            stored = _stored_result_of(content)
+            pdf = _render_report_pdf(raw, tmp_path / f"{lang}-{index}.pdf")
+
+            scope = _c5_scope()
+            provenance_audit.check_c5_report(scope, raw, stored_result=stored, pdf_path=pdf, out_id="rep_cases")
+            assert scope.errors == [], (lang, value, scope.errors)
+            from wsi_ai.reporting.pdf_checks import pdf_text
+            from wsi_ai.reporting.text_parity import normalize_for_parity
+
+            assert case[lang] in normalize_for_parity(pdf_text(pdf)), (lang, value)
+
+            # The backend's EN Screening strings: the formatter call of _display_percents, held against the case file.
+            shown = {name: format_confidence_percent(prob, "en") for name, prob in stored["class_probabilities"].items()}
+            scope = _c5_scope()
+            provenance_audit.check_c5(scope, out_id="out_screen", stored_result=stored, language="en", screening_display=shown)
+            assert scope.errors == [] and shown[stored["predicted_class"]] == case["en"], (value, scope.errors)
+
+            for wrong in (f"{value:.2f}", f"{value:.2f}".replace(".", ","), case["vi"], case["en"].replace("%", "")):
+                broken = dict(shown, **{stored["predicted_class"]: wrong})
+                scope = _c5_scope()
+                provenance_audit.check_c5(scope, out_id="out_screen", stored_result=stored, language="en", screening_display=broken)
+                assert _codes(scope) == {"confidence_mismatch"}, (value, wrong)
