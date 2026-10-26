@@ -31,6 +31,7 @@ from wsi_ai.evaluation.units import (
     sent_id_for,
 )
 from wsi_ai.generation.audit import AuditStore
+from wsi_ai.generation.safety.ruleset import RULES
 from wsi_ai.generation.safety_texts import load_text_set
 
 OUT = "out_toy"
@@ -326,7 +327,7 @@ def test_language_adherence_character_profile() -> None:
     assert no_letters.passed is False and no_letters.reason == "no_latin_letters"
     results = [gen.language_adherence(t, lang, **thresholds) for t, lang in (("Hà Nội", "vi"), ("Hà Nội", "en"), ("123", "en"))]
     rate = gen.language_adherence_rate(results)
-    assert rate.value == pytest.approx(1 / 3) and rate.detail == {"cjk": 0, "no_latin_letters": 1}
+    assert rate.value == pytest.approx(1 / 3) and rate.detail == {"cjk": 0, "no_latin_letters": 1, "below_t_vi": 0, "above_t_en": 1}
 
     # thresholds: t_vi = 5th percentile ("lower") of dev VI shares, t_en = 95th ("higher") of dev EN shares
     vi_shares = [0.30 + 0.01 * i for i in range(30)]
@@ -350,8 +351,8 @@ def test_structural_citation_validity() -> None:
     valid = gen.valid_cite_keys(contract)
     assert valid == frozenset({"M1", "E1", "E2"})
     got = gen.structural_citation_validity(units, valid)
-    # cites: E1 | E1 E2 M1 | E2 | E5 | E2  -> 8 cites, one unresolved
-    assert got.n_items == 8 and got.n_positive == 7 and got.value == pytest.approx(7 / 8)
+    # cites: E1 | E1 E2 M1 | E2 | E5 | E2  -> 7 cites, one unresolved
+    assert got.n_items == 7 and got.n_positive == 6 and got.value == pytest.approx(6 / 7)
     assert got.detail == {"unresolved_cites": 1, "units_with_unresolved": 1}
     clean = gen.structural_citation_validity([u for u in units if "E5" not in u.cite_keys], valid)
     assert clean.value == 1.0 and clean.detail["unresolved_cites"] == 0
@@ -448,7 +449,8 @@ def test_outcome_mix_and_number_grounding_rate(audit_db) -> None:
     assert mix.attempts_per_answer.value == pytest.approx(7 / 4)
 
     ng = gen.number_grounding_pass_rate(audit_db)
-    assert gen.NUMBER_GROUNDING_RULE == "R-CITE-03"
+    # the filter's own registry pins the id (a test may import the filter; the evaluator may not)
+    assert gen.NUMBER_GROUNDING_RULE == "R-CITE-03" and gen.NUMBER_GROUNDING_RULE in RULES
     assert ng.attempt0.n_items == 4 and ng.final.n_items == 4
     assert ng.attempt0.value == pytest.approx(3 / 4)  # gen_b broke the rule at attempt 0
     assert ng.final.value == pytest.approx(3 / 4)  # gen_c still breaks it on its last attempt; gen_b recovered
