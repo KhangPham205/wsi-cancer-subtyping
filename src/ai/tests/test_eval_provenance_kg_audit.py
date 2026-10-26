@@ -472,3 +472,71 @@ def test_audit_requires_parity_record_per_request(tmp_path: Path) -> None:
     with pytest.raises(EvalError) as unreplayable:
         provenance_audit.require_parity_complete(run_dir)
     assert unreplayable.value.exit_code == 3 and "req_c" in unreplayable.value.message
+
+
+# ----------------------------------------------------------------------------- Task 3: index-registry audit (D-42)
+
+
+def test_index_registry_audit_zero_errors_on_synthetic_index(synth: Synth) -> None:
+    """D-42: Phase 11's verify and post-build audits re-run on the frozen index give zero errors, re-embed included."""
+    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    assert result.errors_total == 0
+    assert result.index_id == synth.index_id
+    assert set(result.checks) == set(provenance_audit.INDEX_REGISTRY_CHECKS)
+    assert all(row["errors"] == 0 and row["status"] == "checked" for row in result.checks.values()), result.checks
+    assert result.reembed["n"] > 0 and result.reembed["min_cosine"] >= 0.999
+    assert result.zero_error_proven is True
+    assert result.info == []
+    assert json.loads(json.dumps(result.to_dict()))["errors_total"] == 0
+
+
+def test_index_registry_audit_registry_drift_is_info_not_error(synth: Synth, tmp_path: Path) -> None:
+    """A registry that moved on since the freeze (D-41) is reported as info; the frozen index still verifies."""
+    variant = _registry_variant(synth.knowledge_dir, tmp_path / "knowledge", "version_update", "synthetic_guideline_a")
+    result = provenance_audit.index_registry_audit(synth.index_dir, variant, environ=SYNTHETIC_ENV)
+    assert result.errors_total == 0
+    assert [row["code"] for row in result.info] == ["registry_drift"]
+    assert "synthetic_guideline_a" in result.info[0]["detail"]
+
+
+def _copy_index(synth: Synth, tmp_path: Path) -> Path:
+    copy = tmp_path / "indexes" / synth.index_id
+    shutil.copytree(synth.index_dir, copy)
+    return copy
+
+
+def test_index_registry_audit_planted_orphan_exit_3(synth: Synth, tmp_path: Path) -> None:
+    """An orphan vector row, a removed chunk row and a drifted snapshot each raise index_registry_errors (exit 3)."""
+    import numpy as np
+
+    orphan = _copy_index(synth, tmp_path / "orphan")
+    vectors = np.load(orphan / "vectors.npy", allow_pickle=False)
+    np.save(orphan / "vectors.npy", np.vstack([vectors, vectors[:1]]).astype("<f4"), allow_pickle=False)
+    with pytest.raises(EvalError) as raised:
+        provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    assert raised.value.error_code == "index_registry_errors" and raised.value.exit_code == 3
+
+    result = provenance_audit.index_registry_audit(orphan, synth.knowledge_dir, environ=SYNTHETIC_ENV, raise_on_error=False)
+    assert result.checks["orphan_vectors"]["errors"] >= 1
+    assert result.errors_total >= 1 and result.zero_error_proven is False
+
+    removed = _copy_index(synth, tmp_path / "removed")
+    lines = (removed / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
+    (removed / "chunks.jsonl").write_text("\n".join(lines[1:]) + "\n", encoding="utf-8")
+    with pytest.raises(EvalError) as removed_raised:
+        provenance_audit.index_registry_audit(removed, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    assert removed_raised.value.exit_code == 3
+
+    drifted = _copy_index(synth, tmp_path / "drifted")
+    _edit_snapshot(drifted, "synthetic_guideline_a", _set("title", "Another title"))
+    drift = provenance_audit.index_registry_audit(drifted, synth.knowledge_dir, environ=SYNTHETIC_ENV, raise_on_error=False)
+    assert drift.checks["payload_drift"]["errors"] >= 1
+
+
+def test_index_registry_audit_unrun_reembed_is_not_proven(synth: Synth, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without an embedder the cosine check cannot run: no error, but the audit says it did not check it."""
+    monkeypatch.setattr(provenance_audit, "_default_embedder", lambda *_args, **_kwargs: None)
+    result = provenance_audit.index_registry_audit(synth.index_dir, synth.knowledge_dir, environ=SYNTHETIC_ENV)
+    assert result.errors_total == 0
+    assert result.checks["reembed_cosine"]["status"] == "not_checked"
+    assert result.zero_error_proven is False
