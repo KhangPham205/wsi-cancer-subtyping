@@ -17,7 +17,11 @@
   is taken last, after everything that could fail cheaply has passed.
 * ``score-retrieval --run R --split dev|test`` scores the rows against the group-level qrels (D-14) with the D-19 metrics,
   averages item scores to group means (the unit is ``group_id``) and writes ``retrieval/metrics.json`` as ``metric-record/1.0``
-  rows (family ``retrieval``) plus the exclusion, empty-ranking, drop-count and latency blocks.
+  rows (family ``retrieval``) plus the exclusion, empty-ranking, drop-count and latency blocks. It also writes
+  ``retrieval/judged_at_k.json`` (and refuses ``unjudged_pool`` on the test split until judged@10 is 1.0 for every scored
+  system, D-14) and ``retrieval/comparisons.json`` (D-21): the two Holm families {R3-R1, R3-R2, R1-R2} x {nDCG@10,
+  nugget_coverage@6} with Phase 5 statistics (``rag_stats``), the paired EN/VI gap, the VI/EN Recall@5 ratio, the descriptive
+  B0 and per-intent tables and the report groups in their own "unblinded" table (no test).
 
 Top-level imports stay on the standard library and ``eval_rag_cmds._common``; every ``wsi_ai`` import is inside a handler.
 """
@@ -63,6 +67,27 @@ DEFAULT_QRELS = "knowledge/eval/qrels/qrels_v1.jsonl"
 DEV_LABEL = "dev (used for decisions)"
 DRY_NOTE = "synthetic world, never publishable"
 _TIMING_KEYS = ("hydrate", "embed", "search", "kg", "fuse", "provenance", "select", "total")
+
+JUDGED_FILENAME = "judged_at_k.json"
+COMPARISONS_FILENAME = "comparisons.json"
+JUDGED_SCHEMA = "rag-retrieval-judged/1.0"
+COMPARISONS_SCHEMA = "rag-retrieval-comparisons/1.0"
+#: The two Holm families of D-21: the contrasts of each confirmatory metric, adjusted within the metric. The 17-13 protocol test
+#: compares this constant with the pre-registration; B0, per-intent tables and report groups are in no family.
+RETRIEVAL_HOLM_FAMILIES: dict[str, tuple[str, ...]] = {
+    "nDCG@10": ("R3-R1", "R3-R2", "R1-R2"),
+    "nugget_coverage@6": ("R3-R1", "R3-R2", "R1-R2"),
+}
+#: The pre-registered level of ``eval_protocol_rag.yaml`` (17-13; the same alpha as Phase 5's protocol).
+ALPHA = 0.05
+#: A VI/EN Recall@5 ratio below this is a flagged limitation, not a gate (D-21).
+VI_EN_RATIO_FLOOR = 0.9
+#: ``judged_at_k.json`` reports the pool depth (the gate of the test split) and this shallower depth.
+JUDGED_EXTRA_K = 5
+REPORT_NOTE = (
+    "Report groups (retrieval intents summary and next_steps) have only a label x confidence band as input and no relevance "
+    "judgments, so this table describes what was retrieved; it is unblinded, descriptive only and enters no test (D-21, 12 D-42)."
+)
 
 
 # --------------------------------------------------------------------------- registration
@@ -814,13 +839,304 @@ def _records(
     return records
 
 
+# --------------------------------------------------------------------------- blocks of metrics.json and comparisons.json
+def _drop_block(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``{stage: {reason: n}}``: the provenance drop counts of the rows, by the stage that dropped them."""
+    stages: dict[str, Counter[str]] = {}
+    for row in rows:
+        for reason, count in (row.get("drops") or {}).items():
+            stages.setdefault((row.get("drop_stages") or {}).get(reason, "unknown"), Counter())[reason] += count
+    return {stage: dict(sorted(counter.items())) for stage, counter in sorted(stages.items())}
+
+
+def _timing_block(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``{timing key: {p50, p95, n}}`` over the ``timings_ms`` of the rows (``EvidencePack.timings_ms``, D-21)."""
+    return {
+        key: summary
+        for key in _TIMING_KEYS
+        if (summary := _percentiles([row["timings_ms"][key] for row in rows if key in row.get("timings_ms", {})])) is not None
+    }
+
+
+def _group_means(scored: Sequence[Mapping[str, Any]], metric: str, lang: str | None = None) -> dict[str, float]:
+    """``{group_id: mean of the defined item scores}`` of one metric, optionally of one language (Phase 17 ``rag_stats``)."""
+    from wsi_ai.evaluation.rag_stats import group_mean_scores
+
+    pseudo = [{"group_id": s["group_id"], "lang": s["lang"], "v": s["scores"][metric][0]} for s in scored]
+    return group_mean_scores(pseudo, value_key="v", lang=lang)[0]
+
+
+def _mean(values: Sequence[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def vi_en_ratio(en_by_group: Mapping[str, float], vi_by_group: Mapping[str, float]) -> dict[str, Any]:
+    """The VI/EN ratio of a group-mean metric (Recall@5 in D-21); a ratio below :data:`VI_EN_RATIO_FLOOR` is a flagged limitation.
+
+    ``en`` and ``vi`` are the means of the group means of each language. A system with no scored group or with a zero EN value
+    has no ratio (``None`` and a reason, never a made-up number) and no limitation flag.
+    """
+    en = _mean(list(en_by_group.values()))
+    vi = _mean(list(vi_by_group.values()))
+    block: dict[str, Any] = {
+        "en": en,
+        "vi": vi,
+        "n_groups_en": len(en_by_group),
+        "n_groups_vi": len(vi_by_group),
+        "floor": VI_EN_RATIO_FLOOR,
+        "ratio": None,
+        "limitation": False,
+        "reason": None,
+    }
+    if en is None or vi is None:
+        block["reason"] = "no_scored_groups"
+    elif en <= 0.0:
+        block["reason"] = "en_recall_zero"
+    else:
+        block["ratio"] = vi / en
+        block["limitation"] = round(vi / en, 9) < VI_EN_RATIO_FLOOR  # rounding keeps 0.72 / 0.8 on the right side of 0.9
+    return block
+
+
+def _paired_entry(
+    a: str,
+    b: str,
+    metric: str,
+    a_by_group: Mapping[str, float] | None,
+    b_by_group: Mapping[str, float] | None,
+    kwargs: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The paired group-level contrast ``a - b`` with Phase 5's cluster-bootstrap CI and permutation p (R-36).
+
+    A side that is ``None`` is a system that was not run: the entry is undefined with the reason ``system_not_run``.
+    """
+    from wsi_ai.evaluation.rag_stats import paired_group_delta
+
+    entry: dict[str, Any] = {"a": a, "b": b, "metric": metric}
+    if a_by_group is None or b_by_group is None:
+        missing = [name for name, side in ((a, a_by_group), (b, b_by_group)) if side is None]
+        result = paired_group_delta({}, {}, **kwargs)
+        result["reason"] = f"system_not_run: {', '.join(missing)}"
+    else:
+        result = paired_group_delta(a_by_group, b_by_group, **kwargs)
+    entry.update(
+        {
+            "delta": result["delta"],
+            "ci95": result["ci95"],
+            "ci_method": result["ci_method"],
+            "p": result["p_value"],
+            "p_method": result["p_method"],
+            "n_groups": result["n_groups"],
+            "n_excluded": result["n_excluded"],
+            "reason": result["reason"],
+        }
+    )
+    return entry
+
+
+def _worded(entry: dict[str, Any], *, family: str) -> dict[str, Any]:
+    """Attach the one comparison sentence of the entry, worded only by Phase 9's ``comparison_wording`` (09 D-33)."""
+    from wsi_ai.evaluation.wording import comparison_wording
+
+    entry["wording"] = comparison_wording(
+        a=entry["a"],
+        b=entry["b"],
+        metric=entry["metric"],
+        delta=entry["delta"],
+        ci95=entry["ci95"],
+        p_adj=entry.get("p_holm"),
+        alpha=ALPHA,
+        family=family,
+    )
+    return entry
+
+
+def _holm_comparisons(
+    scored_by_system: Mapping[str, Sequence[Mapping[str, Any]]], kwargs: Mapping[str, Any], family: str
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """The two Holm families of D-21: every contrast of :data:`RETRIEVAL_HOLM_FAMILIES`, adjusted within its metric."""
+    from wsi_ai.evaluation.rag_stats import holm_family
+
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for metric, contrasts in RETRIEVAL_HOLM_FAMILIES.items():
+        entries: dict[str, dict[str, Any]] = {}
+        for name in contrasts:
+            a, b = name.split("-")
+            sides = {
+                system: (_group_means(scored_by_system[system], metric) if system in scored_by_system else None)
+                for system in (a, b)
+            }
+            entries[name] = _paired_entry(a, b, metric, sides[a], sides[b], kwargs)
+        adjusted = holm_family({name: entry["p"] for name, entry in entries.items()})
+        for name, entry in entries.items():
+            entry["p_holm"] = adjusted[name]
+            _worded(entry, family=family)
+        out[metric] = entries
+    return out
+
+
+def _en_vi_gap(scored_by_system: Mapping[str, Sequence[Mapping[str, Any]]], kwargs: Mapping[str, Any]) -> dict[str, Any]:
+    """Per system: the paired group-level Δ(EN - VI) of each family metric and the VI/EN Recall@5 ratio (D-21, descriptive)."""
+    gap: dict[str, Any] = {}
+    for system, scored in scored_by_system.items():
+        block: dict[str, Any] = {}
+        for metric in RETRIEVAL_HOLM_FAMILIES:
+            en, vi = _group_means(scored, metric, "en"), _group_means(scored, metric, "vi")
+            block[metric] = _worded(_paired_entry("EN", "VI", metric, en, vi, kwargs), family="descriptive")
+        recall = "Recall@5"
+        if scored and recall in scored[0]["scores"]:
+            block["recall@5_vi_en_ratio"] = vi_en_ratio(_group_means(scored, recall, "en"), _group_means(scored, recall, "vi"))
+        else:
+            block["recall@5_vi_en_ratio"] = {"ratio": None, "limitation": False, "reason": "metric_not_scored"}
+        gap[system] = block
+    return gap
+
+
+def _descriptive_tables(scored_by_system: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+    """B0 and the per-intent values of the family metrics: descriptive only, never tested (D-21)."""
+    table: dict[str, Any] = {
+        "note": "descriptive only: B0 and the per-intent tables are no member of a Holm family and carry no test",
+    }
+    if "B0" in scored_by_system:
+        table["B0"] = {
+            metric: dict(zip(("value", "reason", "n_items", "n_groups"), _cell(scored_by_system["B0"], metric), strict=True))
+            for metric in RETRIEVAL_HOLM_FAMILIES
+        }
+    per_intent: dict[str, Any] = {}
+    for system, scored in scored_by_system.items():
+        for intent in sorted({s["intent"] for s in scored}):
+            subset = [s for s in scored if s["intent"] == intent]
+            per_intent.setdefault(intent, {})[system] = {
+                metric: dict(zip(("value", "reason", "n_items", "n_groups"), _cell(subset, metric), strict=True))
+                for metric in RETRIEVAL_HOLM_FAMILIES
+            }
+    table["per_intent"] = per_intent
+    return table
+
+
+def _report_groups(rows_by_system: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+    """What the retrievers returned for the report items: an unblinded descriptive table, outside every test (D-21, 12 D-42)."""
+    systems: dict[str, Any] = {}
+    for system, rows in rows_by_system.items():
+        report = [row for row in rows if row.get("kind") == "report"]
+        if not report:
+            continue
+        systems[system] = {
+            "rows": len(report),
+            "intents": dict(sorted(Counter(row["intent"] for row in report).items())),
+            "languages": dict(sorted(Counter(row["lang"] for row in report).items())),
+            "empty": sum(1 for row in report if not row["post_provenance"]),
+            "selected_mean": _mean([float(len(row["selected"])) for row in report]),
+            "ranked_mean": _mean([float(len(row["post_provenance"])) for row in report]),
+            "drop_counts": _drop_block(report),
+            "timings_ms": _timing_block(report),
+        }
+    return {"label": "unblinded", "test": None, "note": REPORT_NOTE, "systems": systems}
+
+
+def _judged_block(
+    scored_by_system: Mapping[str, Sequence[Mapping[str, Any]]],
+    grades_by_group: Mapping[str, Mapping[str, int]],
+    *,
+    gate_k: int,
+    split: str,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """``judged@k`` per system (group means) and the unjudged (group, chunk) pairs of the gate depth (D-14, D-19)."""
+    from wsi_ai.evaluation import retrieval as ir
+
+    depths = list(dict.fromkeys((gate_k, JUDGED_EXTRA_K)))
+    doc: dict[str, Any] = {
+        "schema": JUDGED_SCHEMA,
+        "split": split,
+        "gate": f"judged@{gate_k} = 1.0 for every scored system before a held-out score (D-14)",
+        "gate_k": gate_k,
+        "dry_run": dry_run,
+        **{f"judged_at_{k}": {} for k in depths},
+        "unjudged": {},
+        "unjudged_pairs": {},
+    }
+    for system, scored in scored_by_system.items():
+        pairs: set[tuple[str, str]] = set()
+        for k in depths:
+            pseudo = []
+            for item in scored:
+                judged = set(grades_by_group.get(item["group_id"], {}))
+                ranked = [entry["chunk_id"] for entry in item["row"]["post_provenance"]]
+                value, _reason = ir.judged_at_k(ranked, judged, k)
+                pseudo.append({"group_id": item["group_id"], "lang": item["lang"], "v": value})
+                if k == gate_k:
+                    pairs.update((item["group_id"], chunk_id) for chunk_id in ranked[:k] if chunk_id not in judged)
+            from wsi_ai.evaluation.rag_stats import group_mean_scores
+
+            means, _excluded = group_mean_scores(pseudo, value_key="v")
+            doc[f"judged_at_{k}"][system] = _mean(list(means.values()))
+        doc["unjudged"][system] = len(pairs)
+        doc["unjudged_pairs"][system] = [[group_id, chunk_id] for group_id, chunk_id in sorted(pairs)]
+    return doc
+
+
+def _comparisons_doc(
+    scored_by_system: Mapping[str, Sequence[Mapping[str, Any]]],
+    rows_by_system: Mapping[str, Sequence[Mapping[str, Any]]],
+    cfg: Any,
+    *,
+    split: str,
+    honesty: str,
+    note: str | None,
+    test_access_count: int,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """The content of ``comparisons.json`` (D-21): Holm families, EN/VI gap, descriptive tables and the report-group table.
+
+    The two families are worded ``confirmatory`` on the test split only; a dev run is used for decisions, so its sentences are
+    ``descriptive`` and never read "better" or "worse" (09 D-33).
+    """
+    from wsi_ai.evaluation.rag_stats import phase5_kwargs
+
+    some = next((scored for scored in scored_by_system.values() if scored), None)
+    missing = [metric for metric in RETRIEVAL_HOLM_FAMILIES if some is None or metric not in some[0]["scores"]]
+    if missing:
+        raise _fail("internal", f"the configured cut-offs do not score {', '.join(missing)}")
+    kwargs = phase5_kwargs(cfg.model_dump())
+    family = "confirmatory" if split == "test" else "descriptive"
+    return {
+        "schema": COMPARISONS_SCHEMA,
+        "split": split,
+        "label": DEV_LABEL if split == "dev" else None,
+        "family": family,
+        "alpha": ALPHA,
+        "unit": "group_id",
+        "statistics": {
+            "bootstrap_B": kwargs["n_boot"],
+            "bootstrap_seed": kwargs["seed"],
+            "permutation_seed": kwargs["permutation_seed"],
+            "permutation_exact_max_groups": kwargs["exact_max_n"],
+            "permutation_mc_flips": kwargs["n_permutations"],
+            "multiplicity": "holm within each metric",
+        },
+        "systems": sorted(scored_by_system),
+        "holm_families": {metric: list(contrasts) for metric, contrasts in RETRIEVAL_HOLM_FAMILIES.items()},
+        "comparisons": _holm_comparisons(scored_by_system, kwargs, family),
+        "en_vi_gap": _en_vi_gap(scored_by_system, kwargs),
+        "descriptive": _descriptive_tables(scored_by_system),
+        "report_groups": _report_groups(rows_by_system),
+        "test_access_count": test_access_count,
+        "dry_run": dry_run,
+        "honesty_level": honesty,
+        "honesty_note": note,
+    }
+
+
 def cmd_score_retrieval(args: argparse.Namespace) -> int:
-    """Score retrieval/<system>/results.jsonl of a split and write retrieval/metrics.json (metric-record/1.0 rows).
+    """Score retrieval/<system>/results.jsonl of a split; write metrics.json, judged_at_k.json and comparisons.json.
 
     Metrics per system x {all, en, vi} x {all, each gold intent}: Recall@3/5/10, MRR@10, nDCG@5/10, nugget_coverage@6 and
     judged@10 (D-19); item scores are averaged to group means first (unit group_id) and a group without a judged grade-2
-    chunk is excluded and counted. Blocks: exclusions, empty_rankings, drop_counts, timings_ms, authorship_label. A dev
-    run is labelled "dev (used for decisions)". --split test applies the same gates as retrieve and shares its access.
+    chunk is excluded and counted. metrics.json blocks: exclusions, empty_rankings, drop_counts, timings_ms, authorship_label.
+    comparisons.json: the Holm families {R3-R1, R3-R2, R1-R2} x {nDCG@10, nugget_coverage@6}, the EN/VI gap, B0 and per-intent
+    tables, and the unblinded report-group table (D-21). A dev run is labelled "dev (used for decisions)". --split test applies
+    the same gates as retrieve, shares its access and exits 2 unjudged_pool unless judged@10 is 1.0 for every scored system (D-14).
     """
     from wsi_ai.evaluation import pooling, relevance
     from wsi_ai.evaluation.records import validate_metric_record, write_metrics_file
@@ -854,8 +1170,22 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         raise _fail("internal", f"the qrels file cannot be used: {exc}") from exc
     relevant_by_item = {qid: relevance.nugget_relevant_chunks(item, chunk_spans) for qid, item in items.items()}
 
-    if frozen is not None:  # the held-out gates before the access is taken (same order as retrieve)
+    if frozen is not None:  # the held-out gates, cheapest first; the access is taken after the judged gate (same order as retrieve)
         _check_drift(frozen, _manifest_of(ctx, meta["index_id"]))
+    scored_by_system = {system: _score_system(rows, items, grades_by_group, relevant_by_item, cfg) for system, rows in rows_by_system.items()}
+
+    judged = _judged_block(scored_by_system, grades_by_group, gate_k=cfg.k.pool_depth, split=split, dry_run=ctx.dry_run)
+    judged_path = run_dir / RETRIEVAL_DIR / JUDGED_FILENAME
+    _write_json(judged_path, judged)
+    unjudged = {system: n for system, n in judged["unjudged"].items() if n}
+    if split == "test" and unjudged:
+        raise _fail(
+            "unjudged_pool",
+            f"judged@{cfg.k.pool_depth} is below 1.0 for {', '.join(sorted(unjudged))} "
+            f"({sum(unjudged.values())} unjudged group-chunk pairs, listed in {RETRIEVAL_DIR}/{JUDGED_FILENAME}); pool and annotate them first",
+        )
+
+    if frozen is not None:
         grant = _acquire_test_access(ctx, gold_set, frozen, prereg_sha)
         test_access_count = grant.test_access_count
     else:
@@ -872,28 +1202,16 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     drop_counts: dict[str, Any] = {}
     timings: dict[str, Any] = {}
     empty_rankings: dict[str, Any] = {}
-    scored_by_system: dict[str, list[dict[str, Any]]] = {}
-    for system, rows in rows_by_system.items():
-        scored = _score_system(rows, items, grades_by_group, relevant_by_item, cfg)
-        scored_by_system[system] = scored
+    for system, scored in scored_by_system.items():
         records += _records(
             system, scored, split=split, honesty=honesty, note=note, m1_provenance=m1_provenance, test_access_count=test_access_count
         )
         qa_rows = [s["row"] for s in scored]
-        stages: dict[str, Counter[str]] = {}
-        for row in qa_rows:
-            for reason, count in (row.get("drops") or {}).items():
-                stages.setdefault((row.get("drop_stages") or {}).get(reason, "unknown"), Counter())[reason] += count
-        drop_counts[system] = {stage: dict(sorted(counter.items())) for stage, counter in sorted(stages.items())}
-        timings[system] = {
-            key: summary
-            for key in _TIMING_KEYS
-            if (summary := _percentiles([row["timings_ms"][key] for row in qa_rows if key in row.get("timings_ms", {})])) is not None
-        }
-        empty = sum(1 for row in qa_rows if not row["post_provenance"])
+        drop_counts[system] = _drop_block(qa_rows)
+        timings[system] = _timing_block(qa_rows)
         empty_rankings[system] = {
             "rows": len(qa_rows),
-            "empty": empty,
+            "empty": sum(1 for row in qa_rows if not row["post_provenance"]),
             "short_circuited": sum(1 for row in qa_rows if row.get("status_reason") == "no_question_match"),
             "with_ties": sum(1 for row in qa_rows if row.get("r2_ties")),
         }
@@ -924,9 +1242,23 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         test_access_count=test_access_count,
         dry_run=ctx.dry_run,
     )
+    comparisons = _comparisons_doc(
+        scored_by_system,
+        rows_by_system,
+        cfg,
+        split=split,
+        honesty=honesty,
+        note=note,
+        test_access_count=test_access_count,
+        dry_run=ctx.dry_run,
+    )
+    comparisons_path = run_dir / RETRIEVAL_DIR / COMPARISONS_FILENAME
+    _write_json(comparisons_path, comparisons)
     emit_json(
         {
             "metrics": str(path),
+            "comparisons": str(comparisons_path),
+            "judged_at_k": str(judged_path),
             "split": split,
             "systems": sorted(rows_by_system),
             "n_records": len(records),

@@ -886,7 +886,7 @@ def test_comparisons_holm_families_and_en_vi_gap(
 
     for metric in FAMILY_METRICS:
         family = doc["comparisons"][metric]
-        assert tuple(family) == CONTRASTS
+        assert set(family) == set(CONTRASTS)  # the file is written with sorted keys; the family order is in holm_families
         for name, entry in family.items():
             a, b = name.split("-")
             assert (entry["a"], entry["b"], entry["metric"]) == (a, b, metric)
