@@ -1032,6 +1032,200 @@ def test_unjudged_chunks_are_reported_but_not_refused_on_dev(fresh_world: RagWor
     assert judged["unjudged"]["R3"] >= 1 and judged["judged_at_10"]["R3"] < 1.0
 
 
+# --------------------------------------------------------------------------- dev tuning and the embedder A/B (17-11 task 3)
+N_QA_DEV = 8  # the synthetic world's dev Q&A items (2 groups x 2 paraphrases x EN and VI)
+N_GRID = 9
+
+
+def _tune_args(run_dir: Path, *extra: str) -> tuple[str, ...]:
+    return ("tune", "--run", str(run_dir), *extra, DRY)
+
+
+def test_tune_small_gain_keeps_default(fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+
+    default = "tau0.4_wkg0.7_kvec20"
+    ids = ("tau0.3_wkg0.5_kvec20", default, "tau0.5_wkg1_kvec20")
+    small = retrieval_cmds.decide_grid(dict(zip(ids, (0.61, 0.60, 0.59), strict=True)), default, 0.02)
+    assert small["decision"] == "keep_default" and small["best_id"] == ids[0]
+    assert small["gain"] == pytest.approx(0.01) and "below" in small["reason"]
+    enough = retrieval_cmds.decide_grid(dict(zip(ids, (0.63, 0.60, 0.59), strict=True)), default, 0.02)
+    assert enough["decision"] == "adopt" and enough["winner_id"] == ids[0] and enough["gain"] == pytest.approx(0.03)
+    exact = retrieval_cmds.decide_grid(dict(zip(ids, (0.62, 0.60, 0.59), strict=True)), default, 0.02)
+    assert exact["decision"] == "adopt", "a gain of exactly tuning_min_gain adopts (at least 0.02)"
+    tie = retrieval_cmds.decide_grid({ids[0]: 0.6, default: 0.6}, default, 0.0)
+    assert tie["decision"] == "keep_default", "a tie keeps the default even when the minimum gain is zero"
+    assert retrieval_cmds.decide_grid({ids[0]: 0.5, default: 0.6}, default, 0.02)["decision"] == "keep_default"
+    undefined = retrieval_cmds.decide_grid({ids[0]: 0.7, default: None}, default, 0.02)
+    assert undefined["decision"] == "keep_default" and undefined["reason"] == "default_undefined"
+
+    # on the synthetic world every vector hit is below the grid floors (cosines near 0.11): nothing to adopt
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(fresh_world, runs)
+    ran = cli(fresh_world, runs, *_tune_args(run_dir))
+    assert ran.returncode == 0, ran.stderr
+    assert not (run_dir / "retrieval" / "tuning.json").exists() and not (run_dir / "retrieval" / "ADR_draft.md").exists()
+    applied = cli(fresh_world, runs, *_tune_args(run_dir, "--apply"))
+    assert applied.returncode == 0, applied.stderr
+    doc = _json(run_dir / "retrieval" / "tuning.json")
+    assert doc["decision"] == "keep_default" and doc["split"] == "dev" and doc["metric"] == "nDCG@10"
+    assert doc["adopted"] == {"tau": 0.4, "w_kg": 0.7, "k_vec": 20} and doc["default"]["combo_id"] == default
+    assert len(doc["grid"]) == N_GRID and all(arm["ndcg10"] == 0.0 for arm in doc["grid"])
+    assert doc["min_gain"] == 0.02 and set(doc["never_tuned"]) == {"max_items", "max_tokens_est"}
+    assert doc["challenger"]["decision"] == "not_run" and doc["challenger"]["reason"] == "no_challenger_index"
+    assert (run_dir / "retrieval" / "ADR_draft.md").read_text(encoding="utf-8").startswith("# ADR draft")
+
+
+def test_tune_runs_the_grid_on_r3_over_this_runs_dev_rows_and_adopts_a_large_gain(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    config = fresh_world.repo / "experiments" / "configs" / "eval_rag_floor_grid.yaml"
+    text = fresh_world.config_path.read_text(encoding="utf-8")
+    grid = "tuning_grid:\n  tau:\n  - 0.0\n  - 0.4\n  w_kg:\n  - 0.7\n  k_vec: 20\n"
+    config.write_text(text.replace("tuning_grid:\n  tau:\n  - 0.3\n  - 0.4\n  - 0.5\n  w_kg:\n  - 0.5\n  - 0.7\n  - 1.0\n  k_vec: 20\n", grid), encoding="utf-8")
+    assert grid in config.read_text(encoding="utf-8")
+    init = cli(fresh_world, runs, "init", "--kind", "ragdev", "--config", str(config), DRY)
+    assert init.returncode == 0, init.stderr
+    run_dir = Path(json.loads(init.stdout)["run_dir"])
+    write_synthetic_m1_sources(run_dir)
+    locks_before = sorted(fresh_world.eval_locks_dir.rglob("*"))
+
+    # --apply before any retrieval is refused: it scores rows, it never retrieves
+    early = cli(fresh_world, runs, *_tune_args(run_dir, "--apply", "--config", str(config)))
+    assert early.returncode == 4 and stderr_error(early)["error"] == "upstream_missing"
+
+    ran = cli(fresh_world, runs, *_tune_args(run_dir, "--config", str(config)))
+    assert ran.returncode == 0, ran.stderr
+    printed = json.loads(ran.stdout)
+    assert set(printed["arms"]) == {"tau0_wkg0.7_kvec20", "tau0.4_wkg0.7_kvec20"} and printed["challenger"] is None
+    tuning = run_dir / "retrieval" / "tuning"
+    for combo in printed["arms"]:
+        rows = [json.loads(line) for line in (tuning / combo / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert len(rows) == N_QA_DEV and {row["system"] for row in rows} == {"R3"} and {row["kind"] for row in rows} == {"qa"}
+        assert {row["split"] for row in rows} == {"dev"}
+    arms = _json(tuning / "arms.json")
+    configs = {name: arm["config"] for name, arm in arms["arms"].items()}
+    shipped = RetrieverConfig()
+    for combo, retriever_config in configs.items():
+        assert retriever_config["mode"] == "hybrid" and retriever_config["max_items"] == shipped.max_items, combo
+        assert retriever_config["max_tokens_est"] == shipped.max_tokens_est, "max_items and max_tokens_est are never tuned"
+    assert {c["similarity_floor"] for c in configs.values()} == {0.0, 0.4}
+    before = {combo: (tuning / combo / "results.jsonl").read_bytes() for combo in printed["arms"]}
+    again = cli(fresh_world, runs, *_tune_args(run_dir, "--config", str(config)))
+    assert again.returncode == 0, again.stderr
+    assert {combo: (tuning / combo / "results.jsonl").read_bytes() for combo in printed["arms"]} == before, "a rerun resumes"
+
+    applied = cli(fresh_world, runs, *_tune_args(run_dir, "--apply", "--config", str(config)))
+    assert applied.returncode == 0, applied.stderr
+    doc = _json(run_dir / "retrieval" / "tuning.json")
+    assert doc["decision"] == "adopt" and doc["winner"]["combo_id"] == "tau0_wkg0.7_kvec20"
+    assert doc["adopted"] == {"tau": 0.0, "w_kg": 0.7, "k_vec": 20}
+    assert doc["winner"]["gain_vs_default"] >= doc["min_gain"] and doc["default"]["ndcg10"] == 0.0
+    assert doc["judged_at_10_dev"]["tau0_wkg0.7_kvec20"] == 1.0 and doc["all_judged"] is True
+    assert doc["judged_at_10_dev"]["tau0.4_wkg0.7_kvec20"] is None, "an empty ranking has no judged@10"
+    adr = (run_dir / "retrieval" / "ADR_draft.md").read_text(encoding="utf-8")
+    assert "tau0_wkg0.7_kvec20" in adr and "RETRIEVER_VERSION" in adr and "dev (used for decisions)" in adr
+    assert sorted(fresh_world.eval_locks_dir.rglob("*")) == locks_before, "tuning never touches the held-out lock"
+
+
+def test_tune_challenger_adoption_rules(fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+
+    rules = {"adopt_min_gain": 0.03, "vi_max_drop": 0.01}
+
+    def decide(gain: float, vi_drop: float, events: tuple = ()) -> dict:
+        return retrieval_cmds.decide_challenger(
+            baseline=0.50, challenger=0.50 + gain, baseline_vi=0.48, challenger_vi=0.48 - vi_drop, events=list(events), **rules
+        )
+
+    assert decide(0.04, 0.02)["decision"] == "reject" and "vi_drop_above_max" in decide(0.04, 0.02)["reasons"]
+    adopted = decide(0.04, 0.005)
+    assert adopted["decision"] == "adopt" and adopted["reasons"] == [] and adopted["gain"] == pytest.approx(0.04)
+    assert decide(0.04, 0.01)["decision"] == "adopt", "a VI drop of exactly 0.01 is allowed (at most 0.01)"
+    assert decide(0.029, 0.0)["decision"] == "reject" and "gain_below_min" in decide(0.029, 0.0)["reasons"]
+    assert decide(0.03, 0.0)["decision"] == "adopt", "a gain of exactly 0.03 adopts"
+    oom = decide(0.04, 0.005, events=({"kind": "oom", "detail": "x"},))
+    assert oom["decision"] == "reject" and "events_recorded" in oom["reasons"]
+    unavailable = decide(0.04, 0.0, events=({"kind": "unavailable", "detail": "x"},))
+    assert unavailable["decision"] == "reject"
+    undefined = retrieval_cmds.decide_challenger(baseline=None, challenger=0.5, baseline_vi=None, challenger_vi=0.4, events=[], **rules)
+    assert undefined["decision"] == "reject" and "undefined_ndcg" in undefined["reasons"]
+    better_vi = retrieval_cmds.decide_challenger(baseline=0.5, challenger=0.54, baseline_vi=0.4, challenger_vi=0.45, events=[], **rules)
+    assert better_vi["decision"] == "adopt" and better_vi["vi_drop"] == pytest.approx(-0.05), "a VI gain is a negative drop"
+
+    # end to end on the synthetic world (its single index stands in for the challenger in a dry run)
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(fresh_world, runs)
+    ran = cli(fresh_world, runs, *_tune_args(run_dir, "--challenger-index", fresh_world.index_id))
+    assert ran.returncode == 0, ran.stderr
+    assert json.loads(ran.stdout)["challenger"] == {"index_id": fresh_world.index_id, "rows": N_QA_DEV, "events": 0}
+    challenger_rows = [json.loads(line) for line in (run_dir / "retrieval" / "tuning" / "challenger" / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(challenger_rows) == N_QA_DEV and {row["system"] for row in challenger_rows} == {"R3"}
+    assert cli(fresh_world, runs, *_tune_args(run_dir, "--apply", "--challenger-index", fresh_world.index_id)).returncode == 0
+    challenger = _json(run_dir / "retrieval" / "tuning.json")["challenger"]
+    assert challenger["decision"] == "reject" and "gain_below_min" in challenger["reasons"] and challenger["events"] == []
+    assert challenger["index_id"] == fresh_world.index_id and challenger["rules"] == rules
+
+
+def test_tune_challenger_events_reject_the_challenger(
+    fresh_world: RagWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An out-of-memory or unavailable event during the challenger run is recorded and rejects it, whatever its scores."""
+    import argparse
+
+    monkeypatch.syspath_prepend(str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+    from wsi_ai.retrieval.retriever import GraphRAGRetriever
+
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(fresh_world, runs)
+    for name in [name for name in os.environ if name.startswith("WSI_")]:
+        monkeypatch.delenv(name)
+    for name, value in fresh_world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if name.startswith("WSI_"):
+            monkeypatch.setenv(name, value)
+
+    class OutOfMemory(RuntimeError):
+        error_code = "llm_unavailable"
+
+    calls: list[int] = []
+    original = GraphRAGRetriever.retrieve_with_trace
+
+    def flaky(self: GraphRAGRetriever, req: object):
+        calls.append(1)
+        if len(calls) > N_GRID * N_QA_DEV + 2:  # the grid arms are done; the third challenger request fails
+            raise OutOfMemory("model requires more system memory than is available (out of memory)")
+        return original(self, req)
+
+    monkeypatch.setattr(GraphRAGRetriever, "retrieve_with_trace", flaky)
+    base = {"run": str(run_dir), "config": None, "allow_synthetic_dry_run": True, "split": "dev", "qrels": None}
+    args = argparse.Namespace(**base, apply=False, challenger_index=fresh_world.index_id)
+    assert retrieval_cmds.cmd_tune(args) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["challenger"]["events"] == 1 and printed["challenger"]["rows"] == 2
+    monkeypatch.setattr(GraphRAGRetriever, "retrieve_with_trace", original)
+    assert retrieval_cmds.cmd_tune(argparse.Namespace(**base, apply=True, challenger_index=fresh_world.index_id)) == 0
+    challenger = _json(run_dir / "retrieval" / "tuning.json")["challenger"]
+    assert challenger["decision"] == "reject" and "events_recorded" in challenger["reasons"] and challenger["complete"] is False
+    assert [event["kind"] for event in challenger["events"]] == ["oom"]
+
+
+def test_tune_refuses_test_split(fresh_world: RagWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)
+    run_dir = _init(fresh_world, runs, "rag")
+    write_synthetic_m1_sources(run_dir)
+    for extra in ((), ("--apply",)):
+        refused = cli(fresh_world, runs, *_tune_args(run_dir, "--split", "test", *extra))
+        assert refused.returncode == 2, refused.stderr
+        error = stderr_error(refused)
+        assert error["error"] == "test_access_refused" and "dev split only" in error["message"]
+    assert not (run_dir / "retrieval").exists() and not list(fresh_world.eval_locks_dir.rglob("*.json")), "no retrieval, no access"
+    helped = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, timeout=120, check=False)
+    assert "tune" in helped.stdout
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
