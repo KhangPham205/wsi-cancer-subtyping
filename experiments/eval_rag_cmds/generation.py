@@ -227,47 +227,117 @@ def _buckets_for(label: str, candidates: Sequence[_Candidate]) -> dict[str, Any]
     return out
 
 
+def _registered_model(ctx: EvalContext, model_id: str, allow_synthetic: bool) -> str:
+    """The provenance of the registered model *model_id*; a model that cannot be used as M1 is ``no_trained_model`` (exit 2).
+
+    A trained model is always usable. A ``synthetic_test_fixture`` model is admitted only by ``--allow-synthetic-m1`` (D-02), and an
+    unregistered or invalid id is never usable.
+    """
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointError
+    from wsi_ai.models.model_registry import ModelRegistry
+
+    try:
+        contract = ModelRegistry(ctx.resolved.models_dir, allow_synthetic=True).load_contract(model_id)
+    except CheckpointError as exc:  # ModelNotFoundError is a CheckpointError
+        raise _fail("no_trained_model", f"model {model_id} is not a registered, valid model ({type(exc).__name__})") from exc
+    if contract.provenance != PROVENANCE_TRAINED and not allow_synthetic:
+        raise _fail(
+            "no_trained_model",
+            f"model {model_id} is registered with provenance {contract.provenance}, not a trained model; "
+            "--allow-synthetic-m1 admits a synthetic_test_fixture model (generation quality is then BLOCKED, D-50)",
+        )
+    return str(contract.provenance)
+
+
+def _candidate_slides(ctx: EvalContext, cohort: Mapping[str, tuple[str, frozenset[str]]], explicit: Sequence[str] | None, trained: bool) -> list[str]:
+    """The slides whose results may become M1 records: the development slides, or the given ones after the D-05 guard.
+
+    A given slide must not be a held-out test slide (``test_slide_refused``); a slide outside the cohort CSV (the CMU-1 benchmark
+    slide) is admitted only for a synthetic model, since a trained M1 comes from the cohort's development slides.
+    """
+    from wsi_ai.evaluation.rag_run import assert_not_test_slide
+
+    if explicit:
+        slides = sorted(set(explicit))
+        for slide in slides:
+            assert_not_test_slide(slide, ctx.resolved.label_csv, allow_non_cohort=not trained)
+        return slides
+    return sorted(slide for slide, (_, splits) in cohort.items() if "test" not in splits)
+
+
 def cmd_select_m1(args: argparse.Namespace) -> int:
     """Choose the oracle-label M1 records and write <run>/m1_sources.json (m1-sources/1.0).
 
-    Only completed results of the given model on development slides are candidates; per label the buckets are high (predicted
-    L, maximum confidence), low (predicted L, minimum confidence) and mispredicted (true L, predicted not L). A bucket with no
-    candidate is null with the reason not_available. Prints one JSON line with the chosen ids.
+    Only completed results of the given registered model on development slides are candidates (an explicit held-out test slide
+    is refused, test_slide_refused); a result must carry the current inference pipeline version and the model's provenance. Per
+    label the buckets are high (predicted L, maximum confidence), low (predicted L, minimum confidence) and mispredicted (true L,
+    predicted not L); a bucket with no candidate is null with the reason not_available. A model that is not a registered trained
+    model is refused (no_trained_model) unless --allow-synthetic-m1 admits a synthetic_test_fixture model. The file's sha256 and
+    m1_provenance are added to run_manifest.json; the tracked config is never touched. Prints one JSON line with the chosen ids.
     """
-    from wsi_ai.inference.results import list_inference_results, model_confidence
+    from wsi_ai.evaluation.run_manifest import update_run_manifest
+    from wsi_ai.inference.results import (
+        INFERENCE_PIPELINE_VERSION,
+        list_inference_results,
+        model_confidence,
+    )
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED
 
     rv = _retrieval()
     ctx = load_context(args, need_run=True)
     assert ctx.run is not None
+    run_dir = ctx.run.run_dir
+    provenance = _registered_model(ctx, args.model_id, bool(args.allow_synthetic_m1))
     cohort = _read_label_csv(ctx.resolved.label_csv)
-    slides = sorted(slide for slide, (_, splits) in cohort.items() if "test" not in splits)
+    slides = _candidate_slides(ctx, cohort, args.slide_id, provenance == PROVENANCE_TRAINED)
     candidates: list[_Candidate] = []
+    skipped: Counter[str] = Counter()
     for slide in slides:
-        true_label = cohort[slide][0]
+        true_label = cohort[slide][0] if slide in cohort else None
         for result in list_inference_results(ctx.resolved.processed_dir, slide):
             if result.get("model_id") != args.model_id:
+                continue
+            if result.get("pipeline_version") != INFERENCE_PIPELINE_VERSION:
+                skipped["stale_pipeline_version"] += 1
+                continue
+            if result.get("model_provenance") != provenance:
+                skipped["provenance_mismatch"] += 1
+                continue
+            if result.get("predicted_class") not in (result.get("class_names") or ()):
+                skipped["malformed_result"] += 1
                 continue
             value, calibrated = model_confidence(result)
             candidates.append(_Candidate(slide, true_label, result, value, calibrated))
     if not candidates:
-        raise _fail("upstream_missing", f"no completed result of model {args.model_id} on a development slide")
-    provenances = sorted({str(c.result.get("model_provenance")) for c in candidates})
-    labels = sorted({name for c in candidates for name in c.result.get("class_names", ())})
+        raise _fail("upstream_missing", f"no current completed result of model {args.model_id} on a development slide")
+    labels = sorted({name for c in candidates for name in c.result["class_names"]})
     document = {
         "schema": rv.M1_SOURCES_SCHEMA,
-        "m1_provenance": provenances[0],
+        "m1_provenance": provenance,
         "model_id": args.model_id,
+        "pipeline_version": INFERENCE_PIPELINE_VERSION,
         "n_candidates": len(candidates),
+        "skipped": dict(sorted(skipped.items())),
         "buckets": {label: _buckets_for(label, candidates) for label in labels},
     }
-    path = ctx.run.run_dir / rv.M1_SOURCES_FILENAME
+    path = run_dir / rv.M1_SOURCES_FILENAME
+    text = json.dumps(document, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    if path.is_file() and path.read_text(encoding="utf-8") != text and any((run_dir / d).exists() for d in ("retrieval", GENERATION_DIR)):
+        raise _fail(
+            "config_drift",
+            f"{rv.M1_SOURCES_FILENAME} already feeds retrieval or generation rows of this run; a different selection needs a new run",
+        )
     rv._write_json(path, document)
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    update_run_manifest(run_dir, m1_sources_sha256=sha, m1_provenance=provenance, m1_model_id=args.model_id)
     emit_json(
         {
-            "run_dir": str(ctx.run.run_dir),
+            "run_dir": str(run_dir),
             "m1_sources": str(path),
-            "m1_provenance": document["m1_provenance"],
+            "m1_sources_sha256": sha,
+            "m1_provenance": provenance,
             "n_candidates": len(candidates),
+            "skipped": dict(sorted(skipped.items())),
             "chosen": {
                 label: {bucket: (entry or {}).get("inference_id") for bucket, entry in buckets.items() if bucket != "reasons"}
                 for label, buckets in document["buckets"].items()

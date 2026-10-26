@@ -21,7 +21,7 @@ Errors go to stderr as one JSON line ``{"error", "message"}``; results go to std
 ====  =====================================================================================================
 0     ok
 2     guard refusal: protocol_not_frozen, protocol_changed, config_drift, test_access_refused, test_slide_refused,
-      synthetic_refused, gold_span_stale, unjudged_pool, too_early_for_round2, path_outside_repo (and usage errors)
+      synthetic_refused, gold_span_stale, unjudged_pool, too_early_for_round2, path_outside_repo, no_trained_model (and usage errors)
 3     release-blocking audit: provenance_errors, index_registry_errors, kg_structural_errors,
       filter_parity_mismatch, fixture_leak
 4     runtime missing: nli_runtime_missing, evaluator_missing, evaluator_digest_mismatch, llm_unavailable,
