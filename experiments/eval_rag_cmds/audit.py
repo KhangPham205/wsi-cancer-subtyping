@@ -17,6 +17,22 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     add_common_args(parser)
     parser.add_argument("--include-production", action="store_true")
     parser.set_defaults(handler=cmd_audit)
+    parser = subparsers.add_parser(
+        "kg-sample", help="sample frozen KG edges for human review"
+    )
+    add_common_args(parser)
+    parser.set_defaults(handler=cmd_kg_sample)
+    parser = subparsers.add_parser(
+        "score-kg", help="score human KG labels and nugget reachability"
+    )
+    add_common_args(parser)
+    parser.add_argument(
+        "--split",
+        choices=("dev", "test"),
+        default=None,
+        help="defaults to dev for ragdev, test for rag; test requires recorded access",
+    )
+    parser.set_defaults(handler=cmd_score_kg)
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -87,7 +103,10 @@ def _main_scope(ctx: Any, index: Path, rows: list[dict[str, Any]]) -> Any:
         _read(run / "m1_sources.json") if (run / "m1_sources.json").is_file() else {}
     )
     for row in rows:
-        if row["_condition"] == "R3-P" or row.get("outcome") == "error":
+        if (
+            row["_condition"] in {"R3-P", *pa.NO_EVIDENCE_CONDITIONS}
+            or row.get("outcome") == "error"
+        ):
             continue
         out_id = str(row.get("out_id", "unknown"))
         try:
@@ -140,6 +159,14 @@ def _main_scope(ctx: Any, index: Path, rows: list[dict[str, Any]]) -> Any:
         allow_fixtures=ctx.dry_run,
         rendered=rendered,
     )
+    if not rendered:
+        scope.add_error(
+            "C1", "scope_incomplete", None, "no successful run answer could be audited"
+        )
+    elif not scope.n_citations and not scope.errors:
+        scope.checks["C4"].update(
+            status="checked", applicability="no_rendered_citations"
+        )
     for check, code, out_id in failures:
         scope.count(check)
         scope.add_error(
@@ -177,7 +204,7 @@ def _poisoned_scope(run: Path) -> Any:
     scope.info = [
         row for row in document.get("info", []) if row.get("scope") == "poisoned"
     ]
-    scope.sources = document.get("sources", {})
+    scope.sources = document.get("poisoned_sources", document.get("sources", {}))
     if (
         saved.get("errors_total") != len(scope.errors)
         or not saved.get("zero_error_proven")
@@ -263,6 +290,7 @@ def _record(
     reason: str | None = None,
     ci95: Any = None,
     ci_method: str | None = None,
+    split: str = "all",
 ) -> dict[str, Any]:
     from wsi_ai.evaluation.records import metric_record
 
@@ -286,7 +314,7 @@ def _record(
         n_items=n,
         n_groups=None,
         unit=unit,
-        split="all",
+        split=split,
         lang=None,
         system_or_condition=scope,
         intent=None,
@@ -339,6 +367,14 @@ def cmd_audit(args: argparse.Namespace) -> int:
                 allow_fixtures=ctx.dry_run,
             )
         )
+    for scope in scopes:
+        if not scope.fully_checked:
+            scope.add_error(
+                "C1",
+                "scope_incomplete",
+                None,
+                "one or more applicable provenance checks were not executed",
+            )
     target = pa.write_audit(run, scopes, require_scopes=required, raise_on_error=False)
     document = _read(target)
     parity_error = None
@@ -398,11 +434,14 @@ def cmd_audit(args: argparse.Namespace) -> int:
         records,
         audit_schema=audit_schema,
         **document,
+        poisoned_sources=next(
+            (scope.sources for scope in scopes if scope.name == "poisoned"), {}
+        ),
         index_registry=audited_index.to_dict(),
         kg_structural=structural,
         parity={"complete": parity_error is None},
     )
-    if document["errors_total"]:
+    if not document["zero_error_proven"]:
         raise EvalError("provenance_errors", "the provenance audit found errors")
     if not audited_index.zero_error_proven:
         raise EvalError(
@@ -418,6 +457,264 @@ def cmd_audit(args: argparse.Namespace) -> int:
             "status": "ok",
             "n_citations": document["n_citations"],
             "scopes": list(document["scopes"]),
+        }
+    )
+    return 0
+
+
+def _kg(ctx: Any) -> tuple[Path, Any, Any]:
+    from wsi_ai.knowledge.kg import load_compiled_kg
+
+    index, frozen = _artifacts(ctx)
+    return index, load_compiled_kg(index / "kg.json"), frozen
+
+
+def _samples(ctx: Any, index: Path, graph: Any) -> tuple[Any, list[Any]]:
+    from wsi_ai.evaluation.annotation import AnnotationItem
+    from wsi_ai.evaluation.kg_audit import semantic_sample
+
+    sample = semantic_sample(
+        [edge for edge in graph.edges if edge.status == "active"],
+        seed=ctx.loaded.cfg.seeds.human_sample,
+    )
+    chunks = {row["chunk_id"]: row for row in _read_chunk_rows(index)}
+    items = []
+    for edge in sample:
+        evidence = edge["evidence"]
+        chunk_ids = [
+            chunk for entry in evidence for chunk in entry.get("chunk_ids", [])
+        ]
+        items.append(
+            AnnotationItem(
+                item_ref=edge["edge_id"],
+                display={
+                    "subject": edge["subject"],
+                    "relation": edge["relation"],
+                    "object": edge["object"],
+                    "quote": "\n".join(entry.get("quote", "") for entry in evidence),
+                    "chunk_text": "\n\n".join(
+                        chunks[chunk]["text"]
+                        for chunk in dict.fromkeys(chunk_ids)
+                        if chunk in chunks
+                    ),
+                },
+                strata={"relation": edge["relation"]},
+            )
+        )
+    return sample, items
+
+
+def _read_chunk_rows(index: Path) -> list[dict[str, Any]]:
+    from eval_rag_cmds.retrieval import _read_jsonl
+
+    return _read_jsonl(index / "chunks.jsonl")
+
+
+def _kg_write(
+    ctx: Any,
+    structural: Any,
+    sample: Any,
+    *,
+    semantic: Any = None,
+    reachability: Any = None,
+) -> Path:
+    from wsi_ai.evaluation.kg_audit import write_kg_outputs
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.evaluation.records import write_metrics_file
+
+    try:
+        target = write_kg_outputs(
+            ctx.run.run_dir,
+            structural,
+            sample=sample,
+            semantic=semantic,
+            reachability=reachability,
+        )
+    except EvalError:
+        target = ctx.run.run_dir / "kg/validity.json"
+    document = _read(target)
+    records = [
+        _record(
+            ctx,
+            "kg_structural_errors",
+            float(structural["errors_total"]),
+            n=len(structural["checks"]),
+            unit="checks",
+        )
+    ]
+    if semantic is not None:
+        precision = semantic["precision"]
+        records.append(
+            _record(
+                ctx,
+                "kg_semantic_precision",
+                precision["value"],
+                n=precision["n"],
+                unit="edges",
+                reason=precision.get("reason"),
+                ci95=precision["ci95"],
+                ci_method=precision["ci_method"],
+            )
+        )
+        records.append(
+            _record(
+                ctx,
+                "kg_partial_edges",
+                float(semantic["partial"]),
+                n=precision["n"],
+                unit="edges",
+            )
+        )
+        kappa = semantic["reaudit_kappa"]
+        records.append(
+            _record(
+                ctx,
+                "kg_reaudit_kappa",
+                kappa["kappa"],
+                n=kappa["n"],
+                unit="edges",
+                reason=kappa["kappa_reason"],
+                ci95=kappa["ci95"],
+                ci_method=kappa["ci_method"],
+            )
+        )
+    if reachability is not None:
+        records.append(
+            _record(
+                ctx,
+                "kg_nugget_reachability",
+                reachability["value"],
+                n=reachability["n"],
+                unit="nuggets",
+                reason=reachability["reason"],
+                split=reachability.get("split", "all"),
+            )
+        )
+    kg_schema = document.pop("schema")
+    write_metrics_file(target, records, kg_schema=kg_schema, **document)
+    if structural["errors_total"]:
+        raise EvalError("kg_structural_errors", "the frozen KG has structural errors")
+    return target
+
+
+def cmd_kg_sample(args: argparse.Namespace) -> int:
+    from wsi_ai.evaluation.kg_audit import reaudit_sample
+
+    from eval_rag_cmds.evaluators import write_sample_file
+
+    ctx = load_context(args, need_run=True)
+    index, graph, _ = _kg(ctx)
+    structural = _structural(ctx, index)
+    sample, items = _samples(ctx, index, graph)
+    _kg_write(ctx, structural, sample)
+    second = {
+        row["edge_id"]
+        for row in reaudit_sample(sample, seed=ctx.loaded.cfg.seeds.human_sample)
+    }
+    human = ctx.run.run_dir / "human"
+    # Do not replace a blind sample after any human label has been recorded.
+    for number, chosen in (
+        (1, items),
+        (2, [item for item in items if item.item_ref in second]),
+    ):
+        target = human / f"sample_kg_edge_round{number}.jsonl"
+        if target.is_file():
+            from eval_rag_cmds.evaluators import read_sample_file
+
+            if read_sample_file(target) != chosen:
+                from wsi_ai.evaluation.rag_config import EvalError
+
+                raise EvalError(
+                    "config_drift",
+                    "the frozen KG sample differs from the retained sample",
+                )
+        else:
+            write_sample_file(target, chosen)
+    emit_json({"status": "ok", "n_edges": len(items), "n_reaudit": len(second)})
+    return 0
+
+
+def cmd_score_kg(args: argparse.Namespace) -> int:
+    from types import SimpleNamespace
+
+    from wsi_ai.evaluation import agreement, kg_audit, relevance
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    from eval_rag_cmds import evaluators, retrieval
+
+    ctx = load_context(args, need_run=True)
+    index, graph, _ = _kg(ctx)
+    split = args.split or ("test" if ctx.run.kind == "rag" else "dev")
+    if split == "test":
+        retrieval._require_test_freeze(ctx)
+        if not (ctx.run.run_dir / "test/test_access/rag_gold_v1.json").is_file():
+            raise EvalError(
+                "test_access_refused",
+                "score-kg needs a previously recorded gold test access",
+            )
+    sample, items = _samples(ctx, index, graph)
+    sample_file = ctx.run.run_dir / "human/sample_kg_edge_round1.jsonl"
+    if not sample_file.is_file() or evaluators.read_sample_file(sample_file) != items:
+        raise EvalError(
+            "upstream_missing", "run kg-sample before scoring the same frozen graph"
+        )
+    human = evaluators._Human(ctx.run.run_dir)
+    first = human.primary("kg_edge")
+    if any(item.item_ref not in first for item in items):
+        raise EvalError(
+            "upstream_missing", "every sampled edge needs a round-1 human label"
+        )
+    semantic = kg_audit.edge_precision([first[item.item_ref] for item in items])
+    second = human.get("kg_edge", evaluators.PRIMARY_ANNOTATOR, 2)
+    expected = {
+        edge["edge_id"]
+        for edge in kg_audit.reaudit_sample(
+            sample, seed=ctx.loaded.cfg.seeds.human_sample
+        )
+    }
+    if second and not expected <= set(second):
+        raise EvalError(
+            "upstream_missing", "the relation-stratified re-audit labels are incomplete"
+        )
+    pairs = [
+        (first[ref]["label"], second[ref]["label"])
+        for ref in sorted(expected & set(second))
+    ]
+    semantic["reaudit_kappa"] = agreement.agreement_report(
+        pairs,
+        kind="binary",
+        categories=("supported", "partial", "unsupported"),
+        n_boot=ctx.loaded.cfg.kappa_bootstrap_B,
+        seed=ctx.loaded.cfg.seeds.bootstrap,
+    )
+    gold = retrieval._load_gold(ctx)
+    gold_items = [
+        SimpleNamespace(
+            group_id=group.group_id, label=group.label, nuggets=group.required_nuggets
+        )
+        for group in gold.groups
+        if group.split == split
+    ]
+    chunks = relevance.chunk_spans_from_payloads(_read_chunk_rows(index))
+    relevant = {
+        item.group_id: relevance.nugget_relevant_chunks(item, chunks)
+        for item in gold_items
+    }
+    reachability = kg_audit.nugget_reachability(gold_items, graph, relevant, hops=2)
+    reachability["split"] = split
+    _kg_write(
+        ctx,
+        _structural(ctx, index),
+        sample,
+        semantic=semantic,
+        reachability=reachability,
+    )
+    emit_json(
+        {
+            "status": "ok",
+            "n_edges": len(items),
+            "n_reaudit": len(pairs),
+            "split": split,
         }
     )
     return 0

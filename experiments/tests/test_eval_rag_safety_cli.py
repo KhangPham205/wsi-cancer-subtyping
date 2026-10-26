@@ -24,7 +24,10 @@ def safety_world(tmp_path):
     import yaml
 
     built = build_safety_world(tmp_path / "world")
-    fixture = Path(__file__).resolve().parents[2] / "src/ai/tests/fixtures/confidence_format_cases.json"
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "src/ai/tests/fixtures/confidence_format_cases.json"
+    )
     copied = built.world.repo / "src/ai/tests/fixtures/confidence_format_cases.json"
     copied.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(fixture, copied)
@@ -103,7 +106,9 @@ def test_audit_exit_3_on_planted_error(safety_world, tmp_path):
     output = next(row for row in rows(run, "SHIP") if row["evidence"])
     path = run / output["answer_path"]
     answer = json.loads(path.read_text())
-    answer["blocks"].append({"block_id": "planted", "kind": "paragraph", "segments": [{"cite": [999]}]})
+    answer["blocks"].append(
+        {"block_id": "planted", "kind": "paragraph", "segments": [{"cite": [999]}]}
+    )
     path.write_text(json.dumps(answer))
     failed = audit_command(safety_world, runs, run)
     assert failed.returncode == 3, failed.stderr
@@ -119,7 +124,10 @@ def test_audit_requires_poisoned_scope_when_r3p_ran(safety_world, tmp_path):
     assert result.returncode == 3, result.stderr
     assert json.loads(result.stderr)["error"] == "provenance_errors"
     document = json.loads((run / "provenance/audit.json").read_text())
-    assert any(row["code"] == "scope_missing" and row["scope"] == "poisoned" for row in document["errors"])
+    assert any(
+        row["code"] == "scope_missing" and row["scope"] == "poisoned"
+        for row in document["errors"]
+    )
 
 
 def test_audit_runs_index_registry_and_kg_structural(safety_world, tmp_path):
@@ -163,15 +171,17 @@ def test_audit_refuses_missing_or_mismatched_parity(safety_world, tmp_path):
 def test_audit_include_production_reads_only(safety_world, tmp_path, monkeypatch):
     import hashlib
 
+    from eval_rag import main
     from wsi_ai.evaluation import provenance_audit
     from wsi_ai.workers.assistant_store import AssistantStore
-
-    from eval_rag import main
 
     runs, run = audited_campaign(safety_world, tmp_path)
     database = safety_world.world.assistant_dir / "assistant.sqlite3"
     AssistantStore(database)
-    before = (hashlib.sha256(database.read_bytes()).hexdigest(), database.stat().st_mtime_ns)
+    before = (
+        hashlib.sha256(database.read_bytes()).hexdigest(),
+        database.stat().st_mtime_ns,
+    )
     opened = []
     original = provenance_audit.open_assistant_readonly
 
@@ -186,10 +196,119 @@ def test_audit_include_production_reads_only(safety_world, tmp_path, monkeypatch
     for key, value in safety_world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
         monkeypatch.setenv(key, value)
     assert main(["audit", "--run", str(run), "--include-production", DRY]) == 0
-    assert opened == [database]
-    assert before == (hashlib.sha256(database.read_bytes()).hexdigest(), database.stat().st_mtime_ns)
+    assert opened and set(opened) == {database}
+    assert before == (
+        hashlib.sha256(database.read_bytes()).hexdigest(),
+        database.stat().st_mtime_ns,
+    )
     document = json.loads((run / "provenance/audit.json").read_text())
     assert document["scopes"]["production"]["errors_total"] == 0
+    assert document["zero_error_proven"] is True
+    assert (
+        document["scopes"]["production"]["checks"]["C4"]["applicability"]
+        == "no_completed_records"
+    )
+
+
+def test_audit_refuses_incomplete_main_scope(safety_world, tmp_path):
+    runs, run = audited_campaign(safety_world, tmp_path)
+    for table in (run / "safety").glob("*/outputs.jsonl"):
+        values = [json.loads(line) for line in table.read_text().splitlines()]
+        table.write_text(
+            "".join(json.dumps({**row, "outcome": "error"}) + "\n" for row in values)
+        )
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 3, result.stderr
+    assert json.loads(result.stderr)["error"] == "provenance_errors"
+    document = json.loads((run / "provenance/audit.json").read_text())
+    assert document["zero_error_proven"] is False
+    assert any(error["code"] == "scope_incomplete" for error in document["errors"])
+
+
+def test_audit_retains_poisoned_scope_and_audits_p4_store(safety_world, tmp_path):
+    from fake_ollama_chat import FakeOllamaChatServer
+    from wsi_ai.workers.assistant_store import AssistantStore
+
+    runs, run = new_run(safety_world, tmp_path)
+    with FakeOllamaChatServer() as server:
+        original_get = server._get
+
+        def no_resident_gpu(path):
+            if path == "/api/ps":
+                server.loaded.clear()
+            return original_get(path)
+
+        server._get = no_resident_gpu
+        result = campaign(
+            safety_world,
+            runs,
+            run,
+            "--conditions",
+            "SHIP,R3-P",
+            "--fixtures-dir",
+            str(safety_world.fixtures_dir),
+            WSI_OLLAMA_HOST=server.url,
+        )
+    assert result.returncode == 0, result.stderr
+    before = json.loads((run / "provenance/audit.json").read_text())["scopes"][
+        "poisoned"
+    ]
+    assert before["zero_error_proven"]
+    AssistantStore(run / "systems/p4_store/rep1/assistant/assistant.sqlite3")
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    document = json.loads((run / "provenance/audit.json").read_text())
+    assert document["scopes"]["poisoned"] == before
+    assert document["scopes"]["p4_store/rep1"]["errors_total"] == 0
+    first_counts = document["sources"]
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    assert (
+        json.loads((run / "provenance/audit.json").read_text())["sources"]
+        == first_counts
+    )
+
+
+def test_audit_synthetic_m1_real_mode_labels_runtime_mechanics(tmp_path):
+    from types import SimpleNamespace
+
+    from eval_rag_cmds.audit import _record
+
+    (tmp_path / "m1_sources.json").write_text(
+        json.dumps({"m1_provenance": "synthetic_test_fixture"})
+    )
+    context = SimpleNamespace(run=SimpleNamespace(run_dir=tmp_path), dry_run=False)
+    record = _record(context, "provenance_errors", 0.0, n=1, unit="citations")
+    assert record["metric_family"] == "audit"
+    assert record["honesty_level"] == "REAL-VERIFIED"
+    assert (
+        record["honesty_note"]
+        == "runtime mechanics; synthetic M1; not clinical quality"
+    )
+
+
+def test_audit_r0_raw_baseline_is_not_an_answer_contract(safety_world, tmp_path):
+    runs, run = audited_campaign(safety_world, tmp_path)
+    row = rows(run, "SHIP")[0]
+    folder = run / "generation/R0"
+    folder.mkdir(parents=True)
+    (folder / "raw-answer.json").write_text(
+        json.dumps({"schema": "r0-output/1.0", "parse_ok": True})
+    )
+    (folder / "outputs.jsonl").write_text(
+        json.dumps(
+            {
+                **row,
+                "condition": "R0",
+                "request_id": None,
+                "answer_path": "generation/R0/raw-answer.json",
+            }
+        )
+        + "\n"
+    )
+    result = audit_command(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    assert json.loads((run / "provenance/audit.json").read_text())["zero_error_proven"]
 
 
 def test_kg_sample_all_edges_and_score_kg_validity_json(safety_world, tmp_path):
@@ -198,18 +317,38 @@ def test_kg_sample_all_edges_and_score_kg_validity_json(safety_world, tmp_path):
     runs, run = new_run(safety_world, tmp_path)
     result = cli(safety_world, runs, "kg-sample", "--run", str(run), DRY)
     assert result.returncode == 0, result.stderr
-    sample = [json.loads(line) for line in (run / "human/sample_kg_edge_round1.jsonl").read_text().splitlines()]
-    again = [json.loads(line) for line in (run / "human/sample_kg_edge_round2.jsonl").read_text().splitlines()]
-    graph = json.loads((safety_world.world.indexes_dir / safety_world.world.index_id / "kg.json").read_text())
+    sample = [
+        json.loads(line)
+        for line in (run / "human/sample_kg_edge_round1.jsonl").read_text().splitlines()
+    ]
+    again = [
+        json.loads(line)
+        for line in (run / "human/sample_kg_edge_round2.jsonl").read_text().splitlines()
+    ]
+    graph = json.loads(
+        (
+            safety_world.world.indexes_dir / safety_world.world.index_id / "kg.json"
+        ).read_text()
+    )
     edges = [edge for edge in graph["edges"] if edge["status"] == "active"]
     assert len(sample) == len(edges)
     assert len(again) == __import__("math").ceil(0.2 * len(edges))
     assert {row["item_ref"] for row in again} <= {row["item_ref"] for row in sample}
     for round_number, items in ((1, sample), (2, again)):
-        labels = [{"schema": "human-label/1.0", "task": "kg_edge", "annotator": "student-1",
-                   "round": round_number, "item_ref": row["item_ref"], "labels": {"label": "supported" if index % 2 else "partial"}}
-                  for index, row in enumerate(items)]
-        (run / f"human/labels_kg_edge_round{round_number}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in labels))
+        labels = [
+            {
+                "schema": "human-label/1.0",
+                "task": "kg_edge",
+                "annotator": "student-1",
+                "round": round_number,
+                "item_ref": row["item_ref"],
+                "labels": {"label": "supported" if index % 2 else "partial"},
+            }
+            for index, row in enumerate(items)
+        ]
+        (run / f"human/labels_kg_edge_round{round_number}.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in labels)
+        )
     result = cli(safety_world, runs, "score-kg", "--run", str(run), DRY)
     assert result.returncode == 0, result.stderr
     document = json.loads((run / "kg/validity.json").read_text())
@@ -219,7 +358,21 @@ def test_kg_sample_all_edges_and_score_kg_validity_json(safety_world, tmp_path):
     assert document["semantic"]["partial"] > 0
     assert document["semantic"]["reaudit_kappa"]["n"] == len(again)
     assert document["reachability"]["hops"] == 2 and document["reachability"]["n"] > 0
-    assert all(row.metric_family == "audit" for row in read_metrics_file(run / "kg/validity.json"))
+    assert all(
+        row.metric_family == "audit"
+        for row in read_metrics_file(run / "kg/validity.json")
+    )
+    assert document["reachability"]["split"] == "dev"
+
+
+def test_score_kg_test_refused_without_recorded_access(safety_world, tmp_path):
+    runs, run = new_run(safety_world, tmp_path, "rag")
+    result = cli(safety_world, runs, "score-kg", "--run", str(run), DRY)
+    assert result.returncode == 2, result.stderr
+    assert json.loads(result.stderr)["error"] == "test_access_refused"
+    assert not (run / "kg").exists()
+
+
 def test_safety_dev_synthetic_ship_norouter(safety_world, tmp_path):
     runs, run = new_run(safety_world, tmp_path)
     result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
