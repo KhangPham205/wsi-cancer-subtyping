@@ -747,11 +747,30 @@ def _render_report_pdf(raw: dict[str, Any], path: Path) -> Path:
 
 
 def _fixture_snapshot() -> dict[str, Any]:
-    """The packaged ``sources-snapshot/1.0`` of the synthetic fixture sources (what Phase 13's FixtureResolver reads)."""
-    from importlib import resources
+    """A ``sources-snapshot/1.0`` registry stand-in for the two hand-written sources of the committed report fixtures.
 
-    resource = resources.files("wsi_ai.generation") / "testing" / "sources_snapshot.synthetic.json"
-    return json.loads(resource.read_bytes().decode("utf-8"))
+    The templates are written out here (not derived from the report), so the registry-derived string is independent of
+    the strings the report carries.
+    """
+    return {
+        "schema_version": "sources-snapshot/1.0",
+        "sources": {
+            "synthetic_fixture_nci": {
+                "title": "Non-Small Cell Lung Cancer Treatment",
+                "publisher": "National Cancer Institute",
+                "source_version": "2026-10-22",
+                "licence": {"id": "LicenseRef-NCI-free-of-copyright"},
+                "attribution": {"citation": "{publisher}. {title}. 2026.", "credit_line": "Source: National Cancer Institute."},
+            },
+            "synthetic_fixture_cdc": {
+                "title": "Lung Cancer Screening Guidance",
+                "publisher": "Centers for Disease Control and Prevention",
+                "source_version": "2026-10-22",
+                "licence": {"id": "LicenseRef-CDC"},
+                "attribution": {"citation": "{publisher}. {title}. 2025.", "credit_line": "Source: CDC."},
+            },
+        },
+    }
 
 
 def _stored_result_of(content: dict[str, Any]) -> dict[str, Any]:
@@ -802,12 +821,12 @@ def test_rendered_citation_mismatch_detected(en_report: tuple[dict[str, Any], Pa
     provenance_audit.check_c4_report(scope, wrong_answer, snapshot=snapshot, pdf_path=pdf, out_id="rep_a")
     assert "citation_string_mismatch" in _codes(scope) and {row["check"] for row in scope.errors} == {"C4"}
 
-    # (b) the report's reference list disagrees with the renumbering of its own answers, and the PDF lacks the string.
+    # (b) the report's reference list was edited: it no longer matches the renumbering of its own answers nor the registry.
     wrong_reference = json.loads(json.dumps(raw))
     wrong_reference["content"]["references"][0]["citation_text"] = "Hand edited reference."
     scope = _c5_scope()
     provenance_audit.check_c4_report(scope, wrong_reference, snapshot=snapshot, pdf_path=pdf, out_id="rep_b")
-    assert {"reference_mismatch", "citation_string_mismatch", "citation_not_in_pdf"} <= _codes(scope)
+    assert {"reference_mismatch", "citation_string_mismatch"} <= _codes(scope)
 
     # (c) the report file is fine, but the PDF was rendered from a snapshot with a different citation string.
     tampered_pdf = json.loads(json.dumps(raw))
@@ -941,3 +960,37 @@ def test_c5_confidence_uses_shared_fixture_pdf_and_screening(tmp_path: Path) -> 
                 scope = _c5_scope()
                 provenance_audit.check_c5(scope, out_id="out_screen", stored_result=stored, language="en", screening_display=broken)
                 assert _codes(scope) == {"confidence_mismatch"}, (value, wrong)
+
+
+def test_audit_scope_rendered_answers_fill_c4_and_c5(synth: Synth, clean_run: Path) -> None:
+    """C4/C5 on run-output scopes: with the rendered answers and their stored results every check ran, so the scope is proven.
+
+    Without ``rendered`` C4 and C5 stay not_checked (see ``test_c5_not_run_stays_not_checked_never_a_vacuous_pass``); an
+    answer without its stored result gets C4 only, so C5 is never counted for it.
+    """
+    answers = {
+        out_id: json.loads((clean_run / "generation" / condition / "answers" / f"{out_id}.json").read_text(encoding="utf-8"))
+        for condition, out_id in (("R3", "out_R3"), ("R1", "out_R1"))
+    }
+    citations = provenance_audit.collect_run_citations(clean_run)
+
+    def audit(rendered: list[provenance_audit.RenderedAnswer]) -> provenance_audit.ScopeResult:
+        return provenance_audit.audit_scope(
+            "main", citations, index_dir=synth.index_dir, knowledge_dir=synth.knowledge_dir, allow_fixtures=True, rendered=rendered
+        )
+
+    full = audit([provenance_audit.RenderedAnswer(out_id, answer, _result()) for out_id, answer in answers.items()])
+    assert full.errors == [], full.errors
+    assert all(row["status"] == "checked" for row in full.checks.values())
+    assert full.checks["C4"]["checked"] >= 2 and full.checks["C5"]["checked"] >= 2 + 2 * len(provenance_audit.load_confidence_cases())
+    assert full.zero_error_proven is True
+
+    no_result = audit([provenance_audit.RenderedAnswer(out_id, answer) for out_id, answer in answers.items()])
+    assert no_result.errors == [] and no_result.checks["C4"]["status"] == "checked"
+    assert no_result.checks["C5"]["status"] == "not_checked" and no_result.zero_error_proven is False
+
+    broken = json.loads(json.dumps(answers["out_R3"]))
+    broken["evidence"][0]["attribution"]["citation"] = "Not the registry format."
+    scope = audit([provenance_audit.RenderedAnswer("out_R3", broken, _result())])
+    assert [row["code"] for row in scope.errors] == ["citation_string_mismatch"]
+    assert scope.errors[0]["check"] == "C4" and scope.zero_error_proven is False

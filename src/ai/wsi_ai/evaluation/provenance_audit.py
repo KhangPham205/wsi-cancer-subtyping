@@ -50,7 +50,11 @@ from wsi_ai.evaluation.rag_config import EvalError, atomic_write_text
 from wsi_ai.evidence_io import read_evidence_json
 from wsi_ai.inference.results import format_confidence_percent, model_confidence
 from wsi_ai.knowledge.ids import compute_chunk_id
-from wsi_ai.knowledge.index_files import CHUNKS_FILE, read_sources_snapshot
+from wsi_ai.knowledge.index_files import (
+    CHUNKS_FILE,
+    SOURCES_FILE,
+    read_sources_snapshot,
+)
 from wsi_ai.knowledge.registry import RegistryError, load_registry
 from wsi_ai.runtime.paths import repo_root
 
@@ -65,11 +69,14 @@ __all__ = [
     "Citation",
     "ExpectedConfidence",
     "IndexRegistryResult",
+    "RenderedAnswer",
     "ScopeResult",
     "audit_scope",
+    "check_c4_report",
     "check_c5",
     "check_c5_answer",
     "check_c5_contract",
+    "check_c5_report",
     "citations_from_answer",
     "collect_run_citations",
     "confidence_cases_path",
@@ -122,6 +129,19 @@ class Citation:
     index_id: str | None
     block_id: str | None = None
     shown: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class RenderedAnswer:
+    """One rendered ``answer/1.0`` mapping handed to :func:`audit_scope` for C4 and C5 (17-29).
+
+    ``result`` is the stored ``result.json`` mapping the answer was produced from: C5 (the confidence contract) runs
+    only when it is given, so an answer without it is never counted as a C5 pass.
+    """
+
+    out_id: str
+    answer: Mapping[str, Any]
+    result: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -547,13 +567,17 @@ def check_c5(
     stored_result: Mapping[str, Any],
     language: str,
     insight_text: str | None = None,
+    pdf_text: str | None = None,
+    screening_display: Mapping[str, str] | None = None,
 ) -> None:
     """C5: every surface supplied shows the confidence string the contract defines for the stored result (R-44, XR-11).
 
     A surface that is ``None`` is not checked and not counted. *insight_text* is the result-statement text of a rendered
     insight: it must hold the expected headline string and no other number, so a ``0.87`` or ``0,87`` fraction, a
     two-decimal percent or an ICU-rounded neighbour (``67.9%`` for ``67.8%``) is ``confidence_mismatch`` or
-    ``confidence_extra_number``.
+    ``confidence_extra_number``. *pdf_text* is the normalised text of the report PDF: the headline and every per-class
+    string must appear in it. *screening_display* is the class -> string map a Screening panel shows (the backend serves
+    EN): it must equal the expected per-class map exactly. A wrong rendering can only pass if it also shows the right one.
     """
     try:
         expected = expected_confidence_strings(stored_result, language)
@@ -583,6 +607,22 @@ def check_c5(
                     f"the insight result statement shows {extra} besides the expected {expected.headline!r}",
                     out_id=out_id,
                 )
+    if pdf_text is not None:
+        result.count("C5")
+        missing = [text for text in dict.fromkeys((expected.headline, *expected.per_class.values())) if _token_pattern(text).search(pdf_text) is None]
+        if missing:
+            result.add_error("C5", "confidence_mismatch", None, f"the report PDF does not show {missing}", out_id=out_id)
+    if screening_display is not None:
+        result.count("C5")
+        shown = {str(name): text for name, text in screening_display.items()}
+        if shown != dict(expected.per_class):
+            result.add_error(
+                "C5",
+                "confidence_mismatch",
+                None,
+                f"the Screening display {shown} differs from the contract strings {dict(expected.per_class)}",
+                out_id=out_id,
+            )
 
 
 def check_c5_answer(result: ScopeResult, answer: Mapping[str, Any], stored_result: Mapping[str, Any], *, out_id: str) -> None:
@@ -600,6 +640,240 @@ def check_c5_answer(result: ScopeResult, answer: Mapping[str, Any], stored_resul
     check_c5(result, out_id=out_id, stored_result=stored_result, language=str(answer.get("language")), insight_text=text)
 
 
+# --------------------------------------------------------------------------- report level: C4 and the rest of C5
+def _report_answers(report_file: Mapping[str, Any]) -> tuple[Any, list[Any]]:
+    """The insight (or ``None``) and the Q&A answers in turn order of a report file, as validated ``AnswerContract`` objects."""
+    from wsi_ai.generation.answer_contract import AnswerContract
+
+    content = report_file["content"]
+    insight_block = content.get("insight") or {}
+    insight = AnswerContract.model_validate(insight_block["answer"]) if insight_block.get("included") and insight_block.get("answer") else None
+    turns = sorted(content.get("qa") or (), key=lambda turn: turn["turn_index"])
+    return insight, [AnswerContract.model_validate(turn["answer"]) for turn in turns]
+
+
+def _pdf_body(pdf_path: Path | str) -> str:
+    """The normalised text of a report PDF through Phase 15's ``pdf_text`` and ``normalize_for_parity`` (D-61, D-62)."""
+    from wsi_ai.reporting.pdf_checks import pdf_text
+    from wsi_ai.reporting.text_parity import normalize_for_parity
+
+    return normalize_for_parity(pdf_text(pdf_path))
+
+
+def _registry_citation(resolver: Any, source_id: str) -> tuple[bool, str | None]:
+    """``(known, citation)``: Phase 13's registry-derived citation string of *source_id* (``known`` is false for an unknown source)."""
+    from wsi_ai.generation.attribution import resolve_citation
+
+    try:
+        return True, resolve_citation(resolver.get(source_id))
+    except KeyError:
+        return False, None
+
+
+def _check_c4_evidence(result: ScopeResult, answer: Any, resolver: Any, out_id: str) -> None:
+    """C4 over the evidence rows of one validated answer: each ``attribution.citation`` equals the registry-derived string."""
+    for item in answer.evidence:
+        result.count("C4")
+        known, expected = _registry_citation(resolver, item.source_id)
+        if not known:
+            result.add_error("C4", "source_not_in_snapshot", None, f"{answer.answer_id} cites source {item.source_id!r}, which the cited index snapshot does not hold", out_id=out_id)
+        elif item.attribution.citation != expected:
+            result.add_error(
+                "C4",
+                "citation_string_mismatch",
+                None,
+                f"{answer.answer_id} evidence n={item.n} shows citation {item.attribution.citation!r}, the registry derives {expected!r}",
+                out_id=out_id,
+            )
+
+
+def _check_rendered(result: ScopeResult, rendered: Sequence[RenderedAnswer], index_dir: Path) -> None:
+    """C4 and C5 over the rendered answers of a run-output scope, against the cited index's ``sources.json`` and stored results."""
+    from wsi_ai.generation.answer_contract import AnswerContract
+    from wsi_ai.generation.attribution import RegistrySnapshotResolver
+
+    try:
+        resolver = RegistrySnapshotResolver(json.loads((index_dir / SOURCES_FILE).read_bytes()))
+    except (OSError, ValueError) as exc:
+        result.count("C4")
+        result.add_error("C4", "snapshot_unreadable", None, f"sources.json of the cited index: {type(exc).__name__}")
+        return
+    c5_answers = 0
+    for item in rendered:
+        try:
+            answer = AnswerContract.model_validate(item.answer)
+        except ValueError:
+            result.count("C4")
+            result.add_error("C4", "answer_unreadable", None, "the rendered answer is not a valid answer/1.0 contract", out_id=item.out_id)
+            continue
+        _check_c4_evidence(result, answer, resolver, item.out_id)
+        if item.result is not None:
+            c5_answers += 1
+            check_c5_answer(result, item.answer, item.result, out_id=item.out_id)
+    if c5_answers:
+        check_c5_contract(result)
+
+
+def check_c4_report(
+    result: ScopeResult,
+    report_file: Mapping[str, Any],
+    *,
+    snapshot: Mapping[str, Any],
+    pdf_path: Path | str | None = None,
+    out_id: str,
+) -> None:
+    """C4: the rendered citation strings of one report equal the registry-derived format (D-41, D-45; nothing re-implemented).
+
+    The registry-derived string of a source is Phase 13's ``resolve_citation`` over ``RegistrySnapshotResolver`` of
+    *snapshot* (the ``sources.json`` of the cited index). It is held against (a) every evidence row's
+    ``attribution.citation`` of the insight and Q&A answers, (b) the report's ``references`` list against Phase 15's
+    ``renumber_citations`` of those same answers, and (c) the registry-derived string of each reference against the
+    PDF text (``pdf_text``), when *pdf_path* is given (otherwise the PDF is not checked and not counted).
+    """
+    from wsi_ai.generation.attribution import RegistrySnapshotResolver
+    from wsi_ai.reporting.pdf_checks import PdfChecksError
+    from wsi_ai.reporting.references import renumber_citations
+    from wsi_ai.reporting.text_parity import normalize_for_parity
+
+    try:
+        insight, qa = _report_answers(report_file)
+        resolver = RegistrySnapshotResolver(snapshot)
+        stored_references = list(report_file["content"].get("references") or ())
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        result.count("C4")
+        result.add_error("C4", "report_unreadable", None, f"the report file or snapshot is unusable: {type(exc).__name__}", out_id=out_id)
+        return
+
+    for answer in ([insight] if insight is not None else []) + qa:
+        _check_c4_evidence(result, answer, resolver, out_id)
+
+    _, derived = renumber_citations(insight, qa)
+    result.count("C4")
+    stored_keys = {key for reference in derived for key in reference}
+    mismatched = len(derived) != len(stored_references) or any(
+        {key: reference.get(key) for key in stored_keys} != expected_row for reference, expected_row in zip(stored_references, derived)
+    )
+    if mismatched:
+        result.add_error(
+            "C4",
+            "reference_mismatch",
+            None,
+            f"the report's reference list ({len(stored_references)} rows) differs from the renumbering of its answers ({len(derived)} rows)",
+            out_id=out_id,
+        )
+
+    body: str | None = None
+    if pdf_path is not None:
+        try:
+            body = _pdf_body(pdf_path)
+        except PdfChecksError as exc:
+            result.count("C4")
+            result.add_error("C4", "pdf_unreadable", None, f"the report PDF cannot be read: {exc}", out_id=out_id)
+    for reference in stored_references:
+        result.count("C4")
+        known, expected = _registry_citation(resolver, str(reference.get("source_id")))
+        if not known:
+            result.add_error("C4", "source_not_in_snapshot", None, f"reference n={reference.get('n')} names source {reference.get('source_id')!r}, which the cited index snapshot does not hold", out_id=out_id)
+            continue
+        if reference.get("citation_text") != expected:
+            result.add_error(
+                "C4",
+                "citation_string_mismatch",
+                None,
+                f"reference n={reference.get('n')} shows citation {reference.get('citation_text')!r}, the registry derives {expected!r}",
+                out_id=out_id,
+            )
+        if body is not None:
+            rendered = expected or reference.get("title")
+            result.count("C4")
+            if not rendered or normalize_for_parity(str(rendered)) not in body:
+                result.add_error("C4", "citation_not_in_pdf", None, f"the report PDF does not contain the registry-derived citation of reference n={reference.get('n')}", out_id=out_id)
+
+
+def check_c5_report(
+    result: ScopeResult,
+    report_file: Mapping[str, Any],
+    *,
+    stored_result: Mapping[str, Any],
+    pdf_path: Path | str,
+    web_answers: Sequence[Mapping[str, Any]] | None = None,
+    out_id: str,
+) -> None:
+    """C5 per report: subtype, confidence strings, PDF title and web/PDF text parity (D-41, D-62, R-44).
+
+    * the subtype of the report equals ``result.json`` ``predicted_class`` (``subtype_mismatch``) and its display name is
+      in the PDF (``subtype_not_in_pdf``);
+    * the numbers the report carries equal the stored result's (``confidence_value_mismatch``) and the PDF shows the
+      contract strings (``confidence_mismatch``, through :func:`check_c5`);
+    * the PDF ``Title`` metadata is ``AI Screening Support Report`` (``report_title_mismatch``);
+    * when *web_answers* (the ``answer.json`` of the insight and each Q&A answer the web served) are given, each one's
+      ``flatten_answer_text`` is contained in the PDF text after Phase 15's normalisation (``web_pdf_text_mismatch``).
+
+    An unreadable PDF is ``pdf_unreadable``, never a pass.
+    """
+    from wsi_ai.generation.answer_contract import AnswerContract
+    from wsi_ai.reporting.pdf_checks import REPORT_TITLE, PdfChecksError, pdf_info
+    from wsi_ai.reporting.text_parity import flatten_answer_text, normalize_for_parity
+
+    try:
+        content = report_file["content"]
+        language = str(content["language"])
+        screening = content["screening"]
+        expected = expected_confidence_strings(stored_result, language)
+        predicted = stored_result["predicted_class"]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        result.count("C5")
+        result.add_error("C5", "result_unreadable", None, f"the report or the stored result has no usable confidence: {type(exc).__name__}", out_id=out_id)
+        return
+    try:
+        body = _pdf_body(pdf_path)
+        info = pdf_info(pdf_path)
+    except PdfChecksError as exc:
+        result.count("C5")
+        result.add_error("C5", "pdf_unreadable", None, f"the report PDF cannot be read: {exc}", out_id=out_id)
+        return
+
+    result.count("C5")
+    if screening.get("predicted_class") != predicted:
+        result.add_error("C5", "subtype_mismatch", None, f"the report names subtype {screening.get('predicted_class')!r}, result.json predicted_class is {predicted!r}", out_id=out_id)
+    else:
+        display = (screening.get("class_display_names") or {}).get(predicted) or predicted
+        result.count("C5")
+        if normalize_for_parity(str(display)) not in body:
+            result.add_error("C5", "subtype_not_in_pdf", None, f"the report PDF does not show the subtype {display!r}", out_id=out_id)
+
+    result.count("C5")
+    try:
+        carried = {str(name): format_confidence_percent(value, language) for name, value in screening["confidence"].items()}  # type: ignore[arg-type]
+        carried_value = content["model_confidence"]
+        agrees = (
+            carried == dict(expected.per_class)
+            and carried_value["value"] == expected.value
+            and carried_value["calibrated"] == expected.calibrated
+            and screening["predicted_confidence"] == expected.value
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        agrees = False
+    if not agrees:
+        result.add_error("C5", "confidence_value_mismatch", None, "the report's confidence numbers differ from the stored result.json", out_id=out_id)
+
+    check_c5(result, out_id=out_id, stored_result=stored_result, language=language, pdf_text=body)
+
+    result.count("C5")
+    if info.get("Title") != REPORT_TITLE:
+        result.add_error("C5", "report_title_mismatch", None, f"the PDF title is {info.get('Title')!r}, expected {REPORT_TITLE!r}", out_id=out_id)
+
+    for answer in web_answers or ():
+        result.count("C5")
+        try:
+            flat = flatten_answer_text(AnswerContract.model_validate(answer))
+        except (TypeError, ValueError):
+            result.add_error("C5", "web_pdf_text_mismatch", None, "a web answer is not a valid answer/1.0 contract", out_id=out_id)
+            continue
+        if flat not in body:
+            result.add_error("C5", "web_pdf_text_mismatch", None, "the web answer text is not contained in the PDF text after normalisation", out_id=out_id)
+
+
 # --------------------------------------------------------------------------- audit
 def audit_scope(
     name: str,
@@ -608,8 +882,13 @@ def audit_scope(
     index_dir: Path | str,
     knowledge_dir: Path | str,
     allow_fixtures: bool = False,
+    rendered: Iterable[RenderedAnswer] | None = None,
 ) -> ScopeResult:
     """Run C1-C3 over every citation of one scope against the cited index *index_dir* (D-41).
+
+    *rendered* (17-29, optional) adds C4 (each evidence row's citation string against the registry-derived string of the
+    cited index snapshot) and, for answers that carry their stored result, C5 (the confidence contract). Without it C4 and
+    C5 stay ``not_checked`` on the scope.
 
     *knowledge_dir* is the registry the drift info is computed against (the production ``knowledge/`` for ``main``, the
     run-local merged copy for ``poisoned``); *allow_fixtures* lets the registry loader accept fixture sources (explicit,
@@ -637,6 +916,8 @@ def audit_scope(
             entry["n_citations"] += 1
         _check_c2(result, citation, item, view)
         _check_c3(result, citation, item, view)
+    if rendered is not None:
+        _check_rendered(result, list(rendered), directory)
     _drift_info(result, view, Path(knowledge_dir), allow_fixtures)
     return result
 
