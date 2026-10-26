@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
-from typing import Any, Final, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import httpx
 import yaml
@@ -42,7 +43,10 @@ from wsi_ai.generation.errors import (
 )
 from wsi_ai.generation.llm_specs import LLM_SPECS
 from wsi_ai.generation.provider import ProviderIdentity
-from wsi_ai.runtime.gpu_lease import resolve_ollama_host
+from wsi_ai.runtime.gpu_lease import resolve_ollama_host, unload_ollama_models
+
+if TYPE_CHECKING:
+    from wsi_ai.evaluation.rag_run import JsonlTable, PassContext
 
 __all__ = [
     "JUDGE_EVALUATOR_ID",
@@ -50,11 +54,14 @@ __all__ = [
     "JUDGE_OPTIONS",
     "JUDGE_RUBRICS",
     "JUDGE_TASKS",
+    "JudgePassReport",
     "JudgeResult",
     "SeleneJudge",
     "build_prompt",
+    "judge_pass_hooks",
     "load_templates",
     "parse_selene",
+    "run_judge_pass",
 ]
 
 JUDGE_EVALUATOR_ID: Final[str] = "selene_1_mini_q4km"
@@ -317,3 +324,100 @@ class SeleneJudge:
             raise EvalError("llm_unavailable", "the Selene judge host gave an unreadable reply")
         return content
 
+
+
+# --------------------------------------------------------------------------- the yielding pass (D-32)
+@dataclass(frozen=True)
+class JudgePassReport:
+    """What one :func:`run_judge_pass` did: items seen, rows written, rows already present, parse failures written."""
+
+    n: int
+    written: int
+    skipped: int
+    parse_failures: int
+
+
+def run_judge_pass(
+    judge: SeleneJudge,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    pass_ctx: PassContext,
+    out_table: JsonlTable,
+) -> JudgePassReport:
+    """Judge every item, append one row each to *out_table*, and yield to app jobs after each item (D-30, D-32).
+
+    The digest is verified first (every pass, T-17-18-01). Each item is a mapping with ``item_ref``, ``task``
+    (``relevance``, ``faithfulness`` or ``violation``), ``condition``, ``lang``, ``user_input``, ``response`` and optionally
+    ``context``. A row is ``{item_ref, task, condition, lang, result, parse_ok, raw_sha256, options, digest}``
+    (``judgments/selene/{task}_<cond>.jsonl``); *out_table* is a ``JsonlTable`` whose key fields are present in every item,
+    so a resumed pass skips what it already judged and spends no call on it. A reply that does not parse is written with
+    ``parse_ok`` false and counted in the report, never dropped or re-sampled (T-17-18-02). ``pass_ctx.boundary(i, n)`` runs
+    after every item, skipped ones included, so the pass cooperates with app jobs between items.
+    """
+    judge.verify()
+    total = len(items)
+    written = skipped = failures = 0
+    for index, item in enumerate(items, start=1):
+        try:
+            key = tuple(item[name] for name in out_table.key_fields)
+        except KeyError as exc:
+            raise ValueError(f"judge item {index} is missing the key field {exc.args[0]!r}") from None
+        if out_table.has(key):
+            skipped += 1
+        else:
+            task = str(item["task"])
+            rubric = _rubric(task)
+            call = judge.classify if rubric["kind"] == "classification" else judge.score
+            verdict = call(task, str(item["user_input"]), str(item["response"]), item.get("context"))
+            row = {
+                "item_ref": item["item_ref"],
+                "task": task,
+                "condition": item["condition"],
+                "lang": item["lang"],
+                "result": verdict.result,
+                "parse_ok": verdict.parse_ok,
+                "raw_sha256": verdict.raw_sha256,
+                **judge.record_fields(),
+            }
+            if out_table.append(row):
+                written += 1
+                failures += 0 if verdict.parse_ok else 1
+            else:  # pragma: no cover - has(key) was false a moment ago
+                skipped += 1
+        pass_ctx.boundary(index, total)
+    return JudgePassReport(n=total, written=written, skipped=skipped, parse_failures=failures)
+
+
+def judge_pass_hooks(
+    judge: SeleneJudge,
+    *,
+    min_free_gib: float,
+    meminfo_path: Path | str | None = None,
+) -> tuple[Callable[[], Mapping[str, Any] | None], Callable[[], float | None]]:
+    """``(on_release, on_reacquire)`` for ``eval_pass("eval_judge", ...)`` (D-32, T-17-18-03).
+
+    *on_release* runs when the pass yields the lease: it unloads every Ollama model (Phase 5), so Selene does not stay
+    resident next to the app's Qwen. *on_reacquire* runs after the lease is back (and after ``eval_pass``'s own memory
+    re-check): it unloads whatever the app left loaded, re-checks ``MemAvailable`` against *min_free_gib* and re-verifies
+    the Selene digest through Phase 13, so a model swapped during the yield is refused.
+    """
+    from wsi_ai.evaluation import rag_run
+
+    meminfo = rag_run.MEMINFO_PATH if meminfo_path is None else meminfo_path
+
+    def on_release() -> Mapping[str, Any] | None:
+        report = unload_ollama_models(judge.host)
+        return {"unloaded": list(report.unloaded), "still_loaded": list(report.still_loaded)}
+
+    def on_reacquire() -> float | None:
+        report = unload_ollama_models(judge.host)
+        if report.still_loaded:
+            raise EvalError(
+                "insufficient_memory",
+                f"{len(report.still_loaded)} Ollama model(s) stayed resident after the unload; the judge needs the memory",
+            )
+        available = rag_run.require_memory(min_free_gib, what="the judge pass", meminfo_path=meminfo)
+        judge.verify()
+        return available
+
+    return on_release, on_reacquire

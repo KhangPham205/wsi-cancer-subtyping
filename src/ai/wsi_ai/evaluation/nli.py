@@ -22,7 +22,10 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:  # the pass context is only a type here: nli.py stays free of the lease and run plumbing at import time
+    from wsi_ai.evaluation.rag_run import PassContext
 
 __all__ = [
     "LABELS",
@@ -33,6 +36,7 @@ __all__ = [
     "argmax_label",
     "count_truncations",
     "pair_key",
+    "run_nli_pass",
     "score_cached",
     "sha256_text",
 ]
@@ -246,4 +250,26 @@ def score_cached(scorer: NliScorer, pairs: Sequence[tuple[str, str]], cache: Nli
         if hit is None:  # pragma: no cover - put_many always indexes what it writes
             raise RuntimeError("an NLI pair is missing from the cache after scoring")
         results.append(hit)
+    return results
+
+
+def run_nli_pass(
+    scorer: NliScorer,
+    item_pairs: Iterable[Sequence[tuple[str, str]]],
+    *,
+    cache: NliCache,
+    pass_ctx: PassContext,
+) -> list[list[NliResult]]:
+    """Score every item's pairs through the cache, yielding to app jobs after each item (D-32).
+
+    *item_pairs* holds one pair list per item (the pairs of one answer); the result holds one judgment list per item, aligned
+    with it. ``pass_ctx.boundary(i, n)`` runs after item *i* of *n*, so a higher-priority app job takes the lease between
+    items, never in the middle of one (Phase 14's ``PriorityYielder``). Cached pairs never reach the scorer (D-29).
+    """
+    items = [list(pairs) for pairs in item_pairs]
+    total = len(items)
+    results: list[list[NliResult]] = []
+    for index, pairs in enumerate(items, start=1):
+        results.append(score_cached(scorer, pairs, cache))
+        pass_ctx.boundary(index, total)
     return results
