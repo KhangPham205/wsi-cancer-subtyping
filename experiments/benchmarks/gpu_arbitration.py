@@ -647,6 +647,12 @@ def _http_json(host: str, path: str, payload: Mapping[str, Any] | None = None, *
     return parsed if isinstance(parsed, dict) else {}
 
 
+class JobRefused(RuntimeError):
+    """The application refused a background job (HTTP status only in the message); recorded as the code ``job_refused``."""
+
+    error_code = "job_refused"
+
+
 class Arena:
     """One repeat's fresh store and application, with the job and tile helpers the sub-scenarios share."""
 
@@ -659,10 +665,13 @@ class Arena:
     def submit(self, kind: str) -> JobWatch:
         """Submit one job through the application's own endpoints (the Phase 14 insight and follow-up routes)."""
         started = time.perf_counter()
-        job = vr._submit(
-            self.client, kind, slide_id=self.source.slide_id, inference_id=self.source.inference_id,
-            extraction_id=self.source.extraction_id, language=self.language,
-        )
+        try:
+            job = vr._submit(
+                self.client, kind, slide_id=self.source.slide_id, inference_id=self.source.inference_id,
+                extraction_id=self.source.extraction_id, language=self.language,
+            )
+        except vr.LoadSubmitError as exc:  # e.g. HTTP 409 encoder_unavailable: an outcome with a code, not a crash
+            raise JobRefused(str(exc)) from None
         tracker = e2e.StageTracker()
         tracker.started = started
         watch = JobWatch("feature_extraction" if kind == "feature_extraction" else "llm", job, tracker)

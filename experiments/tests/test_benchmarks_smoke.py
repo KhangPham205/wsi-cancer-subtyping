@@ -1543,7 +1543,9 @@ def test_p6_and_p7_files_are_read_by_systems_summary(ga, et, rs, fake_proc: Path
     assert ga.main(argv("llm_cpu_only"), hooks=_hooks(ga, {"cpu_llm_beside_extraction": _never_runs})) == 0  # (b) not run (risk)
     assert ga.main(argv("none"), hooks=_hooks(ga, {"encoder_without_lease": _never_runs})) == 0  # (c) not run (risk)
     with FakeSeleneServer(SeleneScript(replies=[SELENE_REPLY] * 20)) as server:
-        assert et.main(_et_argv(run_dir.parent / "p7", server.url, "--systems-dir", str(systems))) == 0
+        p7_argv = ["--dry-run-fake", "--systems-dir", str(systems), "--ollama-host", server.url, "--gpu-lock", str(tmp_path / "gpu.lock"),
+                   "--pairs", "16", "--selene-items", "4"]
+        assert et.main(p7_argv) == 0
     assert (systems / "evaluator_throughput.json").is_file() and (systems / "gpu_arbitration.json").is_file()
 
     found, used, skipped = ss._collect(systems, run_id)
@@ -1580,3 +1582,76 @@ def test_p6_and_p7_files_are_read_by_systems_summary(ga, et, rs, fake_proc: Path
     assert ga.main(argv_c, hooks=hooks_c) == 1
     found_c, _, _ = ss._collect(aborted, run_id)
     assert found_c["P6"]["b"]["status"] == "not run" and found_c["P6"]["b"]["reason"] == "aborted (memory)"
+
+
+# ------------------------------------------------------------------------------------------------ 17-37: the real in-process drivers
+def _p6_world(ga, e2e, tmp_path: Path):
+    """A RealWorld over the real in-process app on fake components (Phase 14 test mode) and a synthetic dev slide."""
+    import argparse
+    import threading
+    from types import SimpleNamespace
+
+    source_store, models = tmp_path / "source_store", tmp_path / "real_models"
+    data_dir, fixture = _seed_fake_inference(tmp_path, source_store, models)
+    (tmp_path / "enc").mkdir()
+    sources = [e2e.find_source(source_store / "processed", fixture.slide_id)]
+    args = argparse.Namespace(
+        language="en", poll_s=0.02, timeout_s=60.0, data_dir=data_dir, weights_dir=tmp_path / "enc", models_dir=models,
+        indexes_dir=None, knowledge_dir=None, ollama_host=None, lease_wait_s_child=1.0, settle_s=0.0, task_config=None,
+    )
+    systems = tmp_path / "systems"
+    systems.mkdir()
+    world = ga.RealWorld(args, systems, sources, "http://127.0.0.1:9", "fake-model", ga.HONESTY_SYNTHETIC, dict(FAKE_APP_SETTINGS))
+
+    def context(sub: str) -> Any:
+        return ga.SubContext(args=args, systems_dir=systems, sub_scenario=sub, repeat=1, cancel_event=threading.Event(),
+                             abort_event=threading.Event(), registry=ga.CancelRegistry(), world=world)
+
+    return world, context, SimpleNamespace(slide_id=fixture.slide_id, inference_id=fixture.inference_id)
+
+
+def test_p6_contention_row_over_two_jobs_on_the_real_app(ga, e2e, tmp_path: Path) -> None:
+    """Two real jobs (insight and follow-up on the fake provider) through Arena: stages, tiles, the audit rate and the outcome."""
+    world, context, ids = _p6_world(ga, e2e, tmp_path)
+    ctx = context("insight_then_extraction")
+    with ga.arena(world, ctx) as rig:
+        first, second = rig.submit("llm_report"), rig.submit("llm_qa")
+        tiles = rig.contend([first, second])
+        row = ga._contention_row(rig, [first, second], second, tiles)
+    assert first.job.status == second.job.status == "completed" and row["outcome"] == "completed" and row["error_codes"] == []
+    assert set(row) >= {"wait_ms", "unload_ms", "oom_events", "patches_per_s", "llm_tok_per_s", "tile_p95_ms", "failed_tiles"}
+    assert row["unload_ms"] is None and row["patches_per_s"] is None and row["oom_events"] == 0 and row["failed_tiles"] == 0
+    # the retained store holds the copied slide and the app's own jobs and assistant directories, all under systems/p6_store
+    store = tmp_path / "systems" / "p6_store" / "insight_then_extraction" / "rep1"
+    assert (store / "processed" / ids.slide_id).is_dir() and (store / "jobs").is_dir() and (store / "assistant" / "audit.sqlite3").is_file()
+    assert not (tmp_path / "assistant").exists()
+    # a store is never reused
+    with pytest.raises(ga.UsageProblem):
+        world.store_for("insight_then_extraction", 1)
+
+
+@pytest.mark.parametrize("sub", ["insight_then_extraction", "extraction_then_insight"])
+def test_p6_refused_extraction_is_an_error_code_not_a_crash(ga, e2e, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sub: str) -> None:
+    """Without installed encoder weights the application answers HTTP 409 to the extraction job: a failed row, code job_refused."""
+    _world, context, _ids = _p6_world(ga, e2e, tmp_path)
+    monkeypatch.setattr(ga.Arena, "wait_for", lambda self, watch, stages: True)  # the first job counts as running
+    ctx = context(sub)
+    row = ga.run_guarded(ga.real_runners("lease_unload")[sub], ctx, timeout_s=60.0, grace_s=1.0)
+    assert row["status"] == "failed" and row["outcome"] == "failed" and row["error_codes"] == ["job_refused"]
+    assert row["sub_scenario"] == sub
+
+
+def test_prepare_features_command_uses_jobs_db_and_a_jobs_dir_env_not_a_lock_flag(ga, tmp_path: Path) -> None:
+    """The temp-store lease reaches the CLI through WSI_JOBS_DIR and --jobs-db; --gpu-lease is a mode, never a path."""
+    import argparse
+
+    args = argparse.Namespace(task_config=tmp_path / "task.yaml", data_dir=tmp_path / "raw", weights_dir=tmp_path / "enc")
+    store = tmp_path / "store"
+    command = ga.prepare_features_command(args, store, store / "ids.txt", store / "report.json", lease="on")
+    assert command[command.index("--jobs-db") + 1] == str(store / "jobs" / "jobs.sqlite3")
+    assert "--yield-to-jobs" in command and command[command.index("--gpu-lease") + 1] == "on" and "--gpu-lock" not in command
+    assert command[command.index("--processed-dir") + 1] == str(store / "processed") and command[command.index("--limit") + 1] == "2"
+    env = ga.prepare_features_env(store, "http://127.0.0.1:11434")
+    assert env["WSI_JOBS_DIR"] == str(store / "jobs") and env["WSI_JOBS_DIR"] != str(Path(__file__).resolve().parents[2] / "data" / "jobs")
+    off = ga.prepare_features_command(args, store, store / "ids.txt", store / "report.json", lease="off")
+    assert off[off.index("--gpu-lease") + 1] == "off" and "--yield-to-jobs" not in off and "--jobs-db" not in off
