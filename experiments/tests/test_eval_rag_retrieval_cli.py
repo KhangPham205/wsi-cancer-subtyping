@@ -1783,6 +1783,178 @@ def test_freeze_joint_refused_after_test_access(fresh_world: RagWorld, tmp_path:
     assert [json.loads(p.read_text(encoding="utf-8"))["access_count"] for p in locks] == [1]
 
 
+# --------------------------------------------------------------------------- XR-18, one access per lock, drift (17-12 task 3)
+TEST_COMMANDS = {
+    "retrieve": ("retrieve", "--split", "test"),
+    "pool": ("pool", "--split", "test"),
+    "annotate": ("annotate", "--task", "relevance", "--round", "1", "--annotator", "student-1", "--split", "test"),
+    "score-retrieval": ("score-retrieval", "--split", "test"),
+}
+
+
+def _run_test_command(world: RagWorld, runs: Path, run_dir: Path, name: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    """One of the four held-out commands of D-21 on *run_dir* (annotate gets an empty stdin: a closed stdin is a quit)."""
+    args = (TEST_COMMANDS[name][0], "--run", str(run_dir), *TEST_COMMANDS[name][1:], *extra, DRY)
+    runs.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        cwd=str(world.repo),
+        env=world.env(WSI_EXPERIMENTS_RUNS_DIR=runs),
+    )
+
+
+def _lock_counts(world: RagWorld) -> list[int]:
+    """The access counts of the world's tmp ``rag_gold_v1`` lock files (empty when the lock does not exist)."""
+    folder = world.eval_locks_dir / "rag_gold_v1"
+    return [json.loads(path.read_text(encoding="utf-8"))["access_count"] for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+
+
+def _joint_campaign(world: RagWorld, runs: Path) -> tuple[Path, Path]:
+    """The staged freeze through the CLI (retrieval, commit, dev thresholds, joint, commit) and a test campaign run with M1 sources."""
+    dev = _frozen_retrieval_world(world, runs)
+    _dev_metrics(dev)
+    joint = _freeze(world, runs, dev, "joint")
+    assert joint.returncode == 0, joint.stderr
+    _commit(world, "joint freeze")
+    rag = _init(world, runs, "rag")
+    write_synthetic_m1_sources(rag)
+    return dev, rag
+
+
+def test_test_split_refused_before_joint_freeze(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """XR-18: with no freeze file every --split test command of retrieve, pool, annotate and score-retrieval exits 2."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    assert not world.frozen_path.exists()
+    for name in TEST_COMMANDS:
+        refused = _run_test_command(world, runs, run_dir, name)
+        assert refused.returncode == 2, (name, refused.stderr)
+        assert stderr_error(refused)["error"] == "protocol_not_frozen", name
+    assert not (run_dir / "retrieval").exists() and not (run_dir / "human").exists()
+    assert not list(world.eval_locks_dir.rglob("*.json")), "no held-out lock file may exist"
+
+
+def test_no_test_access_before_joint_freeze(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """XR-18: after the retrieval stage alone (even committed) the four commands still exit 2 and the lock is absent or at 0."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _frozen_retrieval_world(world, runs)
+    assert load_rag_frozen(world.frozen_path).frozen.joint is None and commit_state(world.frozen_path) == "committed"
+    for name in TEST_COMMANDS:
+        refused = _run_test_command(world, runs, run_dir, name)
+        assert refused.returncode == 2, (name, refused.stderr)
+        error = stderr_error(refused)
+        assert error["error"] == "protocol_not_frozen" and "joint" in error["message"], (name, error)
+    assert _lock_counts(world) in ([], [0]), "the held-out lock is absent or shows access_count 0"
+    assert not (run_dir / "human").exists()
+    assert _init_refused(world, runs), "a test campaign run cannot even be created before the joint freeze"
+
+
+def _init_refused(world: RagWorld, runs: Path) -> bool:
+    result = cli(world, runs, "init", "--kind", "rag", DRY)
+    return result.returncode == 2 and stderr_error(result)["error"] == "protocol_not_frozen"
+
+
+def test_joint_subject_single_lock_access_count_1(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """D-10, F-01: retrieve, pool, annotate and score-retrieval on test share the one joint subject: one lock file at count 1."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    real_locks_before = _tree_state(REAL_REPO / "data" / "eval_locks")
+    _dev, rag = _joint_campaign(world, runs)
+    assert _lock_counts(world) == []
+    retrieved = _run_test_command(world, runs, rag, "retrieve")
+    assert retrieved.returncode == 0, retrieved.stderr
+    assert json.loads(retrieved.stdout)["test_access_count"] == 1 and _lock_counts(world) == [1]
+    pooled = _run_test_command(world, runs, rag, "pool")
+    assert pooled.returncode == 0, pooled.stderr
+    assert json.loads(pooled.stdout)["test_access_count"] == 1 and json.loads(pooled.stdout)["n_pool"] > 0
+    annotated = _run_test_command(world, runs, rag, "annotate")  # the world's qrels judge every pair: nothing to label, the gates still ran
+    assert annotated.returncode == 0, annotated.stderr
+    assert json.loads(annotated.stdout)["n_items"] == 0 and json.loads(annotated.stdout)["labelled"] == 0
+    scored = _run_test_command(world, runs, rag, "score-retrieval")
+    assert scored.returncode == 0, scored.stderr
+    assert json.loads(scored.stdout)["test_access_count"] == 1
+    assert _lock_counts(world) == [1], "one lock file, one access, shared by all four commands"
+    locks = sorted(world.eval_locks_dir.rglob("*.json"))
+    assert [path.parent.name for path in locks] == ["rag_gold_v1"]
+    assert _tree_state(REAL_REPO / "data" / "eval_locks") == real_locks_before, "the production lock store is never touched (XR-18)"
+
+
+def test_second_test_access_with_new_rcfg_refused(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """D-10: a joint block with another rcfg is a new subject: refused (count stays 1) unless --new-test-access carries a reason."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    _dev, rag = _joint_campaign(world, runs)
+    first = _run_test_command(world, runs, rag, "retrieve")
+    assert first.returncode == 0 and json.loads(first.stdout)["test_access_count"] == 1, first.stderr
+    # a different, internally consistent freeze (similarity floor 0.0): the live rcfg matches it, but the lock subject changed
+    write_synthetic_joint_freeze(world, thresholds=PROPOSED, retriever_config=RetrieverConfig(similarity_floor=0.0))
+    runs2 = tmp_path / "runs2"  # a run id is minute-stamped: a second campaign in the same minute needs its own runs directory
+    second = _init(world, runs2, "rag")
+    write_synthetic_m1_sources(second)
+    refused = _run_test_command(world, runs2, second, "retrieve")
+    assert refused.returncode == 2, refused.stderr
+    error = stderr_error(refused)
+    assert error["error"] == "test_access_refused" and "--new-test-access" in error["message"], error
+    assert _lock_counts(world) == [1] and not (second / "retrieval" / "R3" / "results.jsonl").exists()
+
+    # pool carries the flags (retrieve and score-retrieval repeat whatever subject the lock holds); the first run's rows are enough for it
+    assert _run_test_command(world, runs, rag, "pool").returncode == 2
+    lone = _run_test_command(world, runs, rag, "pool", "--reason", "a reason without the flag")
+    assert lone.returncode == 2 and stderr_error(lone)["error"] == "test_access_refused" and "--new-test-access" in stderr_error(lone)["message"]
+    short = _run_test_command(world, runs, rag, "pool", "--new-test-access", "--reason", "too short")
+    assert short.returncode == 2 and stderr_error(short)["error"] == "test_access_refused"
+    assert _lock_counts(world) == [1], "every refusal leaves the count at 1"
+
+    granted = _run_test_command(world, runs, rag, "pool", "--new-test-access", "--reason", "the retrieval floor was lowered after the review")
+    assert granted.returncode == 0, granted.stderr
+    assert json.loads(granted.stdout)["test_access_count"] == 2 and _lock_counts(world) == [2]
+    lock = json.loads(min((world.eval_locks_dir / "rag_gold_v1").glob("*.json")).read_text(encoding="utf-8"))
+    assert lock["access_count"] == 2
+    # the new subject is now the recorded one: the other commands repeat it without a flag
+    repeated = _run_test_command(world, runs2, second, "retrieve")
+    assert repeated.returncode == 0, repeated.stderr
+    assert json.loads(repeated.stdout)["test_access_count"] == 2 and _lock_counts(world) == [2]
+    assert _run_test_command(world, runs2, second, "score-retrieval").returncode == 0 and _lock_counts(world) == [2]
+
+
+@pytest.mark.parametrize(("field", "value"), [("tau", 0.3), ("w_kg", 0.9), ("k_vec", 25)])
+def test_config_drift_refused(fresh_world: RagWorld, tmp_path: Path, field: str, value: float) -> None:
+    """A retriever change after the joint freeze (the frozen tuned parameters no longer give the frozen rcfg) is config_drift."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    _dev, rag = _joint_campaign(world, runs)
+    document = json.loads(world.frozen_path.read_text(encoding="utf-8"))
+    document["retrieval"]["tuned_params"][field] = value
+    world.frozen_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    _commit(world, f"{field} changed after the joint freeze")
+    drift = _run_test_command(world, runs, rag, "retrieve")
+    assert drift.returncode == 2, drift.stderr
+    error = stderr_error(drift)
+    assert error["error"] == "config_drift" and "rcfg" in error["message"], error
+    assert _lock_counts(world) == [] and not (rag / "retrieval" / "R3" / "results.jsonl").exists(), "a refused run spends no access"
+
+
+def test_config_drift_refused_for_a_joint_rcfg_that_the_live_index_no_longer_gives(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """The live artefacts (index, embedder, retriever version) must still give the frozen joint rcfg; any other value is config_drift."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    _dev, rag = _joint_campaign(world, runs)
+    document = json.loads(world.frozen_path.read_text(encoding="utf-8"))
+    document["joint"]["rcfg"] = "rcfg_" + "0" * 16  # what a changed index id or retriever version would have frozen
+    world.frozen_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    _commit(world, "another rcfg frozen")
+    drift = _run_test_command(world, runs, rag, "retrieve")
+    assert drift.returncode == 2 and stderr_error(drift)["error"] == "config_drift", drift.stderr
+    assert _lock_counts(world) == []
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
