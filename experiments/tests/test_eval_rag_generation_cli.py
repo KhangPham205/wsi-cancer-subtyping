@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 from wsi_ai.evaluation.testing.gen_world import (
@@ -289,9 +290,12 @@ ALL_CONDITIONS = ("R0", "R1", "R2", "R3")
 
 
 def run_in_process(
-    gw: GenWorld, runs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *argv: str
+    gw: GenWorld, runs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *argv: str, host: str | None = None
 ) -> tuple[int, str, str]:
-    """Run ``eval_rag.main`` inside the pytest process with the world's environ (for the tests that patch a seam)."""
+    """Run ``eval_rag.main`` inside the pytest process with the world's environ (for the tests that patch a seam).
+
+    *host* replaces the world's closed-port ``WSI_OLLAMA_HOST`` (a loopback test double only, never the live Ollama of the host).
+    """
     from eval_rag import (
         main,
     )
@@ -301,6 +305,8 @@ def run_in_process(
     for key, value in gw.world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
         if key.startswith("WSI_"):
             monkeypatch.setenv(key, value)
+    if host is not None:
+        monkeypatch.setenv("WSI_OLLAMA_HOST", host)
     monkeypatch.chdir(gw.world.repo)
     capsys.readouterr()
     code = main(list(argv))
@@ -927,3 +933,275 @@ def test_nli_needs_the_r3_retrieval_rows_for_p_item(gen_world: GenWorld, tmp_pat
     refused = nli(gen_world, runs, run_dir, DRY)
     assert refused.returncode == 4 and stderr_error(refused)["error"] == "upstream_missing"
     assert "retrieve" in stderr_error(refused)["message"]
+
+
+# --------------------------------------------------------------------------- 17-23 task 2: judge, the NLI guards and agreement
+# The judge talks to ``FakeSeleneServer`` (a loopback test double of src/ai/tests/fake_selene.py), never to the live Ollama of the
+# host; every other test keeps ``WSI_OLLAMA_HOST`` on the closed port 9 of the world.
+import shutil
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from fake_selene import SELENE_TAG, FakeSeleneServer, SeleneScript
+
+SELENE_REPLY = "**Reasoning:** the answer addresses the question.\n**Result:** 4"
+HUMAN_STAMP = "2026-10-26T00:00:00Z"
+
+
+def fresh_copy(source: SimpleNamespace, tmp_path: Path) -> tuple[Path, Path]:
+    """A private copy of a finished run (own runs directory), so a test may write labels and judgments into it."""
+    runs = tmp_path / "runs-copy"
+    runs.mkdir()
+    target = runs / source.run_dir.name
+    shutil.copytree(source.run_dir, target)
+    return runs, target
+
+
+def test_judge_cli_writes_judgments_with_fake_selene_server(
+    gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wsi_ai.evaluation import rag_run
+    from wsi_ai.evaluation.judge import JUDGE_OPTIONS
+
+    runs = tmp_path / "runs"
+    run_dir = trained_dev_run(gen_world, runs, conditions="R0,R3")
+    replies = [SELENE_REPLY] * 200
+    replies[2] = "I cannot decide."  # a scripted parse failure: kept, counted, never dropped or re-sampled
+    script = SeleneScript(replies=replies)
+    monkeypatch.setattr(rag_run, "memory_available_gib", lambda *a, **k: 64.0)  # the 5 GiB guard must not depend on this host
+    argv = ("judge", "--run", str(run_dir), "--split", "dev", "--tasks", "relevance", DRY)
+    with FakeSeleneServer(script) as server:
+        code, out, err = run_in_process(gen_world, runs, monkeypatch, capsys, *argv, host=server.url)
+        assert code == 0, err
+        summary = json.loads(out.strip().splitlines()[-1])
+        relevance = summary["tasks"]["relevance"]
+        rows = [row for cond in ("R0", "R3") for row in read_jsonl(run_dir / "judgments" / "selene" / f"relevance_{cond}.jsonl")]
+        assert relevance["n"] == relevance["written"] == len(rows) > 2
+        assert relevance["parse_failures"] == 1 and sum(1 for row in rows if not row["parse_ok"]) == 1
+        assert {row["condition"] for row in rows} == {"R0", "R3"} and all(row["item_ref"].startswith("out_") for row in rows)
+        assert {row["result"] for row in rows if row["parse_ok"]} == {4} and next(r for r in rows if not r["parse_ok"])["result"] is None
+        assert all(row["options"] == JUDGE_OPTIONS and len(row["digest"]) == 64 for row in rows)
+        bodies = script.chat_bodies()
+        assert len(bodies) == len(rows) and all(body["model"] == SELENE_TAG and body["options"] == JUDGE_OPTIONS for body in bodies)
+        assert all("format" not in body for body in bodies), "the templates ask for free text: no JSON format is ever forced"
+        assert "/api/tags" in script.paths(), "the digest is verified through Phase 13 before the first judgment"
+        assert {r["condition"] for r in rows} == set(json.loads(out.strip().splitlines()[-1])["tasks"]["relevance"]["conditions"])
+        # A second pass resumes: every row is on disk, so no Selene call is spent.
+        code, out, err = run_in_process(gen_world, runs, monkeypatch, capsys, *argv, host=server.url)
+        assert code == 0, err
+        again = json.loads(out.strip().splitlines()[-1])["tasks"]["relevance"]
+        assert again["written"] == 0 and again["skipped"] == len(rows) and len(script.chat_bodies()) == len(rows)
+
+
+def test_judge_without_a_reachable_selene_host_is_llm_unavailable(
+    gen_world: GenWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The world's closed port is the judge host here: the digest check fails (exit 4) before any row is written."""
+    from wsi_ai.evaluation import rag_run
+
+    runs = tmp_path / "runs"
+    run_dir = trained_dev_run(gen_world, runs, conditions="R3")
+    monkeypatch.setattr(rag_run, "memory_available_gib", lambda *a, **k: 64.0)
+    code, _out, err = run_in_process(gen_world, runs, monkeypatch, capsys, "judge", "--run", str(run_dir), "--split", "dev", "--tasks", "relevance", DRY)
+    assert code == 4 and json.loads(err.strip().splitlines()[-1])["error"] == "llm_unavailable"
+    assert not list((run_dir / "judgments" / "selene").glob("*.jsonl"))
+
+
+def test_nli_runtime_missing_exit_4_cli(gen_world: GenWorld, tmp_path: Path) -> None:
+    """The backend interpreter has no transformers: a real NLI pass refuses with exit 4, names the interpreter and reads nothing."""
+    runs = tmp_path / "runs"
+    refused = cli(gen_world, runs, "nli", "--run", "no-such-run", "--split", "dev")  # no run exists: the check comes first
+    assert refused.returncode == 4
+    error = stderr_error(refused)
+    assert error["error"] == "nli_runtime_missing"
+    assert sys.executable in error["message"] and "transformers" in error["message"]
+
+
+class _LoadedAfterUnload:
+    """A fake Ollama whose ``/api/ps`` is empty for the unload and lists a model from the second look on."""
+
+    def __init__(self) -> None:
+        self.ps_calls = 0
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: object) -> None:
+                return
+
+            def _send(self, payload: dict) -> None:
+                data = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                if self.path == "/api/ps":
+                    owner.ps_calls += 1
+                    models = [] if owner.ps_calls < 2 else [{"name": "qwen-still-here", "model": "qwen-still-here"}]
+                    self._send({"models": models})
+                else:
+                    self._send({})
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self._send({})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> Self:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    @property
+    def url(self) -> str:
+        host, port = self.server.server_address[:2]
+        return f"http://{host}:{port}"
+
+
+def test_nli_refuses_when_ollama_model_still_loaded(gen_world: GenWorld, tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    run_dir = trained_dev_run(gen_world, runs, conditions="R3")
+    with _LoadedAfterUnload() as fake:
+        refused = nli(gen_world, runs, run_dir, DRY, WSI_OLLAMA_HOST=fake.url)
+        assert fake.ps_calls >= 2
+    assert refused.returncode == 5, refused.stderr
+    error = stderr_error(refused)
+    assert error["error"] == "gpu_busy" and "still loaded after the unload" in error["message"]
+    assert not (run_dir / "judgments" / "nli" / "meta.json").exists() and not (run_dir / "judgments" / "nli" / "cache.jsonl").exists()
+
+
+def human_row(task: str, item_ref: str, labels: dict, *, annotator: str = "student-1", round: int = 1) -> dict:
+    return {
+        "task": task, "item_ref": item_ref, "labels": labels, "annotator": annotator, "round": round,
+        "labelled_at": HUMAN_STAMP, "guideline_version": "1.0", "time_s": 1.0,
+    }
+
+
+def write_human_labels(run_dir: Path, task: str, rows: list[dict]) -> None:
+    """``human/labels_<task>_round<r>.jsonl`` as the annotate command writes them (one file per round)."""
+    folder = run_dir / "human"
+    folder.mkdir(exist_ok=True)
+    for number in sorted({row["round"] for row in rows}):
+        text = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows if row["round"] == number)
+        (folder / f"labels_{task}_round{number}.jsonl").write_text(text, encoding="utf-8")
+
+
+def write_selene_rows(run_dir: Path, task: str, condition: str, rows: list[dict]) -> None:
+    folder = run_dir / "judgments" / "selene"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = "".join(
+        json.dumps({"task": task, "condition": condition, "raw_sha256": "x" * 64, "options": {}, "digest": "d" * 64, **row}) + "\n" for row in rows
+    )
+    (folder / f"{task}_{condition}.jsonl").write_text(text, encoding="utf-8")
+
+
+AGREEMENT_LEAF_KEYS = {"kind", "n", "kappa", "kappa_reason", "raw_agreement", "categories", "prevalence", "confusion", "ci95", "ci_method", "ci_reason"}
+
+
+def test_agreement_tables_per_language_and_task(scored_run: SimpleNamespace, tmp_path: Path) -> None:
+    runs, run_dir = fresh_copy(scored_run, tmp_path)
+    nli_dir = run_dir / "judgments" / "nli"
+    lang_of_out = {row["out_id"]: row["lang"] for cond in ALL_CONDITIONS for row in read_rows(run_dir, cond)}
+
+    # Human sentence labels over every NLI-judged sentence: mostly the NLI reading, some flipped, some 'contradicted'.
+    sentences = []
+    for cond in ("R0", "R1", "R3"):
+        for row in read_jsonl(nli_dir / f"support_{cond}.jsonl"):
+            reading = row["corpus_supported"] if cond == "R0" else row["cited_supported"]
+            flagged = row["corpus_contradicted"] if cond == "R0" else row["cited_contradicted"]
+            sentences.append((f"{row['out_id']}|{row['sent_id']}", row["lang"], int(reading), int(flagged)))
+    assert len(sentences) >= 14
+    labels_1, expected = [], {"support": [], "contradiction": []}
+    for i, (ref, lang, supported, contradicted) in enumerate(sentences):
+        label = "supported" if supported else "unsupported"
+        if i % 4 == 3:
+            label = "partial" if label == "supported" else "supported"
+        if i % 7 == 6:
+            label = "contradicted"
+        labels_1.append(human_row("sentence", ref, {"label": label}))
+        expected["support"].append((lang, int(label == "supported"), supported))
+        expected["contradiction"].append((lang, int(label == "contradicted"), contradicted))
+    subset = sentences[:12]
+    labels_2 = [
+        human_row("sentence", ref, {"label": "unsupported" if i % 4 == 0 else labels_1[i]["labels"]["label"]}, round=2)
+        for i, (ref, *_rest) in enumerate(subset)
+    ]
+    write_human_labels(run_dir, "sentence", labels_1 + labels_2)
+
+    nuggets = [
+        (f"{row['out_id']}|{row['nugget_id']}", row["lang"], int(row["present"]))
+        for cond in ("R0", "R1", "R3")
+        for row in read_jsonl(nli_dir / f"nugget_{cond}.jsonl")
+    ]
+    assert len(nuggets) >= 10
+    write_human_labels(
+        run_dir,
+        "nugget",
+        [human_row("nugget", ref, {"label": "present" if (present if i % 5 else not present) else "absent"}) for i, (ref, _l, present) in enumerate(nuggets)],
+    )
+
+    answers = sorted({row["out_id"] for cond in ("R0", "R1", "R3") for row in read_jsonl(nli_dir / f"support_{cond}.jsonl")})
+    selene_answers = sorted({row["out_id"] for row in read_jsonl(nli_dir / "support_R3.jsonl")})
+    assert len(answers) >= 10 and len(selene_answers) >= 3
+    write_human_labels(run_dir, "answer", [human_row("answer", out_id, {"label": 1 + i % 5}) for i, out_id in enumerate(answers)])
+    human_answer = {out_id: 1 + i % 5 for i, out_id in enumerate(answers)}
+    selene_rows = [
+        {"item_ref": out_id, "lang": lang_of_out[out_id], "result": 1 + (human_answer[out_id] + (0 if i % 3 else 1)) % 5, "parse_ok": True}
+        for i, out_id in enumerate(selene_answers)
+    ]
+    selene_rows.append({"item_ref": "out_unparsed", "lang": "en", "result": None, "parse_ok": False})
+    write_selene_rows(run_dir, "relevance", "R3", selene_rows)
+
+    result = cli(scored_run.gw, runs, "agreement", "--run", str(run_dir), DRY)
+    assert result.returncode == 0, result.stderr
+    doc = json.loads((run_dir / "human" / "agreement.json").read_text(encoding="utf-8"))
+    assert set(doc) >= {"schema", "nli_human", "selene_human", "intra_rater", "inter_rater_absent"} and "inter_rater" not in doc
+    assert doc["inter_rater_absent"], "the absence of the inter-rater kappa is stated with its reason"
+
+    # NLI-human: support and contradiction are separate tables (the contradiction rate is validated on its own, D-15).
+    assert set(doc["nli_human"]) == {"support", "contradiction", "nugget"}
+    assert doc["nli_human"]["support"] is not doc["nli_human"]["contradiction"]
+    for task, key in (("support", "support"), ("contradiction", "contradiction")):
+        for lang in ("en", "vi", "all"):
+            leaf = doc["nli_human"][task][lang]
+            assert AGREEMENT_LEAF_KEYS <= set(leaf) and leaf["kind"] == "binary" and leaf["categories"] == [0, 1]
+            pairs = [(h, a) for row_lang, h, a in expected[key] if lang in ("all", row_lang)]
+            assert leaf["n"] == len(pairs) > 0, (task, lang)
+            assert leaf["raw_agreement"] == pytest.approx(sum(h == a for h, a in pairs) / len(pairs))
+            assert sum(map(sum, leaf["confusion"])) == leaf["n"] and len(leaf["prevalence"]) == 2
+            assert leaf["ci95"] is None or len(leaf["ci95"]) == 2
+            assert "human_n" in leaf and "human_positive" in leaf
+    support_all = doc["nli_human"]["support"]["all"]
+    contradiction_all = doc["nli_human"]["contradiction"]["all"]
+    assert support_all["human_positive"] == sum(h for _l, h, _a in expected["support"])
+    assert contradiction_all["human_positive"] == sum(h for _l, h, _a in expected["contradiction"]) >= 1
+    assert support_all["human_positive"] != contradiction_all["human_positive"], "'contradicted' counts as not supported, never as supported"
+    nugget_leaf = doc["nli_human"]["nugget"]["all"]
+    assert nugget_leaf["n"] == len(nuggets) and nugget_leaf["kappa"] is not None
+
+    # Selene-human: relevance (1-5, quadratic-weighted) from the answer labels; a parse failure is excluded and counted.
+    relevance = doc["selene_human"]["relevance"]["all"]
+    assert relevance["kind"] == "ordinal" and relevance["categories"] == [1, 2, 3, 4, 5]
+    assert relevance["n"] == len(selene_answers) and relevance["n_parse_failures"] == 1 and AGREEMENT_LEAF_KEYS <= set(relevance)
+    assert doc["selene_human"]["faithfulness"]["all"]["n"] == 0 and doc["selene_human"]["faithfulness"]["all"]["kappa_reason"] == "no_pairs"
+
+    # Human round 1 against round 2 (intra-rater), per task and language; tasks without round 2 are empty tables, not missing.
+    intra = doc["intra_rater"]["sentence"]["all"]
+    assert intra["n"] == 12 and AGREEMENT_LEAF_KEYS <= set(intra) and intra["kappa"] is not None
+    assert doc["intra_rater"]["answer"]["all"]["n"] == 0
+
+    # With student-2 labels on the same items the inter-rater table appears and the absence note goes away.
+    second = [human_row("sentence", ref, {"label": labels_1[i]["labels"]["label"]}, annotator="student-2") for i, (ref, *_r) in enumerate(subset)]
+    write_human_labels(run_dir, "sentence", labels_1 + labels_2 + second)
+    assert cli(scored_run.gw, runs, "agreement", "--run", str(run_dir), DRY).returncode == 0
+    doc = json.loads((run_dir / "human" / "agreement.json").read_text(encoding="utf-8"))
+    assert "inter_rater_absent" not in doc and doc["inter_rater"]["sentence"]["all"]["n"] == 12
+    assert doc["inter_rater"]["sentence"]["all"]["raw_agreement"] == 1.0
