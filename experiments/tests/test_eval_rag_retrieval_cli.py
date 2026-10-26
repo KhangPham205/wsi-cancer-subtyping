@@ -1226,6 +1226,316 @@ def test_tune_refuses_test_split(fresh_world: RagWorld, tmp_path: Path) -> None:
     assert "tune" in helped.stdout
 
 
+# --------------------------------------------------------------------------- pool and annotate (17-12 task 1)
+N_GROUP_QIDS = 4  # one synthetic group: two paraphrases, each in EN and VI
+REFERENCE = "student-1"
+
+
+def _world_git(world: RagWorld, *args: str) -> None:
+    """Run git in the world's own tmp repository (hooks off, inherited GIT_* variables stripped)."""
+    env = {k: v for k, v in world.environ.items() if not k.startswith("GIT_")}
+    base = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", str(world.repo)]
+    subprocess.run([*base, *args], check=True, capture_output=True, env=env)
+
+
+def _drop_world_qrels(world: RagWorld) -> Path:
+    """Remove the complete synthetic qrels so that ``pool`` has pairs to ask for; returns the qrels path."""
+    qrels = world.repo / "knowledge" / "eval" / "qrels" / "qrels_v1.jsonl"
+    qrels.unlink()
+    qrels.with_name("qrels_v1.meta.json").unlink()
+    return qrels
+
+
+def _annotate(
+    world: RagWorld,
+    runs: Path,
+    run_dir: Path,
+    task: str,
+    labels: str | list[str],
+    *extra: str,
+    annotator: str = REFERENCE,
+    round_number: int = 1,
+) -> subprocess.CompletedProcess[str]:
+    """``annotate`` with a scripted stdin: one label per line (a list is joined with newlines)."""
+    script = labels if isinstance(labels, str) else "\n".join(labels) + "\n"
+    runs.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "annotate", "--run", str(run_dir), "--task", task, "--round", str(round_number), "--annotator", annotator, *extra, DRY],
+        input=script,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        cwd=str(world.repo),
+        env=world.env(WSI_EXPERIMENTS_RUNS_DIR=runs),
+    )
+
+
+def test_init_preflight_retrieve_pool_score_dev_synthetic(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """The whole dev path through the CLI: init, preflight, M1 sources, retrieve, pool, a scripted blind annotate, score-retrieval."""
+    from wsi_ai.evaluation import pooling
+    from wsi_ai.evaluation.gold import QrelRow
+    from wsi_ai.privacy import scan_committed_json
+
+    world = fresh_world
+    _floor_zero_world(world)
+    qrels = _drop_world_qrels(world)
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    flight = cli(world, runs, "preflight", "--run", str(run_dir), "--stage", "retrieval", DRY)
+    assert flight.returncode == 0, flight.stderr
+    write_synthetic_m1_sources(run_dir)  # what select-m1 --allow-synthetic-m1 writes: the synthetic M1 file (see the 17-12 summary)
+    locks_before = sorted(world.eval_locks_dir.rglob("*"))
+    done = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
+    assert done.returncode == 0, done.stderr
+
+    # pool: ids only, blind, nothing judged yet
+    pooled = cli(world, runs, "pool", "--run", str(run_dir), "--split", "dev", DRY)
+    assert pooled.returncode == 0, pooled.stderr
+    printed = json.loads(pooled.stdout)
+    assert printed["n_judged"] == 0 and printed["n_unjudged"] == printed["n_pool"] > 0 and printed["n_groups"] == 2
+    todo = Path(printed["todo"])
+    assert todo.parent == qrels.parent and re.fullmatch(r"pool_dev_[0-9a-f]{8}\.todo\.jsonl", todo.name)
+    todo_rows = [json.loads(line) for line in todo.read_text(encoding="utf-8").splitlines()]
+    assert len(todo_rows) == printed["n_unjudged"] and all(set(row) == {"group_id", "chunk_id"} for row in todo_rows)
+    assert len({(r["group_id"], r["chunk_id"]) for r in todo_rows}) == len(todo_rows), "each pair is asked once"
+    assert not scan_committed_json(todo_rows)
+    assert todo.name == pooling.pool_todo_name("dev", [pooling.PoolEntry(r["group_id"], r["chunk_id"]) for r in todo_rows])
+    pointer = _json(run_dir / "human" / "pool_dev.json")
+    assert pointer["todo"] == f"knowledge/eval/qrels/{todo.name}" and pointer["n_unjudged"] == len(todo_rows)
+    assert pool_rows_have_no_system_hint(todo)
+
+    # annotate round 1: a scripted session labels every pair; a closed stdin would have been a quit
+    grades = [("2", "1", "2", "0")[i % 4] for i in range(len(todo_rows))]
+    labelled = _annotate(world, runs, run_dir, "relevance", grades)
+    assert labelled.returncode == 0, labelled.stderr
+    summary = json.loads(labelled.stdout)
+    assert summary["labelled"] == len(todo_rows) and summary["remaining"] == 0 and summary["quit"] is False
+    assert summary["qrels_judgments"] == len(todo_rows) and "item" in labelled.stderr, "the screen goes to stderr, stdout is the result"
+
+    rows = [json.loads(line) for line in (run_dir / "human" / "labels_relevance_round1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == len(todo_rows) and {r["annotator"] for r in rows} == {REFERENCE} and {r["round"] for r in rows} == {1}
+    assert {r["task"] for r in rows} == {"relevance"} and {tuple(r["labels"]) for r in rows} == {("label",)}
+    assert {r["item_ref"] for r in rows} == {f"{r['group_id']}|{r['chunk_id']}" for r in todo_rows}
+
+    qrel_rows = [QrelRow.model_validate_json(line) for line in qrels.read_text(encoding="utf-8").splitlines()]  # Phase 12 qrels/1.0
+    assert len(qrel_rows) == len(todo_rows) * N_GROUP_QIDS, "one row per qid of the judged group, identical values"
+    assert not scan_committed_json([row.model_dump() for row in qrel_rows])
+    meta = _json(qrels.with_name("qrels_v1.meta.json"))
+    assert meta["schema"] == "qrels/1.0" and meta["index_id"] == world.index_id
+    export = world.repo / "knowledge" / "eval" / "labels" / run_dir.name / "relevance_round1.jsonl"
+    assert summary["exports"] == [str(export)]
+    exported = [json.loads(line) for line in export.read_text(encoding="utf-8").splitlines()]
+    assert len(exported) == len(todo_rows) and all("time_s" not in row for row in exported)
+    assert not scan_committed_json(exported), "the ids-only export passes the committed-JSON scan"
+    assert sorted(world.eval_locks_dir.rglob("*")) == locks_before, "dev never touches the held-out lock"
+
+    # 17-23's agreement reads exactly these files: student-1 round 1 is the reference
+    reference = _evaluators()._Human(run_dir).primary("relevance")
+    assert set(reference) == {r["item_ref"] for r in rows}
+    assert {ref: labels["label"] for ref, labels in reference.items()} == {r["item_ref"]: r["labels"]["label"] for r in rows}
+
+    # a re-pool asks for nothing; scoring finds every ranked chunk judged
+    again = cli(world, runs, "pool", "--run", str(run_dir), "--split", "dev", DRY)
+    assert again.returncode == 0, again.stderr
+    assert json.loads(again.stdout)["n_unjudged"] == 0 and json.loads(again.stdout)["todo"] is None
+    scored = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert scored.returncode == 0, scored.stderr
+    metrics = read_metrics_file(run_dir / "retrieval" / "metrics.json")
+    judged_rows = {(r.system_or_condition, r.lang, r.intent): r for r in metrics if r.metric == "judged@10"}
+    for system in ("B0", "R1", "R3"):
+        assert judged_rows[(system, "all", "all")].value == 1.0, system
+    judged = _json(run_dir / "retrieval" / "judged_at_k.json")
+    assert {system: judged["unjudged"][system] for system in ("B0", "R1", "R2", "R3")} == {"B0": 0, "R1": 0, "R2": 0, "R3": 0}
+    assert judged["judged_at_10"]["R3"] == 1.0
+    assert _json(run_dir / "retrieval" / "metrics.json")["exclusions"]["no_relevant_judged"]["groups"] == 0
+
+
+def pool_rows_have_no_system_hint(todo: Path) -> bool:
+    """A to-do line is exactly ``{group_id, chunk_id}``: no system, rank, score, list or fingerprint can be in the file."""
+    text = todo.read_text(encoding="utf-8")
+    return not any(word in text for word in ("R1", "R2", "R3", "B0", "rank", "score", "bm25", "rcfg_"))
+
+
+def test_annotate_refused_before_protocol_committed(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """D-09: an untracked, staged-only or modified protocol is refused before any label; a committed one is allowed."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    protocol = world.protocol_path.relative_to(world.repo).as_posix()
+    locks_before = sorted(world.eval_locks_dir.rglob("*"))
+
+    def refused(case: str) -> None:
+        result = _annotate(world, runs, run_dir, "relevance", "2\n")
+        assert result.returncode == 2, (case, result.stderr)
+        error = stderr_error(result)
+        assert error["error"] == "protocol_not_frozen" and case in error["message"], (case, error)
+        assert not (run_dir / "human").exists(), "no label file may exist before the protocol commit"
+        assert not (world.repo / "knowledge" / "eval" / "labels").exists()
+
+    original = world.protocol_path.read_text(encoding="utf-8")
+    _world_git(world, "rm", "--cached", "-q", protocol)  # still in HEAD, dropped from the index: the file is untracked
+    refused("untracked")
+    _world_git(world, "add", protocol)
+    assert commit_state(world.protocol_path) == "committed"
+    world.protocol_path.write_text(original + "# edited after the commit\n", encoding="utf-8")
+    refused("modified")  # a working-tree edit
+    _world_git(world, "add", protocol)
+    refused("modified")  # a staged edit: a plain `git diff --quiet` would call it clean
+    world.protocol_path.write_text(original, encoding="utf-8")
+    _world_git(world, "add", protocol)
+    assert commit_state(world.protocol_path) == "committed"
+    _world_git(world, "rm", "--cached", "-q", "-f", protocol)  # HEAD no longer has the file ...
+    _world_git(world, "commit", "-q", "-m", "protocol removed")
+    _world_git(world, "add", protocol)  # ... and the index alone does
+    refused("staged_only")
+    _world_git(world, "commit", "-q", "-m", "protocol committed")
+    assert commit_state(world.protocol_path) == "committed"
+
+    # the allowed case: a committed protocol reaches the next gate (the pool pointer), which is a different refusal
+    allowed = _annotate(world, runs, run_dir, "relevance", "2\n")
+    assert allowed.returncode == 4, allowed.stderr
+    assert stderr_error(allowed)["error"] == "upstream_missing" and "pool" in stderr_error(allowed)["message"]
+    assert sorted(world.eval_locks_dir.rglob("*")) == locks_before
+
+
+def _evaluators():
+    """17-23's evaluators command module (its sample-file helpers and the agreement reader), imported the way the dispatcher does."""
+    import importlib
+
+    if str(EXPERIMENTS) not in sys.path:
+        sys.path.insert(0, str(EXPERIMENTS))
+    return importlib.import_module("eval_rag_cmds.evaluators")
+
+
+def _sentence_sample(run_dir: Path, n: int = 10) -> list:
+    from wsi_ai.evaluation.annotation import AnnotationItem
+
+    ev = _evaluators()
+    items = [
+        AnnotationItem(
+            item_ref=f"out_{index:016x}|s{index % 3:02d}",
+            display={"sentence": f"Synthetic sentence number {index}.", "chunks": [f"Synthetic chunk text {index}."]},
+            strata={"condition": "R3" if index % 2 else "R1", "language": "en" if index < n // 2 else "vi", "nli": "entail", "llm_text": "yes", "split": "test"},
+        )
+        for index in range(n)
+    ]
+    ev.write_sample_file(ev.sample_path(run_dir, "sentence", 1), items)
+    return items
+
+
+def test_annotate_sample_tasks_round2_window_and_missing_samples(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """D-15/D-16: a sample-file task, the 7-day window, the persisted 20 % round-2 sample, student-2 on it, and the missing-sample exits."""
+    world = fresh_world
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    ev = _evaluators()
+    sample = _sentence_sample(run_dir)
+
+    # round 1 by the reference annotator: all ten sentences
+    first = _annotate(world, runs, run_dir, "sentence", ["supported", "2", "unsupported", "contradicted", "1"] * 2)
+    assert first.returncode == 0, first.stderr
+    printed = json.loads(first.stdout)
+    assert printed["n_items"] == 10 and printed["labelled"] == 10 and printed["qrels"] is None
+    export = world.repo / "knowledge" / "eval" / "labels" / run_dir.name / "sentence_round1.jsonl"
+    assert printed["exports"] == [str(export)] and len(export.read_text(encoding="utf-8").splitlines()) == 10
+
+    def deviations() -> list:
+        return json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))["deviations"]
+
+    # round 2 inside the window is refused; nothing is drawn, written or recorded
+    early = _annotate(world, runs, run_dir, "sentence", "supported\n", round_number=2)
+    assert early.returncode == 2 and stderr_error(early)["error"] == "too_early_for_round2"
+    assert not ev.sample_path(run_dir, "sentence", 2).exists() and deviations() == []
+
+    # --force-early draws the 20 % sample, persists it before the first label and records the deviation
+    forced = _annotate(world, runs, run_dir, "sentence", ["supported", "partial"], "--force-early", round_number=2)
+    assert forced.returncode == 0, forced.stderr
+    assert json.loads(forced.stdout)["n_items"] == 2 and json.loads(forced.stdout)["labelled"] == 2
+    round2 = ev.sample_path(run_dir, "sentence", 2)
+    drawn = ev.read_sample_file(round2)
+    assert len(drawn) == 2 and {i.item_ref for i in drawn} <= {i.item_ref for i in sample}
+    assert [d["deviation"] for d in deviations()] == ["round2_forced_early"]
+    assert deviations()[0]["task"] == "sentence" and deviations()[0]["required_days"] == 7
+    persisted = round2.read_bytes()
+    resumed = _annotate(world, runs, run_dir, "sentence", "q\n", "--force-early", round_number=2)
+    assert resumed.returncode == 0 and json.loads(resumed.stdout)["labelled"] == 0 and json.loads(resumed.stdout)["remaining"] == 0
+    assert round2.read_bytes() == persisted, "a resume reads the persisted sample, it never redraws"
+
+    # student-2 labels the same 20 % (inter-rater, D-16) once the window has opened
+    rows = [json.loads(line) for line in _labels(run_dir, "sentence", 1).read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row["labelled_at"] = "2020-01-01T00:00:00Z"
+    _labels(run_dir, "sentence", 1).write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
+    count = len(deviations())
+    second = _annotate(world, runs, run_dir, "sentence", ["supported", "unsupported"], annotator="student-2", round_number=2)
+    assert second.returncode == 0, second.stderr
+    assert json.loads(second.stdout)["labelled"] == 2 and len(deviations()) == count, "an open window records nothing"
+
+    human = ev._Human(run_dir)  # 17-23's reader parses what annotate wrote
+    assert len(human.primary("sentence")) == 10
+    assert set(human.get("sentence", "student-1", 2)) == {i.item_ref for i in drawn} == set(human.second("sentence"))
+    assert {labels["label"] for labels in human.get("sentence", "student-1", 2).values()} <= {"supported", "partial"}
+
+    # a task whose sample file is missing exits 4 and names the command that writes it
+    for task, producer in (("safety", "safety"), ("kg_edge", "kg-sample"), ("answer", "score-generation")):
+        missing = _annotate(world, runs, run_dir, task, "1\n")
+        assert missing.returncode == 4, (task, missing.stderr)
+        error = stderr_error(missing)
+        assert error["error"] == "upstream_missing" and producer in error["message"], (task, error)
+    (run_dir / "human" / "samples_blocked.json").write_text(json.dumps({"reason": "no_trained_model"}), encoding="utf-8")
+    blocked = _annotate(world, runs, run_dir, "nugget", "1\n")
+    assert blocked.returncode == 2 and stderr_error(blocked)["error"] == "no_trained_model"
+
+
+def test_relevance_round2_redraws_nothing_and_only_the_reference_writes_qrels(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """Relevance round 2 is a persisted 20 % sample of the reference's round-1 pairs; student-2's labels never reach the qrels."""
+    from wsi_ai.evaluation.gold import QrelRow
+
+    world = fresh_world
+    _floor_zero_world(world)
+    qrels = _drop_world_qrels(world)
+    runs = tmp_path / "runs"
+    run_dir = _init(world, runs)
+    write_synthetic_m1_sources(run_dir)
+    assert cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R1,R3", DRY).returncode == 0
+    pooled = json.loads(cli(world, runs, "pool", "--run", str(run_dir), "--split", "dev", DRY).stdout)
+    n = pooled["n_unjudged"]
+    assert n > 0
+    assert _annotate(world, runs, run_dir, "relevance", ["2"] * n).returncode == 0
+    round1_rows = qrels.read_text(encoding="utf-8").splitlines()
+    assert len(round1_rows) == n * N_GROUP_QIDS
+
+    ev = _evaluators()
+    forced = _annotate(world, runs, run_dir, "relevance", ["1"] * n, "--force-early", round_number=2)
+    assert forced.returncode == 0, forced.stderr
+    drawn = ev.read_sample_file(ev.sample_path(run_dir, "relevance", 2))
+    assert 1 <= len(drawn) <= max(2, n // 4 + 1) and json.loads(forced.stdout)["labelled"] == len(drawn)
+    assert all(set(item.display) >= {"question", "chunk_text"} and item.strata.keys() == {"group"} for item in drawn)
+    refs = {item.item_ref for item in drawn}
+    parsed = [QrelRow.model_validate_json(line) for line in qrels.read_text(encoding="utf-8").splitlines()]
+    assert {(r.round, r.grade) for r in parsed if r.round == 2} == {(2, 1)}
+    assert len([r for r in parsed if r.round == 2]) == len(drawn) * N_GROUP_QIDS
+    assert {r.chunk_id for r in parsed if r.round == 2} == {ref.split("|", 1)[1] for ref in refs}
+    assert {r.grade for r in parsed if r.round == 1} == {2}, "round 2 never overwrites the round-1 grade that is scored"
+
+    before, sample_bytes = qrels.read_bytes(), ev.sample_path(run_dir, "relevance", 2).read_bytes()
+    second = _annotate(world, runs, run_dir, "relevance", ["0"] * len(drawn), "--force-early", annotator="student-2", round_number=2)
+    assert second.returncode == 0, second.stderr
+    summary = json.loads(second.stdout)
+    assert summary["labelled"] == len(drawn) and summary["qrels"] is None
+    assert qrels.read_bytes() == before, "only the reference annotator writes the qrels"
+    assert ev.sample_path(run_dir, "relevance", 2).read_bytes() == sample_bytes, "student-2 labels the persisted sample, nothing is redrawn"
+    human = ev._Human(run_dir)
+    assert set(human.second("relevance")) == refs and {labels["label"] for labels in human.second("relevance").values()} == {0}
+    scored = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert scored.returncode == 0, scored.stderr
+
+
+def _labels(run_dir: Path, task: str, round_number: int) -> Path:
+    return run_dir / "human" / f"labels_{task}_round{round_number}.jsonl"
+
+
 # --------------------------------------------------------------------------- helpers
 def _commit(world: RagWorld, message: str) -> None:
     """Commit the freeze file in the world's own tmp repository."""
