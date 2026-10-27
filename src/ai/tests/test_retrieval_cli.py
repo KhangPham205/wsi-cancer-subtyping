@@ -102,9 +102,23 @@ def test_search_prints_pack(cli_env, capsys: pytest.CaptureFixture) -> None:
 
 
 def test_search_default_floor_is_insufficient(cli_env, capsys: pytest.CaptureFixture) -> None:
-    code, payload = _run(["search", "--label", "LUAD", "--intent", "summary"], capsys)
+    """The default vector floor (0.40) refuses the synthetic corpus (similarities sit near 0.11).
+
+    ``--mode vector_only``: since ADR-63 the hybrid default also draws on KG evidence, which the vector floor does
+    not gate (see the companion test below).
+    """
+    code, payload = _run(["search", "--label", "LUAD", "--intent", "summary", "--mode", "vector_only"], capsys)
     assert code == 0
     assert payload["status"] == "insufficient_evidence"
+    assert payload["status_reason"] == "no_candidates"
+
+
+def test_search_default_floor_keeps_kg_evidence_in_hybrid(cli_env, capsys: pytest.CaptureFixture) -> None:
+    """ADR-63: under the default floor the hybrid default still ranks the KG evidence chunks (no vector survives)."""
+    code, payload = _run(["search", "--label", "LUAD", "--intent", "summary"], capsys)
+    assert code == 0
+    assert payload["status"] == "ok"
+    assert payload["items"] and all(item["signals"]["kg"] for item in payload["items"])
 
 
 def test_search_two_intents_print_array(cli_env, capsys: pytest.CaptureFixture) -> None:
@@ -185,10 +199,14 @@ def test_index_search_delegation(cli_env, capsys: pytest.CaptureFixture) -> None
 def test_index_search_delegation_with_separator(cli_env, capsys: pytest.CaptureFixture) -> None:
     from wsi_ai.knowledge import cli as knowledge_cli
 
-    code = knowledge_cli.main(["index", "search", "--", "--label", "LUAD", "--intent", "summary"])
+    code = knowledge_cli.main(
+        ["index", "search", "--", "--label", "LUAD", "--intent", "summary", "--mode", "vector_only"]
+    )
     captured = capsys.readouterr()
     assert code == 0
     payload = json.loads(captured.out)
+    # Every flag after the separator reached retrieval: the mode took effect, and the default vector floor refuses.
+    assert payload["retriever"]["mode"] == "vector_only"
     assert payload["status"] == "insufficient_evidence"
 
 
@@ -200,7 +218,10 @@ def test_index_search_bare_flags_forwarded(cli_env, capsys: pytest.CaptureFixtur
     captured = capsys.readouterr()
     assert code == 0
     payload = json.loads(captured.out)
-    assert payload["status"] == "insufficient_evidence"
+    # The forwarded flags reached retrieval (the status is not the point: ADR-63 KG evidence keeps hybrid ok).
+    assert payload["input"]["predicted_label"] == "LUAD"
+    assert payload["input"]["intent"] == "summary"
+    assert payload["status"] == "ok"
     assert payload["index_id"].startswith("idx_")
 
 
@@ -451,9 +472,15 @@ def test_formulate_without_vectors(cli_env, capsys: pytest.CaptureFixture) -> No
 
 
 def test_fail_on_insufficient_exit_6(cli_env, capsys: pytest.CaptureFixture) -> None:
-    code, payload = _run(["search", "--label", "LUAD", "--intent", "summary", "--fail-on-insufficient"], capsys)
+    code, payload = _run(
+        ["search", "--label", "LUAD", "--intent", "summary", "--mode", "vector_only", "--fail-on-insufficient"], capsys
+    )
     assert code == 6
     assert payload["status"] == "insufficient_evidence"
+    # An ok pack (hybrid keeps KG evidence under the default floor, ADR-63) never trips the flag.
+    code, payload = _run(["search", "--label", "LUAD", "--intent", "summary", "--fail-on-insufficient"], capsys)
+    assert code == 0
+    assert payload["status"] == "ok"
 
 
 def test_unknown_override_exit_2(cli_env, capsys: pytest.CaptureFixture) -> None:

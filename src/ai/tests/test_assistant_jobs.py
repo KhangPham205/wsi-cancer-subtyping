@@ -566,7 +566,11 @@ def test_production_job_insufficient_evidence_falls_back_honestly(
 ):
     """A full production job on the tiny synthetic index falls back honestly (D-16/D-40, D-30).
 
-    Default-floor retrieval finds no candidates for the insight intents, so
+    The index is made KG-poor (same nodes, no edges): since ADR-63 the
+    synthetic KG's evidence survives provenance, so the unmodified index
+    generates from graph neighbours even when every vector is under the
+    default floor. With nothing to traverse, default-floor retrieval finds no
+    candidates for the insight intents, so
     the pipeline renders the no-evidence fallback with zero LLM calls: the
     job returns ``fallback`` and the row completes with no error code. (This
     test previously expected ``failed``/``grounding_failed``; that
@@ -575,10 +579,19 @@ def test_production_job_insufficient_evidence_falls_back_honestly(
     retrieval refused inside ``evidence_json_bytes``.)
     """
     import dataclasses
+    from types import SimpleNamespace
 
     from wsi_ai.generation.glossary import load_glossary
+    from wsi_ai.retrieval import index as index_mod
     from wsi_ai.workers.assistant_jobs import _open_retriever, run_insight_report_job
 
+    real_open = index_mod.open_rag_index
+
+    def _open_kg_poor(*args, **kwargs):
+        rag = real_open(*args, **kwargs)
+        return dataclasses.replace(rag, kg=SimpleNamespace(nodes=rag.kg.nodes, edges=[]))
+
+    monkeypatch.setattr(index_mod, "open_rag_index", _open_kg_poor)
     monkeypatch.setenv("WSI_ALLOW_SYNTHETIC_CORPUS", "1")
     processed = tmp_path / "processed"
     slide_id = "slide_0123456789abcd"

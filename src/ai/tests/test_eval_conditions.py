@@ -11,6 +11,7 @@ retrieval or generation quality and must never be cited as performance evidence.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import difflib
 import inspect
 import json
@@ -18,6 +19,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -220,9 +222,14 @@ def test_mode_retriever_runs_through_run_generation(synthetic_rag: tuple[Any, An
 def test_kg_only_on_a_kg_poor_index_falls_back_without_calling_the_llm(
     synthetic_rag: tuple[Any, Any], tmp_path: Path
 ) -> None:
-    """R2 on the synthetic index finds no evidence: the pipeline's honest no-evidence fallback, zero provider calls."""
+    """R2 on an index whose KG has no edges finds no evidence: honest no-evidence fallback, zero provider calls.
+
+    Since ADR-63 the synthetic index's own KG is not poor (its edges carry evidence the provenance check keeps), so
+    the poverty is made explicit here: same nodes, no edges, hence nothing for the kg_only expansion to traverse.
+    """
     rag, embedder = synthetic_rag
-    retriever = conditions.ModeRetriever(rag, embedder, mode="kg_only", config=_floor_zero())
+    kg_poor = dataclasses.replace(rag, kg=SimpleNamespace(nodes=rag.kg.nodes, edges=[]))
+    retriever = conditions.ModeRetriever(kg_poor, embedder, mode="kg_only", config=_floor_zero())
     settings = _generation_settings(tmp_path)
     provider = FakeProvider("normal", allow_fake_llm=True)
     outcome = run_generation(
