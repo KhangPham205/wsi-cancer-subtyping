@@ -348,9 +348,11 @@ def test_generate_dry_run_watermarked_synthetic(gen_world: GenWorld, tmp_path: P
 
 
 def test_generate_records_phase13_empty_followup_failure(gen_world: GenWorld, tmp_path: Path) -> None:
-    """Phase 13 ``_empty_grounded`` has no question block for a follow-up (STATE.md concern, found by 17-21): the kg_only (R2)
-    follow-ups of the synthetic world retrieve no evidence. Whatever Phase 13 does with them, generate records every item and
-    finishes. Written to keep passing once Phase 13 renders the insufficient_evidence fallback instead of raising."""
+    """Phase 13 ``_empty_grounded`` had no question block for a follow-up (found by 17-21, fixed by 17-02 defect 2) and the
+    retriever's provenance lookup dropped every KG signal of an opened index (17-02 defect 4, ADR-63), so the kg_only (R2)
+    follow-ups of the synthetic world retrieved no evidence. Both are fixed: the R2 follow-ups now retrieve evidence and are
+    generated, and a follow-up without evidence renders the insufficient_evidence fallback. Generate records every item, finishes
+    and leaves no ``phase13_empty_grounded_followup`` error row. The error branch stays as a guard on the recorded reason code."""
     runs = tmp_path / "runs"
     run_dir = synthetic_run(gen_world, runs)
     result = generate(gen_world, runs, run_dir, "--conditions", "R2,R3")
@@ -364,9 +366,10 @@ def test_generate_records_phase13_empty_followup_failure(gen_world: GenWorld, tm
         if row["outcome"] == "error":
             assert row["outcome_detail"] == gen.REASON_PHASE13_EMPTY_FOLLOWUP
             assert row["request_id"] is None and row["answer_path"] is None and set(row) == set(gen.OUTPUT_FIELDS)
-        else:  # fixed Phase 13: the zero-call fallback is rendered
-            assert row["outcome"] in {"fallback", "refused", "router_terminal"}
-            assert row["outcome_detail"] in {"insufficient_evidence", "evidence_all_dropped", "router_template", "urgent_template", "crisis_template"}
+        else:  # fixed Phase 13 and retriever: evidence is generated, or the zero-call fallback is rendered
+            assert row["outcome"] in {"generated", "repaired", "fallback", "refused", "router_terminal"}
+            assert row["outcome"] != "fallback" or row["outcome_detail"] in {"insufficient_evidence", "evidence_all_dropped", "validation_failed"}
+    assert errors == [], "17-02 defect 2: an empty-retrieval follow-up renders the fallback, it is no longer an error row"
     counts = json.loads(result.stdout)["conditions"]["R2"]
     assert counts["errors"] == len(errors) and counts["error_reasons"] == ({gen.REASON_PHASE13_EMPTY_FOLLOWUP: len(errors)} if errors else {})
     meta = json.loads((run_dir / "generation" / "meta.json").read_text(encoding="utf-8"))
@@ -818,8 +821,9 @@ def test_nli_dry_run_stub_scores_pairs_and_caches(scored_run: SimpleNamespace) -
     assert set(second["rows_written"].values()) <= {0}
     nli_dir = scored_run.run_dir / "judgments" / "nli"
     assert {path.name for path in nli_dir.glob("*.jsonl")} == {
-        "cache.jsonl", "support_R0.jsonl", "support_R1.jsonl", "support_R3.jsonl", "nugget_R0.jsonl", "nugget_R1.jsonl", "nugget_R3.jsonl",
-    }
+        "cache.jsonl", "support_R0.jsonl", "support_R1.jsonl", "support_R2.jsonl", "support_R3.jsonl",
+        "nugget_R0.jsonl", "nugget_R1.jsonl", "nugget_R2.jsonl", "nugget_R3.jsonl",
+    }, "R2 outputs now carry KG evidence (ADR-63), so R2 has verdict rows too"
     support = read_jsonl(nli_dir / "support_R3.jsonl")
     assert support and {row["task"] for row in support} == {"support"}
     assert set(support[0]) == {
@@ -1438,7 +1442,7 @@ def test_score_generation_holm_families(scored_run: SimpleNamespace) -> None:
     assert doc["comparisons"]["support"]["R1-R0 corpus"]["metric"] == "supported_sentence_corpus"
     assert doc["comparisons"]["support"]["R3-R1 cited"]["delta"] is not None and doc["comparisons"]["support"]["R3-R1 cited"]["n_groups"] > 0
     r2 = doc["comparisons"]["support"]["R3-R2 cited"]
-    assert r2["delta"] is None and r2["reason"], "R2 has no scored output in the synthetic world: undefined with a reason, never a made-up delta"
+    assert r2["delta"] is not None and r2["n_groups"] > 0, "R2 keeps KG evidence after ADR-63, so the synthetic world scores it and the contrast is defined"
 
 
 def test_holm_families_are_confirmatory_on_the_test_split_and_adjusted_within_a_family() -> None:
