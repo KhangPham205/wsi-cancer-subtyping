@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Any
 
 #: The retriever implementation version (D-07: changing a default bumps this).
-RETRIEVER_VERSION = "graphrag-rrf-1.0.0"
+RETRIEVER_VERSION = "graphrag-rrf-1.0.1"
 
 #: The EvidencePack schema this package emits (D-33).
 EVIDENCE_PACK_SCHEMA = "evidence-pack/1.0"

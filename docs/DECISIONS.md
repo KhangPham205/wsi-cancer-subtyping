@@ -3004,6 +3004,14 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+## ADR-63: Use the traversal graph for KG provenance validation
+
+**Decision:** Phase 17 development evaluation found that opened indexes carry a compiled KG, while the retriever's provenance lookup incorrectly expected a graph wrapper on that object. Use the same active-edge traversal graph for expansion and provenance validation, and bump the retriever to `graphrag-rrf-1.0.1`. Evidence packs accept both the previous and new version so historical artifacts remain readable.
+
+**Consequences:** Previously discarded KG-only candidates must be reassessed on development data. The retrieval freeze predates this correction; any changed fingerprint must be disclosed and approved at the joint freeze. Existing development outputs and parity evidence remain historical, not held-out results.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

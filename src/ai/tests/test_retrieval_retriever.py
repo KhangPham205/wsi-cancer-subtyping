@@ -463,6 +463,26 @@ def test_modes_vector_only_kg_only(rig: _Rig) -> None:
     assert dump_pack(kg_only)["retriever"]["mode"] == "kg_only"
 
 
+def test_compiled_index_kg_evidence_survives_provenance(rig: _Rig) -> None:
+    """Real opened indexes carry a compiled KG, not the traversal wrapper."""
+    import copy
+
+    edges = []
+    for _, _, _, data in rig.graph.graph.out_edges(keys=True, data=True):
+        edge = copy.copy(data["edge"])
+        edge.status = "active"
+        edge.priority = None
+        edges.append(edge)
+    compiled = SimpleNamespace(nodes=rig.models, edges=edges)
+    index = dataclasses.replace(rig.index, kg=compiled)
+    req = _summary_req()
+    retriever = GraphRAGRetriever(index, rig.script_for(req, {}), config=RetrieverConfig(mode="kg_only"))
+    pack = retriever.retrieve_pack(req)
+    assert pack.status == "ok"
+    assert pack.items and all(item.signals.kg for item in pack.items)
+    assert not any(row.reason == "kg_evidence_invalid" for row in pack.dropped)
+
+
 def test_hybrid_bytes_unchanged_by_mode_field(rig: _Rig) -> None:
     req = _summary_req()
     default = rig.retriever(req, {"definition": V1, "morphology": V2}).retrieve_pack(req)
@@ -576,7 +596,7 @@ def test_three_intents_ok_on_synthetic_index(opened_index) -> None:
     assert follow_up.status == "ok", follow_up.status_reason
 
 
-def test_default_floor_refuses_synthetic_index(opened_index) -> None:
+def test_default_vector_floor_refuses_synthetic_index(opened_index) -> None:
     from wsi_ai.retrieval.embedding import make_query_embedder as _make
 
     manifest = opened_index.manifest
@@ -584,9 +604,9 @@ def test_default_floor_refuses_synthetic_index(opened_index) -> None:
         dict(manifest.embedder), host="http://127.0.0.1:11434", timeout_s=30,
         environ={"WSI_ALLOW_SYNTHETIC_CORPUS": "1"},
     )
-    retriever = GraphRAGRetriever(opened_index, embedder)
+    retriever = GraphRAGRetriever(opened_index, embedder, config=RetrieverConfig(mode="vector_only"))
     pack = retriever.retrieve_pack(RetrievalRequest(task_id=TASK_ID, predicted_label="LUAD", intent="summary"))
     # τ = 0.40 is an UNVERIFIED placeholder: token-bucket similarities on the
-    # synthetic corpus sit near 0.11, so the default floor drops everything.
+    # synthetic corpus sit near 0.11, so the default floor drops every vector.
     assert pack.status == "insufficient_evidence"
     assert pack.status_reason == "no_candidates"

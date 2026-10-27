@@ -343,7 +343,7 @@ class EvidencePack(_Model):
     index_id: str = Field(pattern=_INDEX_ID_RE)
     kg_version: str = Field(pattern=_KG_VERSION_RE)
     qf_version: Literal["qf-1.0.0"] = "qf-1.0.0"
-    retriever_version: Literal["graphrag-rrf-1.0.0"] = "graphrag-rrf-1.0.0"
+    retriever_version: Literal["graphrag-rrf-1.0.0", "graphrag-rrf-1.0.1"] = "graphrag-rrf-1.0.1"
     index: PackIndex
     retriever: PackRetriever
     input: PackInput
@@ -514,5 +514,5 @@ def assert_backed_facts(pack: EvidencePack | Mapping[str, Any]) -> None:
 
 
 assert EVIDENCE_PACK_SCHEMA_VALUE == "evidence-pack/1.0"
-assert RETRIEVER_VERSION_VALUE == "graphrag-rrf-1.0.0"
+assert RETRIEVER_VERSION_VALUE == "graphrag-rrf-1.0.1"
 assert "qf-1.0.0" in SUPPORTED_QF_VERSIONS

@@ -73,7 +73,7 @@ def test_golden_packs_validate_and_synthetic() -> None:
         assert pack.synthetic is True, name
         assert pack.input.task_id == regen_golden.TASK_ID, name
         assert pack.qf_version == "qf-1.0.0", name
-        assert pack.retriever_version == "graphrag-rrf-1.0.0", name
+        assert pack.retriever_version == "graphrag-rrf-1.0.1", name
         for item in pack.items:
             assert item.flags.synthetic is True, name
             assert SYNTHETIC_TEXT_PREFIX in item.text, name
@@ -94,6 +94,13 @@ def test_golden_packs_validate_and_synthetic() -> None:
     empty = load_pack(_read_pack("insufficient"))
     assert (empty.status, empty.status_reason) == ("insufficient_evidence", "no_question_match")
     assert empty.items == [] and empty.kg.facts == []
+
+
+def test_previous_retriever_version_remains_readable() -> None:
+    data = _read_pack("summary_luad")
+    data["retriever_version"] = "graphrag-rrf-1.0.0"
+    legacy = EvidencePack.model_validate(data).with_hash()
+    assert load_pack(dump_pack(legacy)).retriever_version == "graphrag-rrf-1.0.0"
 
 
 def test_hand_edit_breaks_byte_identity() -> None:

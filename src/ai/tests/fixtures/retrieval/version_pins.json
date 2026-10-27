@@ -1,7 +1,7 @@
 {
   "pins": {
     "retriever_version": {
-      "value": "graphrag-rrf-1.0.0",
+      "value": "graphrag-rrf-1.0.1",
       "default_config_sha256": "a2f5843d76ea00adc4e8473e700fea3eae5a93c9784110d3e65f5a7b24972102"
     },
     "qf_version": {

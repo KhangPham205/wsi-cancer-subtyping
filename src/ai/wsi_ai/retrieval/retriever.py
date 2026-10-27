@@ -446,10 +446,7 @@ class GraphRAGRetriever:
     def _kg_edge_map(self) -> dict[str, Any]:
         """Edge id to edge model over the loaded graph (check-10 evidence)."""
         edges: dict[str, Any] = {}
-        kg = getattr(self._index, "kg", None)
-        graph = getattr(kg, "graph", None)
-        if graph is None:
-            return edges
+        graph = self._graph.graph
         for _, _, key, data in graph.out_edges(keys=True, data=True):
             model = data.get("edge") if isinstance(data, dict) else None
             if model is not None:
