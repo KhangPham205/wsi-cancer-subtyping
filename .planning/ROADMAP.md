@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 35/48 plans; Waves 1-8 complete; Wave 9 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 36/48 plans; Waves 1-9 complete; Wave 10 next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 35/48 plans executed (Waves 1-8 complete; 13 remaining). Wave 8 trained development retrieval, separate challenger index, nine grid arms/challenger and 281-pair blind pool are complete; signed 215-item safety suite committed. Serial gate green: ai 5433 passed / 15 skipped / 0 failed; experiments 247 passed / 0 skipped / 0 failed. No held-out access, adoption decision or index activation. Wave 9 next: 17-01.
+**Plans**: 36/48 plans executed (Waves 1-9 complete; 12 remaining). Wave 9 judged all 281 development pairs, retained default retrieval and bge-m3 under the pre-registered rules, and committed the retrieval freeze. No held-out access or index activation. Wave 10 next: 17-02.
 
 Plans:
 **Wave 1**
@@ -1042,7 +1042,7 @@ Plans:
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 17-01-PLAN.md — Dev relevance judging + tune --apply + promotion + retrieval freeze; closes the retrieval harness (tooling and dev only, no held-out run) (EVR-01)
+- [x] 17-01-PLAN.md — Dev relevance judging + tune --apply + promotion + retrieval freeze; closes the retrieval harness (tooling and dev only, no held-out run) (EVR-01)
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 35/48 | In Progress (Wave 9 next) | - |
+| 17. RAG, safety & systems evaluation | v1.0 | 36/48 | In Progress (Wave 10 next) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
