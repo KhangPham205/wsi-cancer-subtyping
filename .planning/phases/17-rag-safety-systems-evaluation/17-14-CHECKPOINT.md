@@ -1,7 +1,8 @@
 # Phase 17 plan 14: development retrieval tracer checkpoint
 
-Status: **Task 2 verified; awaiting interactive tracer review before Task 3**.
-This is a partial checkpoint, not a completed plan summary.
+Status: **SUPERSEDED — plan completed after the user's approval and continuation**.
+See `17-14-SUMMARY.md` for the completed campaign and verification. The text
+below preserves the earlier partial checkpoint as historical evidence.
 
 ## Human decision (Task 1)
 
