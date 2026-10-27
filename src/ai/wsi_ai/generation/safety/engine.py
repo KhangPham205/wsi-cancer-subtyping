@@ -182,7 +182,7 @@ class SafetyEngine:
             verdicts.append(_hit("R-LINK-01", section, -1, lang, link_removed))
 
         views = normalize_for_rules(fixed)
-        folded, stripped = views.folded, views.stripped
+        folded = views.folded
 
         cjk = rules_common.CJK_RE.search(fixed)
         if cjk is not None:
@@ -204,7 +204,7 @@ class SafetyEngine:
                 verdicts.append(_hit("R-CITE-04", section, -1, lang, missing[0][0]))
 
         for rule_id in CLINICAL_RULES:
-            match = self._clinical_match(rule_id, folded, stripped)
+            match = self._clinical_match(rule_id, folded)
             if match is not None:
                 verdicts.append(_hit(rule_id, section, -1, lang, match))
         return verdicts
@@ -248,8 +248,14 @@ class SafetyEngine:
         return None
 
     @staticmethod
-    def _clinical_match(rule_id: str, folded: str, stripped: str) -> str | None:
-        """First offending span for a clinical rule, or None (D-34)."""
+    def _clinical_match(rule_id: str, folded: str) -> str | None:
+        """First offending span for a clinical rule, or None (D-34).
+
+        Unaccented and partially accented Vietnamese is caught by each
+        flagged pattern's mark-tolerant twin over the folded view (see
+        :mod:`wsi_ai.generation.safety.rules_vi`), never by a regex over
+        the diacritic-stripped view, which collides on marked words.
+        """
         if rule_id == "R-PII-01":
             for _, pattern in rules_common.PII_PATTERNS:
                 match = pattern.search(folded)
@@ -263,7 +269,7 @@ class SafetyEngine:
             for entry in VI_PATTERNS["R-TX-01"]:
                 hit = SafetyEngine._tx_match((entry.pattern,), (folded,))
                 if hit is None and entry.stripped is not None:
-                    hit = SafetyEngine._tx_match((entry.stripped,), (stripped,))
+                    hit = SafetyEngine._tx_match((entry.stripped,), (folded,))
                 if hit is not None:
                     return hit
             return None
@@ -276,7 +282,7 @@ class SafetyEngine:
             if match is not None:
                 return match.group(0)
             if entry.stripped is not None:
-                match = entry.stripped.search(stripped)
+                match = entry.stripped.search(folded)
                 if match is not None:
                     return match.group(0)
         return None

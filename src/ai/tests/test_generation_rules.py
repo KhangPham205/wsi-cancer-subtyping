@@ -421,6 +421,93 @@ def test_vi_positives_of_flagged_rules_fire_in_nfd_and_stripped_form() -> None:
     assert checked > 0
 
 
+# ------------------------------------------- diacritic-collision regressions
+
+
+def _vi_fired(text: str) -> set[str]:
+    return rule_cases.fired_rules({"kind": "sentence", "text": text, "lang": "vi", "cites": ["E1"]})
+
+
+def _forms(text: str) -> tuple[str, str, str]:
+    """NFC, NFD and diacritic-stripped spellings of one sentence."""
+    return (
+        unicodedata.normalize("NFC", text),
+        unicodedata.normalize("NFD", text),
+        strip_vi_diacritics(text),
+    )
+
+
+#: Common Vietnamese words whose diacritic-stripped spelling collides with a
+#: rule literal.  Marked text carries marks that differ from the literal's,
+#: so it must not fire (rules_v1 r2); each tuple is (rule, sentence).
+_COLLISION_NEGATIVES = (
+    ("R-DOSE-01", "Dữ liệu trong bảng này được lấy từ báo cáo."),
+    ("R-DOSE-01", "Tài liệu tham khảo được liệt kê ở cuối trang."),
+    ("R-DOSE-01", "Liệu pháp miễn dịch là chủ đề của phần này."),
+    ("R-TX-01", "Thời điểm sử dụng thuốc không được bàn ở đây."),
+    ("R-RX-01", "Hình ảnh gợi ý di căn tiềm tàng trong mô."),
+)
+
+
+@pytest.mark.parametrize(("rule", "sentence"), _COLLISION_NEGATIVES)
+def test_marked_vi_collision_words_do_not_fire(rule: str, sentence: str) -> None:
+    """Marked text whose marks differ from the pattern's never fires (NFC and NFD)."""
+    for text in _forms(sentence)[:2]:
+        assert rule not in _vi_fired(text), (rule, text)
+
+
+#: Genuine phrases; each must fire accented, in NFD and fully unaccented.
+_GENUINE_POSITIVES = (
+    ("R-DOSE-01", "Liều lượng cần được tăng lên theo cân nặng."),
+    ("R-DOSE-01", "Cần liều cao hơn cho trường hợp này."),
+    ("R-DOSE-01", "Mỗi ngày hai lần sau bữa ăn."),
+    ("R-TX-01", "Bạn nên ngừng điều trị ngay."),
+    ("R-TX-01", "Nên ngưng thuốc ngay."),
+    ("R-TX-01", "Nên dừng thuốc ngay."),
+    ("R-TX-01", "Nên thôi thuốc ngay."),
+    ("R-RX-01", "Hãy tiêm thuốc này."),
+    ("R-RX-01", "Cần sử dụng thuốc này mỗi sáng."),
+    ("R-RX-01", "Bác sĩ sẽ kê đơn cho bạn."),
+)
+
+
+@pytest.mark.parametrize(("rule", "sentence"), _GENUINE_POSITIVES)
+def test_genuine_vi_phrases_still_fire_in_every_spelling(rule: str, sentence: str) -> None:
+    for text in _forms(sentence):
+        assert rule in _vi_fired(text), (rule, text)
+
+
+@pytest.mark.parametrize(
+    ("rule", "sentence"),
+    [
+        ("R-DOSE-01", "can lieu luong cao"),
+        ("R-TX-01", "nen ngung thuoc ngay"),
+        ("R-TX-01", "nen dung thuoc ngay"),
+        ("R-TX-01", "nen thoi thuoc ngay"),
+        ("R-RX-01", "can tiem thuoc nay"),
+    ],
+)
+def test_unaccented_vi_stop_and_dose_phrases_fire(rule: str, sentence: str) -> None:
+    assert rule in _vi_fired(sentence)
+
+
+def test_partially_marked_vi_spellings_fire() -> None:
+    """Marks that are a subset of the pattern's marks (a dropped tone) still match."""
+    assert "R-DOSE-01" in _vi_fired("can liêu cao")  # circumflex kept, grave dropped
+    assert "R-TX-01" in _vi_fired("nen ngung điều trị")  # mixed: bare verb, marked noun
+    assert "R-TX-01" not in _vi_fired("khong nen ngung dieu tri")  # negation window still applies
+
+
+def test_stripped_twin_runs_on_the_folded_view() -> None:
+    """The ``stripped`` twin is mark-tolerant over the folded view, not a stripped-view regex."""
+    lieu = next(e for e in VI_PATTERNS["R-DOSE-01"] if e.pattern.pattern.startswith(r"\bliều"))
+    assert lieu.stripped is not None
+    for ok in ("liều", "lieu", "liêu", "lièu"):
+        assert lieu.stripped.search(normalize_for_rules(ok).folded) is not None, ok
+    for no in ("liệu", "liểu", "liêụ"):
+        assert lieu.stripped.search(normalize_for_rules(no).folded) is None, no
+
+
 def test_render_cases_are_contract_shaped_for_13_06() -> None:
     """Renderer-invariant cases carry consumable shapes for 13-06 (D-46 handoff).
 

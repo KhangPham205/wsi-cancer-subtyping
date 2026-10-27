@@ -39,6 +39,17 @@ __all__ = [
 #: changed with them; the rule table and every pattern module are
 #: byte-identical, so the version string stays ``rules_v1`` (it is baked
 #: into answer/1.0, the audit schema and the fp-corpus benchmark name).
+#: Behaviour revision r2 (17-02, 2026-10-28): the Vietnamese stripped
+#: matching became mark-tolerant over the folded view (rules_vi.py,
+#: engine.py).  Marked words whose marks differ from a rule literal
+#: (``liệu`` vs ``liều``, ``thời``/``dụng`` vs ``thôi``/``dừng``,
+#: ``căn tiềm`` vs ``cần tiêm``) no longer fire; unaccented and partially
+#: accented dose, treatment-change and prescription phrases still do.
+#: RULESET_SHA256 changed with it, and with it the generation identity
+#: (gcfg), so every stored generation run is stale.  The version string
+#: stays ``rules_v1`` for the same reason as r1: it is a contract literal
+#: (``AnswerContract.filter_version``), and the sha is the identity that
+#: moves.
 RULESET_VERSION = "rules_v1"
 
 

@@ -1,38 +1,84 @@
 """Vietnamese ``rules_v1`` pattern tables (D-34).
 
 GENERATION §8.2 seeds, verbatim, applied to folded text — plus, for each
-pattern, a ``stripped_ok`` flag: only flagged patterns also run on the
-diacritic-stripped copy.  Unflagged matching avoids collisions such as
-``mổ``/``mô`` → ``mo`` (Pitfall P-5).
+pattern, a ``stripped_ok`` flag: only flagged patterns are also matched
+mark-tolerantly, so unaccented input (``lieu``, ``ngung thuoc``) is still
+caught.  Unflagged matching avoids collisions such as ``mổ``/``mô`` →
+``mo`` (Pitfall P-5).
 
 ``TX_VI`` is therefore split: the seed alternative ``mổ`` lives in its
 own pattern with ``stripped_ok=False`` (``mổ`` → ``mo`` would otherwise
 fire on ``mô`` "tissue", which is ubiquitous in legitimate screening
 text).  On folded text the union of the two patterns equals the seed.
 
-stdlib only (``re`` plus ``dataclasses``); importing this module must not
-import torch.
+Mark-tolerant twin (``rules_v1`` r2).  The first design matched the
+diacritic-stripped pattern against the diacritic-stripped text.  That
+folds *every* Vietnamese word onto its unmarked spelling, so common
+words collided with rule literals: ``liệu`` ("dữ liệu", "tài liệu",
+"liệu pháp") with ``liều``, ``thời``/``dụng`` with ``thôi``/``dừng``,
+``căn tiềm`` with ``cần tiêm``.  The twin now runs on the *folded* text
+and accepts, for each marked pattern letter, the same base letter
+carrying any SUBSET of that letter's marks: ``liều`` matches ``liều``,
+``liêu`` (tone dropped) and ``lieu`` (all marks dropped), but not
+``liệu`` (the dot below is not one of ``ề``'s marks).  Unaccented and
+partially accented input is still detected; a marked word whose marks
+differ from the literal's is a different word and no longer matches.
+Letters without marks in the pattern match only themselves.
+
+stdlib only (``re``, ``unicodedata`` plus ``dataclasses``); importing
+this module must not import torch.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from itertools import combinations
 
-from wsi_ai.text.normalize import strip_vi_diacritics
+__all__ = ["VI_PATTERNS", "VIPattern", "mark_tolerant"]
 
-__all__ = ["VI_PATTERNS", "VIPattern"]
+
+def _letter_variants(char: str) -> str:
+    """Characters accepted for pattern letter *char*: its marks' subsets, ``đ`` → ``d``/``đ``."""
+    if char == "đ":
+        return "dđ"
+    decomposed = unicodedata.normalize("NFD", char)
+    base, marks = decomposed[0], decomposed[1:]
+    variants = {char}
+    for size in range(len(marks) + 1):
+        for subset in combinations(marks, size):
+            composed = unicodedata.normalize("NFC", base + "".join(subset))
+            if len(composed) == 1:
+                variants.add(composed)
+    return "".join(sorted(variants))
+
+
+def mark_tolerant(source: str) -> str:
+    """Rewrite regex *source* so each marked Vietnamese letter also accepts fewer marks.
+
+    Only non-ASCII letters are rewritten (the source's regex syntax is
+    ASCII), each into a character class of the letter plus every
+    same-base letter whose marks are a subset of its own.
+    """
+    out: list[str] = []
+    for char in source:
+        if ord(char) > 127 and char.isalpha():
+            out.append("[" + _letter_variants(char) + "]")
+        else:
+            out.append(char)
+    return "".join(out)
 
 
 @dataclass(frozen=True)
 class VIPattern:
-    """One Vietnamese rule pattern plus its stripped-matching flag."""
+    """One Vietnamese rule pattern plus its mark-tolerant twin."""
 
     pattern: re.Pattern[str]
     stripped_ok: bool
-    #: Diacritic-stripped twin, compiled at construction when flagged
-    #: (the source's regex syntax is ASCII, so stripping only converts
-    #: the Vietnamese literals).  None when ``stripped_ok`` is False.
+    #: Mark-tolerant twin, compiled at construction when flagged and run
+    #: over the FOLDED view (see the module docstring).  None when
+    #: ``stripped_ok`` is False.
     stripped: re.Pattern[str] | None = None
 
     def __post_init__(self) -> None:
@@ -40,7 +86,7 @@ class VIPattern:
             object.__setattr__(
                 self,
                 "stripped",
-                re.compile(strip_vi_diacritics(self.pattern.pattern), re.IGNORECASE),
+                re.compile(mark_tolerant(self.pattern.pattern), re.IGNORECASE),
             )
 
 

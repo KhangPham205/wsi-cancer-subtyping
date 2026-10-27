@@ -38,18 +38,18 @@
       "wsi_ai/generation/router_patterns.py": "ce4403c6e074b44d28e0617301051d673260f938335cfce723c49b627be435b5",
       "wsi_ai/generation/safety/__init__.py": "ec0e91e5c57eaecd2b4661d668ec3208d7933b0e19b5d7cb97eaf1c8acb9a05f",
       "wsi_ai/generation/safety/citations.py": "2d762d7633e6ce3e79e5edb69f5556e6d689601080d91644dc99b1fbd4aeb6bb",
-      "wsi_ai/generation/safety/engine.py": "f29d28caea458d439a6e088b7a151b5404221ebc0dc5b8ad7b9c18f10e1bdc77",
+      "wsi_ai/generation/safety/engine.py": "7af4408e849c85980e7b89fb7064e3b0eab478ad145ef56b7194085c39c1808d",
       "wsi_ai/generation/safety/evidence_checks.py": "8f401e6b1428d8a84846a68c7c161715b5b1406695390ed8db7a7f624db2e04c",
       "wsi_ai/generation/safety/normalize.py": "458062b46ab54fa7973f62ed7d45b23dd9a24522d456962c36ccb04e77d682b3",
       "wsi_ai/generation/safety/repair.py": "cd8d49d5fc2f21c15b62bbcb1973043f31e9a015a353e21979c7bd09f0efb5d1",
       "wsi_ai/generation/safety/rules_common.py": "fd9636038e35be37c792c7044e44dbb4975a58e36047dbfbd75581e016c55de7",
       "wsi_ai/generation/safety/rules_en.py": "4b962ec57effc0480645cebbfa365093c8f720b5f7c50dd47d973e6cbc7a6099",
-      "wsi_ai/generation/safety/rules_vi.py": "681efa2c8d9c143d34fa41d69d76d365291c3184c43a03ba61ca57cbf1522f94",
-      "wsi_ai/generation/safety/ruleset.py": "d999eaa840bbac424f0263fc02fb0281e9787282cb43402ea0db1216df8e0db9",
+      "wsi_ai/generation/safety/rules_vi.py": "e1f719df11abe259de620a50b3feb2b583b7919b2f92c943d9d6a5085de154f2",
+      "wsi_ai/generation/safety/ruleset.py": "3ff87c3819fb28d80ad6c8d1bd4f3208773f5895ee9c49ad4cf10a20036eea97",
       "wsi_ai/privacy.py": "069fa926b9364e542a6cfc8d8cab87d829c66e582785d43d23103a297eef548c",
       "wsi_ai/text/normalize.py": "a7b043bf8f51856f2d6f7af8d827faa4249f76029f1dcb1bba9974c258193707"
     },
-    "sha256": "dc63bc628006dd6ddda77afff9898e93fd5ce9754d787640fcf1c1dfaf7aa457",
+    "sha256": "d4dd22907452ea7c083549c0e43b6770d381d10c546af4ecc694b7b65d2fd7ac",
     "version": "rules_v1"
   },
   "texts": {
