@@ -643,9 +643,12 @@ def test_retrieve_and_score_dev_synthetic(fresh_world: RagWorld, tmp_path: Path)
     for system in ("B0", "R1", "R3"):  # these return evidence on the synthetic corpus (floor 0.0)
         assert any(row["post_provenance"] and row["selected"] for row in _results(run_dir, system)), system
     assert any(e["cosine"] is not None for row in _results(run_dir, "R1") for e in row["post_provenance"])
-    r2 = _results(run_dir, "R2")  # the synthetic KG fixture yields no valid evidence: every kg_only row is kept, empty
-    assert len(r2) == 12 and all(not row["post_provenance"] and not row["selected"] for row in r2)
-    assert {row["status"] for row in r2} == {"insufficient_evidence"}
+    r2 = _results(run_dir, "R2")  # ADR-63: the compiled KG's evidence survives provenance, so kg_only rows with a question match rank
+    assert len(r2) == 12
+    assert sum(1 for row in r2 if row["post_provenance"] and row["selected"]) == 8, "4 Q&A rows and the 4 report rows retrieve KG evidence"
+    short = [row for row in r2 if not row["post_provenance"]]
+    assert len(short) == 4 and {row["kind"] for row in short} == {"qa"}, "the Q&A rows without a question match are kept, empty"
+    assert {(row["status"], row["status_reason"]) for row in short} == {("insufficient_evidence", "no_question_match")}
 
     before = {system: (run_dir / "retrieval" / system / "results.jsonl").read_bytes() for system in expected_rows}
     again = cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "B0,R1,R2,R3", DRY)
@@ -684,8 +687,8 @@ def test_retrieve_and_score_dev_synthetic(fresh_world: RagWorld, tmp_path: Path)
         assert by_key[(system, "all", "all", "judged@10")].value == 1.0
         assert by_key[(system, "all", "all", "Recall@10")].value > 0.0, "the systems that retrieve find relevant chunks"
     r2_all = by_key[("R2", "all", "all", "nDCG@10")]
-    assert (r2_all.value, r2_all.n_items, r2_all.n_groups) == (0.0, 8, 2), "empty R2 rankings stay in the denominators as 0"
-    assert by_key[("R2", "all", "all", "judged@10")].value is None
+    assert (r2_all.value, r2_all.n_items, r2_all.n_groups) == (0.0, 8, 2), "R2 finds nothing relevant and its empty rankings stay in the denominators as 0"
+    assert by_key[("R2", "all", "all", "judged@10")].value == 1.0, "the ranked KG evidence is judged by the synthetic qrels"
 
     envelope = json.loads(metrics_path.read_text(encoding="utf-8"))
     assert envelope["schema"] == "metric-records/1.0" and envelope["split"] == "dev"
@@ -700,14 +703,16 @@ def test_retrieve_and_score_dev_synthetic(fresh_world: RagWorld, tmp_path: Path)
 def test_dev_run_without_a_freeze_uses_the_shipped_defaults_and_the_fingerprints_match_the_freeze(
     fresh_world: RagWorld, tmp_path: Path
 ) -> None:
-    """Before any freeze a dev run is the code defaults (floor 0.40 refuses the synthetic corpus: honest empty rankings);
-    the R3 fingerprint is the very ``rcfg`` the joint freeze of the same defaults records."""
+    """Before any freeze a dev run is the code defaults (floor 0.40 refuses the synthetic corpus: honest empty rankings for the
+    vector systems; the kg_only R2 ranks its KG evidence, which the cosine floor never touches, ADR-63); the R3 fingerprint is
+    the very ``rcfg`` the joint freeze of the same defaults records."""
     runs = tmp_path / "runs"
     run_dir = _dev_run(fresh_world, runs)
     assert not fresh_world.frozen_path.exists()
     assert cli(fresh_world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R1,R2,R3", DRY).returncode == 0
-    for system in ("R1", "R2", "R3"):
-        assert all(not row["post_provenance"] for row in _results(run_dir, system)), system
+    assert all(not row["post_provenance"] for row in _results(run_dir, "R1")), "the floor refuses every vector hit"
+    for system in ("R2", "R3"):  # the cosine floor never touches KG evidence, which kg_only and hybrid keep (ADR-63)
+        assert any(row["post_provenance"] for row in _results(run_dir, system)), system
     assert any(row["drops"].get("below_similarity_floor") for row in _results(run_dir, "R1"))
     assert cli(fresh_world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY).returncode == 0
     ndcg = {
@@ -715,7 +720,7 @@ def test_dev_run_without_a_freeze_uses_the_shipped_defaults_and_the_fingerprints
         for r in read_metrics_file(run_dir / "retrieval" / "metrics.json")
         if (r.metric, r.lang, r.intent) == ("nDCG@10", "all", "all")
     }
-    assert all((r.value, r.n_groups) == (0.0, 2) for r in ndcg.values()), "nothing retrieved scores 0, it is not dropped"
+    assert all((r.value, r.n_groups) == (0.0, 2) for r in ndcg.values()), "nothing relevant retrieved scores 0, it is not dropped"
     fingerprint = _results(run_dir, "R3")[0]["fingerprint"]
     frozen = write_synthetic_joint_freeze(fresh_world, thresholds=THRESHOLDS)  # the same defaults, committed afterwards
     assert fingerprint == frozen.joint.rcfg == frozen.retrieval.rcfg
@@ -945,39 +950,43 @@ def test_report_groups_scored_separately_unblinded(fresh_world: RagWorld, tmp_pa
     for block in report["systems"].values():
         assert block["rows"] == 4 and block["intents"] == {"next_steps": 2, "summary": 2}
         assert set(block) >= {"empty", "selected_mean", "ranked_mean", "drop_counts", "timings_ms"}
-    assert report["systems"]["R2"]["empty"] == 4, "the empty kg_only report rows are counted"
+    assert report["systems"]["R2"]["empty"] == 0 and report["systems"]["R2"]["selected_mean"] > 0, "the report requests match the KG (ADR-63)"
     assert report["systems"]["R3"]["empty"] == 0 and report["systems"]["R3"]["selected_mean"] > 0
     text = json.dumps(report)
     assert not any(key in text for key in ('"p"', "p_holm", "ci95", "delta", "wording")), "a report group enters no test"
     # and they enter no scored table either: the Q&A groups only, so the denominators of the headline do not move
     records = read_metrics_file(run_dir / "retrieval" / "metrics.json")
-    assert {r.n_groups for r in records if (r.lang, r.intent) == ("all", "all") and r.value is not None} == {2}
+    # (judged@10 leaves an empty ranking out: the R2 Q&A rows without a question match have none, so it can count fewer groups)
+    assert {r.n_groups for r in records if (r.lang, r.intent) == ("all", "all") and r.value is not None and r.metric != "judged@10"} == {2}
     assert all(entry["n_groups"] == 2 for family in doc["comparisons"].values() for entry in family.values())
     gold_groups = {row["group_id"] for row in _results(run_dir, "R3") if row["kind"] == "report"}
     assert len(gold_groups) == 1 and gold_groups.isdisjoint(json.dumps(doc["comparisons"]).split('"'))
 
 
 def test_r2_rows_with_no_evidence_counted_not_dropped(fresh_world: RagWorld, tmp_path: Path) -> None:
+    """The kg_only Q&A rows whose question matches no KG term are rows, not missing rows: empty, counted and scored as 0."""
     run_dir = _scored_dev_run(fresh_world, tmp_path / "runs")
     r1, r2, r3 = (_results(run_dir, system) for system in ("R1", "R2", "R3"))
     assert len(r1) == len(r2) == len(r3) == 12, "kg_only keeps every request: a short-circuit is a row, not a missing row"
     r2_qa = [row for row in r2 if row["kind"] == "qa"]
-    assert len(r2_qa) == 8 and all(not row["post_provenance"] and not row["selected"] for row in r2_qa)
-    assert {row["status_reason"] for row in r2} == {"no_question_match"} or all(row["status"] == "insufficient_evidence" for row in r2)
+    empty_qa = [row for row in r2_qa if not row["post_provenance"] and not row["selected"]]
+    assert len(r2_qa) == 8 and len(empty_qa) == 4, "half of the Q&A questions match no KG term"
+    assert {(row["status"], row["status_reason"]) for row in empty_qa} == {("insufficient_evidence", "no_question_match")}
+    assert all(row["post_provenance"] and row["selected"] for row in r2 if row not in empty_qa), "the other rows rank KG evidence (ADR-63)"
 
     envelope = _json(run_dir / "retrieval" / "metrics.json")
     empties = envelope["empty_rankings"]
-    assert empties["R2"]["rows"] == empties["R1"]["rows"] == 8 and empties["R2"]["empty"] == 8
-    assert empties["R3"]["empty"] == 0 and empties["R2"]["short_circuited"] + empties["R2"]["empty"] >= 8
+    assert empties["R2"]["rows"] == empties["R1"]["rows"] == 8 and empties["R2"]["empty"] == 4
+    assert empties["R3"]["empty"] == 0 and empties["R2"]["short_circuited"] == 4
     records = {(r.system_or_condition, r.lang, r.intent, r.metric): r for r in read_metrics_file(run_dir / "retrieval" / "metrics.json")}
     for lang in ("all", "en", "vi"):
         for metric in ("Recall@10", "nDCG@10", "nugget_coverage@6"):
             cell = records[("R2", lang, "all", metric)]
-            assert cell.value == 0.0 and cell.n_groups == 2, "an empty ranking scores 0 and stays in the denominator"
+            assert cell.value == 0.0 and cell.n_groups == 2, "empty rankings score 0 and stay in the denominator (the KG evidence is not gold-relevant)"
     comparisons = _json(run_dir / "retrieval" / "comparisons.json")["comparisons"]
     for metric in FAMILY_METRICS:
         assert comparisons[metric]["R3-R2"]["n_groups"] == 2 and comparisons[metric]["R1-R2"]["n_groups"] == 2
-    assert _json(run_dir / "retrieval" / "judged_at_k.json")["judged_at_10"]["R2"] is None, "judged@10 of nothing is undefined, not 1"
+    assert _json(run_dir / "retrieval" / "judged_at_k.json")["judged_at_10"]["R2"] == 1.0, "the empty rankings are left out, the ranked ones are judged"
 
 
 def test_unjudged_pool_refused_on_test_split(fresh_world: RagWorld, tmp_path: Path) -> None:
@@ -1122,7 +1131,7 @@ def test_tune_runs_the_grid_on_r3_over_this_runs_dev_rows_and_adopts_a_large_gai
     assert doc["adopted"] == {"tau": 0.0, "w_kg": 0.7, "k_vec": 20}
     assert doc["winner"]["gain_vs_default"] >= doc["min_gain"] and doc["default"]["ndcg10"] == 0.0
     assert doc["judged_at_10_dev"]["tau0_wkg0.7_kvec20"] == 1.0 and doc["all_judged"] is True
-    assert doc["judged_at_10_dev"]["tau0.4_wkg0.7_kvec20"] is None, "an empty ranking has no judged@10"
+    assert doc["judged_at_10_dev"]["tau0.4_wkg0.7_kvec20"] == 1.0, "at floor 0.4 the hybrid arm still ranks KG evidence (ADR-63), and the qrels judge it"
     adr = (run_dir / "retrieval" / "ADR_draft.md").read_text(encoding="utf-8")
     assert "tau0_wkg0.7_kvec20" in adr and "RETRIEVER_VERSION" in adr and "dev (used for decisions)" in adr
     assert sorted(fresh_world.eval_locks_dir.rglob("*")) == locks_before, "tuning never touches the held-out lock"
@@ -2131,6 +2140,32 @@ def test_dry_run_with_explicit_paths_writes_and_scores_the_same_qrels(
     assert code == 0, err
     assert (run_dir / "retrieval" / "metrics.json").is_file(), "the dry run scored against the qrels it wrote"
     assert _tree_state(eval_tree) == before, "the tracked knowledge/eval tree is as it was"
+
+
+# --------------------------------------------------------------------------- stale fingerprints (17-02 triage)
+def test_score_retrieval_reads_only_the_current_fingerprint_rows(tmp_path: Path) -> None:
+    """``retrieve`` appends a row under a new rcfg when the retriever version changes (ADR-63), so ``results.jsonl`` keeps the
+    superseded rows next to the current ones. ``score-retrieval`` must score only the rows of the fingerprint ``retrieve`` last
+    recorded per system, or the stale rows are counted twice and an empty old ranking mixes into the new one."""
+    if str(EXPERIMENTS) not in sys.path:
+        sys.path.insert(0, str(EXPERIMENTS))
+    from eval_rag_cmds import retrieval as retrieval_cmds
+
+    def row(item: str, fingerprint: str, split: str = "dev") -> dict:
+        return {"item_id": item, "intent": "qa", "system": "R2", "fingerprint": fingerprint, "split": split}
+
+    results = tmp_path / "retrieval" / "R2" / "results.jsonl"
+    results.parent.mkdir(parents=True)
+    lines = [row("a", "rcfg_old"), row("b", "rcfg_old"), row("a", "rcfg_new"), row("b", "rcfg_new"), row("c", "rcfg_new", "test")]
+    results.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    r1 = tmp_path / "retrieval" / "R1" / "results.jsonl"
+    r1.parent.mkdir(parents=True)
+    r1.write_text(json.dumps({**row("a", "rcfg_r1_old"), "system": "R1"}) + "\n", encoding="utf-8")
+
+    current = retrieval_cmds._load_rows(tmp_path, "dev", {"R2": "rcfg_new"})
+    assert [(r["item_id"], r["fingerprint"]) for r in current["R2"]] == [("a", "rcfg_new"), ("b", "rcfg_new")]
+    assert [r["fingerprint"] for r in current["R1"]] == ["rcfg_r1_old"], "a system the last retrieve did not run keeps its rows"
+    assert len(retrieval_cmds._load_rows(tmp_path, "dev")["R2"]) == 4, "without the recorded fingerprints nothing is filtered"
 
 
 # --------------------------------------------------------------------------- helpers

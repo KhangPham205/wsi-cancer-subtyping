@@ -801,14 +801,22 @@ def _load_judgments(
     return items, grades_by_group, relevant_by_item
 
 
-def _load_rows(run_dir: Path, split: str) -> dict[str, list[dict[str, Any]]]:
-    """``{system: rows of the split}`` for every system that has a results file with rows of the split."""
+def _load_rows(run_dir: Path, split: str, fingerprints: Mapping[str, str] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """``{system: rows of the split}`` for every system that has a results file with rows of the split.
+
+    ``results.jsonl`` is append-only and keyed by the rcfg, so a retriever change (ADR-63) leaves the superseded rows next to the
+    current ones. *fingerprints* is the ``fingerprints`` of the split's retrieval meta: a system it names is read at that rcfg only,
+    a system it does not name (not run by the last ``retrieve``) keeps every row.
+    """
     found: dict[str, list[dict[str, Any]]] = {}
     for system in SYSTEMS:
         path = run_dir / RETRIEVAL_DIR / system / "results.jsonl"
         if not path.is_file():
             continue
-        rows = [row for row in _read_jsonl(path) if row.get("split") == split]
+        current = (fingerprints or {}).get(system)
+        rows = [
+            row for row in _read_jsonl(path) if row.get("split") == split and (current is None or row.get("fingerprint") == current)
+        ]
         if rows:
             found[system] = rows
     return found
@@ -1240,7 +1248,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     run_dir = ctx.run.run_dir
     meta_path = run_dir / RETRIEVAL_DIR / META_FILENAME
     meta = (json.loads(meta_path.read_text(encoding="utf-8")).get("splits") or {}).get(split) if meta_path.is_file() else None
-    rows_by_system = _load_rows(run_dir, split)
+    rows_by_system = _load_rows(run_dir, split, (meta or {}).get("fingerprints"))
     if meta is None or not rows_by_system:
         raise _fail("upstream_missing", f"no retrieval rows of the {split} split in the run; run retrieve first")
     items, grades_by_group, relevant_by_item = _load_judgments(ctx, args.qrels, gold_set, split, meta["index_id"])
