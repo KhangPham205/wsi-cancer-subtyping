@@ -35,26 +35,22 @@ from wsi_ai.generation.safety_texts import (  # noqa: E402
 
 ENGINE = SafetyEngine()
 
-#: Pinned rules_v1 hits over the report_ui texts (measured 2026-10-22):
-#: dates trip R-CITE-03 (the designed number-grounding mechanic, same as
-#: attribution.as_at); Vietnamese document wording ("tài liệu") folds to the
-#: R-DOSE-01 dose fragment and "văn bản bị" folds to an R-DX-01 fragment —
-#: conservative folded-substring mechanics on fixed code-owned texts, which
-#: are never filtered. Any wording change that alters rule behaviour fails.
+#: Pinned rules_v1 hits over the report_ui texts (measured 2026-10-28, ruleset
+#: d4dd2290...): dates trip R-CITE-03 (the designed number-grounding mechanic,
+#: same as attribution.as_at). The six Vietnamese hits the first measurement
+#: (2026-10-22) also pinned were diacritic collisions of the old stripped
+#: matching ("tài liệu" / "dữ liệu" -> "liều" for R-DOSE-01, "văn bản bị" ->
+#: "bạn bị" for R-DX-01); the mark-tolerant twins of rules_v1 r2 no longer fire
+#: on them, so the Vietnamese texts now match the English ones. Any wording or
+#: rule change that alters rule behaviour fails.
 EXPECTED_HITS: dict[str, dict[str, list[str]]] = {
     "en": {
         "about.ogl_statement": ["R-CITE-03"],
         "report.generated_at": ["R-CITE-03"],
     },
     "vi": {
-        "about.cdc_statement": ["R-DOSE-01"],
-        "about.nci_credit": ["R-DOSE-01"],
         "about.ogl_statement": ["R-CITE-03"],
-        "badges.safety_edited.description": ["R-DX-01"],
-        "evidence.fixture_warning": ["R-DOSE-01"],
         "report.generated_at": ["R-CITE-03"],
-        "report.provenance.data_acknowledgement": ["R-DOSE-01"],
-        "report.section.references": ["R-DOSE-01"],
     },
 }
 
