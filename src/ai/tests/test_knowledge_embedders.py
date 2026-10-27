@@ -379,6 +379,7 @@ def test_non_loopback_host_rejected() -> None:
 GOLDEN_FINGERPRINTS = {
     BGE_KEY: "d04b25a9e68154640157940384e5c92ce808420a2284ea14388f26fb63240dc6",
     FAKE_KEY: "69a6d525ced229d19123b93269be70679a5bdcd682c104369db5a9bac9119114",
+    "ollama:qwen3-embedding:0.6b": "37f178a6b75a4d0508c71a60e8fa060e58affc688a5deffc69ed06465cc3bab4",
 }
 """Pinned ``spec_fingerprint()`` values, measured 2026-10-18.
 

@@ -39,6 +39,9 @@ from wsi_ai.text.normalize import fold
 #: model surfaces as ``embedder_mismatch``, never passes silently.
 BGE_M3_567M_DIGEST = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"
 
+#: Phase 17's explicitly installed challenger; never the production default.
+QWEN3_EMBEDDING_06B_DIGEST = "ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d"
+
 #: Digest seed of the deterministic fake embedder (D-34).
 FAKE_EMBEDDER_DIGEST = sha256_hex(
     b"fake-hash-v1|dim=256|fold-word-unigram+bigram|blake2b-8|wsi-fake-emb-v1"
@@ -94,6 +97,20 @@ EMBEDDER_SPECS: dict[str, EmbedderSpec] = {
         document_template="{title} — {section_path}\n\n{text}",
         query_template="{query}",
         licence="MIT",
+    ),
+    "ollama:qwen3-embedding:0.6b": EmbedderSpec(
+        key="ollama:qwen3-embedding:0.6b",
+        provider="ollama",
+        model="qwen3-embedding:0.6b",
+        digest=QWEN3_EMBEDDING_06B_DIGEST,
+        dim=1024,
+        max_tokens=32768,
+        document_template="{title} — {section_path}\n\n{text}",
+        query_template=(
+            "Instruct: Given a question or topic about lung cancer pathology and care pathways, "
+            "retrieve guideline passages that address it\nQuery:{query}"
+        ),
+        licence="Apache-2.0",
     ),
 }
 """Plain dict (not a MappingProxy) so Phase 17 can add a challenger key (D-02)."""
