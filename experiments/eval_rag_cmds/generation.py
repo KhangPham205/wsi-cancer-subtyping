@@ -905,7 +905,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
         retrievers = {c: ModeRetriever(index, embedder, mode=RETRIEVAL_MODES[c], config=base_config) for c in retrieval_conditions}
         texts = load_text_set()
         glossary = load_glossary(ctx.resolved.knowledge_dir)
-        engine = SafetyEngine()
+        engine = SafetyEngine(glossary=glossary)
         r0_runner = R0Runner(provider, prompts_dir=EVAL_PROMPTS_DIR, settings=settings, glossary=glossary) if "R0" in conditions else None
         gen_dir = run_dir / GENERATION_DIR
         audit = AuditStore(gen_dir / AUDIT_FILENAME, store_raw=True)

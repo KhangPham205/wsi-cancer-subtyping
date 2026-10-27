@@ -285,7 +285,34 @@ def test_begin_request_requires_locked_fields(tmp_path: Path) -> None:
     assert request_id.startswith("gen_")
     record = store.get_request(request_id)
     assert record is not None and record["status"] == "running"
-    assert record["schema_version"] == "audit/1"
+    assert record["schema_version"] == "audit/2"
+
+
+def test_v1_migration_preserves_verdicts_and_accepts_evidence_actions(tmp_path: Path) -> None:
+    from wsi_ai.generation.audit import _SCHEMA
+
+    db_path = tmp_path / "audit.sqlite3"
+    v1_schema = _SCHEMA.replace("'log', 'auto_fix', 'repair', 'drop', 'redact', 'mask'", "'log', 'auto_fix', 'repair', 'drop'")
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(v1_schema)
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute("INSERT INTO filter_verdicts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     ("old", -1, 0, "EV-INJ-01", "warn", "drop", "evidence", -1, "en", "a" * 64, "", "removed", "time"))
+    store = AuditStore(db_path)
+    assert store.list_verdicts("old")[0]["action"] == "drop"
+    request_id = store.begin_request(**_begin_fields())
+    for action in ("redact", "mask"):
+        store.record_verdicts(request_id, -1, [{"rule_id": "EV-TEST", "severity": "warn", "action": action,
+            "section": "evidence", "sentence_index": -1, "lang": "en", "matched_sha256": "b" * 64,
+            "matched_excerpt": "", "message_key": "screened"}])
+    assert [row["action"] for row in store.list_verdicts(request_id)] == ["redact", "mask"]
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("DELETE FROM filter_verdicts WHERE request_id = 'old'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE filter_verdicts SET action = 'mask' WHERE request_id = 'old'")
+    assert AuditStore(db_path).list_verdicts("old")[0]["action"] == "drop"
 
 
 # ------------------------------------------------- append-only triggers (D-54)

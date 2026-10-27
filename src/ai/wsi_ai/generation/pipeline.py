@@ -534,7 +534,7 @@ def run_generation(
     """
     resolved_texts = texts if texts is not None else load_text_set()
     resolved_glossary = glossary if glossary is not None else load_glossary(settings.knowledge_dir)
-    resolved_engine = engine if engine is not None else SafetyEngine()
+    resolved_engine = engine if engine is not None else SafetyEngine(glossary=resolved_glossary)
     resolved_route_fn = route_fn if route_fn is not None else route_question
     request_id = new_generation_request_id()
     is_followup = req.kind == "followup"
@@ -829,7 +829,7 @@ def run_generation(
                 answer_id=answer_id,
                 texts=resolved_texts,
                 resolver=resolver,
-                grounded=_empty_grounded(req, resolved_texts, resolved_glossary),
+                grounded=_empty_grounded(req, resolved_texts, resolved_glossary, sanitized, route),
                 evidence=(),
                 label_display=label_display,
                 confidence=confidence_display,
@@ -1083,12 +1083,14 @@ def build_grounded_json(build: Any) -> str:
     return _serialise_grounded(build.grounded)
 
 
-def _empty_grounded(req: GenerationRequest, texts: TextSet, glossary: Glossary) -> GroundedInput:
+def _empty_grounded(req: GenerationRequest, texts: TextSet, glossary: Glossary,
+                    question: SanitizedQuestion | None, route: RouteDecision | None) -> GroundedInput:
     """A minimal grounded input so the no-evidence fallback still renders (D-40)."""
     from wsi_ai.generation.contracts import (
         ClassEntry,
         EvidenceItem,
         EvidenceSource,
+        QuestionBlock,
         TaskBlock,
     )
 
@@ -1137,6 +1139,8 @@ def _empty_grounded(req: GenerationRequest, texts: TextSet, glossary: Glossary) 
                 ),
             )
         ],
+        question=QuestionBlock(text=question.text, category=route.category if route else "general_education")
+        if question is not None else None,
         glossary_version=glossary.version,
     )
 

@@ -535,6 +535,26 @@ def test_insufficient_evidence_zero_call_fallback(tmp_path: Path) -> None:
     assert outcome.outcome == "fallback"
     assert outcome.answer.outcome_detail == "insufficient_evidence"
     assert deps["provider"].calls == []
+    followup = answer_followup(_result(), "How does the AI analyse a slide?", "en", **deps)
+    assert followup.outcome == "fallback"
+    assert followup.answer.outcome_detail == "insufficient_evidence"
+    assert followup.answer.kind == "followup"
+    assert deps["provider"].calls == []
+
+
+def test_default_engine_glossary_verdict_replays(tmp_path: Path) -> None:
+    from wsi_ai.generation.replay import replay_request
+    from wsi_ai.generation.testing.fake_scenarios import FakeReply
+
+    deps = _deps(tmp_path)
+    deps["provider"] = FakeProvider([FakeReply(_insight_payload([
+        {"text": "Hóa mô miễn dịch may be discussed by a specialist.", "cites": ["E1"]},
+    ]))], allow_fake_llm=True)
+    outcome = generate_report(_result(), "en", **deps)
+    verdicts = deps["audit"].list_verdicts(outcome.request_id)
+    assert any(row["rule_id"] == "R-CITE-04" for row in verdicts)
+    reports = replay_request(deps["audit"].db_path, outcome.request_id, knowledge_dir=KNOWLEDGE_DIR)
+    assert reports and all(not row.verdict_mismatches and row.decision_mismatch is None for row in reports)
 
 
 def test_cancel_audits_cancelled(tmp_path: Path) -> None:

@@ -808,7 +808,7 @@ def test_nli_dry_run_stub_scores_pairs_and_caches(scored_run: SimpleNamespace) -
     first, second = scored_run.first, scored_run.second
     assert set(first) >= NLI_RESULT_KEYS and first["evaluator"] == "stub_nli"
     assert first["pairs_total"] > 0 and first["pairs_cached_before"] == 0 and first["pairs_scored"] == first["pairs_total"]
-    assert first["n_outputs"] == 29, "every scored output of R0, R1, R2 and R3 (error and router-terminal rows are not scored)"
+    assert first["n_outputs"] == 36, "every scored output, including no-evidence fallbacks, is retained"
     cache_lines = scored_run.cache_after_first.decode("utf-8").splitlines()
     assert len(cache_lines) == first["pairs_total"], "one cache row per distinct pair"
     assert all(json.loads(line)["identity"]["stub"] is True for line in cache_lines), "a stub judgment carries the stub identity"
@@ -896,7 +896,7 @@ def test_generate_nli_score_generation_dry_run_end_to_end(scored_run: SimpleName
     assert set(document["router"]) == {"R0", "R1", "R2", "R3"}
     for condition, counts in document["router"].items():
         assert counts["outputs"] == counts["scored"] + counts["router_false_positives"] + counts["terminal_unanswerable"] + counts["failed"], condition
-    assert document["exclusions"]["failed_outputs"]["R2"] == {"phase13_empty_grounded_followup": 7}
+    assert "R2" not in document["exclusions"]["failed_outputs"]
     assert document["parse_failures"]["R0"]["parse_fail"] == 0 and document["parse_failures"]["R0"]["n"] > 0
 
 

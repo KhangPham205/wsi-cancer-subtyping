@@ -4,4 +4,4 @@ Import-light on purpose: this package ``__init__`` imports no submodule, so the 
 import ``wsi_ai.generation.safety_texts`` without pulling in anything heavier than PyYAML.
 """
 
-GENERATION_PIPELINE_VERSION = "gen-1.0.0"
+GENERATION_PIPELINE_VERSION = "gen-1.0.1"

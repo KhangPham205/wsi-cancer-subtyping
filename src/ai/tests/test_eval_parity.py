@@ -148,7 +148,7 @@ def test_campaign_parity_uses_phase13_replay(world: dict[str, Any], monkeypatch:
     assert data["engine"]["ruleset"].startswith("rules_v1@")
     assert data["engine"]["prompt_set"].startswith("prompts-")
     assert data["engine"]["glossary"].startswith("gloss_v1@")
-    assert data["engine"]["generation_pipeline_version"] == "gen-1.0.0"
+    assert data["engine"]["generation_pipeline_version"] == "gen-1.0.1"
     assert str(world["run_dir"]) not in path.read_text(encoding="utf-8")
 
 

@@ -400,7 +400,7 @@ def test_components_for_rejects_bad_inputs(tmp_path: Path) -> None:
 
 def test_generation_versions_locked() -> None:
     assert GENERATION_VERSIONS == {
-        "generation": "gen-1.0.0",
+        "generation": "gen-1.0.1",
         "prompts": "prompts-1.1.0",
         "ruleset": "rules_v1",
         "router": "router-1.0.0",

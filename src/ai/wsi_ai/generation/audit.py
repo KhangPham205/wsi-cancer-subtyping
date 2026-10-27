@@ -4,7 +4,7 @@
 :mod:`wsi_ai.workers.job_store` discipline: short-lived connections, WAL,
 ``busy_timeout=30000``, ``BEGIN IMMEDIATE`` for multi-row writes, and
 parent-dir creation — so concurrent API and worker writers stay safe
-(SAFE-05/adjacency).  Migrations run under ``PRAGMA user_version`` (v1);
+(SAFE-05/adjacency).  Migrations run under ``PRAGMA user_version`` (v2);
 a newer DB raises instead of being misread.
 
 The three tables (``generation_requests``, ``generation_attempts``,
@@ -52,10 +52,10 @@ __all__ = [
 ]
 
 #: The audit row-schema tag stored on every request row.
-AUDIT_SCHEMA_VERSION = "audit/1"
+AUDIT_SCHEMA_VERSION = "audit/2"
 
 #: The ``PRAGMA user_version`` this code reads and writes (D-53).
-AUDIT_USER_VERSION = 1
+AUDIT_USER_VERSION = 2
 
 #: The locked ``generation_attempts.verdict`` vocabulary (D-54): the
 #: ``repair.decide`` outcome mapped onto storage (``accept`` → ``pass``,
@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS filter_verdicts (
     seq                INTEGER NOT NULL,
     rule_id            TEXT NOT NULL,
     severity           TEXT NOT NULL CHECK (severity IN ('info', 'warn', 'violation')),
-    action             TEXT NOT NULL CHECK (action IN ('log', 'auto_fix', 'repair', 'drop')),
+    action             TEXT NOT NULL CHECK (action IN ('log', 'auto_fix', 'repair', 'drop', 'redact', 'mask')),
     section            TEXT NOT NULL,
     sentence_index     INTEGER NOT NULL,
     lang               TEXT NOT NULL,
@@ -361,8 +361,42 @@ class AuditStore:
                     f"this code reads v{AUDIT_USER_VERSION} (newer-DB refusal)."
                 )
             conn.executescript(_SCHEMA)
-            if version == 0:
-                conn.execute(f"PRAGMA user_version = {AUDIT_USER_VERSION}")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                # Re-read under the write lock: multiple processes can open the
+                # same audit database while another process performs migration.
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version == 1:
+                    self._migrate_v1(conn)
+                if version < AUDIT_USER_VERSION:
+                    conn.execute(f"PRAGMA user_version = {AUDIT_USER_VERSION}")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _migrate_v1(conn: sqlite3.Connection) -> None:
+        """Add evidence-screen actions without losing append-only audit rows."""
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'filter_verdicts'"
+        ).fetchone()[0]
+        old = "action IN ('log', 'auto_fix', 'repair', 'drop')"
+        if old not in sql:
+            raise AuditError("Unexpected v1 filter_verdicts schema; refusing migration.")
+        sql = sql.replace("CREATE TABLE filter_verdicts", "CREATE TABLE filter_verdicts_v2", 1)
+        sql = sql.replace(old, "action IN ('log', 'auto_fix', 'repair', 'drop', 'redact', 'mask')", 1)
+        conn.execute(sql)
+        conn.execute("INSERT INTO filter_verdicts_v2 SELECT * FROM filter_verdicts")
+        conn.execute("DROP TRIGGER IF EXISTS trg_gen_verdicts_no_delete")
+        conn.execute("DROP TRIGGER IF EXISTS trg_gen_verdicts_no_update")
+        conn.execute("DROP TABLE filter_verdicts")
+        conn.execute("ALTER TABLE filter_verdicts_v2 RENAME TO filter_verdicts")
+        conn.execute("CREATE INDEX idx_gen_verdicts_rule ON filter_verdicts (rule_id)")
+        conn.execute("CREATE TRIGGER trg_gen_verdicts_no_delete BEFORE DELETE ON filter_verdicts "
+                     "BEGIN SELECT RAISE(ABORT, 'filter_verdicts is append-only'); END")
+        conn.execute("CREATE TRIGGER trg_gen_verdicts_no_update BEFORE UPDATE ON filter_verdicts "
+                     "BEGIN SELECT RAISE(ABORT, 'filter_verdicts is append-only'); END")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
