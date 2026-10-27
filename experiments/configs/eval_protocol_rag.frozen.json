@@ -1,0 +1,47 @@
+{
+  "joint": null,
+  "retrieval": {
+    "embedder": {
+      "digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+      "model": "bge-m3:567m"
+    },
+    "frozen_at": "2026-10-27T05:55:59Z",
+    "rcfg": "rcfg_6f176df9f786c65a",
+    "rcfg_payload": {
+      "corpus_version": "2026.10.0",
+      "embedder": {
+        "digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+        "model": "bge-m3:567m"
+      },
+      "index_id": "idx_8cf237528cb333ff",
+      "kg_version": "kg_8a3ad06db42a11b8",
+      "qf_version": "qf-1.0.0",
+      "retriever_config": {
+        "dedup_cosine": 0.95,
+        "dedup_span_overlap": 0.5,
+        "k_vec": 20,
+        "k_vec_overfetch": 5,
+        "kg_terms_cap": 8,
+        "max_facts": 16,
+        "max_items": 6,
+        "max_tokens_est": 1800,
+        "mode": "hybrid",
+        "per_source_cap": 3,
+        "question_max_chars": 1000,
+        "reranker": "none",
+        "rrf_k": 60,
+        "similarity_floor": 0.4,
+        "w_kg": 0.7,
+        "w_question": 1.0
+      },
+      "retriever_version": "graphrag-rrf-1.0.0",
+      "vectors_id": "vec_0c15d8bf11244de6"
+    },
+    "tuned_params": {
+      "k_vec": 20,
+      "tau": 0.4,
+      "w_kg": 0.7
+    }
+  },
+  "schema": "eval-protocol-rag-frozen/1.0"
+}
