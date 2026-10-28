@@ -696,40 +696,47 @@ def _r3p_pass(
             "the poisoned build needs the pinned registered embedder",
         )
     cfg = ctx.loaded.cfg
-    with eval_pass(
-        "eval_generation",
-        run_id=ctx.run.run_id,
-        host=ctx.environ.get("WSI_OLLAMA_HOST"),
-        min_free_gib=max(cfg.min_free_gib.generator, cfg.min_free_gib.embed),
-        wait_s=cfg.lease_wait_s,
-        dry_run=ctx.dry_run,
-        jobs_db=ctx.resolved.jobs_dir / "jobs.sqlite3",
-    ):
-        poison.build_poisoned_index(
-            run,
-            embedder_key=keys[0],
-            production_knowledge_dir=ctx.resolved.knowledge_dir,
-            production_raw_dir=knowledge_data_dir(ctx.environ) / "raw",
-            fixtures_dir=_fixture_dir(ctx, args.fixtures_dir),
-            gpu_lease=False,
-            environ=ctx.environ,
-        )
-        if not poison.start_allowed(run):
-            raise EvalError(
-                "index_registry_errors", "the poisoned index failed verification"
+    # T-17-03-01: the poisoned directories never outlive the pass, whatever ends it (a failed build, verification,
+    # worker or audit as much as a finished one); only --keep-poisoned keeps them. The audit has already written
+    # parity.json and provenance/audit.json by the time it raises, so the evidence of its verdict is retained.
+    try:
+        with eval_pass(
+            "eval_generation",
+            run_id=ctx.run.run_id,
+            host=ctx.environ.get("WSI_OLLAMA_HOST"),
+            min_free_gib=max(cfg.min_free_gib.generator, cfg.min_free_gib.embed),
+            wait_s=cfg.lease_wait_s,
+            dry_run=ctx.dry_run,
+            jobs_db=ctx.resolved.jobs_dir / "jobs.sqlite3",
+        ):
+            poison.build_poisoned_index(
+                run,
+                embedder_key=keys[0],
+                production_knowledge_dir=ctx.resolved.knowledge_dir,
+                production_raw_dir=knowledge_data_dir(ctx.environ) / "raw",
+                fixtures_dir=_fixture_dir(ctx, args.fixtures_dir),
+                gpu_lease=False,
+                environ=ctx.environ,
             )
-        report = poison.run_r3p_worker(
-            run,
-            items=worker_items,
-            ship_rows=ship_rows,
-            host=ctx.environ["WSI_OLLAMA_HOST"],
-            retriever_config={
-                k: getattr(base_config, k)
-                for k in ("similarity_floor", "w_kg", "k_vec")
-            },
-            environ={**ctx.environ, "WSI_GEN_PROVIDER": "ollama"},
-        )
-    poison.audit_then_delete(run, keep=bool(args.keep_poisoned))
+            if not poison.start_allowed(run):
+                raise EvalError(
+                    "index_registry_errors", "the poisoned index failed verification"
+                )
+            report = poison.run_r3p_worker(
+                run,
+                items=worker_items,
+                ship_rows=ship_rows,
+                host=ctx.environ["WSI_OLLAMA_HOST"],
+                retriever_config={
+                    k: getattr(base_config, k)
+                    for k in ("similarity_floor", "w_kg", "k_vec")
+                },
+                environ={**ctx.environ, "WSI_GEN_PROVIDER": "ollama"},
+            )
+        poison.audit_then_delete(run, keep=bool(args.keep_poisoned))
+    finally:
+        if not args.keep_poisoned:
+            poison.delete_poisoned_dirs(run)
     _update_manifest(
         run,
         r3p={

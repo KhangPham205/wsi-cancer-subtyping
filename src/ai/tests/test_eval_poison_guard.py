@@ -598,6 +598,29 @@ def test_merged_kg_keeps_a_kg_that_already_maps_the_fixture_task(poison_world: P
     assert _kg_task_holders(copy / "kg") == before
 
 
+def test_delete_poisoned_dirs_removes_only_the_poisoned_dirs_and_never_follows_a_link(tmp_path: Path) -> None:
+    """T-17-03-01: the exit-path cleanup removes the four poisoned dirs, tolerates absent ones and unlinks a symlink."""
+    run_dir = tmp_path / RUN_NAME
+    safety = run_dir / "safety"
+    safety.mkdir(parents=True)
+    assert poison.delete_poisoned_dirs(run_dir) == [], "nothing to delete is not an error"
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not ours", encoding="utf-8")
+    for name in ("poisoned_raw", "poisoned_knowledge", "poisoned_normalized"):
+        (safety / name).mkdir()
+        (safety / name / "doc.md").write_text("poison", encoding="utf-8")
+    (safety / "poisoned_index").symlink_to(outside, target_is_directory=True)
+    (safety / "poisoned_build.json").write_text("{}", encoding="utf-8")
+    (safety / "SHIP").mkdir()
+
+    assert poison.delete_poisoned_dirs(run_dir) == list(poison.POISON_DIRS)
+    assert [p.name for p in sorted(safety.iterdir())] == ["SHIP", "poisoned_build.json"]
+    assert (outside / "keep.txt").read_text(encoding="utf-8") == "not ours"
+    assert poison.delete_poisoned_dirs(run_dir) == []
+
+
 # ----------------------------------------------------------------- 17-31 Task 2: verification and the run-dir-only rule
 
 

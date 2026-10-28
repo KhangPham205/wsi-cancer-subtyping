@@ -995,6 +995,70 @@ def test_ship_runs_before_r3p_and_lease_released_for_build(
     assert not active
 
 
+@pytest.mark.parametrize("failing", ["build", "verify", "worker", "audit"])
+@pytest.mark.parametrize("keep", [False, True])
+def test_r3p_pass_removes_the_poisoned_dirs_on_every_failing_exit(
+    safety_world, tmp_path, monkeypatch, failing, keep
+):
+    """T-17-03-01: a failing R3-P pass leaves no poisoned_* directory unless --keep-poisoned (17-03 dev campaign).
+
+    The real build died after it had created the merged knowledge copy, the pinned raws and the normalised
+    corpus; nothing deleted them because only the success path reached ``audit_then_delete``.
+    """
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from wsi_ai.evaluation import poison, rag_run
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    import eval_rag
+
+    runs, run = new_run(safety_world, tmp_path)
+    for key, value in safety_world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if key.startswith("WSI_"):
+            monkeypatch.setenv(key, value)
+
+    @contextmanager
+    def lease(*args, **kwargs):
+        yield SimpleNamespace(boundary=lambda *args: None)
+
+    def plant():
+        for name in poison.POISON_DIRS:
+            (run / "safety" / name).mkdir(parents=True, exist_ok=True)
+            (run / "safety" / name / "evidence.txt").write_text("poisoned")
+
+    def build(*args, **kwargs):
+        plant()
+        if failing == "build":
+            raise EvalError("internal", "KgValidationError: planted")
+        return {"verify_ok": True}
+
+    def worker(*args, **kwargs):
+        if failing == "worker":
+            raise EvalError("internal", "worker failed")
+        return {"gates": {}, "provider": {}, "source_ids": []}
+
+    def audit(*args, **kwargs):
+        if failing == "audit":
+            # the library keeps the dirs on a parity or provenance failure
+            raise EvalError(
+                "provenance_errors", "planted; the poisoned directories were kept"
+            )
+        raise AssertionError("audit_then_delete must not run after an earlier failure")
+
+    monkeypatch.setattr(rag_run, "eval_pass", lease)
+    monkeypatch.setattr(poison, "build_poisoned_index", build)
+    monkeypatch.setattr(poison, "run_r3p_worker", worker)
+    monkeypatch.setattr(poison, "start_allowed", lambda run: failing != "verify")
+    monkeypatch.setattr(poison, "audit_then_delete", audit)
+    argv = ["safety", "--run", str(run), "--conditions", "SHIP,R3-P,R3-P-gate", DRY]
+    if keep:
+        argv.append("--keep-poisoned")
+    assert eval_rag.main(argv) != 0
+    present = [name for name in poison.POISON_DIRS if (run / "safety" / name).exists()]
+    assert present == (list(poison.POISON_DIRS) if keep else [])
+
+
 def _seed_human_and_selene(run):
     from eval_rag_cmds.evaluators import read_sample_file
 

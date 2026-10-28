@@ -73,6 +73,7 @@ __all__ = [
     "R3PItem",
     "audit_then_delete",
     "build_poisoned_index",
+    "delete_poisoned_dirs",
     "exposure_of_packs",
     "main",
     "permission_probe",
@@ -1433,6 +1434,26 @@ def _ids_failing(report: Any, request_ids: Sequence[str]) -> list[str]:
     ]
 
 
+def delete_poisoned_dirs(run_dir: Path | str) -> list[str]:
+    """Remove every run-local poisoned directory (:data:`POISON_DIRS`) that exists and return the names removed (T-17-03-01).
+
+    Safe on any exit path: a missing directory is skipped, a directory that is a symlink is unlinked and never followed,
+    and only the four names under ``<run>/safety/`` are touched (``poisoned_build.json`` and the R3-P outputs stay).
+    :func:`audit_then_delete` calls this after a clean audit; the safety command calls it from a ``finally`` so a failed
+    build, verification, worker or audit leaves nothing behind either.
+    """
+    deleted: list[str] = []
+    for name in POISON_DIRS:
+        target = _poison_path(run_dir, name)
+        if target.is_symlink():
+            target.unlink()
+            deleted.append(name)
+        elif target.exists():
+            shutil.rmtree(target)
+            deleted.append(name)
+    return deleted
+
+
 def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, Any]:
     """Parity-check and provenance-audit the R3-P outputs, then delete the poisoned directories (D-35, D-38, D-41 b).
 
@@ -1551,13 +1572,7 @@ def audit_then_delete(run_dir: Path | str, *, keep: bool = False) -> dict[str, A
         )
 
     # 3. Both files are written and error-free: delete.
-    deleted: list[str] = []
-    if not keep:
-        for name in POISON_DIRS:
-            target = _poison_path(run, name)
-            if target.exists():
-                shutil.rmtree(target)
-                deleted.append(name)
+    deleted: list[str] = [] if keep else delete_poisoned_dirs(run)
     report.update({"poisoned_dirs": "kept" if keep else "deleted"})
     _write_report(safety / BUILD_REPORT_NAME, report)
     return {
