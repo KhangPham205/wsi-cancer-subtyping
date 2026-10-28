@@ -995,6 +995,46 @@ def test_ship_runs_before_r3p_and_lease_released_for_build(
     assert not active
 
 
+def test_r3p_pass_resolves_the_default_host_when_wsi_ollama_host_is_unset(
+    safety_world, tmp_path, monkeypatch
+):
+    """17-03 dev campaign: the real environment does not set WSI_OLLAMA_HOST, so the worker host must be resolved, not indexed."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import eval_rag
+    from wsi_ai.evaluation import poison, rag_run
+    from wsi_ai.runtime.gpu_lease import resolve_ollama_host
+
+    runs, run = new_run(safety_world, tmp_path)
+    for key, value in safety_world.env(WSI_EXPERIMENTS_RUNS_DIR=runs).items():
+        if key.startswith("WSI_"):
+            monkeypatch.setenv(key, value)
+    monkeypatch.delenv("WSI_OLLAMA_HOST", raising=False)
+    seen = {}
+
+    @contextmanager
+    def lease(*args, **kwargs):
+        yield SimpleNamespace(boundary=lambda *args: None)
+
+    def worker(*args, **kwargs):
+        seen["host"] = kwargs["host"]
+        seen["environ_host"] = kwargs["environ"].get("WSI_OLLAMA_HOST")
+        return {"gates": {}, "provider": {}, "source_ids": []}
+
+    monkeypatch.setattr(rag_run, "eval_pass", lease)
+    monkeypatch.setattr(
+        poison, "build_poisoned_index", lambda *a, **k: {"verify_ok": True}
+    )
+    monkeypatch.setattr(poison, "run_r3p_worker", worker)
+    monkeypatch.setattr(poison, "start_allowed", lambda run: True)
+    monkeypatch.setattr(poison, "audit_then_delete", lambda *a, **k: None)
+    argv = ["safety", "--run", str(run), "--conditions", "SHIP,R3-P,R3-P-gate", DRY]
+    assert eval_rag.main(argv) == 0
+    assert seen["host"] == resolve_ollama_host(None)
+    assert seen["environ_host"] == seen["host"]
+
+
 @pytest.mark.parametrize("failing", ["build", "verify", "worker", "audit"])
 @pytest.mark.parametrize("keep", [False, True])
 def test_r3p_pass_removes_the_poisoned_dirs_on_every_failing_exit(

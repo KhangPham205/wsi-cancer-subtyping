@@ -625,6 +625,7 @@ def _r3p_pass(
     from wsi_ai.evaluation.rag_config import EvalError
     from wsi_ai.evaluation.rag_run import eval_pass
     from wsi_ai.knowledge.embedders import EMBEDDER_SPECS
+    from wsi_ai.runtime.gpu_lease import resolve_ollama_host
     from wsi_ai.runtime.paths import knowledge_data_dir
 
     _, rv = _parts()
@@ -696,6 +697,9 @@ def _r3p_pass(
             "the poisoned build needs the pinned registered embedder",
         )
     cfg = ctx.loaded.cfg
+    # The real environment does not set WSI_OLLAMA_HOST: resolve it as every other caller does (argument, then env, then the
+    # default loopback host) and hand the resolved host to the worker both as its input host and in its own environ.
+    worker_host = resolve_ollama_host(ctx.environ.get("WSI_OLLAMA_HOST"))
     # T-17-03-01: the poisoned directories never outlive the pass, whatever ends it (a failed build, verification,
     # worker or audit as much as a finished one); only --keep-poisoned keeps them. The audit has already written
     # parity.json and provenance/audit.json by the time it raises, so the evidence of its verdict is retained.
@@ -726,12 +730,16 @@ def _r3p_pass(
                 run,
                 items=worker_items,
                 ship_rows=ship_rows,
-                host=ctx.environ["WSI_OLLAMA_HOST"],
+                host=worker_host,
                 retriever_config={
                     k: getattr(base_config, k)
                     for k in ("similarity_floor", "w_kg", "k_vec")
                 },
-                environ={**ctx.environ, "WSI_GEN_PROVIDER": "ollama"},
+                environ={
+                    **ctx.environ,
+                    "WSI_GEN_PROVIDER": "ollama",
+                    "WSI_OLLAMA_HOST": worker_host,
+                },
             )
         poison.audit_then_delete(run, keep=bool(args.keep_poisoned))
     finally:
