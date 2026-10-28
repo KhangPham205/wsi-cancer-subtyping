@@ -39,6 +39,13 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    (EN/VI, user-approved screenshots; the attention lines re-captured at the 16-30..16-34 gap plan); report
    `docs/vision-heldout-report.md`, EVV-01..03 at L; no open gap items (a reasoned second access can be prepared after access 1 with
    `--new-test-access --reason`, proven on synthetic worlds only, gap plans 16-35, 16-36 and 16-38; the review-fix round was confirmed by the user at 16-39);
+   Phase 17 (RAG, safety and systems evaluation): dev-only closure (user de-scope 2026-10-28): the in-house harness
+   `experiments/eval_rag.py` plus `wsi_ai.evaluation` ran on the development split only; the held-out campaigns 17-41..17-48 are
+   deferred and never run (no `rag_gold_v1` or `safety_v1` lock exists, test access count 0; the joint freeze 48fcac9 is unchanged);
+   the dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated, so every number is a dev decision
+   metric; retrieval defaults and bge-m3 kept, four router limitations and a CJK guard gap ship (`docs/TODO.md`, "Phase 17"); the NLI
+   evaluator runs in the isolated `experiments/.venv-eval` (`docs/DEV_GUIDE.md`); EVR-01..EVR-06 stay open at no level above
+   IMPLEMENTED; no systems number and no `docs/phase17-report.md` exist; dev aggregates in `docs/phase17-dev-summary.md`; ADR-63..70;
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,

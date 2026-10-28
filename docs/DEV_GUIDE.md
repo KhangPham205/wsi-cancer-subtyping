@@ -94,6 +94,44 @@ deliberately: `cd src/ai && WSI_TEST_WRITE_GOLDEN=1 ../backend/.venv/bin/python 
 Precision: both dual-path encoders run fp16 autocast (`auto_precision=None`); the real-patch
 parity test (`test_fp16_matches_fp32_on_real_cmu1_patches`, 256 CMU-1 rows) requires min cosine >= 0.999.
 
+### Evaluation environment (Phase 17): the one exception to the one-venv rule
+
+The generation evaluation scores NLI with a pinned mDeBERTa model, which needs `torch` and `transformers`. The backend venv must
+not gain them (a test proves `import transformers` fails there), so the NLI scorer runs in a second, isolated, hash-locked CPU
+environment, `experiments/.venv-eval/` (git-ignored, Python 3.12, about 1.5 GB). It is the only exception to the one-venv rule above;
+every other Phase 17 command, including the benchmark scripts, runs in the shared backend venv. Decision: ADR-66.
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"
+# Create it only after approving the exact pins in experiments/requirements-eval.in (package-legitimacy gate; the lock holds
+# 52 packages with one sha256 each, wsi-ai excluded; torch 2.14.0+cpu, transformers 5.16.1)
+/usr/bin/python3.12 -m venv experiments/.venv-eval
+experiments/.venv-eval/bin/python -m pip install --require-hashes \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r experiments/requirements-eval.lock
+experiments/.venv-eval/bin/python -m pip install --no-deps -e src/ai
+experiments/.venv-eval/bin/python -m pip check                  # expected: No broken requirements found
+```
+
+The weights are installed explicitly, never by the scorer. The CLI is torch-free, so either interpreter can run it:
+
+```bash
+EPY="$REPO/experiments/.venv-eval/bin/python"
+"$EPY" -m wsi_ai.evaluation.evaluator_weights install --evaluator nli_mdeberta_v3_xnli    # 7 files, every sha256 verified
+"$EPY" -m wsi_ai.evaluation.evaluator_weights status                                       # missing | installed | verified | mismatch
+```
+
+`install` writes `data/models/evaluators/nli_mdeberta_v3_xnli/` (revision `b5113eb38ab63efdd7f280f8c144ea8b13f978ce`, 552 MB,
+git-ignored); `status` prints one JSON object per evaluator and never a path. The Selene judge is an Ollama model, reported as
+`external` with its pinned digest; `ollama pull` installs it. Exit codes: 0 ok, 1 download failed, 2 usage, 3 sha256 mismatch.
+
+Run the NLI scorer's tests and the `nli` command with the eval interpreter; in the backend venv those tests skip with a reason:
+
+```bash
+"$EPY" -m pytest src/ai/tests/test_eval_nli_mdeberta.py          # 7 passed in the eval env; 7 skipped in the backend venv
+"$EPY" experiments/eval_rag.py nli --run <run> --split dev        # CPU only; exit 4 nli_runtime_missing without transformers
+```
+
 ## Frontend setup
 
 ```bash
@@ -923,6 +961,27 @@ Benchmark exit codes (the shared table above; the benchmark never uses 1, 4, 7 o
 
 Measurement hygiene: be present, keep the laptop on AC power in the `performance` power profile (the thermal block records
 both), and run no other GPU consumer, test suite or build during the window (serialized sessions, as for the spikes).
+
+### Phase 17 systems benchmarks (present, not run in v1)
+
+The P1-P9 systems benchmark scripts exist and are tested on synthetic worlds, but the campaign that would run them (17-44) is
+deferred by the 2026-10-28 de-scope, so **no Phase 17 systems number has been measured, no `systems_v1.json` exists, and every `E`
+row of the research SUMMARY that they would replace stays an estimate**. They run in the shared backend venv, hold the production
+GPU lease with purpose `eval_systems`, and their `--dry-run-fake` mode writes `SYNTHETIC-TESTED` plumbing records that say nothing
+about speed.
+
+| Scenario | Script | What it would measure |
+|----------|--------|-----------------------|
+| P1, P2, P3 (P9 optional) | `experiments/benchmarks/llm_latency.py` | LLM cold load, warm insight, warm follow-up, `num_thread` sweep |
+| P4 | `experiments/benchmarks/report_e2e.py` | end-to-end insight and report timing over the in-process API |
+| P5 | `experiments/benchmarks/viewer_responsiveness.py` | tile latency under each load |
+| P6 | `experiments/benchmarks/gpu_arbitration.py` | the shipped lease-and-unload policy; two risky comparison modes only with `--unsafe-*` and a user approval reference |
+| P7 | `experiments/benchmarks/evaluator_throughput.py` | NLI pairs/s and Selene items/s (run it with the eval interpreter) |
+| P8 | `experiments/benchmarks/retrieval_latency.py` | cold and warm retrieval latency on development queries only |
+| summary | `experiments/benchmarks/systems_summary.py` | would compile the P1-P9 headlines into `systems_v1.json` (never produced in v1) |
+
+Do not run them in v1 without a new decision: a real run is meant for after the joint freeze, needs a free GPU, and the
+estimates ledger update belongs to the deferred 17-47.
 
 ### Legacy single-encoder benchmark (Phase 3)
 

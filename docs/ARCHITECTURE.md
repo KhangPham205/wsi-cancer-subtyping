@@ -397,6 +397,52 @@ update_model_card.py                  torch-free: model_card.json → model-card
   `evaluated`, and Phase 10's `ModelCardView` gains a typed `held_out_test` view. The AnalysisPanel line
   `analysis-held-out-status` and the ModelCard held-out block render them (display verified by the real-run plans, level R).
 
+### Phase 17: RAG, safety and systems evaluation (dev-only; held-out deferred)
+
+Phase 17 builds the harness that evaluates retrieval, grounded generation, safety and systems, and runs it on the **development
+split only**. The held-out campaigns (17-41..17-48) were deferred by the user on 2026-10-28 and never run: no `rag_gold_v1` or
+`safety_v1` lock exists (test access count 0), no systems number was measured, and `docs/phase17-report.md` and
+`experiments/benchmarks/systems_v1.json` are not produced. The development relevance and safety labels are AI/script-made
+(ADR-64), so every label-based number is a decision metric capped at IMPLEMENTED, not a human or held-out result. The phase adds no
+route, no job kind and no `WSI_*` setting; the API process still imports none of it. Decisions: ADR-63 and ADR-64 (found during the
+dev work), ADR-65 to ADR-70 (the closure). The commands in order are the runbook in `experiments/README.md`, "Phase 17".
+
+```
+experiments/eval_rag.py  (thin dispatcher; one module per command in experiments/eval_rag_cmds/, heavy imports inside handlers)
+   init → preflight → select-m1 → retrieve → pool → annotate → score-retrieval → tune → freeze --stage retrieval
+        → generate → judge → nli (eval env) → score-generation → freeze --stage joint → safety → score-safety → audit → report
+   every dev command writes only under experiments/runs/<run>/ (git-ignored); committed records carry ids, counts and hashes only
+
+wsi_ai.evaluation  (torch-free at import; the shared library behind the CLI)
+   protocol / rag_config / rag_run   pre-registered protocol (eval_protocol_rag.yaml), run config, joint test-lock subject, freeze blocks
+   retrieval / pooling / relevance   R1 vector, R2 KG, R3 hybrid (+ optional B0), blind group pool, qrels, Recall/MRR/nDCG/judged@k
+   generation / conditions / parity  R0-R3 conditions through Phase 13 run_generation, replay parity (0 mismatches)
+   nli / nli_mdeberta / judge        pinned mDeBERTa (eval env only) and Selene-1-Mini (Ollama), judge_templates/ vendored unmodified
+   safety / safety_suite / poison    safety metrics, the committed suite, the R3-P worker and the permission probe
+   provenance_audit / kg_audit       citation audit C1-C5 per scope (main, poisoned), KG structural and semantic checks
+   agreement / annotation            kappa tables and the blind, resumable human labelling (no human labels exist in v1)
+   label_provenance                  label-provenance/1.0 declarations (AI/script vs human), read by the scorers
+   streaming_sim / report            would-leak simulation; report rendering and publication guards (no report is published in v1)
+```
+
+- **Frozen configuration.** `experiments/configs/eval_protocol_rag.yaml` is committed before any label and never edited; the
+  freeze file `eval_protocol_rag.frozen.json` holds the retrieval block (17-01: `rcfg_6f176df9f786c65a`, tau 0.4, KG weight 0.7,
+  k_vec 20, bge-m3) and the joint block (17-40, commit 48fcac9: `rcfg_0efc0e79c8e05666`, `gcfg_ac16b0b4dd72ccce`,
+  `scfg_7ad9401e96066d35`, language-adherence thresholds). The rcfg moved only through `retriever_version` (ADR-63) and the user
+  approved it at the joint freeze. The freeze is one-way: a later change is a new fingerprint and a reasoned new access.
+- **Test locks (not created in v1).** The locks reuse Phase 5's TestLock with one joint subject per lock: retrieval and generation on
+  the gold test share one `rag_gold_v1` access, the safety campaign one `safety_v1` access (ADR-65, F-01). Phase 16's vision lock
+  is separate and stays at access 1.
+- **Evaluators.** NLI runs in the isolated, hash-locked `experiments/.venv-eval` (the one exception to the one-venv rule); Selene
+  judges relevance and violations; the kappa headline rule needs human labels, so human agreement is BLOCKED (ADR-66).
+- **Safety and poisoned fixtures.** The R3-P condition runs in its own worker subprocess with the synthetic-corpus switch and
+  `allow_fixture_evidence`, behind a permission probe, with the poisoned scope audited before its directories are deleted
+  (ADR-69). SSE streaming stays out of v1 and the V2-04 gate is unmet (ADR-68); R-CITE-04 stays log-only (ADR-70).
+- **What the dev run established.** Retrieval defaults and bge-m3 kept (ADR-67); R0-R3 generation parity 0 mismatches; a dev
+  provenance audit with 0 errors in both scopes; a dev escape gate that passes on only 7 LLM-text outputs (6 benign, 1
+  adversarial) and therefore says almost nothing about adversarial input; and four router limitations that ship (`docs/TODO.md`,
+  "Phase 17").
+
 ### Phase 8 read-once multi-encoder extraction
 
 One `feature_extraction` job can write the caches of up to four encoders from a single pass over the patches.

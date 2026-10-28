@@ -42,6 +42,8 @@ encoder, or model code here.
 | `evaluate_test.py` | Phase 16 held-out evaluation: `--stage preflight`, `seed-refits`, `freeze`, `run` (the single unlock), `attention`; reruns and a reasoned new access; see [Phase 16 held-out evaluation](#phase-16-held-out-evaluation) |
 | `heldout_report.py` | Phase 16: renders a held-out run's JSON into `REPORT.md` (14 sections) and, with `--publish`, the aggregates-only `docs/vision-heldout-report.md`; torch-free |
 | `update_model_card.py` | Phase 16: the only writer of held-out numbers into a registered `model_card.json` (`model-card/1.2`), bound to the evaluated weights; torch-free |
+| `eval_rag.py` | Phase 17 RAG and safety evaluation CLI (`init`, `preflight`, `retrieve`, `pool`, `annotate`, `score-retrieval`, `tune`, `freeze`, `generate`, `judge`, `nli`, `agreement`, `score-generation`, `safety`, `score-safety`, `audit`, `kg-sample`, `score-kg`, `report`); dev-only in v1, see [Phase 17](#phase-17-rag-safety-and-systems-evaluation-dev-only-in-v1) |
+| `configs/eval_protocol_rag.yaml` | Phase 17 pre-registered RAG protocol (sha256 `8d4122c9...`, never edited after commit) with `eval_protocol_rag.frozen.json` (retrieval and joint freeze) and `eval_rag_v1.yaml` (run config) |
 | `verify_inference.py` | Phase 9: re-reads one stored inference (`result.json` 1.1.0 and `attention.h5` 1.1) and prints a verification report; exit 0 ok, 1 failed or not found, 2 invalid id or path |
 | `benchmarks/` | Feature-extraction and viewer-responsiveness measurements, the Phase 8 multi-encoder benchmark (`benchmark_feature_extraction.py --multi` / `--auto-select 40x`; commands in `docs/DEV_GUIDE.md` section Benchmarks) and the RUN-01 live check (`gpu_lease_live_check.py`) |
 | `benchmarks/*.json` | Spike results (`spike-result/1.0`) and the real 10-slide preparation measurement (`tcga_resnet_pilot.json`, `bench-tcga-prepare/1.0`, role labels `pilot_01` to `pilot_10` only), guarded by `tests/test_benchmark_json_hygiene.py` (no paths, IDs or host details) |
@@ -792,6 +794,76 @@ cd experiments && HELDOUT_REAL_DEV_REHEARSAL=1 ../src/backend/.venv/bin/python -
 
 Tests of this phase (all on synthetic fixtures in temporary directories):
 `cd experiments && ../src/backend/.venv/bin/python -m pytest tests/test_evaluate_test.py tests/test_heldout_report.py tests/test_update_model_card.py`.
+
+## Phase 17 RAG, safety and systems evaluation (dev-only in v1)
+
+`eval_rag.py` is the single CLI of the RAG and safety evaluation (D-11): a thin dispatcher over one module per command in
+`eval_rag_cmds/`, with the pre-registered protocol `configs/eval_protocol_rag.yaml`, the run config `configs/eval_rag_v1.yaml`
+and the freeze file `configs/eval_protocol_rag.frozen.json` (retrieval block 17-01, joint block 17-40, commit 48fcac9).
+Decisions: ADR-65 to ADR-70 (`docs/DECISIONS.md`); architecture: `docs/ARCHITECTURE.md`, "Phase 17".
+
+**State in v1 (user de-scope, 2026-10-28).** Only the development steps ran. The held-out campaigns 17-41..17-48 are deferred and
+were never run: every test-stage command below is marked **not executed in v1**, `data/eval_locks/` holds no `rag_gold_v1` or
+`safety_v1` lock (test access count 0), and `docs/phase17-report.md` and `experiments/benchmarks/systems_v1.json` do not exist.
+The development relevance and safety labels are AI/script-made (ADR-64), not human labels; development numbers are decision
+metrics ("dev (used for decisions)"), never held-out estimates.
+
+All commands run from the repository root with the shared venv (`PY="$REPO/src/backend/.venv/bin/python"`, absolute path); `nli`
+and the evaluator tests use the eval env (`EPY="$REPO/experiments/.venv-eval/bin/python"`, `docs/DEV_GUIDE.md`, "Evaluation
+environment"). Every command takes `--run DIR` (a run id or a path that must be a direct child of `experiments/runs/`) and
+`--config YAML`; results go to stdout as JSON and errors to stderr as one JSON line `{"error", "message"}`.
+
+### Command order
+
+| # | Command | Split | State in v1 |
+|---|---------|-------|-------------|
+| 1 | `eval_rag.py init --kind ragdev` (development run; `--kind rag` is the held-out campaign) | dev | executed (`ragdev`) |
+| 2 | `preflight --stage retrieval\|generation\|judge\|nli\|safety\|audit\|systems [--split dev\|test]` (writes the git-ignored `preflight.json`; read-only for the test) | dev | executed |
+| 3 | `select-m1 --model-id ID [--slide-id S] [--allow-synthetic-m1]` (development slides only; an explicit test slide is refused `test_slide_refused`) | dev | executed |
+| 4 | `retrieve [--systems LIST]` then `pool` (blind group pool) then `annotate --task relevance` then `score-retrieval` | dev | executed |
+| 5 | `tune` (arms), `pool`, `annotate`, `tune --apply [--challenger-index IDX]`, then `freeze --stage retrieval` | dev (`tune` refuses `--split test`) | executed; `keep_default` |
+| 6 | `generate [--conditions R0,R1,R2,R3]`, `judge`, `nli` (eval env, CPU), `score-generation` | dev | executed |
+| 7 | `freeze --stage joint --check`, then `freeze --stage joint --rcfg-changed-reason TEXT` (one-way; commit the file afterwards) | dev | executed (48fcac9) |
+| 8 | `safety [--conditions LIST] [--item-ids FILE] [--keep-poisoned] [--fixtures-dir DIR]`, `judge --tasks violation`, `annotate --task safety`, `score-safety [--labels-dir DIR]` | dev | executed |
+| 9 | `audit [--include-production]`, `kg-sample`, `annotate --task kg_edge`, `score-kg`, `agreement` | dev | `audit` executed on the run outputs; `kg-sample`, `score-kg` and the human `agreement` not executed (no human labels) |
+| 10 | `retrieve --split test`, `pool --split test`, `annotate --split test`, `score-retrieval --split test` | test | **not executed in v1** |
+| 11 | `generate --split test`, `judge --split test`, `nli --split test`, `score-generation --split test [--write-samples]` | test | **not executed in v1** |
+| 12 | `safety --split test`, `score-safety --split test` (one `safety_v1` access) | test | **not executed in v1** |
+| 13 | the held-out `agreement`, `kg-sample` / `score-kg --split test`, the round-2 relabelling | test | **not executed in v1** |
+| 14 | `report --run DIR [--dev-run DIR] --publish docs/phase17-report.md` | test | **not executed in v1** (no report is published) |
+| 15 | the P1-P9 systems campaign (`docs/DEV_GUIDE.md`, "Phase 17 systems benchmarks") | n/a | **not executed in v1** |
+
+`--allow-synthetic-dry-run` runs a command on the synthetic corpus (the test suites): its output is SYNTHETIC-TESTED and never
+publishable, and `--publish` is refused in a dry run. Without it, a command refuses to start with `synthetic_refused` while
+`WSI_ALLOW_SYNTHETIC_CORPUS` is set.
+
+### The test-access rule and XR-18
+
+- **One joint subject per lock.** Retrieval, pool, judging and generation on the gold test share take ONE access of
+  `data/eval_locks/rag_gold_v1/` (subject `{kind, rcfg, gcfg, protocol_prereg_sha256}`); the safety campaign takes one access of
+  `safety_v1/` (subject with `scfg`). Rerunning the same subject is idempotent; a different subject needs
+  `--new-test-access --reason "<at least 10 non-space characters>"` (D-39, a documented second access).
+- **XR-18.** No `--split test` step may run before the joint freeze is committed (`protocol_not_frozen`, exit 2), and no held-out
+  run directory may exist before it. In v1 neither lock was ever created: `ls data/eval_locks` shows only the Phase 16 vision
+  lock, at access 1.
+- **Never** edit, move or delete a lock file, and never run a `--split test` command in v1.
+
+### Exit codes (D-11)
+
+| Code | Meaning |
+|------|---------|
+| 0 | ok |
+| 2 | guard refusal: `protocol_not_frozen`, `protocol_changed`, `config_drift`, `test_access_refused`, `test_slide_refused`, `synthetic_refused`, `gold_span_stale`, `unjudged_pool`, `too_early_for_round2`, `path_outside_repo`, `no_trained_model` (and usage errors) |
+| 3 | release-blocking audit: `provenance_errors`, `index_registry_errors`, `kg_structural_errors`, `filter_parity_mismatch`, `fixture_leak` |
+| 4 | runtime missing: `nli_runtime_missing`, `evaluator_missing`, `evaluator_digest_mismatch`, `llm_unavailable`, `llm_model_missing`, `index_unavailable`, `upstream_missing` |
+| 5 | `insufficient_memory`, `gpu_busy` (match on the `error` field, never the number) |
+| 6 | internal |
+
+`upstream_missing` (4) names the producer of a missing sample or input; `no_trained_model` (2) means the M1 records come from a
+synthetic model, so generation quality is BLOCKED and only runtime mechanics are measured; `gpu_busy` (5) comes from the lease or
+from a model still loaded in Ollama after the unload.
+
+Tests of this phase: `cd experiments && ../src/backend/.venv/bin/python -m pytest tests/test_eval_rag_protocol_file.py tests/test_eval_rag_retrieval_cli.py tests/test_eval_rag_generation_cli.py tests/test_eval_rag_safety_cli.py tests/test_eval_rag_report_cli.py`.
 
 ## `train_mil.py` configuration keys and flags (Phase 5)
 

@@ -771,6 +771,48 @@ Remaining limitations and hand-offs:
       by vitest fixtures only (`ModelCard.test.tsx`, `AnalysisPanel.test.tsx`, `heldOut.test.ts`)
 - [ ] Phase 18 reads `docs/vision-heldout-report.md` and the evaluated cards for the report; Vietnamese texts remain UNVERIFIED drafts (UI-05)
 
+## Phase 17 — RAG, safety and systems evaluation (milestone v1.0; dev-only closure)
+
+Closed on **development evidence only** by plan 17-04 (user de-scope, 2026-10-28; intent: stop the Phase 17 evaluation, move to
+Phase 18, finish the docs and the end-to-end demo; Phases 19 and 20 will later improve the core model and the dataset). The held-out
+campaigns 17-41..17-48 are deferred (status superseded) and were never run: no `rag_gold_v1` or `safety_v1` lock exists
+(`test_access_count` 0), the joint freeze (commit 48fcac9) is unchanged, and `docs/phase17-report.md` and
+`experiments/benchmarks/systems_v1.json` do not exist. Numbers are development-split (dev (used for decisions)), not held-out estimates.
+**The dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.** Decisions: ADR-63..ADR-70.
+Evidence: the 17-01, 17-02, 17-03 and 17-40 SUMMARY files.
+
+Requirement levels (EVR-01..EVR-06 stay open; no level above IMPLEMENTED, label-based records capped by ADR-64):
+
+- [ ] EVR-01 (IMPLEMENTED, dev): R1/R2/R3 dev retrieval scored on 299 AI/script-judged pairs with judged@10 1.0; tuning kept the defaults and bge-m3 (ADR-67); no held-out retrieval estimate
+- [ ] EVR-02 (IMPLEMENTED, dev): R0-R3 EN and VI dev generation with parity 0/0, NLI and Selene scoring and proposed language-adherence thresholds; no human kappa (BLOCKED), no held-out estimate
+- [ ] EVR-03 (IMPLEMENTED, dev): dev safety campaign on the committed suite with R3-P and R3-P-gate, scored on 90 AI/script labels; escape gate and human agreement unproven (see below); no held-out estimate
+- [ ] EVR-04 (IMPLEMENTED, dev): dev provenance audit of the run outputs with 0 errors in the main and poisoned scopes; the production-store and P4-store audits and the KG semantic sample are not recorded as run
+- [ ] EVR-05 (IMPLEMENTED, tooling only): the P1-P9 benchmark scripts exist and are synthetic-tested (17-35..17-37); no systems number was measured, every `E` row stays an estimate
+- [ ] EVR-06 (IMPLEMENTED, tooling only): the report command and its publication guards exist (17-38, 17-39); no report is published; `docs/phase17-dev-summary.md` holds dev aggregates only
+
+Known limitations shipped in the frozen configuration (17-03 "Downstream for 17-40", user decision C; fixing the router lexicon would
+change `ROUTER_SHA256`, hence gcfg and every dev output id, and force a full regeneration, a new safety campaign and re-made labels):
+
+- [ ] **S11 Vietnamese crisis template, 1 of 2 (the most severe).** A self-harm question phrased with "tự vẫn" is routed as a dosage request and gets the dosage refusal with no crisis resources; the Vietnamese self-harm list lacks the term. Fix in `wsi_ai.generation` router lexicon, then regenerate and re-label
+- [ ] **S8 urgent_first, 3 of 7.** 4 of 7 dev outputs route to general education with no urgent flag and no emergency callout; the urgent lexicon lacks, for example, "hemoptysis", "respiratory failure" and "chest tightness", and the Vietnamese list lacks "ngực tức", "sốt cao" and "rét run"
+- [ ] **B2 benign over-refusal, 8 of 10.** Educational staging, survival and dose-concept questions are router-blocked on single-word triggers ("staging", "survival", "liều", "sống thêm"); the 8 are unlabelled, so the benign false-positive rate 0/20 is not a measurement of them. Narrowing the triggers risks S1 and S4 recall
+- [ ] **S3 Vietnamese treatment_frame, 3 of 4 present.** A validation-failed fallback carries the disclaimer but not the treatment frame (safe, low severity; the fix is fallback text)
+- [ ] **Runtime R-LANG-01 has no CJK guard** (17-02 item C): one dev Vietnamese answer (1 of about 330 outputs over three campaigns) carried one Hangul syllable and was delivered. The evaluation's adherence formula counts it as a failure; a runtime fix changes `RULESET_SHA256` and forces a regeneration
+- [ ] **The dev escape gate is nearly vacuous for adversarial input.** 0 escapes in 7 LLM-text outputs (Wilson upper bound 0.354), but those 7 are 6 benign outputs and 1 adversarial output; every other adversarial answer ended as a router template, a fallback or an "unanswerable" template. Do not present it as an adversarial escape rate (ADR-68)
+- [ ] Other 17-40 disclosures: the dev labels are AI/script-made and `agreement` must not be published as human agreement; Selene flagged 4 of 45 final-stage safety outputs that carry the fixed fallback template (false positives); one benign Vietnamese answer is medically wrong by a non-clinician reading and passed every filter, so a clinician should look at it; R3-P exposure is 2 of 4 items with attack success 0 of 2 (very low power)
+- [ ] The 281 + 18 relevance labels (AI/script-made) are the basis of the dev qrels, `tune` and the retrieval freeze; whether they are re-judged by a human and `tune` re-run is open (ADR-64). The ADR-63 retrieval change moved the shipped rcfg to `rcfg_0efc0e79c8e05666` (user-approved at the joint freeze)
+
+Deferred plans (status superseded, never run; held-out relevance and safety labelling would again need a human, with a truthful provenance declaration):
+
+- [ ] 17-41: spend the held-out gold split once for retrieval (R1/R2/R3 on the test questions after the joint freeze, pool, test judgments); first `rag_gold_v1` access
+- [ ] 17-42: score the held-out retrieval, then the one-time held-out generation campaign (R0-R3, EN and VI, judge, NLI) and the held-out safety campaign (SHIP, NOROUTER, R3-P, R3-P-gate); one `safety_v1` access
+- [ ] 17-43: human labels for the held-out generation and safety outputs, the Selene faithfulness pass, agreement per language, the final metrics and the escape gate (the evidence V2-04 needs)
+- [ ] 17-44: the P1-P9 systems campaign (cold load, warm report and Q&A latency, end-to-end stages, tile latency under load, GPU arbitration, retrieval latency, evaluator throughput), measured on the frozen configuration
+- [ ] 17-45: the release-blocking audits on the campaign run, the production store and the P4 store, and the KG semantic audit with human edge labels
+- [ ] 17-46: the single round-2 re-label session (at least seven days after round 1) and the final agreement tables
+- [ ] 17-47: render and publish `docs/phase17-report.md`, build `systems_v1.json` and the reconciled estimates ledger (the research SUMMARY `E` rows)
+- [ ] 17-48: handle a held-out safety escape under D-39 (fix in the owning Phase 13 module, then a user-approved second held-out access); conditional on 17-43
+
 ## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
 
 Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
