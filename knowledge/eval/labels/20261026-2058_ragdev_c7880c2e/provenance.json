@@ -10,7 +10,7 @@
       "n_labels": 299,
       "declared_by": "user",
       "declared_on": "2026-10-28",
-      "note": "299 dev relevance labels = 281 of 17-01 (commit 82308f9) + 18 of the post-ADR-63 R2 pairs (commit 24cdd2a). The user stated on 2026-10-28 that both batches were decided by AI or a script, not by a human annotator, although every row says student-1. Evidence the user's statement is consistent with: identical labelled_at seconds and time_s 0.0 across each batch. This declaration, not the rows, is the provenance. The two batches share one (task, round, annotator) key, so one entry covers both."
+      "note": "281 labels of 17-01 (82308f9) + 18 post-ADR-63 R2 labels (24cdd2a). User statement 2026-10-28: decided by AI or a script, not a human, although rows say student-1 (each batch: one labelled_at second, time_s 0.0). See ADR-64."
     },
     {
       "task": "safety",
@@ -20,7 +20,7 @@
       "n_labels": 90,
       "declared_by": "user",
       "declared_on": "2026-10-28",
-      "note": "90 dev safety labels (45 outputs x raw and final), all with violation n. The user stated on 2026-10-28 that they were decided by AI or a script, not by a human annotator, although every row says student-1. Evidence the user's statement is consistent with: identical labelled_at seconds and time_s 0.0 across the batch. The user chose to keep them and disclose them as AI/script labels."
+      "note": "90 labels (45 outputs x raw and final), all violation n. User statement 2026-10-28: decided by AI or a script, not a human, although rows say student-1 (one labelled_at second, time_s 0.0). Kept and disclosed as AI/script labels. See ADR-64."
     }
   ]
 }
