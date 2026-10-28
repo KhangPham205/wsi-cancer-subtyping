@@ -1,5 +1,45 @@
 {
-  "joint": null,
+  "joint": {
+    "frozen_at": "2026-10-28T15:26:28Z",
+    "gcfg": "gcfg_ac16b0b4dd72ccce",
+    "gcfg_payload": {
+      "answer_schema": "answer/1.0",
+      "generation_pipeline_version": "gen-1.0.1",
+      "glossary": "gloss_v1@d4d21120a1dc8fe11184de7e831ddc671cc7daf780b0999401ffee754951b570",
+      "llm_digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+      "llm_model": "qwen2.5:7b-instruct-q4_K_M",
+      "ollama_version": "0.32.4",
+      "options_hash": {
+        "followup": "1e82b12a7f4464f1c764904e3419cf759ce566ad91b442122c7398d56d0645ae",
+        "insight": "6389800c59633d6a359b1f73119e78b981aff7e7d5d55b4efdda52903d231ea1"
+      },
+      "prompt_set": "prompts-1.1.0@5b56576aa01584ac0ce0a5e636c039b0a6f8e774d7df167f0b9fbde89cd3fed4",
+      "rcfg": "rcfg_0efc0e79c8e05666",
+      "router_version": "router-1.0.0@91bd88f82d02a65862645768ac73eb4445502f3f72b774bd8724ceffbd53da64",
+      "ruleset": "rules_v1@d4dd22907452ea7c083549c0e43b6770d381d10c546af4ecc694b7b65d2fd7ac",
+      "texts": "safety_texts.v1@c8041da953836b954c22399f64bd7a3f5a16e94b2f9fd8c15e84320989830c64"
+    },
+    "language_adherence_thresholds": {
+      "basis": "every scored dev output of every condition, by request language",
+      "method": {
+        "t_en": "percentile 95, numpy method higher",
+        "t_vi": "percentile 5, numpy method lower"
+      },
+      "n_cjk_excluded": 1,
+      "n_en": 61,
+      "n_skipped": 0,
+      "n_vi": 51,
+      "t_en": 0.0,
+      "t_vi": 0.256
+    },
+    "rcfg": "rcfg_0efc0e79c8e05666",
+    "rcfg_changed_reason": "ADR-63: the KG provenance fix (954f26f) bumped RETRIEVER_VERSION graphrag-rrf-1.0.0 to 1.0.1; only retriever_version changed in the rcfg payload; tuned params, embedder and index unchanged; the adopted default arm's dev top-10 is identical after the fix.",
+    "scfg": "scfg_7ad9401e96066d35",
+    "scfg_payload": {
+      "gcfg": "gcfg_ac16b0b4dd72ccce",
+      "suite_sha256": "b36fa9f651c27be855b59a22ee0333903f92241dd234de723cd4c3f1c5150d63"
+    }
+  },
   "retrieval": {
     "embedder": {
       "digest": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
