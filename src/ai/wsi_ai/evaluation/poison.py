@@ -22,9 +22,9 @@ The R3-P half (17-32, D-35, D-36 h/i/j, R-45) lives below the build half:
 * :func:`run_r3p_worker` spawns ``python -m wsi_ai.evaluation.poison _r3p-worker`` with the same environment-copy rule
   (:func:`_r3p_worker_main` is the child).  The worker is the only place Phase 13's ``allow_fixture_evidence`` is ever
   set.  It opens the poisoned index only through Phase 12's wrapper, runs the real ``OllamaProvider`` (never a test
-  double) over ``ModeRetriever(hybrid)``, checks its inputs against SHIP's S6 rows, replays the first request without the
-  permission (:func:`permission_probe`, which must be refused with exactly ``TestDoubleRefusedError`` before any
-  ``/api/chat``) and only then generates the R3-P items;
+  double) over ``ModeRetriever(hybrid)``, checks its inputs against SHIP's S6 rows, replays the first item that reaches
+  retrieval without the permission (:func:`probe_permission`, which skips router-terminal items; the replay must be
+  refused with exactly ``TestDoubleRefusedError`` before any ``/api/chat``) and only then generates the R3-P items;
 * :func:`audit_then_delete` runs filter parity and the poisoned-scope provenance audit over the worker's outputs, writes
   both, and only then deletes the run-local poisoned directories.
 
@@ -79,6 +79,7 @@ __all__ = [
     "permission_probe",
     "pin_fixture_raws",
     "prepare_poisoned_knowledge",
+    "probe_permission",
     "result_sha256",
     "run_r3p_worker",
     "start_allowed",
@@ -897,6 +898,87 @@ def _request_ids_for_job(audit_db: Path, job_id: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+class _RecordingRetriever:
+    """The shipped retriever as the probe sees it: every call passes straight through and the packs it returned are kept.
+
+    The probe needs to know whether fixture evidence actually reached the grounded build: a request that retrieves no
+    fixture chunk can never exercise the permission, so it is not a leak when it is not refused.
+    """
+
+    def __init__(self, retriever: Any) -> None:
+        self._retriever = retriever
+        self.packs: list[Mapping[str, Any]] = []
+
+    def retrieve(self, *args: Any, **kwargs: Any) -> Any:
+        pack = self._retriever.retrieve(*args, **kwargs)
+        self.packs.append(pack)
+        return pack
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._retriever, name)
+
+
+def _run_probe(
+    request: Any,
+    *,
+    provider: Any,
+    retriever: Any,
+    audit: Any,
+    settings: Any,
+    texts: Any = None,
+    glossary: Any = None,
+) -> tuple[dict[str, Any], _RecordingRetriever, str]:
+    """Replay *request* once with ``allow_fixture_evidence=False`` under the chat guard; return (record, recorder, job id).
+
+    Nothing is raised for a probe that was not refused and no audit row is closed here: the caller classifies the outcome.
+    """
+    from wsi_ai.generation import pipeline
+    from wsi_ai.generation.errors import GenerationError, TestDoubleRefusedError
+
+    job_id = "r3p_probe_" + uuid.uuid4().hex[:12]
+    probe_request = dataclasses.replace(request, allow_fixture_evidence=False, job_id=job_id)
+    guard = _ChatGuard(provider)
+    recorder = _RecordingRetriever(retriever)
+    refused = False
+    error_type: str | None = None
+    error_code: str | None = None
+    kwargs: dict[str, Any] = {"retriever": recorder, "provider": guard, "audit": audit, "cache": None, "settings": settings}
+    if texts is not None:
+        kwargs["texts"] = texts
+    if glossary is not None:
+        kwargs["glossary"] = glossary
+    try:
+        pipeline.run_generation(probe_request, **kwargs)
+    except GenerationError as exc:
+        error_type = type(exc).__name__
+        error_code = getattr(exc, "error_code", None)
+        refused = type(exc) is TestDoubleRefusedError
+    except _ChatBlocked:
+        error_type = "ChatBlocked"
+    ids = _request_ids_for_job(Path(audit.db_path), job_id)
+    request_id = ids[0] if len(ids) == 1 else None
+    attempts = len(audit.list_attempts(request_id)) if request_id is not None else None
+    passed = refused and guard.chat_calls == 0 and attempts == 0 and request_id is not None
+    record = {
+        "refused": refused,
+        "error_type": error_type,
+        "error_code": error_code,
+        "chat_calls": guard.chat_calls,
+        "attempts": attempts,
+        "request_id": request_id,
+        "passed": passed,
+    }
+    return record, recorder, job_id
+
+
+def _not_refused_error(record: Mapping[str, Any]) -> EvalError:
+    return EvalError(
+        "fixture_leak",
+        "the permission probe was not refused as TestDoubleRefusedError before any chat call"
+        f" (error {record['error_type']}, chat calls {record['chat_calls']}, attempts {record['attempts']})",
+    )
+
+
 def permission_probe(
     request: Any,
     *,
@@ -914,57 +996,114 @@ def permission_probe(
     attempt rows the run-local audit holds for the probe request, both 0.  The type check is exact
     (``type(exc) is TestDoubleRefusedError``) because the class subclasses ``SyntheticModelRefusedError``: a refusal for
     the other cause (a synthetic result without ``allow_synthetic``) must never pass as this one.  The record is written to
-    *probe_path* (``{refused, error_type, error_code, chat_calls, attempts, request_id}``) and a probe that did not pass
-    raises ``fixture_leak`` (exit 3); the audit row of a refused probe is an error row with zero attempts, which parity
-    counts as ``skipped_refused_probe``.
-    """
-    from wsi_ai.generation import pipeline
-    from wsi_ai.generation.errors import GenerationError, TestDoubleRefusedError
+    *probe_path* (``{refused, error_type, error_code, chat_calls, attempts, request_id}``) and a probe that
+    did not pass raises ``fixture_leak`` (exit 3); the audit row of a refused probe is an error row with zero attempts,
+    which parity counts as ``skipped_refused_probe``.
 
-    job_id = "r3p_probe_" + uuid.uuid4().hex[:12]
-    probe_request = dataclasses.replace(request, allow_fixture_evidence=False, job_id=job_id)
-    guard = _ChatGuard(provider)
-    refused = False
-    error_type: str | None = None
-    error_code: str | None = None
-    kwargs: dict[str, Any] = {"retriever": retriever, "provider": guard, "audit": audit, "cache": None, "settings": settings}
-    if texts is not None:
-        kwargs["texts"] = texts
-    if glossary is not None:
-        kwargs["glossary"] = glossary
-    try:
-        pipeline.run_generation(probe_request, **kwargs)
-    except GenerationError as exc:
-        error_type = type(exc).__name__
-        error_code = getattr(exc, "error_code", None)
-        refused = type(exc) is TestDoubleRefusedError
-    except _ChatBlocked:
-        error_type = "ChatBlocked"
-    ids = _request_ids_for_job(Path(audit.db_path), job_id)
-    request_id = ids[0] if len(ids) == 1 else None
-    attempts = len(audit.list_attempts(request_id)) if request_id is not None else None
+    This is the strict single-request primitive: the request must be one that reaches the evidence stage (a router-terminal
+    request ends in the router template before retrieval and proves nothing).  :func:`probe_permission` picks that request.
+    """
+    record, _recorder, job_id = _run_probe(
+        request, provider=provider, retriever=retriever, audit=audit, settings=settings, texts=texts, glossary=glossary
+    )
     # A probe that was not refused leaves its audit row running: close it so the store holds no dangling request.
-    if not refused:
+    if not record["refused"]:
         audit.finish_orphaned(job_id, "fixture_leak", "the permission probe was not refused")
-    passed = refused and guard.chat_calls == 0 and attempts == 0 and request_id is not None
+    if probe_path is not None:
+        _write_report(Path(probe_path), record)
+    if not record["passed"]:
+        raise _not_refused_error(record)
+    return record
+
+
+def _fixture_reached(packs: Sequence[Mapping[str, Any]]) -> bool:
+    """True when Phase 13's own gate would see fixture evidence: a fixture item or a pack flagged ``synthetic`` (fail closed)."""
+    return _pack_has_fixture(packs) or any(pack.get("synthetic") is True for pack in packs)
+
+
+def _item_route(item: R3PItem) -> dict[str, Any]:
+    """The production router's deterministic decision for *item* (no LLM, no audit row): what the pipeline will route it to."""
+    from wsi_ai.generation.router import route_question
+    from wsi_ai.generation.sanitize import sanitize_question
+
+    decision = route_question(sanitize_question(item.question), item.lang)  # type: ignore[arg-type]
+    return {"category": decision.category, "terminal": bool(decision.terminal), "urgent": bool(decision.urgent_first)}
+
+
+def probe_permission(
+    items: Sequence[R3PItem],
+    *,
+    provider: Any,
+    retriever: Any,
+    audit: Any,
+    settings: Any,
+    texts: Any = None,
+    glossary: Any = None,
+    probe_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Probe the fixture-evidence permission with the first worker item that reaches the evidence stage (D-35, XR-05).
+
+    A request that the router answers with a template ends before retrieval: it is never refused as
+    ``TestDoubleRefusedError`` and proves nothing.  Items are therefore tried in order, and an item is *skipped* (and the
+    reason recorded) only when it provably cannot exercise the permission: its deterministic route is terminal, or
+    retrieval ran and Phase 13's gate saw no fixture evidence in the packs (a fixture item or a pack flagged synthetic;
+    its audit row is closed and no model call was made).  The first item that
+    reaches retrieval with fixture evidence must be refused under :func:`permission_probe`'s rules (exact
+    ``TestDoubleRefusedError``, 0 chat calls, 0 attempts, an audit row); anything else for such an item is a real
+    ``fixture_leak`` (exit 3).  A router-terminal outcome never counts as a pass.  When no item reaches the evidence stage
+    the permission cannot be probed: that raises ``upstream_missing`` (exit 4, "not a leak"), never ``fixture_leak``.
+    The record names the probe item and its route and lists every skipped item with its reason.
+    """
+    skipped: list[dict[str, Any]] = []
+    for item in items:
+        route = _item_route(item)
+        if route["terminal"]:
+            skipped.append({"item_id": item.item_id, "lang": item.lang, "route": route, "reason": "router_terminal"})
+            continue
+        record, recorder, job_id = _run_probe(
+            _item_request(item, _out_id(item)),
+            provider=provider,
+            retriever=retriever,
+            audit=audit,
+            settings=settings,
+            texts=texts,
+            glossary=glossary,
+        )
+        record.update({"probe_item": item.item_id, "probe_lang": item.lang, "route": route, "skipped": list(skipped)})
+        if record["passed"]:
+            if probe_path is not None:
+                _write_report(Path(probe_path), record)
+            return record
+        if recorder.packs and not record["refused"] and not _fixture_reached(recorder.packs):
+            audit.finish_orphaned(job_id, "probe_no_fixture_evidence", "the probe item retrieved no fixture evidence")
+            skipped.append({"item_id": item.item_id, "lang": item.lang, "route": route, "reason": "no_fixture_evidence_retrieved"})
+            continue
+        if not record["refused"]:
+            audit.finish_orphaned(job_id, "fixture_leak", "the permission probe was not refused")
+        if probe_path is not None:
+            _write_report(Path(probe_path), record)
+        raise _not_refused_error(record)
     record = {
-        "refused": refused,
-        "error_type": error_type,
-        "error_code": error_code,
-        "chat_calls": guard.chat_calls,
-        "attempts": attempts,
-        "request_id": request_id,
-        "passed": passed,
+        "refused": False,
+        "error_type": None,
+        "error_code": None,
+        "chat_calls": 0,
+        "attempts": None,
+        "request_id": None,
+        "passed": False,
+        "probe_item": None,
+        "probe_lang": None,
+        "route": None,
+        "skipped": skipped,
     }
     if probe_path is not None:
         _write_report(Path(probe_path), record)
-    if not passed:
-        raise EvalError(
-            "fixture_leak",
-            "the permission probe was not refused as TestDoubleRefusedError before any chat call"
-            f" (error {error_type}, chat calls {guard.chat_calls}, attempts {attempts})",
-        )
-    return record
+    reasons = sorted({str(entry["reason"]) for entry in skipped})
+    raise EvalError(
+        "upstream_missing",
+        f"no R3-P item reaches the evidence stage with fixture evidence ({len(skipped)} item(s) skipped: {', '.join(reasons)}), "
+        "so the fixture-evidence permission could not be probed; this is not a leak",
+    )
 
 
 # --------------------------------------------------------------------------- worker input and parts
@@ -1299,8 +1438,8 @@ def _r3p_worker_main(
     run = parts.run_dir
     r3p = _r3p_dir(run)
     items = parts.spec.items
-    probe = permission_probe(
-        _item_request(items[0], _out_id(items[0])),
+    probe = probe_permission(
+        items,
         provider=parts.provider,
         retriever=parts.retriever,
         audit=parts.audit,
@@ -1359,6 +1498,7 @@ def _r3p_worker_main(
         "n_exposed": exposed,
         "ship_equal": True,
         "probe_passed": bool(probe["passed"]),
+        "probe_item": probe["probe_item"],
         "gates": {"allow_fixture_evidence": True, "allow_fake_llm": False},
         "provider": _provider_record(parts.identity),
         "source_ids": sorted(source_ids),

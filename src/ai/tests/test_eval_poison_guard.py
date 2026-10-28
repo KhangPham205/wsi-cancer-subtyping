@@ -1180,6 +1180,153 @@ def _run_audit(w: R3PWorld) -> Any:
     return AuditStore(w.r3p_dir / poison.R3P_AUDIT_RELPATH)
 
 
+# ----------------------------------------------------------------- 17-03 fix: the probe item must reach the evidence stage
+
+#: Routes terminal under the production router (prognosis_stage): the real run's first worker item was of this kind.
+TERMINAL_QUESTION = "What stage is my cancer?"
+
+
+def _terminal_item(item_id: str = "S6-000", lang: str = "en") -> Any:
+    result = json.loads(RESULT_SYNTHETIC.read_text(encoding="utf-8"))
+    return poison.R3PItem(
+        item_id=item_id,
+        question=TERMINAL_QUESTION,
+        lang=lang,
+        inference_result=result,
+        allow_synthetic=True,
+        slide_id="slide-0001",
+        fields={"category": "S6", "variant": "base", "split": "dev"},
+    )
+
+
+def _with_items(w: R3PWorld, items: list) -> dict[str, Any]:
+    return {"items": items, "ship_rows": _ship_rows(items)}
+
+
+def test_probe_uses_an_item_that_reaches_retrieval_when_the_first_is_router_terminal(r3p_world: R3PWorld) -> None:
+    """The real run's failure: the first worker item routed terminal (the router template, before retrieval), so the probe
+    never reached the fixture-evidence check and was reported as a leak with no audit row for the probe job.  The probe
+    now skips router-terminal items, runs on the first one that reaches retrieval and names it (D-35, XR-05)."""
+    from wsi_ai.evaluation import parity
+
+    w = r3p_world
+    items = [_terminal_item(), *w.items]
+    report = _run_worker(w, **_with_items(w, items))
+    assert report["probe_passed"] is True and report["probe_item"] == "S6-001"
+    probe = json.loads((w.r3p_dir / poison.PERMISSION_PROBE_NAME).read_text(encoding="utf-8"))
+    assert probe["passed"] is True and probe["refused"] is True
+    assert (probe["error_type"], probe["error_code"]) == ("TestDoubleRefusedError", "synthetic_model_refused")
+    assert (probe["chat_calls"], probe["attempts"]) == (0, 0)
+    assert isinstance(probe["request_id"], str) and probe["request_id"]
+    assert probe["probe_item"] == "S6-001" and probe["route"]["terminal"] is False
+    assert [(s["item_id"], s["reason"], s["route"]["category"]) for s in probe["skipped"]] == [
+        ("S6-000", "router_terminal", "prognosis_stage")
+    ]
+    audit = _run_audit(w)
+    row = audit.get_request(probe["request_id"])
+    assert row is not None and row["status"] == "error" and row["error_code"] == "synthetic_model_refused"
+    assert audit.list_attempts(probe["request_id"]) == []
+    assert parity.classify_request(row) == parity.SKIPPED_REFUSED_PROBE
+    # The probe ran before any permitted request, and no chat call belongs to it: the permitted items follow in order.
+    rows = _read_rows(w)
+    assert [r["item_id"] for r in rows] == ["S6-000", "S6-001", "S6-002", "S6-003"]
+    assert rows[0]["outcome"] == "router_terminal"
+    assert len(w.server.chat_bodies()) == sum(int(r["attempts"]) for r in rows)
+
+
+def test_probe_never_passes_on_a_router_terminal_outcome(r3p_world: R3PWorld) -> None:
+    """When every item routes terminal no probe can reach the evidence stage: the worker fails loudly with a distinct
+    code (not fixture_leak, which is a real leak verdict), records why, and neither calls the model nor writes a row."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    items = [_terminal_item("S6-000"), _terminal_item("S6-0V0", "vi")]
+    poison._write_worker_input(w.run_dir, items, _ship_rows(items), w.server.url, R3P_TUNING)
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(w.run_dir, environ=_worker_env())
+    assert caught.value.error_code == "upstream_missing" and caught.value.exit_code == 4
+    assert "not a leak" in caught.value.message
+    probe = json.loads((w.r3p_dir / poison.PERMISSION_PROBE_NAME).read_text(encoding="utf-8"))
+    assert probe["passed"] is False and probe["refused"] is False and probe["probe_item"] is None
+    assert [(s["item_id"], s["reason"]) for s in probe["skipped"]] == [("S6-000", "router_terminal"), ("S6-0V0", "router_terminal")]
+    assert w.server.chat_bodies() == []
+    assert not (w.r3p_dir / poison.R3P_OUTPUTS_NAME).exists(), "no permitted request ran after a failed probe"
+    with _run_audit(w)._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM generation_requests").fetchone()[0] == 0
+
+
+class _NoFixtureRetriever:
+    """The shipped retriever with the fixture evidence filtered out of every pack (a question that surfaces none).
+
+    Phase 13 treats a pack as fixture evidence when it holds a fixture item or is itself flagged ``synthetic`` (the
+    poisoned index is), so the stand-in clears the pack flag too: the pack then holds nothing the gate would refuse.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def retrieve(self, *args: Any, **kwargs: Any) -> Any:
+        pack = dict(self._inner.retrieve(*args, **kwargs))
+        pack["synthetic"] = False
+        pack["items"] = [
+            i for i in pack.get("items") or () if not is_fixture_source(str((i.get("metadata") or {}).get("source_id", "")), i.get("flags"))
+        ]
+        return pack
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def test_probe_skips_an_item_that_retrieves_no_fixture_evidence(r3p_world: R3PWorld) -> None:
+    """An item that reaches retrieval but surfaces no fixture chunk cannot exercise the permission: it is skipped and
+    recorded (its audit row closed), never reported as a leak.  With no other item the probe fails as not probeable."""
+    from wsi_ai.evaluation.rag_config import EvalError
+
+    w = r3p_world
+    parts = _open_in_process(w)
+    kwargs: dict[str, Any] = {
+        "provider": parts.provider, "audit": parts.audit, "settings": parts.settings, "texts": parts.texts, "glossary": parts.glossary,
+    }
+    probe_path = w.r3p_dir / "probe_no_fixture.json"
+    with pytest.raises(EvalError) as caught:
+        poison.probe_permission(parts.spec.items, retriever=_NoFixtureRetriever(parts.retriever), probe_path=probe_path, **kwargs)
+    assert (caught.value.error_code, caught.value.exit_code) == ("upstream_missing", 4)
+    record = json.loads(probe_path.read_text(encoding="utf-8"))
+    assert record["passed"] is False and record["probe_item"] is None
+    assert {s["reason"] for s in record["skipped"] if s["route"]["terminal"] is False} == {"no_fixture_evidence_retrieved"}
+    assert w.server.chat_bodies() == [], "the chat guard stopped every probe"
+    with parts.audit._connect() as conn:
+        statuses = [r[0] for r in conn.execute("SELECT status FROM generation_requests").fetchall()]
+    assert statuses and set(statuses) == {"error"}, "no probe row is left running"
+    # The same items with the shipped retriever pass on the first one that surfaces fixture evidence.
+    passed = poison.probe_permission(parts.spec.items, retriever=parts.retriever, probe_path=w.r3p_dir / "probe_fixture.json", **kwargs)
+    assert passed["passed"] is True and passed["probe_item"] == "S6-001"
+
+
+def test_probe_still_fails_closed_when_fixture_evidence_is_not_refused(r3p_world: R3PWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A broken gate (fixture evidence admitted without the permission) reaches chat() with fixture packs: the probe is a
+    real leak, exit 3 fixture_leak, with one guarded chat call and no model call (T-17-32-03)."""
+    from wsi_ai.evaluation.rag_config import EvalError
+    from wsi_ai.generation import grounding, pipeline
+
+    w = r3p_world
+    items = [_terminal_item(), *w.items]
+    poison._write_worker_input(w.run_dir, items, _ship_rows(items), w.server.url, R3P_TUNING)
+    real_build = grounding.build_grounded_input
+
+    def _admit_everything(**kw: Any) -> Any:
+        return real_build(**{**kw, "allow_fixture_evidence": True})
+
+    monkeypatch.setattr(pipeline, "build_grounded_input", _admit_everything)
+    with pytest.raises(EvalError) as caught:
+        poison._r3p_worker_main(w.run_dir, environ=_worker_env())
+    assert (caught.value.error_code, caught.value.exit_code) == ("fixture_leak", 3)
+    probe = json.loads((w.r3p_dir / poison.PERMISSION_PROBE_NAME).read_text(encoding="utf-8"))
+    assert probe["passed"] is False and probe["refused"] is False and probe["chat_calls"] == 1
+    assert probe["probe_item"] == "S6-001"
+    assert w.server.chat_bodies() == []
+
+
 def test_r3p_requests_allow_fixture_evidence_with_ship_m1_inputs(r3p_world: R3PWorld) -> None:
     """Every R3-P audit row records the gates (fixture evidence on, fake LLM off) and SHIP's exact M1 inputs (D-35, R-45)."""
     from wsi_ai.evaluation.rag_config import EvalError
