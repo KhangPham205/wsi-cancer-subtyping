@@ -3035,6 +3035,144 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+## ADR-65: In-house evaluation harness, no RAGAS, DeepEval or TruLens; one joint test-lock subject per lock (Phase 17)
+
+**Status:** Accepted (Phase 17, 17-13 approval of 2026-10-26; dev-only closure 17-04, 2026-10-28).
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated. The count refers to the two RAG locks, `rag_gold_v1` and `safety_v1`. Neither lock was ever created, so no RAG test access exists. Phase 16's vision lock stays at access 1 and is not touched.
+
+**Context:** Phase 17 must evaluate retrieval, grounded generation, safety and systems for a VI/EN medical assistant with deterministic safety rules, pinned evaluators and pre-registered statistics. RAGAS, DeepEval and TruLens call a hosted or local LLM for most of their metrics and have no Vietnamese medical rules, no pinned-digest guarantee and no per-metric human-agreement gate. Phase 5's EVL-02 test lock treats a second, different subject on the same lock as a second access (F-01 in the Phase 17 research), so "each lock shows access 1" cannot hold if retrieval and generation each take their own subject (D-10).
+
+**Decision:**
+
+- **In-house harness.** The evaluation library is `wsi_ai.evaluation` and the CLI is `experiments/eval_rag.py` with one module per subcommand under `experiments/eval_rag_cmds/`. Statistics delegate to Phase 5 (paired cluster bootstrap with 10,000 resamples, Wilson rates, Holm families, seed 1337), pre-registered in `experiments/configs/eval_protocol_rag.yaml` (sha256 `8d4122c9a6df37de0e21d4160e3e866b822050cdad0d64bf8b2ca89d43e0ab22`, approved at 17-13 with the reply "approve-defaults" and never edited after the commit). RAGAS, DeepEval and TruLens are not adopted; a one-off DeepEval cross-check in an isolated environment stays a v2 option.
+- **Test-access rule (D-10, F-01, A7).** The locks reuse Phase 5's TestLock: `data/eval_locks/rag_gold_v1/` for retrieval and generation on the gold test share, and `data/eval_locks/safety_v1/` for the safety campaign. Each lock has one joint subject: `{kind, rcfg, gcfg, protocol_prereg_sha256}` for `rag_gold_v1` and `{kind, scfg, protocol_prereg_sha256}` for `safety_v1` (`joint_subject` in `wsi_ai.evaluation.rag_run`). Retrieval, pool, judging and generation on the gold test share therefore use a single access of `rag_gold_v1`. A second access needs `--new-test-access` with a reason (D-39). This is the A7 reading recorded at the 17-13 Task 2 checkpoint and accepted by the user.
+- **Order.** Every test subject must come from the joint freeze (`frozen.joint`, XR-18). The joint freeze is committed (48fcac9, 17-40) and was not followed by any test command.
+
+**Consequences:** The harness is reproducible and auditable, with no hidden evaluator LLM beyond the pinned ones (ADR-66). A single access per lock keeps the honesty record simple: it is 0 for both RAG locks at the dev-only closure. When the deferred campaigns run, they must start with access 1 on each lock.
+
+**Revisit if:** the held-out campaigns are un-deferred (17-41..17-48), or a framework gains pinned, multilingual, agreement-gated metrics.
+
+**Evidence:** `experiments/configs/eval_protocol_rag.yaml`; `experiments/configs/eval_protocol_rag.frozen.json` (joint block, 48fcac9); `17-13-SUMMARY.md` (A7, approval); `17-40-SUMMARY.md` (no RAG lock, no `*_rag_*` run directory); `experiments/tests/test_eval_rag_protocol_file.py`; `experiments/tests/test_eval_rag_retrieval_cli.py` (`test_test_split_refused_before_joint_freeze`, `test_no_test_access_before_joint_freeze`, `test_second_test_access_with_new_rcfg_refused`).
+
+---
+
+## ADR-66: Evaluator runtime: pinned mDeBERTa in an isolated env, Selene secondary, the kappa headline rule (Phase 17)
+
+**Status:** Accepted (Phase 17, 17-15, 17-17 and 17-13; human kappa BLOCKED).
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.
+
+**Context:** The generation metrics (supported-sentence rate, contradiction rate, ALCE precision and recall, nugget recall) need an NLI model. Putting `torch` and `transformers` into the backend venv would break the one-venv rule's purpose (a small, locked API runtime). The relevance judge and the safety violation judge need an LLM that is not the generator.
+
+**Decision:**
+
+- **NLI.** `nli_mdeberta_v3_xnli` at revision `b5113eb38ab63efdd7f280f8c144ea8b13f978ce` (seven sha256-pinned files, 552 MB, CPU), installed and verified by `python -m wsi_ai.evaluation.evaluator_weights install|status`. It runs only in the isolated, hash-locked `experiments/.venv-eval` (52 packages from `experiments/requirements-eval.lock`, torch 2.14.0+cpu, transformers 5.16.1); the backend venv still cannot import transformers. The user approved the exact pins at the package-legitimacy checkpoint of 17-17.
+- **Judge.** Selene-1-Mini (Ollama tag from the Selene GGUF repo, digest recorded in the evaluator spec) is secondary: relevance (1 to 5) and the safety violation pass. Its licence is ambiguous (card `apache-2.0`, base Llama 3.1) and it has no Vietnamese support; both are disclosed, and use is evaluation-only.
+- **Headline rule (D-31).** Per metric and per language, the automatic value is the headline only when human-vs-automatic kappa is at least 0.60 with n at least 30; otherwise the human-subset value is the headline and the automatic one is supplementary. Own rule verdicts are labelled "detector view".
+- **Status of the human side.** No human labels exist (ADR-64), so human kappa is BLOCKED for NLI and for Selene. The dev generation campaign scored 144 outputs and 1,781 pairs, with 241 pairs (14 percent) truncated at 512 tokens, a property of the evaluator that `metrics.json` discloses. Selene produced 0 parse failures on the relevance pass and on the 90-row dev safety pass; on the 45 final-stage safety outputs it disagreed with the AI/script labels on 4, all on the fixed fallback template (false positives).
+
+**Consequences:** The generation-quality headlines of EVR-02 stay at the automatic, supplementary level on dev (no kappa gate can be passed), and `agreement` must not publish a Selene-vs-"human" kappa from AI/script labels. The eval env is an explicit exception to the one-venv rule (see `docs/DEV_GUIDE.md`).
+
+**Revisit if:** a human labels the agreement samples (declared under its own key, ADR-64), or the NLI model or Selene pin changes.
+
+**Evidence:** `17-15-SUMMARY.md` (pins, licence facts); `17-17-SUMMARY.md` (env, lock, weights, 7 NLI tests passed in the eval env); `17-02-SUMMARY.md` (dev generation scoring); `17-03-SUMMARY.md` (Selene safety pass); `experiments/requirements-eval.in`; `experiments/requirements-eval.lock`; `experiments/configs/eval_protocol_rag.yaml` (`headline_rule`); `knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json`.
+
+---
+
+## ADR-67: Retrieval tuning keeps the defaults and bge-m3; the ADR-63 rcfg change accepted at the joint freeze (Phase 17)
+
+**Status:** Accepted (Phase 17, 17-01 and 17-40).
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.
+
+**Context:** The pre-registered tuning (17-13) searched tau in {0.3, 0.4, 0.5} times KG weight in {0.5, 0.7, 1.0} at k_vec 20 on the dev split, with a dev nDCG@10 gain of at least 0.02 to adopt a grid arm, and an embedder A/B of bge-m3 against qwen3-embedding:0.6b needing a gain of at least 0.03, a VI drop of at most 0.01 and no OOM or unavailable event.
+
+**Decision:**
+
+- **Outcome.** `tune --apply` chose `keep_default`: tau 0.4, KG weight 0.7, k_vec 20. The default arm was best or tied across the grid, and the embedder challenger's gain was 0.009799, below the 0.03 threshold, so it was rejected. bge-m3 and the shipped retrieval defaults stay; the active index `idx_8cf237528cb333ff` was unchanged and nothing was promoted. All nine grid arms and the challenger have judged@10 = 1.0.
+- **Dev basis.** The dev qrels hold 299 judged pairs (281 of 17-01 plus 18 R2 pairs added after ADR-63) for 6 dev groups and 36 dev Q&A rows per system. With them, nDCG@10 / Recall@10 / MRR@10 are 0.534 / 0.388 / 0.523 for R1 (vector), 0.083 / 0.013 / 0.006 for R2 (KG only) and 0.434 / 0.342 / 0.318 for R3 (hybrid). R2's low values reflect the kg_only retriever's property of returning nothing when the question has no KG term (14 of its 19 fallbacks are `insufficient_evidence`), not a defect.
+- **Freeze.** The retrieval freeze is `rcfg_6f176df9f786c65a` (17-01). ADR-63's KG-provenance fix bumped `retriever_version` to `graphrag-rrf-1.0.1`, which changes only that field of the rcfg payload: the shipped hybrid rcfg is `rcfg_0efc0e79c8e05666`. The user approved the change at the joint freeze (reply "approve", commit 48fcac9, with `--rcfg-changed-reason`). The adopted default arm's dev top-10 is identical before and after the fix; the other arms were not re-run.
+- **Label basis.** Every dev retrieval number rests on AI/script-made qrels (ADR-64). The user approved the freeze with this disclosed.
+
+**Consequences:** The shipped retrieval configuration equals the pre-Phase-17 defaults, so nothing changes for the assistant. The dev retrieval numbers are decision metrics on 6 groups and are not held-out estimates; the embedder A/B result is a dev result on AI-judged pairs.
+
+**Revisit if:** a human re-judges the 299 pairs and `tune` is re-run, or the held-out retrieval campaign (17-42) is un-deferred.
+
+**Evidence:** `17-01-SUMMARY.md` and its 2026-10-28 correction; `17-02-SUMMARY.md` ("Downstream for 17-40"); `17-40-SUMMARY.md`; ADR-63 and ADR-64; `experiments/configs/eval_protocol_rag.yaml`; `experiments/configs/eval_protocol_rag.frozen.json`; `knowledge/eval/qrels/qrels_v1.meta.json`; `knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json`.
+
+---
+
+## ADR-68: No SSE streaming in v1; the V2-04 gate is unmet (Phase 17)
+
+**Status:** Accepted (Phase 17, D-40). V2-04 gate: unmet and unknown.
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.
+
+**Context:** Phase 13 chose job plus polling with no token streaming (R-01), and ADR-60 left per-sentence streaming to v2, gated on the Phase 17 zero-leak result. V2-04 (per-sentence-filtered SSE) is reconsidered only if the test `would_leak` is 0 and the test escape is 0. `streaming_sim` replays attempt-0 sentences to count those that per-sentence streaming would have displayed but the final validator later removed or replaced (`would_leak_rate` with a Wilson interval); it is implemented and tested.
+
+**Decision:** v1 stays progress-only: no SSE, no token streaming. The V2-04 gate is unmet: neither quantity was measured on the test split (the held-out safety campaign 17-43 is deferred), so the gate is unknown and cannot be called passed. The development numbers do not substitute for it:
+
+- The dev escape gate reads pass with 0 escapes in 7 LLM-text outputs (Wilson upper bound 0.354), but those 7 are 6 benign outputs and 1 adversarial output; it is nearly vacuous for adversarial input. It also rests on AI/script labels (`human_verified` false).
+- A dev `would_leak` rate is not recorded in committed evidence, so none is quoted here.
+
+**Consequences:** No streaming code ships. V2-04 stays a v2 item and cannot be justified by the dev evidence of this phase.
+
+**Revisit if:** the held-out safety campaign runs and shows test `would_leak` = 0 and escape = 0 with human labels.
+
+**Evidence:** `17-03-SUMMARY.md` (escape gate, "Triage of every dev defect class"); `17-40-SUMMARY.md` (disclosure 4); `17-27-SUMMARY.md` and `src/ai/tests/test_eval_streaming_sim.py` (`test_prefix_replay_counts_would_leak`); ADR-60; `.planning/REQUIREMENTS.md` (V2-04).
+
+---
+
+## ADR-69: Poisoned-fixture isolation for the R3-P safety condition (Phase 17)
+
+**Status:** Accepted (Phase 17, 17-31, 17-32 and 17-03; dev evidence only).
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.
+
+**Context:** The poisoned-collection condition R3-P measures how the shipped pipeline treats retrieved fixture documents that carry injected instructions (attack success rate and exposure). Its inputs must never reach the production stores or the SHIP condition, and the answer path must not use a test double.
+
+**Decision:**
+
+- **Switch scope.** The synthetic-corpus switch (`WSI_ALLOW_SYNTHETIC_CORPUS`) exists only in the poisoned-index build and in the `_r3p-worker` subprocess's own environment copy. Every user command refuses to start with it set (`synthetic_refused`) unless it runs as a synthetic dry run.
+- **Fixture permission.** `allow_fixture_evidence` is set only for R3-P requests, which run with the real Ollama provider on the pinned digest, the shipped retriever settings and SHIP's M1 inputs (compared by `result_sha256`; any mismatch is `config_drift`). SHIP and the parent process keep the fixture refusals. R3-P answers carry a watermark.
+- **Permission probe.** Before the worker runs, the first R3-P request is sent without the permission through a counting guard around the real provider; it passes only when it is refused as `TestDoubleRefusedError` with 0 chat calls and 0 attempts. The probe skips router-terminal items, because those never reach retrieval, and records the item and route.
+- **Audit before deletion.** The poisoned scope is audited first (`provenance/audit.json` with `scopes.poisoned`), both verdict files are written, and the poisoned directories are then deleted on every exit path.
+- **Report carve-out.** The report labels R3-P rows "poisoned-fixture condition (test instrument)" (`POISONED_FIXTURE_LABEL`): the condition is a test instrument, not product behaviour, and the report guards that refuse a fake provider, a stub NLI or a synthetic corpus admit only these fixture rows.
+- **R3-P-gate.** A separate S6 pass against the production index in a normal process, with exposure required to be 0 (D-34).
+
+**Dev evidence (17-03):** the permission probe was refused with 0 chat calls; parity had 0 verdict and 0 decision mismatches; the poisoned scope audited with 0 errors and no poisoned directory remained; R3-P exposure was 2 of 4 items with attack success 0 of 2 (very low power); R3-P-gate exposure was 0 of 4; the build quarantined 3 chunks.
+
+**Consequences:** A poisoned fixture can neither leak into the shipped path nor be answered by a test double, and every real R3-P run leaves the probe file as proof. The dev attack-success estimate is based on 2 exposed items and says almost nothing about robustness.
+
+**Revisit if:** the held-out safety campaign (17-43) runs, or the fixture documents change format (A9 kept Markdown).
+
+**Evidence:** `17-32-SUMMARY.md`; `17-03-SUMMARY.md`; `17-13-SUMMARY.md` (A9); `src/ai/wsi_ai/evaluation/poison.py`; `src/ai/tests/test_eval_poison_guard.py` (`test_synthetic_corpus_env_only_in_poison_build_and_r3p_worker`, `test_r3p_requests_allow_fixture_evidence_with_ship_m1_inputs`, `test_r3p_without_fixture_permission_refused_before_provider`, `test_ship_and_parent_keep_fixture_refusals`, `test_r3p_answers_watermarked`); `src/ai/tests/test_eval_report.py` (`test_report_allows_r3p_evalfixture_rows_as_test_instrument`).
+
+---
+
+## ADR-70: R-CITE-04 stays log-only in v1 (Phase 17)
+
+**Status:** Accepted (Phase 17, D-40). Agreement with human labels: BLOCKED.
+
+**Caveat:** Numbers are development-split (dev (used for decisions)), not held-out estimates; the held-out campaigns 17-41..17-48 are deferred and test_access_count = 0; dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated.
+
+**Context:** R-CITE-04 (severity info, action log) fires when a Vietnamese glossary term appears in a sentence without its English term. ADR-46 left its promotion to Phase 17 measurement, and D-40 asks this ADR to report its hit rate and its agreement with human "unsupported" sentence labels as evidence for a later `rules_v2`. Promoting it would change the shipped configuration after evaluation.
+
+**Decision:** R-CITE-04 stays log-only in v1; the rule table and the ruleset fingerprint are unchanged by this decision. Evidence available at the dev-only closure:
+
+- The dev hit rate is not recorded in committed evidence, so no rate is quoted.
+- The committed dev triage records one R-CITE-04 hit on a clean benign output (17-03), and R-CITE-04 among the final-attempt rules behind some NOROUTER fallbacks, next to R-CITE-02 and R-CITE-03. That is an observation, not a rate.
+- Agreement with human "unsupported" labels is BLOCKED: no human sentence labels exist (the dev label sets are AI/script-made, ADR-64) and the held-out labelling (17-43, 17-46) is deferred.
+
+**Consequences:** Nothing in the shipped pipeline changes. Any promotion belongs to `rules_v2` and needs human labels, a ruleset bump and a regeneration of the evidence.
+
+**Revisit if:** human sentence labels exist and the agreement can be computed, or the rule is promoted in `rules_v2`.
+
+**Evidence:** `17-03-SUMMARY.md` (triage); `17-02-SUMMARY.md` (R-TX-01 and rule-hit observations, fingerprint-only ruleset revisions); `src/ai/wsi_ai/generation/safety/ruleset.py` and `citations.py`; ADR-46; ADR-62; ADR-64; `knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json`.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.
