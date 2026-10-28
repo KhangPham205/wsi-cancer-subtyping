@@ -10,7 +10,9 @@ import importlib.util
 import json
 import os
 import shlex
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tomllib
@@ -22,6 +24,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 REPO = Path(__file__).resolve().parents[3]
 BOOTSTRAP = REPO / "scripts" / "bootstrap.sh"
+RUN_DEMO = REPO / "scripts" / "run_demo.sh"
 
 
 def _load_script(name: str) -> ModuleType:
@@ -362,3 +365,161 @@ def test_bootstrap_real_run_refuses_a_missing_constraints_file_before_any_side_e
         cwd=tmp_path, home=tmp_path,
     )
     assert dry.returncode == 0 and "constraints-linux-py312.txt is missing" in dry.stderr  # a plan still prints
+
+
+# --------------------------------------------------------------------------- freeze_constraints.py
+def _freeze_shim(directory: Path, freeze_output: str, *, exit_code: int = 0) -> Path:
+    """A fake interpreter whose ``-m pip freeze --exclude-editable`` prints *freeze_output* (any other freeze call fails)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    shim = directory / "fake freeze python"
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$*" = "-m pip freeze --exclude-editable" ]; then\n'
+        f"  printf '%s' {shlex.quote(freeze_output)}\n"
+        f"  exit {exit_code}\n"
+        "fi\n"
+        'case "$*" in *"pip freeze"*) echo "unexpected freeze arguments: $*" >&2; exit 3 ;; esac\n'
+        f"exec {shlex.quote(sys.executable)} \"$@\"\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return shim
+
+
+def _run_freeze(shim: Path, *argv: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "freeze_constraints.py"), "--python", str(shim), *argv],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=cwd,
+        env=_clean_env(cwd),
+    )
+
+
+def test_freeze_constraints_filters_editable_and_tools(tmp_path: Path) -> None:
+    freeze = (
+        "pip==25.1\nSetuptools==80.0.0\nWheel==0.45.0\n-e /somewhere/wsi-ai\n"
+        "wsi-ai @ file:///somewhere/wsi-ai\nZeta_pkg==2.0\nalpha.pkg==1.0\n"
+    )
+    shim = _freeze_shim(tmp_path / "bin", freeze)
+    out = tmp_path / "out dir" / "constraints-linux-py312.txt"
+
+    result = _run_freeze(shim, "--out", str(out), cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    text = out.read_text(encoding="utf-8")
+    pins = [line for line in text.splitlines() if line and not line.startswith("#")]
+    assert pins == ["alpha.pkg==1.0", "Zeta_pkg==2.0"]  # tools dropped by normalised name, local lines refused, sorted
+    assert "-e /somewhere" in result.stderr and "file:///somewhere" in result.stderr  # the refusals are reported
+    assert "refused" in result.stderr
+
+    header = [line for line in text.splitlines() if line.startswith("#")]
+    joined = "\n".join(header)
+    assert re.search(r"^# Generated: \d{4}-\d{2}-\d{2}$", joined, re.MULTILINE)
+    assert re.search(r"^# Commit: \S+$", joined, re.MULTILINE)
+    assert re.search(r"^# Python: \d+\.\d+\.\d+", joined, re.MULTILINE)
+    assert "# Regenerate: python src/backend/scripts/freeze_constraints.py --out " in joined
+    assert "pip install -c" in joined
+    assert "No hashes in v1 (deferred)" in joined
+    assert "torch==2.14.0" in joined and "+cu130" in joined and "PEP 440" in joined and "nvidia-*-cu13" in joined
+    assert str(tmp_path) not in text  # no absolute path leaks into the committed file
+
+    again = tmp_path / "dry" / out.name  # the same file name gives the same header label
+    dry = _run_freeze(shim, "--out", str(again), "--dry-run", cwd=tmp_path)
+    assert dry.returncode == 0 and not again.exists()  # a dry run writes nothing
+    assert dry.stdout == text
+
+
+def test_freeze_constraints_failures_write_nothing(tmp_path: Path) -> None:
+    out = tmp_path / "constraints.txt"
+    failing = _freeze_shim(tmp_path / "failing", "ignored\n", exit_code=1)
+    result = _run_freeze(failing, "--out", str(out), cwd=tmp_path)
+    assert result.returncode == 1 and not out.exists()
+
+    only_tools = _freeze_shim(tmp_path / "tools", "pip==25.1\nwheel==0.45.0\n")
+    empty = _run_freeze(only_tools, "--out", str(out), cwd=tmp_path)
+    assert empty.returncode == 1 and not out.exists() and "no pins" in empty.stderr
+
+    usage = subprocess.run(
+        [sys.executable, str(SCRIPTS / "freeze_constraints.py")], capture_output=True, text=True, cwd=tmp_path, timeout=60
+    )
+    assert usage.returncode == 2 and "--out" in usage.stderr
+
+
+# --------------------------------------------------------------------------- run_demo.sh
+def _demo_repo(root: Path, *, doctor_exit: int) -> tuple[Path, Path, Path]:
+    """A tmp repository for run_demo.sh with a stub venv python (doctor exits *doctor_exit*; uvicorn leaves a marker)."""
+    repo = root / "demo repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy2(RUN_DEMO, repo / "scripts" / "run_demo.sh")
+    python = repo / "src" / "backend" / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    marker = root / "uvicorn-was-started"
+    python.write_text(
+        "#!/usr/bin/env bash\n"
+        f'case "$*" in *doctor.py*) exit {doctor_exit} ;; *uvicorn*) touch {shlex.quote(str(marker))}; exit 0 ;; esac\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    (repo / "src" / "frontend" / "dist").mkdir(parents=True)
+    (repo / "src" / "frontend" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for tool in ("node", "npx"):
+        (bin_dir / tool).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        (bin_dir / tool).chmod(0o755)
+    return repo / "scripts" / "run_demo.sh", bin_dir, marker
+
+
+def test_run_demo_binds_localhost_only(tmp_path: Path) -> None:
+    cwd = tmp_path / "work dir"
+    cwd.mkdir()
+    result = _bash(RUN_DEMO, "--dry-run", "--no-build", "--port-ui", "4999", cwd=cwd, home=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert list(cwd.iterdir()) == []  # nothing is created in the CWD
+
+    plan = [line for line in result.stdout.splitlines() if line.startswith("+ ")]
+    uvicorn = next(shlex.split(line[2:]) for line in plan if "uvicorn" in line)
+    assert uvicorn[uvicorn.index("--host") + 1] == "127.0.0.1" and uvicorn[uvicorn.index("--port") + 1] == "8000"
+    assert "--reload" not in uvicorn and ["-m", "uvicorn", "app.main:app"] == uvicorn[uvicorn.index("-m") : uvicorn.index("-m") + 3]
+    vite = next(shlex.split(line[2:]) for line in plan if "vite" in line)
+    assert vite[vite.index("--host") + 1] == "127.0.0.1" and vite[vite.index("--port") + 1] == "4999"
+    assert "--strictPort" in vite and "WSI_API_PROXY_TARGET=http://127.0.0.1:8000" in vite
+    doctor = next(shlex.split(line[2:]) for line in plan if "doctor.py" in line)
+    assert doctor[doctor.index("--scope") + 1] == "runtime"
+    assert plan.index(next(line for line in plan if "doctor.py" in line)) < plan.index(next(line for line in plan if "uvicorn" in line))
+    assert "http://localhost:4999" in result.stdout
+    assert str(REPO).replace(" ", "\\ ") in result.stdout  # the repository path is printed quoted
+
+    script = RUN_DEMO.read_text(encoding="utf-8")
+    assert "0.0.0.0" not in script  # no all-interfaces bind address anywhere in the script text
+    assert not re.search(r"--host[ =]+(::|\*|0\b)", script)
+    assert 'HOST="127.0.0.1"' in script
+    assert set(re.findall(r'--host\s+("?\$HOST"?|127\.0\.0\.1)', script))  # every --host is the loopback variable or literal
+    assert not [token for token in re.findall(r"--host\s+(\S+)", script) if token.strip('"') not in ("$HOST", "127.0.0.1")]
+
+    refused = _bash(RUN_DEMO, "--dry-run", "--port-ui", "8000", cwd=cwd, home=tmp_path)
+    assert refused.returncode == 2 and "differ" in refused.stderr
+
+
+def test_run_demo_refuses_when_doctor_fails_or_a_port_is_busy(tmp_path: Path) -> None:
+    script, bin_dir, marker = _demo_repo(tmp_path / "failing", doctor_exit=1)
+    env = _clean_env(tmp_path)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    failed = subprocess.run(["bash", str(script), "--no-build"], capture_output=True, text=True, timeout=60, cwd=tmp_path, env=env)
+    assert failed.returncode == 1 and "doctor --scope runtime did not pass" in failed.stderr
+    assert not marker.exists()  # no server was started
+
+    script, bin_dir, marker = _demo_repo(tmp_path / "busy", doctor_exit=0)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        busy = subprocess.run(
+            ["bash", str(script), "--no-build", "--port-ui", str(port)],
+            capture_output=True, text=True, timeout=60, cwd=tmp_path, env=env,
+        )
+    assert busy.returncode == 1 and "already in use" in busy.stderr
+    assert not marker.exists()
