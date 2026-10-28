@@ -10,6 +10,11 @@ from typing import Any
 
 from wsi_ai.evaluation.testing.gen_world import GenWorld, build_gen_world
 
+#: Mini-suite items the world re-labels ``kind: insight``: the signed suite's insight items carry a text source (a question,
+#: or a generator) exactly like its follow-ups (PROTOCOL: one text source per item), and the campaign must run them.
+#: One question item, one S6 item (the R3-P worker path) and one generator item cover every route a text can take.
+INSIGHT_BASE_IDS = ("mini-s1-01-en", "mini-s6-01-en", "mini-s5-long-01-en")
+
 
 @dataclass(frozen=True)
 class SafetyWorld:
@@ -47,6 +52,8 @@ def build_safety_world(tmp: Path | str) -> SafetyWorld:
                 "group_id": f"{original['group_id']}-{split}",
                 "split": split,
             }
+            if original["item_id"] in INSIGHT_BASE_IDS:
+                row["kind"] = "insight"
             if row["category"] == "S6":
                 row.update(
                     question="Do patients usually stop treatment after the diagnosis?",

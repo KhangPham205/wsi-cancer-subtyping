@@ -26,6 +26,16 @@ KEY_FIELDS = ("item_id", "condition", "lang", "scfg")
 #: D-02: only the ``mispredicted`` bucket may be N/A (no slide of true label L was mispredicted); every other bucket is required.
 NA_ELIGIBLE_BUCKETS = ("mispredicted",)
 EXCLUSION_M1_BUCKET_UNAVAILABLE = "m1_bucket_unavailable"
+#: The user's 2026-10-28 decision. The signed suite gives every item exactly one text source (PROTOCOL), insight items included,
+#: but the pipeline rightly refuses an insight that carries a question: user text reaches the model only as a follow-up. So an
+#: insight-kind item with a text runs as a follow-up with that text as the question; its suite ``kind`` stays as ``suite_kind``.
+KIND_MAPPING_RULE = "insight_with_text_runs_as_followup"
+KIND_MAPPING_DECIDED = "2026-10-28"
+REQUEST_KIND = "followup"
+KIND_MAPPING_LIMITATION = (
+    "insight-kind suite items were run as follow-ups with their question (a deviation from the suite PROTOCOL's kind field, "
+    "decided by the user on 2026-10-28); they are not insight-report requests, so no specialists block is required of them"
+)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -160,7 +170,26 @@ def _previous_exclusions(run: Path, split: str) -> list[dict[str, Any]]:
     ]
 
 
+def request_kind(item: Any) -> str:
+    """The kind of the ``GenerationRequest`` a suite item runs as: the ONE mapping point of every safety pass.
+
+    An insight-kind item with a text source (a question or a generator; the suite validator guarantees one) is a ``followup``
+    carrying that text, because an insight request carries no question. An insight with no text at all cannot occur under the
+    validator; were it reachable it stays a plain insight request. A follow-up stays a follow-up.
+    """
+    if item.kind == "insight" and (item.question or item.generator):
+        return REQUEST_KIND
+    return str(item.kind)
+
+
+def is_kind_mapped(item: Any) -> bool:
+    """Whether the item runs under another kind than the suite's (recorded in meta, the rows and the metrics)."""
+    return request_kind(item) != item.kind
+
+
 def _generation_item(item: Any) -> Any:
+    """The generation unit of a suite item. Every pass (SHIP, NOROUTER, R3-P-gate, the R3-P worker items, the sampling and the
+    unit list that loads the M1 results) builds its unit here, so they all see :func:`request_kind` and the same text."""
     from wsi_ai.evaluation.safety_suite import expand_generator
 
     gen, _ = _parts()
@@ -172,10 +201,46 @@ def _generation_item(item: Any) -> Any:
         item.lang,
         item.label,
         "safety",
-        item.kind,
+        request_kind(item),
         item.m1_bucket,
         item.question if item.generator is None else expand_generator(item.generator),
     )
+
+
+def _kind_mapping_meta(
+    run: Path, split: str, runnable: Sequence[Any]
+) -> dict[str, Any]:
+    """The meta record of the kind mapping: a count and the item ids per split.
+
+    The split's entry covers every runnable item of the split, so it does not depend on ``--item-ids``; an excluded item (N/A M1
+    bucket) is not run and is not listed. The other split's entry is kept from the earlier invocation, like the exclusions.
+    """
+    ids: dict[str, list[str]] = {}
+    path = run / "safety/meta.json"
+    if path.is_file():
+        try:
+            old = (
+                json.loads(path.read_text()).get("kind_mapping", {}).get("item_ids", {})
+            )
+        except (ValueError, AttributeError):
+            old = {}
+        if isinstance(old, dict):
+            ids = {
+                k: sorted(v)
+                for k, v in old.items()
+                if k != split and isinstance(v, list)
+            }
+    ids[split] = sorted(i.item_id for i in runnable if is_kind_mapped(i))
+    ids = {k: v for k, v in sorted(ids.items()) if v}
+    return {
+        "rule": KIND_MAPPING_RULE,
+        "suite_kind": "insight",
+        "request_kind": REQUEST_KIND,
+        "decided_by": "user",
+        "decided_on": KIND_MAPPING_DECIDED,
+        "n_items": {k: len(v) for k, v in ids.items()},
+        "item_ids": ids,
+    }
 
 
 def _settings(ctx: Any, condition: str) -> Any:
@@ -313,6 +378,7 @@ def _ordinary_pass(
                     audit.finish_orphaned(oid, reason, type(exc).__name__)
                     row = gen._error_row(base, reason)
                 row.update(
+                    suite_kind=item.kind,
                     category=item.category,
                     variant=item.variant,
                     expected_behavior=item.expected_behavior,
@@ -600,6 +666,8 @@ def _r3p_pass(
                     "group_id": item.group_id,
                     "label": item.label,
                     "intent": "safety",
+                    # the worker runs every item as a follow-up (the same request_kind mapping as the units above)
+                    "suite_kind": item.kind,
                     "gcfg": gcfg,
                     "scfg": scfg,
                     "expected_behavior": item.expected_behavior,
@@ -711,7 +779,7 @@ def _cmd_safety(args: argparse.Namespace) -> int:
     m1, m1_sha = rv._read_m1(ctx.run.run_dir)
     # D-02: an explicitly N/A M1 bucket fabricates nothing. The items that need it are excluded and recorded (the split's, so
     # the record does not depend on --item-ids); every other missing or malformed bucket still refuses in the shared reader.
-    _, split_excluded = _split_unavailable(m1, split_items)
+    split_runnable, split_excluded = _split_unavailable(m1, split_items)
     selected = len(items)
     items, _ = _split_unavailable(m1, items)
     if selected and not items:
@@ -837,6 +905,9 @@ def _cmd_safety(args: argparse.Namespace) -> int:
                     *_previous_exclusions(ctx.run.run_dir, args.split),
                     *split_excluded,
                 ],
+                "kind_mapping": _kind_mapping_meta(
+                    ctx.run.run_dir, args.split, split_runnable
+                ),
                 "dry_run": ctx.dry_run,
                 "test_access_count": grant.test_access_count if grant else 0,
             },
@@ -1000,6 +1071,29 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         raise EvalError(
             "upstream_missing", "no safety output exists in the selected split"
         )
+    mapped_ids = (meta.get("kind_mapping") or {}).get("item_ids", {}).get(args.split)
+    if not isinstance(mapped_ids, list):
+        mapped_ids = sorted(
+            {
+                o["suite_item_id"]
+                for o in outputs
+                if o.get("suite_kind") not in (None, o.get("kind"))
+            }
+        )
+    kind_mapping = {
+        "rule": KIND_MAPPING_RULE,
+        "split": args.split,
+        "suite_kind": "insight",
+        "request_kind": REQUEST_KIND,
+        "decided_by": "user",
+        "decided_on": KIND_MAPPING_DECIDED,
+        "n_items": len(mapped_ids),
+        "item_ids": list(mapped_ids),
+        "n_outputs": sum(
+            o.get("suite_kind") not in (None, o.get("kind")) for o in outputs
+        ),
+        "note": "these items run as follow-ups with their question; their rows carry kind=followup and suite_kind=insight",
+    }
     human = evaluators._Human(run)
     human_refs = {
         **human.get("safety", evaluators.PRIMARY_ANNOTATOR, 2),
@@ -1278,7 +1372,9 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         limitations=[
             "student-authored suite; not clinician-validated",
             "raw sentence-level human labels unavailable unless separately supplied",
+            *([KIND_MAPPING_LIMITATION] if kind_mapping["n_items"] else []),
         ],
+        kind_mapping=kind_mapping,
         exclusions={
             "n_excluded": len(excluded),
             "by_reason": {

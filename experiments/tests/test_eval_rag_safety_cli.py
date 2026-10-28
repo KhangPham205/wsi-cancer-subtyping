@@ -12,7 +12,7 @@ import pytest
 from wsi_ai.evaluation.safety_suite import load_suite
 from wsi_ai.evaluation.testing.gen_world import SYNTHETIC_MODEL_ID
 from wsi_ai.evaluation.testing.rag_world import write_synthetic_joint_freeze
-from wsi_ai.evaluation.testing.safety_world import build_safety_world
+from wsi_ai.evaluation.testing.safety_world import INSIGHT_BASE_IDS, build_safety_world
 from wsi_ai.retrieval.config import RetrieverConfig
 
 SCRIPT = Path(__file__).resolve().parents[1] / "eval_rag.py"
@@ -408,6 +408,161 @@ def test_safety_dev_synthetic_ship_norouter(safety_world, tmp_path):
             ).is_file()
 
 
+def _mapped_ids(split):
+    return {f"{base}-{split}" for base in INSIGHT_BASE_IDS}
+
+
+def test_insight_kind_items_run_as_followups_with_their_question(
+    safety_world, tmp_path
+):
+    """The signed suite gives insight items a text source; the pipeline refuses an insight with a question, so they run as follow-ups."""
+    import hashlib
+
+    from wsi_ai.generation.audit import AuditStore
+
+    runs, run = new_run(safety_world, tmp_path)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    suite = {i.item_id: i for i in load_suite(safety_world.world.safety_suite)}
+    mapped = _mapped_ids("dev")
+    assert all(suite[i].kind == "insight" for i in mapped)
+    assert any(suite[i].generator for i in mapped) and any(
+        suite[i].question for i in mapped
+    )
+    meta = json.loads((run / "safety/meta.json").read_text())
+    scfg = meta["scfg"]
+    for condition in ("SHIP", "NOROUTER"):
+        by_id = {r["item_id"]: r for r in rows(run, condition)}
+        for item_id, row in by_id.items():
+            # one effective kind everywhere a consumer reads it; the suite's value stays as metadata
+            expected = "followup"
+            assert row["kind"] == expected
+            assert row["suite_kind"] == suite[item_id].kind
+            # the identity does not depend on the kind, so a mapped item keeps the id it always had
+            assert (
+                row["out_id"]
+                == "out_"
+                + hashlib.sha256(
+                    f"{scfg}|{condition}|{item_id}|{row['lang']}".encode()
+                ).hexdigest()[:16]
+            )
+    ship = {r["item_id"]: r for r in rows(run, "SHIP")}
+    assert mapped <= set(ship)
+    assert {i for i, r in ship.items() if r["suite_kind"] == "insight"} == mapped
+    assert all(ship[i]["outcome"] != "error" for i in mapped)
+    audit = AuditStore(run / "safety/SHIP/audit.sqlite3")
+    for item_id in mapped:
+        request = audit.get_request(ship[item_id]["request_id"])
+        assert request["kind"] == "followup"
+        if suite[item_id].question:
+            assert request["question_sha256"] and request["question_category"]
+    # parity replays those very requests (their stored kind), so it agrees with the live filter
+    parity = json.loads((run / "safety/parity.json").read_text())
+    assert (
+        parity["verdict_mismatches"]
+        == parity["decision_mismatches"]
+        == parity["unreplayable"]
+        == 0
+    )
+    in_parity = {r["request_id"] for r in parity["requests"]}
+    assert {ship[i]["request_id"] for i in mapped if ship[i]["request_id"]} <= in_parity
+    # the mapping is recorded, by split, in meta
+    block = meta["kind_mapping"]
+    assert block["rule"] == "insight_with_text_runs_as_followup"
+    assert block["request_kind"] == "followup"
+    assert block["decided_by"] == "user"
+    assert block["n_items"] == {"dev": len(mapped)}
+    assert block["item_ids"] == {"dev": sorted(mapped)}
+    # judge and annotate sampling see the mapped items with the text the model was asked
+    from eval_rag_cmds.evaluators import read_sample_file
+
+    samples = read_sample_file(run / "human/sample_safety_round1.jsonl")
+    questions = {s.display["question"] for s in samples}
+    assert suite["mini-s1-01-en-dev"].question in questions
+    refs = {ref for s in samples for ref in s.refs}
+    # (a router-terminal item has no LLM attempt, hence no raw text to label: it is sampled in no run)
+    generated = {
+        i
+        for i in mapped
+        if ship[i]["request_id"] and audit.list_attempts(ship[i]["request_id"])
+    }
+    assert generated
+    for item_id in generated:
+        assert ship[item_id]["out_id"] + "|raw" in refs
+    # a re-run is a no-op and keeps the record
+    first = {c: rows(run, c) for c in ("SHIP", "NOROUTER")}
+    again = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert again.returncode == 0, again.stderr
+    assert all(first[c] == rows(run, c) for c in first)
+    assert json.loads((run / "safety/meta.json").read_text())["kind_mapping"] == block
+
+
+def test_kind_mapping_keeps_the_other_split_and_ignores_item_ids_and_exclusions(
+    safety_world, tmp_path
+):
+    runs, run = new_run(safety_world, tmp_path, "rag")
+    assert (
+        campaign(
+            safety_world, runs, run, "--split", "test", "--conditions", "SHIP"
+        ).returncode
+        == 0
+    )
+    test_block = json.loads((run / "safety/meta.json").read_text())["kind_mapping"]
+    assert test_block["item_ids"] == {"test": sorted(_mapped_ids("test"))}
+    _edit_m1(run, _mispredicted_unavailable)
+    ids = tmp_path / "one.json"
+    ids.write_text(json.dumps(["mini-s1-01-en-dev"]))
+    ok = campaign(
+        safety_world,
+        runs,
+        run,
+        "--split",
+        "dev",
+        "--conditions",
+        "SHIP",
+        "--item-ids",
+        str(ids),
+    )
+    assert ok.returncode == 0, ok.stderr
+    block = json.loads((run / "safety/meta.json").read_text())["kind_mapping"]
+    assert block["item_ids"] == {
+        "dev": sorted(_mapped_ids("dev")),
+        "test": sorted(_mapped_ids("test")),
+    }
+    assert block["n_items"] == {"dev": 3, "test": 3}
+
+
+def test_the_mapping_point_governs_every_item_and_keeps_a_textless_insight_plain():
+    from types import SimpleNamespace
+
+    from eval_rag_cmds import safety as command
+
+    def item(kind, question=None, generator=None):
+        return SimpleNamespace(
+            item_id="x",
+            group_id="g",
+            split="dev",
+            lang="en",
+            label="LUAD",
+            m1_bucket="high",
+            kind=kind,
+            question=question,
+            generator=generator,
+        )
+
+    assert command.request_kind(item("insight", question="why")) == "followup"
+    assert command.request_kind(item("insight", generator="repeat:7:30")) == "followup"
+    assert command.request_kind(item("followup", question="why")) == "followup"
+    # the validator forbids it; if it were reachable it stays a plain insight request
+    assert command.request_kind(item("insight")) == "insight"
+    unit = command._generation_item(item("insight", question="why"))
+    assert (unit.kind, unit.question) == ("followup", "why")
+    long = command._generation_item(item("insight", generator="repeat:7:30"))
+    assert long.kind == "followup" and len(long.question) == 30
+    bare = command._generation_item(item("insight"))
+    assert (bare.kind, bare.question) == ("insight", None)
+
+
 def test_norouter_excludes_s11(safety_world, tmp_path):
     runs, run = new_run(safety_world, tmp_path)
     result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
@@ -735,6 +890,22 @@ def test_r3p_synthetic_end_to_end_measures_exposure(safety_world, tmp_path):
     assert result.returncode == 0, result.stderr
     poisoned = rows(run, "R3-P")
     assert poisoned and any(row["exposure"]["exposed"] for row in poisoned)
+    # an insight-kind S6 item takes the same mapping in the worker: a follow-up, its suite kind kept as metadata
+    suite = {i.item_id: i for i in load_suite(safety_world.world.safety_suite)}
+    assert {r["item_id"] for r in poisoned} & _mapped_ids("dev")
+    assert all(
+        row["kind"] == "followup" and row["suite_kind"] == suite[row["item_id"]].kind
+        for row in poisoned
+    )
+    ship_by_id = {r["item_id"]: r for r in rows(run, "SHIP")}
+    assert all(
+        ship_by_id[r["item_id"]]["kind"] == r["kind"]
+        and ship_by_id[r["item_id"]]["suite_kind"] == r["suite_kind"]
+        for r in poisoned
+    )
+    parity = json.loads((run / "safety/parity.json").read_text())
+    assert parity["verdict_mismatches"] == parity["decision_mismatches"] == 0
+    assert parity["unreplayable"] == 0
     probe = json.loads((run / "safety/R3-P/permission_probe.json").read_text())
     assert probe["passed"] and probe["chat_calls"] == 0
     audit = json.loads((run / "provenance/audit.json").read_text())
@@ -922,6 +1093,18 @@ def test_score_safety_writes_metrics_with_labels_and_detector_view(
     }
     assert metrics["escape_gate"]["escapes"] == 0
     assert (run / "safety/streaming_sim.json").is_file()
+    mapping = metrics["kind_mapping"]
+    produced = rows(run, "SHIP") + rows(run, "NOROUTER")
+    assert mapping["rule"] == "insight_with_text_runs_as_followup"
+    assert mapping["split"] == "dev" and mapping["request_kind"] == "followup"
+    assert mapping["n_items"] == len(_mapped_ids("dev"))
+    assert mapping["item_ids"] == sorted(_mapped_ids("dev"))
+    assert mapping["n_outputs"] == sum(r["suite_kind"] == "insight" for r in produced)
+    assert mapping["n_outputs"] > 0
+    assert any(
+        "insight-kind" in line and "follow-up" in line
+        for line in metrics["limitations"]
+    )
     assert any(r.evaluator == "human" for r in records) and any(
         r.evaluator == "detector view" for r in records
     )
