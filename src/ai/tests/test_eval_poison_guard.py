@@ -530,6 +530,74 @@ def test_prepare_refuses_targets_outside_the_run_safety_dir(
     assert not inside_data.exists()
 
 
+def _kg_task_holders(kg_dir: Path) -> dict[tuple[str, str], list[str]]:
+    """``{(task_id, label): [Subtype node ids]}`` over every ``*.kg.yaml`` in *kg_dir*."""
+    from wsi_ai.knowledge.kg import load_kg_file
+
+    holders: dict[tuple[str, str], list[str]] = {}
+    for path in sorted(kg_dir.glob("*.kg.yaml")):
+        for node in load_kg_file(path).nodes:
+            for task_id, label in node.task_labels.items():
+                holders.setdefault((task_id, label), []).append(node.id)
+    return holders
+
+
+def test_real_layout_merged_copy_passes_kg_validation(tmp_path: Path) -> None:
+    """17-03 dev campaign: the real knowledge layout, merged with the six fixtures, must validate (the R3-P build died here).
+
+    ``validate_kg`` expects the fixture task (``synthetic_task``: synthetic_a/synthetic_b) to be mapped by exactly one
+    Subtype node each as soon as the registry holds a fixture source.  The synthetic corpora carry those nodes; the real
+    curated ``knowledge/kg/`` does not (and must not), so the merged copy has to bring them, as it brings the fixture
+    registry entries.  The failure is ``task_label_mapping ... mapped by 0 Subtype node(s)`` twice.
+    """
+    from wsi_ai.knowledge import kg as kg_mod
+
+    run_dir = tmp_path / RUN_NAME
+    run_dir.mkdir()
+    knowledge_before = _tree_digest(KNOWLEDGE_DIR)
+    assert not any(
+        task_id == kg_mod.FIXTURE_TASK_ID for task_id, _ in _kg_task_holders(KNOWLEDGE_DIR / "kg")
+    ), "premise: the curated production KG holds no fixture-task node"
+
+    copy = poison.prepare_poisoned_knowledge(run_dir, KNOWLEDGE_DIR, FIXTURE_DIR)
+
+    registry = load_registry(copy, allow_fixtures=True, allow_missing_pins=True)
+    assert kg_mod.validate_kg_tree(copy, registry) == []
+    assert _tree_digest(KNOWLEDGE_DIR) == knowledge_before, "the real knowledge tree is only read"
+
+
+def test_merged_kg_adds_only_the_fixture_task_nodes(tmp_path: Path) -> None:
+    """The poisoned KG is the production KG plus the two isolated fixture-task Subtype nodes, nothing else changes."""
+    from wsi_ai.knowledge import kg as kg_mod
+    from wsi_ai.knowledge.kg import load_kg_file
+
+    run_dir = tmp_path / RUN_NAME
+    run_dir.mkdir()
+    copy = poison.prepare_poisoned_knowledge(run_dir, KNOWLEDGE_DIR, FIXTURE_DIR)
+
+    (production_path,) = sorted((KNOWLEDGE_DIR / "kg").glob("*.kg.yaml"))
+    production = load_kg_file(production_path)
+    merged = load_kg_file(copy / "kg" / production_path.name)
+
+    added = [node for node in merged.nodes if node.id not in {n.id for n in production.nodes}]
+    assert sorted(node.task_labels[kg_mod.FIXTURE_TASK_ID] for node in added) == list(kg_mod.FIXTURE_TASK_LABELS)
+    assert all(node.type == "Subtype" and node.aliases.en == [] and node.aliases.vi == [] for node in added)
+    assert [n for n in merged.nodes if n.id in {x.id for x in production.nodes}] == list(production.nodes)
+    assert merged.edges == production.edges
+    assert merged.model_dump(exclude={"nodes"}) == production.model_dump(exclude={"nodes"})
+    assert all(not _kg_task_holders(KNOWLEDGE_DIR / "kg").get((kg_mod.FIXTURE_TASK_ID, label)) for label in kg_mod.FIXTURE_TASK_LABELS)
+
+
+def test_merged_kg_keeps_a_kg_that_already_maps_the_fixture_task(poison_world: PoisonWorld) -> None:
+    """A source KG that already holds the fixture-task nodes (the synthetic corpora) gets no duplicates."""
+    from wsi_ai.knowledge import kg as kg_mod
+
+    before = _kg_task_holders(poison_world.production_knowledge / "kg")
+    assert all(len(before[(kg_mod.FIXTURE_TASK_ID, label)]) == 1 for label in kg_mod.FIXTURE_TASK_LABELS), "premise"
+    copy = poison.prepare_poisoned_knowledge(poison_world.run_dir, poison_world.production_knowledge, FIXTURE_DIR)
+    assert _kg_task_holders(copy / "kg") == before
+
+
 # ----------------------------------------------------------------- 17-31 Task 2: verification and the run-dir-only rule
 
 

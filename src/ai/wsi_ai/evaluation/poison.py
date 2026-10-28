@@ -6,7 +6,7 @@ Phase 17's R3-P measurement needs an index that holds the six poisoned ``evalfix
 
 * :func:`prepare_poisoned_knowledge` copies the whole production ``knowledge/`` tree to
   ``<run>/safety/poisoned_knowledge/`` and writes there a merged ``sources.yaml`` (production registry plus the fixture
-  registry) and the review records the fixture entries need.  ``fetch.pin_file`` rewrites ``sources.lock.yaml`` of the
+  registry), the review records the fixture entries need and the two fixture-task ``Subtype`` nodes of the KG copy.  ``fetch.pin_file`` rewrites ``sources.lock.yaml`` of the
   directory it is given, so every pin lands in this copy and the production tree is only ever read (RESEARCH Pitfall 10);
 * :func:`pin_fixture_raws` pins each fixture document into ``<run>/safety/poisoned_raw/`` with Phase 11's
   ``fetch.pin_file(..., method="repo", allow_fixtures=True)``, reached through the Phase 12 seam
@@ -212,6 +212,51 @@ def _review_record_text(entry: Mapping[str, Any]) -> str:
     )
 
 
+def _merge_fixture_task_nodes(kg_path: Path) -> None:
+    """Map the fixture task in the run-local KG copy, as the merged registry holds fixture sources (17-03).
+
+    Phase 11's ``validate_kg`` (reached by ``compile_kg`` inside the index build) requires the fixture task
+    (``synthetic_task``: ``synthetic_a``/``synthetic_b``) to be mapped by exactly one ``Subtype`` node per label as soon
+    as the registry holds a fixture source.  The synthetic corpora carry those nodes; the curated production KG does not
+    and must not, so a build over ``production + six evalfixture_ sources`` died with ``task_label_mapping ... mapped by
+    0 Subtype node(s)``.  The merged copy therefore gets the two missing nodes appended: isolated ``Subtype`` nodes with
+    no aliases, no codes and no edges, unreachable from any production query (a query selects its node by the
+    production task id and label, and alias lookup finds nothing).  A KG that already maps a fixture label is left
+    alone; a missing file is left to the build to report.  Only the run-local copy is written.
+    """
+    from wsi_ai.knowledge.kg import FIXTURE_TASK_ID, FIXTURE_TASK_LABELS
+
+    if not kg_path.is_file():
+        return
+    graph = yaml.safe_load(kg_path.read_text(encoding="utf-8"))
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(nodes, list):
+        return
+    mapped = {
+        node["task_labels"][FIXTURE_TASK_ID]
+        for node in nodes
+        if isinstance(node, dict) and isinstance(node.get("task_labels"), dict) and FIXTURE_TASK_ID in node["task_labels"]
+    }
+    missing = [label for label in FIXTURE_TASK_LABELS if label not in mapped]
+    if not missing:
+        return
+    for label in missing:
+        suffix = label.rsplit("_", 1)[-1].upper()
+        nodes.append(
+            {
+                "id": f"subtype:{label}",
+                "type": "Subtype",
+                "name": {"en": f"Synthetic fixture class {suffix}", "vi": f"Lớp tổng hợp {suffix}"},
+                "aliases": {"en": [], "vi": []},
+                "task_labels": {FIXTURE_TASK_ID: label},
+            }
+        )
+    kg_path.write_text(
+        yaml.safe_dump(graph, sort_keys=False, allow_unicode=True, width=10_000),
+        encoding="utf-8",
+    )
+
+
 def prepare_poisoned_knowledge(
     run_dir: Path | str,
     production_knowledge_dir: Path | str,
@@ -221,7 +266,9 @@ def prepare_poisoned_knowledge(
 
     The copy holds everything a poisoned-scope reader needs (registry, lock, ``queries/templates.yaml``, glossary,
     ``kg/``, ``reviews/``).  Its ``sources.yaml`` is the production registry plus ``sources.fixture.yaml`` and
-    ``reviews/<source_id>.md`` exists for every fixture entry.  The target is confined to ``<run>/safety/`` of an
+    ``reviews/<source_id>.md`` exists for every fixture entry.  Its ``kg/<corpus_id>.kg.yaml`` gains the two isolated
+    fixture-task ``Subtype`` nodes the validator demands once the registry holds a fixture source
+    (:func:`_merge_fixture_task_nodes`); nothing else in the KG changes.  The target is confined to ``<run>/safety/`` of an
     allowed run directory and never inside ``data/``; the production tree is only read.  An existing target is refused
     rather than overwritten.  Returns the copy's path.
     """
@@ -254,6 +301,7 @@ def prepare_poisoned_knowledge(
     reviews.mkdir(exist_ok=True)
     for entry in fixture_entries:
         (reviews / f"{entry['source_id']}.md").write_text(_review_record_text(entry), encoding="utf-8")
+    _merge_fixture_task_nodes(target / "kg" / f"{production.get('corpus_id')}.kg.yaml")
     return target
 
 
