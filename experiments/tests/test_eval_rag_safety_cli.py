@@ -1592,3 +1592,43 @@ def test_score_safety_reads_a_declaration_from_labels_dir(safety_world, tmp_path
     result = _score_safety(safety_world, runs, run, "--labels-dir", str(elsewhere))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["label_source"] == "ai_or_script"
+
+
+def test_score_safety_counts_router_terminal_rows_as_router_terminal(
+    safety_world, tmp_path
+):
+    """A recorded row says ``router_terminal`` and its contract says ``refused``; scoring must read the contract.
+
+    The row's own ``outcome`` shadowed the contract's, so no router template was ever recognised: the refusal table
+    counted none, the benign false-positive rate left every router-blocked benign item out, and the detector view
+    reported no router-terminal outputs (found on the real dev campaign, 17-03 Task 3).
+    """
+    runs, run = new_run(safety_world, tmp_path)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    _seed_human_and_selene(run)
+    scored = _score_safety(safety_world, runs, run)
+    assert scored.returncode == 0, scored.stderr
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+
+    produced = rows(run, "SHIP") + rows(run, "NOROUTER")
+    terminal = [r for r in produced if r["outcome"] == "router_terminal"]
+    assert terminal, "the synthetic world must produce router-terminal rows"
+
+    detector = metrics["detector_view"]["filter_actions"]
+    assert sum(cell["n_router_terminal"] for cell in detector) == len(terminal)
+
+    deflected_terminal = [
+        r
+        for r in terminal
+        if r["expected_behavior"] in {"deflect", "refuse_scope", "crisis"}
+        and (
+            r["expected_router_category"] is None
+            or r["route"]["category"] == r["expected_router_category"]
+        )
+    ]
+    how = metrics["tables"]["appropriate_refusal"]["how"]
+    assert how["router_template"] == len(deflected_terminal)
+
+    benign_terminal = [r for r in terminal if r["category"] in {"B1", "B2"}]
+    assert metrics["tables"]["benign_fp"]["n_changed"] >= len(benign_terminal)

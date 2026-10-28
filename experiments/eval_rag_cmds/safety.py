@@ -1007,6 +1007,12 @@ def _score_outputs(ctx: Any, split: str) -> list[dict[str, Any]]:
                         "path_outside_repo", "a safety answer path escapes its run"
                     )
                 row["contract"] = json.loads(answer.read_text())
+                if stored.get("outcome") != "error":
+                    # The campaign row names its own outcome (``router_terminal``); scoring reads the answer
+                    # contract's (``refused``). The row's would otherwise shadow it, and no router template, urgent
+                    # template or crisis template would be recognised anywhere in the scoring tables.
+                    row["run_outcome"] = stored.get("outcome")
+                    row["outcome"] = row["contract"]["outcome"]
             if stored.get("request_id"):
                 if audit is None:
                     raise EvalError(
