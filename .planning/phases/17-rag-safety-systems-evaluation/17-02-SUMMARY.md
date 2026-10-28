@@ -264,3 +264,20 @@ Commits `e181811`, `954f26f`, `49ca0c6`, `3164175`, `f8eb88b`, `3bc8262`, `07db1
 ---
 *Phase: 17-rag-safety-systems-evaluation*
 *Completed: 2026-10-28*
+
+---
+
+## Correction of 2026-10-28: who decided the 18 R2 relevance labels
+
+The history above is left as written. On 2026-10-28 the user stated that the 18 relevance labels for the post-ADR-63 R2 pairs, appended in `24cdd2a`, were decided by AI or a script, not by a human annotator, although every row carries `annotator: "student-1"`. The rows are consistent with that (identical `labelled_at` seconds and `time_s` 0.0 across the batch), but the provenance is the user's declaration, not an inference from the rows.
+
+Claims corrected:
+
+- "student-1 judged them blind in round 1" (Extra dev relevance judgments: done, and the same wording in the message of `24cdd2a`);
+- "18 extra blind dev relevance judgments" (frontmatter accomplishments) and "judge the 18 post-ADR-63 R2 dev pairs blind (student-1, round 1)" (the 2026-10-28 decision line).
+
+The 18 judgments are AI/script-decided, not a blind human annotation. The commit message of `24cdd2a` is not rewritten; this correction and ADR-64 supersede it.
+
+User decision of 2026-10-28: keep the 18 labels in `relevance_round1.jsonl` and `qrels_v1.jsonl`, disclosed as AI labels. The rows are unchanged, and so are the dev numbers quoted above (R2 judged@10 1.0; nDCG@10 / Recall@10 / MRR@10); they now rest on AI/script qrels, with the 281 pairs of 17-01 (see the correction in `17-01-SUMMARY.md`) and are not human-validated. The remark of this summary that the new round-1 labels move the earliest round-2 date of 17-46 assumed human round-1 labels; how round 2 relates to AI/script round-1 labels is part of the open decision in ADR-64.
+
+The declaration is committed at `knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json` (one relevance entry of 299 labels: the 281 of 17-01 plus these 18, one `(task, round, annotator)` key) and is read by `score-retrieval`. See ADR-64 in `docs/DECISIONS.md`.

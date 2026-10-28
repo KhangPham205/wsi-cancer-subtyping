@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
 from wsi_ai.evaluation import label_provenance as lp
 from wsi_ai.evaluation.rag_config import EXIT_BY_CODE, EvalError
 from wsi_ai.privacy import assert_committed_json_clean
+
+REAL_RUN = "20261026-2058_ragdev_c7880c2e"
+REAL_FILE = (
+    Path(__file__).resolve().parents[3]
+    / "knowledge/eval/labels"
+    / REAL_RUN
+    / lp.FILENAME
+)
 
 
 def _entry(**over):
@@ -180,3 +189,16 @@ def test_label_based_honesty_is_capped_at_implemented():
     assert lp.cap_honesty("TRAINED-ON-REAL") == "IMPLEMENTED"
     assert lp.cap_honesty("IMPLEMENTED") == "IMPLEMENTED"
     assert lp.cap_honesty("BLOCKED") == "BLOCKED"
+
+
+def test_the_committed_declaration_of_the_dev_run_is_valid_and_private():
+    payload = json.loads(REAL_FILE.read_text(encoding="utf-8"))
+    assert_committed_json_clean(payload)
+    prov = lp.parse(payload, run_id=REAL_RUN)
+    safety = prov.find("safety", 1, "student-1")
+    relevance = prov.find("relevance", 1, "student-1")
+    assert (safety.source, safety.n_labels) == ("ai_or_script", 90)
+    assert (relevance.source, relevance.n_labels) == ("ai_or_script", 299)
+    assert "281" in relevance.note and "18" in relevance.note
+    assert {d.declared_by for d in prov.declarations} == {"user"}
+    assert {d.declared_on for d in prov.declarations} == {"2026-10-28"}

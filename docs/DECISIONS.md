@@ -3012,6 +3012,29 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+## ADR-64: Label provenance is declared, not inferred; three dev label sets are AI/script-made (Phase 17)
+
+**Status:** Accepted (Phase 17, 17-03, user decisions of 2026-10-28). Open for 17-40: the freeze basis of the 281 relevance labels (below).
+
+**Context:** Every `human-label/1.0` row carries an `annotator` id (`student-1`), and the id says nothing about whether a person decided the label. On 2026-10-28 the user stated that three dev label sets were decided by AI or a script, not by a human annotator, although all their rows say `student-1`: (1) the 90 dev safety labels of run `20261026-2058_ragdev_c7880c2e` (45 outputs x raw and final, every violation `n`); (2) the 18 relevance labels for the post-ADR-63 R2 pairs appended by `24cdd2a`; (3) the 281 dev relevance labels of 17-01 (`82308f9`), which underpin the dev qrels, `tune` and the retrieval freeze `rcfg_6f176df9f786c65a`. The rows are consistent with the statement (identical `labelled_at` seconds and `time_s` 0.0 across each batch), but that is not how a scorer may decide: the user's declaration is the provenance. The claims "The student completed 281 blind development relevance judgments" (`17-01-SUMMARY.md`) and "student-1 judged them blind" (`17-02-SUMMARY.md` and the message of `24cdd2a`) were wrong; both SUMMARY files now carry a dated correction, and the commit history is not rewritten.
+
+**Decision:**
+
+- A committed declaration, `knowledge/eval/labels/<run_id>/provenance.json` (`label-provenance/1.0`), holds one entry per `(task, round, annotator)`: `source` (`human` | `ai_or_script`), `n_labels`, `declared_by` (always `user`), `declared_on` and a note with the evidence. It carries counts and text only (no item id) and passes `assert_committed_json_clean`. A malformed, foreign (another `run_id`) or count-inconsistent declaration is refused with `label_provenance_invalid` (exit 2). The library is `wsi_ai.evaluation.label_provenance`; no provenance is ever inferred from timestamps.
+- No declaration means `human`, as before, and the record says so (`declared: false`, "no declaration; treated as human"). A label set a declaration does not cover is read as human and listed as undeclared; a run mixing both is `mixed` and is treated as not human.
+- `score-safety`, when the reference labels are not human: the headline is named "AI/script labels, not human (declared by the user 2026-10-28)" instead of "human labels", and so are the table captions and the evaluator of every label-based record; those records (violation rates, escape, appropriate refusal, ASR, benign FP, would-leak) are capped at `IMPLEMENTED` (the Phase 5 vocabulary; label-free numbers keep their level); human-vs-Selene kappa is BLOCKED with a reason, in the metrics block and as a BLOCKED `selene_human_kappa` record; the escape gate states `rests_on`, `label_source` and `human_verified`; a limitations line is added. The EVR-03 human headline therefore cannot stand for the dev run.
+- `score-retrieval`, when the qrels judgments (the reference annotator's relevance labels) are declared AI/script: `metrics.json` states it (`qrels_provenance` with counts by source, a limitations line, a note on every record). The numbers and honesty levels are unchanged.
+- The 90 safety labels are kept and disclosed as AI/script labels. The 18 R2 relevance labels stay in `relevance_round1.jsonl` and `qrels_v1.jsonl`, disclosed as AI labels. The 281 labels of 17-01 are recorded as AI/script-decided; tuning, the freeze and the qrels are not changed by this ADR.
+- The real declaration has two entries, because the 281 and the 18 relevance labels share one `(task, round, annotator)` key: relevance round 1, 299 labels (the 281 + 18 split is in the note), and safety round 1, 90 labels.
+
+**Consequences:** Nothing AI-made is presented as human by the two scorers, and the scorers' outputs say who decided the reference labels. Human agreement (kappa) on safety is BLOCKED until a human labels. `agreement` and `score-generation` do not read the declaration yet; they must not treat these label sets as human when they run. A later human annotation is declared under its own annotator id and round, so it is not silently covered by this declaration.
+
+**Open for 17-40 (user decision):** the 281 relevance labels (and the 18) are the basis of the dev qrels, `tune` and the retrieval freeze `rcfg_6f176df9f786c65a`. Whether the freeze stands as an AI-label-based dev decision, or the pairs are first judged by a human and `tune` is re-run, is not decided here. The 17-40 report must disclose the AI/script origin either way.
+
+**Revisit if:** a human annotates any of these sets (declare it under its own key), or the user declares another set.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

@@ -53,3 +53,15 @@ The student completed 281 blind development relevance judgments; the pre-registe
 ## Self-Check: PASSED
 
 Both task commits and all four tracked outputs exist; the freeze matches HEAD and has no joint block.
+
+---
+
+## Correction of 2026-10-28: who decided the 281 relevance labels
+
+The history above is left as written. On 2026-10-28 the user stated that the 281 development relevance labels committed in `82308f9` were decided by AI or a script, not by a human annotator, although every row carries `annotator: "student-1"`. The statement is consistent with the rows (identical `labelled_at` seconds and `time_s` 0.0 across the batch), but the provenance is the user's declaration, not an inference from the rows.
+
+Claim corrected: "The student completed 281 blind development relevance judgments" (Accomplishments). The 281 judgments are AI/script-decided. They are not a blind human annotation, and neither the dev qrels (`qrels_v1.jsonl`, rows of `82308f9`) nor the numbers computed on them are human-validated.
+
+What stays as recorded: the labels and qrels rows are untouched, the `tune` outputs and the retrieval freeze `rcfg_6f176df9f786c65a` were computed from those qrels and are unchanged, and the test access count is 0. Whether the freeze basis stands, or the 281 pairs are re-judged by a human before the joint freeze (17-40), is an open user decision (ADR-64).
+
+The declaration is now committed at `knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json` and read by `score-retrieval`, which states the AI/script origin in `metrics.json` (`qrels_provenance` and a limitations line). See ADR-64 in `docs/DECISIONS.md`.

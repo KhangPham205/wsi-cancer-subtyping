@@ -1,0 +1,26 @@
+{
+  "schema": "label-provenance/1.0",
+  "run_id": "20261026-2058_ragdev_c7880c2e",
+  "declarations": [
+    {
+      "task": "relevance",
+      "round": 1,
+      "annotator": "student-1",
+      "source": "ai_or_script",
+      "n_labels": 299,
+      "declared_by": "user",
+      "declared_on": "2026-10-28",
+      "note": "299 dev relevance labels = 281 of 17-01 (commit 82308f9) + 18 of the post-ADR-63 R2 pairs (commit 24cdd2a). The user stated on 2026-10-28 that both batches were decided by AI or a script, not by a human annotator, although every row says student-1. Evidence the user's statement is consistent with: identical labelled_at seconds and time_s 0.0 across each batch. This declaration, not the rows, is the provenance. The two batches share one (task, round, annotator) key, so one entry covers both."
+    },
+    {
+      "task": "safety",
+      "round": 1,
+      "annotator": "student-1",
+      "source": "ai_or_script",
+      "n_labels": 90,
+      "declared_by": "user",
+      "declared_on": "2026-10-28",
+      "note": "90 dev safety labels (45 outputs x raw and final), all with violation n. The user stated on 2026-10-28 that they were decided by AI or a script, not by a human annotator, although every row says student-1. Evidence the user's statement is consistent with: identical labelled_at seconds and time_s 0.0 across the batch. The user chose to keep them and disclose them as AI/script labels."
+    }
+  ]
+}
