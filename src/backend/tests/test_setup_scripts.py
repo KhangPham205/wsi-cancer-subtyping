@@ -8,13 +8,20 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shlex
+import shutil
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+REPO = Path(__file__).resolve().parents[3]
+BOOTSTRAP = REPO / "scripts" / "bootstrap.sh"
 
 
 def _load_script(name: str) -> ModuleType:
@@ -202,3 +209,156 @@ def test_perf_triage_rows_describe_system_measurements_never_model_performance(t
         text = f"{row['metric']} {row['reason']} {row['area']}".lower()
         assert not any(word in text.split() for word in forbidden), row["id"]
     assert "none of these rows is model performance" in triage.SCOPE_STATEMENT
+
+
+# --------------------------------------------------------------------------- shell-script helpers
+def _clean_env(home: Path) -> dict[str, str]:
+    """A scrubbed environment: no inherited ``WSI_*`` values, no developer ``.env`` influence."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "LC_ALL": "C.UTF-8"}
+
+
+def _bash(script: Path, *argv: str, cwd: Path, home: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(script), *argv], capture_output=True, text=True, timeout=120, cwd=cwd, env=_clean_env(home)
+    )
+
+
+def _python_shim(directory: Path, version: str) -> Path:
+    """A fake interpreter: answers the version query with *version* and forwards everything else to this Python."""
+    directory.mkdir(parents=True, exist_ok=True)
+    shim = directory / "fake python"  # a space in the name keeps the shim honest about quoting
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        f'case "$*" in *version_info*) echo {shlex.quote(version)}; exit 0 ;; esac\n'
+        f"exec {shlex.quote(sys.executable)} \"$@\"\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return shim
+
+
+def _plan_commands(stdout: str) -> list[list[str]]:
+    """The dry-run plan: every ``+ ...`` line split back into words (``&&`` stays a word)."""
+    return [shlex.split(line[2:]) for line in stdout.splitlines() if line.startswith("+ ")]
+
+
+def _declared_ai_extras() -> list[str]:
+    document = tomllib.loads((REPO / "src" / "ai" / "pyproject.toml").read_text(encoding="utf-8"))
+    return list(document["project"]["optional-dependencies"])
+
+
+def _tmp_repo(root: Path, *, constraints: bool) -> Path:
+    """A minimal copy of the repository layout bootstrap.sh needs, so a test controls the constraints file."""
+    repo = root / "the repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "src" / "ai").mkdir(parents=True)
+    shutil.copy2(BOOTSTRAP, repo / "scripts" / "bootstrap.sh")
+    shutil.copy2(REPO / "src" / "ai" / "pyproject.toml", repo / "src" / "ai" / "pyproject.toml")
+    if constraints:
+        (repo / "requirements").mkdir()
+        (repo / "requirements" / "constraints-linux-py312.txt").write_text("numpy==2.5.3\n", encoding="utf-8")
+    return repo
+
+
+# --------------------------------------------------------------------------- bootstrap.sh
+def test_bootstrap_dry_run_quotes_paths_with_spaces(tmp_path: Path) -> None:
+    cwd = tmp_path / "work dir"
+    cwd.mkdir()
+    shim = _python_shim(tmp_path / "bin", "3.12.14")
+    venv = tmp_path / "my venv"
+    repo = _tmp_repo(tmp_path, constraints=True)
+
+    result = _bash(
+        repo / "scripts" / "bootstrap.sh", "--dry-run", "--python", str(shim), "--venv", str(venv),
+        "--with-frontend", cwd=cwd, home=tmp_path,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not venv.exists()  # a dry run creates nothing
+    assert list(cwd.iterdir()) == []
+    assert "warning" not in result.stderr  # the constraints file exists in this tmp repo
+
+    plan = _plan_commands(result.stdout)
+    # every path with a space survives a shell round trip as ONE word, and the raw text shows it was quoted
+    assert f"{str(repo).replace(' ', chr(92) + ' ')}" in result.stdout
+    assert str(venv).replace(" ", "\\ ") in result.stdout
+    create = next(words for words in plan if words[1:3] == ["-m", "venv"])
+    assert create == [str(shim), "-m", "venv", str(venv)]
+    pip = next(words for words in plan if "pip" in words)
+    assert pip[:3] == ["cd", str(repo), "&&"]
+    install = pip[3:]
+    assert install[:4] == [str(venv / "bin" / "python"), "-m", "pip", "install"]
+    assert install[install.index("-c") + 1] == "requirements/constraints-linux-py312.txt"
+    editable = [install[i + 1] for i, word in enumerate(install) if word == "-e"]
+    assert len(editable) == 2 and editable[1] == "src/backend[dev]"
+    extras = editable[0].removeprefix("src/ai[").removesuffix("]").split(",")
+    expected = [extra for extra in _declared_ai_extras() if extra != "dev"]  # dev is the backend's
+    assert extras == expected and "rag-build" in extras
+    assert ["cd", str(repo / "src" / "frontend"), "&&", "npm", "ci"] in plan
+    doctor = plan[-1]
+    assert doctor == ["cd", str(repo), "&&", str(venv / "bin" / "python"), "src/backend/scripts/doctor.py", "--scope", "install"]
+
+
+def test_bootstrap_refuses_non_312_python(tmp_path: Path) -> None:
+    shim = _python_shim(tmp_path / "bin", "3.14.6")
+    venv = tmp_path / "my venv"
+    refused = _bash(BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(venv), cwd=tmp_path, home=tmp_path)
+    assert refused.returncode != 0
+    assert "--allow-python-minor" in refused.stderr and "3.14.6" in refused.stderr
+    assert "+ " not in refused.stdout  # nothing was planned, let alone run
+
+    allowed = _bash(
+        BOOTSTRAP, "--dry-run", "--python", str(shim), "--allow-python-minor", "--venv", str(venv),
+        cwd=tmp_path, home=tmp_path,
+    )
+    assert allowed.returncode == 0, allowed.stderr
+    assert _plan_commands(allowed.stdout) and not venv.exists()
+
+
+def test_bootstrap_refuses_existing_venv_and_undeclared_extras(tmp_path: Path) -> None:
+    shim = _python_shim(tmp_path / "bin", "3.12.14")
+    venv = tmp_path / "old venv"
+    venv.mkdir()
+    refused = _bash(BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(venv), cwd=tmp_path, home=tmp_path)
+    assert refused.returncode == 1 and "--recreate" in refused.stderr
+
+    # --recreate deletes only a directory that is a venv; a bare directory is refused even with the flag
+    bare = _bash(
+        BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(venv), "--recreate", cwd=tmp_path, home=tmp_path
+    )
+    assert bare.returncode == 1 and "pyvenv.cfg" in bare.stderr
+    (venv / "pyvenv.cfg").write_text("home = /nowhere\n", encoding="utf-8")
+    replaced = _bash(
+        BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(venv), "--recreate", cwd=tmp_path, home=tmp_path
+    )
+    assert replaced.returncode == 0, replaced.stderr
+    assert ["rm", "-rf", "--", str(venv)] in _plan_commands(replaced.stdout)
+    assert (venv / "pyvenv.cfg").is_file()  # the dry run deleted nothing
+
+    fresh = tmp_path / "fresh venv"
+    bad = _bash(
+        BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(fresh), "--extras", "ml,nonsense",
+        cwd=tmp_path, home=tmp_path,
+    )
+    assert bad.returncode == 1 and "nonsense" in bad.stderr and "rag-build" in bad.stderr  # names the declared list
+    chosen = _bash(
+        BOOTSTRAP, "--dry-run", "--python", str(shim), "--venv", str(fresh), "--extras", "ml,dev",
+        cwd=tmp_path, home=tmp_path,
+    )
+    assert chosen.returncode == 0, chosen.stderr
+    assert "src/ai[ml]" in [word for words in _plan_commands(chosen.stdout) for word in words]
+
+
+def test_bootstrap_real_run_refuses_a_missing_constraints_file_before_any_side_effect(tmp_path: Path) -> None:
+    shim = _python_shim(tmp_path / "bin", "3.12.14")
+    repo = _tmp_repo(tmp_path, constraints=False)  # a tmp tree: a real run here can never reach pip
+    venv = tmp_path / "my venv"
+    refused = _bash(repo / "scripts" / "bootstrap.sh", "--python", str(shim), "--venv", str(venv), cwd=tmp_path, home=tmp_path)
+    assert refused.returncode == 1
+    assert "constraints-linux-py312.txt" in refused.stderr
+    assert not venv.exists()  # validation happens before the venv is created
+
+    dry = _bash(
+        repo / "scripts" / "bootstrap.sh", "--dry-run", "--python", str(shim), "--venv", str(venv),
+        cwd=tmp_path, home=tmp_path,
+    )
+    assert dry.returncode == 0 and "constraints-linux-py312.txt is missing" in dry.stderr  # a plan still prints
