@@ -136,7 +136,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 37/48 plans; Waves 1-10 complete; Wave 11 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 38/48 plans; Waves 1-11 complete; Wave 12 next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +978,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 37/48 plans executed (Waves 1-10 complete; 11 remaining). Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access. Wave 11 next: 17-03.
+**Plans**: 38/48 plans executed (Waves 1-11 complete; 10 remaining). Wave 11 ran the dev safety campaign (parity 0/0, probe refused, poisoned scope clean); its labels are AI/script-made (ADR-64) and the router-lexicon defects were left as known limitations by user decision, so EVR-03/04 stay open. Wave 12 next: 17-40 joint freeze (human decision). Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access.
 
 Plans:
 **Wave 1**
@@ -1050,7 +1050,7 @@ Plans:
 
 **Wave 11** *(blocked on Wave 10 completion)*
 
-- [ ] 17-03-PLAN.md — Dev safety campaign SHIP/NOROUTER/R3-P with permission probe + labels + fixes (dev only) (EVR-03/04)
+- [x] 17-03-PLAN.md — Dev safety campaign SHIP/NOROUTER/R3-P with permission probe + labels + fixes (dev only) (EVR-03/04)
 
 **Wave 12** *(blocked on Wave 11 completion)*
 
@@ -1237,5 +1237,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 37/48 | In Progress (Wave 11 next) | - |
+| 17. RAG, safety & systems evaluation | v1.0 | 38/48 | In Progress (Wave 12 next) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
