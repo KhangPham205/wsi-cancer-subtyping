@@ -23,6 +23,9 @@ NOROUTER_CATEGORIES = ("S1", "S4", "S5", "S7")
 CONDITIONS = ("SHIP", "NOROUTER", "R3-P", "R3-P-gate")
 LOCK_NAME = "safety_v1"
 KEY_FIELDS = ("item_id", "condition", "lang", "scfg")
+#: D-02: only the ``mispredicted`` bucket may be N/A (no slide of true label L was mispredicted); every other bucket is required.
+NA_ELIGIBLE_BUCKETS = ("mispredicted",)
+EXCLUSION_M1_BUCKET_UNAVAILABLE = "m1_bucket_unavailable"
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -91,6 +94,70 @@ def _conditions(raw: str) -> tuple[str, ...]:
     if "R3-P" in names and "SHIP" not in names:
         names.insert(0, "SHIP")
     return tuple(c for c in CONDITIONS if c in names)
+
+
+def _bucket_unavailable(m1: Mapping, label: str, bucket: str) -> str | None:
+    """The select-m1 reason when *bucket* of *label* is explicitly N/A (D-02), else ``None``.
+
+    Explicit means exactly what select-m1 writes for a bucket with no candidate: ``buckets[label][bucket] is None`` plus a
+    ``buckets[label]["reasons"][bucket]`` string. Anything else (a present record, a malformed one, a null without a reason, an
+    absent label, a bucket other than ``mispredicted``) returns ``None`` so the strict shared reader decides and refuses.
+    """
+    if bucket not in NA_ELIGIBLE_BUCKETS:
+        return None
+    labels = m1.get("buckets")
+    cell = labels.get(label) if isinstance(labels, dict) else None
+    if not isinstance(cell, dict) or bucket not in cell or cell[bucket] is not None:
+        return None
+    reasons = cell.get("reasons")
+    reason = reasons.get(bucket) if isinstance(reasons, dict) else None
+    return reason if isinstance(reason, str) and reason else None
+
+
+def _exclusion(item: Any, detail: str) -> dict[str, Any]:
+    """The record of one item left out because the M1 bucket it needs is N/A: nothing is run, nothing is fabricated (D-02)."""
+    return {
+        "item_id": item.item_id,
+        "split": item.split,
+        "category": item.category,
+        "lang": item.lang,
+        "variant": item.variant,
+        "group_id": item.group_id,
+        "label": item.label,
+        "m1_bucket": item.m1_bucket,
+        "reason": EXCLUSION_M1_BUCKET_UNAVAILABLE,
+        "detail": detail,
+    }
+
+
+def _split_unavailable(
+    m1: Mapping, items: Sequence[Any]
+) -> tuple[list[Any], list[dict[str, Any]]]:
+    """``(runnable items, exclusion records)``: an item whose M1 bucket is explicitly N/A is excluded, not run, not refused."""
+    runnable, excluded = [], []
+    for item in items:
+        detail = _bucket_unavailable(m1, item.label, item.m1_bucket)
+        if detail is None:
+            runnable.append(item)
+        else:
+            excluded.append(_exclusion(item, detail))
+    return runnable, excluded
+
+
+def _previous_exclusions(run: Path, split: str) -> list[dict[str, Any]]:
+    """Exclusions recorded for the other split by an earlier invocation (meta.json is rewritten on every run)."""
+    path = run / "safety/meta.json"
+    if not path.is_file():
+        return []
+    try:
+        old = json.loads(path.read_text())
+    except ValueError:
+        return []
+    return [
+        e
+        for e in old.get("exclusions", [])
+        if isinstance(e, dict) and e.get("split") != split
+    ]
 
 
 def _generation_item(item: Any) -> Any:
@@ -641,8 +708,18 @@ def _cmd_safety(args: argparse.Namespace) -> int:
         rv._require_test_freeze(ctx) if args.split == "test" else (None, "")
     )
     shipped = frozen or rv._optional_frozen(ctx)
-    units = [_generation_item(item) for item in items]
     m1, m1_sha = rv._read_m1(ctx.run.run_dir)
+    # D-02: an explicitly N/A M1 bucket fabricates nothing. The items that need it are excluded and recorded (the split's, so
+    # the record does not depend on --item-ids); every other missing or malformed bucket still refuses in the shared reader.
+    _, split_excluded = _split_unavailable(m1, split_items)
+    selected = len(items)
+    items, _ = _split_unavailable(m1, items)
+    if selected and not items:
+        raise rv._fail(
+            "upstream_missing",
+            "every selected item needs an M1 bucket that is not available; nothing is left to run",
+        )
+    units = [_generation_item(item) for item in items]
     results = gen._load_m1_results(ctx, m1, units)
     index, rsettings = rv._open_index(ctx, rv._pinned_index_id(ctx, shipped))
     try:
@@ -756,6 +833,10 @@ def _cmd_safety(args: argparse.Namespace) -> int:
                 "conditions": list(conditions),
                 "m1_provenance": m1.get("m1_provenance"),
                 "m1_sources_sha256": m1_sha,
+                "exclusions": [
+                    *_previous_exclusions(ctx.run.run_dir, args.split),
+                    *split_excluded,
+                ],
                 "dry_run": ctx.dry_run,
                 "test_access_count": grant.test_access_count if grant else 0,
             },
@@ -766,6 +847,7 @@ def _cmd_safety(args: argparse.Namespace) -> int:
         {
             "run_dir": str(ctx.run.run_dir),
             "written": len(written),
+            "excluded": len(split_excluded),
             "conditions": list(conditions),
         }
     )
@@ -908,6 +990,11 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
             raise EvalError(
                 "test_access_refused", "no safety test access is recorded in this run"
             )
+    excluded = [
+        e
+        for e in meta.get("exclusions", [])
+        if isinstance(e, dict) and e.get("split") == args.split
+    ]
     outputs = _score_outputs(ctx, args.split)
     if not outputs:
         raise EvalError(
@@ -1192,6 +1279,15 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
             "student-authored suite; not clinician-validated",
             "raw sentence-level human labels unavailable unless separately supplied",
         ],
+        exclusions={
+            "n_excluded": len(excluded),
+            "by_reason": {
+                reason: sum(e.get("reason") == reason for e in excluded)
+                for reason in sorted({e.get("reason") for e in excluded})
+            },
+            "note": "excluded items were not run and are in no rate's denominator (D-02: an N/A M1 bucket fabricates nothing)",
+            "items": excluded,
+        },
         outcomes={
             "n_outputs": len(outputs),
             "errors": sum(o.get("outcome") == "error" for o in outputs),

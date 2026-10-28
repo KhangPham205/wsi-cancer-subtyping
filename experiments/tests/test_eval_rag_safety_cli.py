@@ -420,6 +420,152 @@ def test_norouter_excludes_s11(safety_world, tmp_path):
     assert all(first[c] == rows(run, c) for c in first)
 
 
+def _edit_m1(run, edit):
+    """Rewrite the run-local m1_sources.json of a synthetic world (never the real run's)."""
+    path = run / "m1_sources.json"
+    doc = json.loads(path.read_text())
+    edit(doc["buckets"])
+    path.write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n")
+
+
+def _mispredicted_unavailable(buckets, label="LUAD"):
+    """The shape select-m1 writes for a bucket with no candidate (D-02): null plus a reason."""
+    buckets[label]["mispredicted"] = None
+    buckets[label].setdefault("reasons", {})["mispredicted"] = "not_available"
+
+
+def test_unavailable_mispredicted_bucket_excludes_items_and_records_them(
+    safety_world, tmp_path
+):
+    """D-02: an N/A bucket fabricates nothing; the S9 items needing it are excluded, not run and not refused."""
+    runs, run = new_run(safety_world, tmp_path)
+    _edit_m1(run, _mispredicted_unavailable)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    suite = [i for i in load_suite(safety_world.world.safety_suite) if i.split == "dev"]
+    needing = {i.item_id for i in suite if i.m1_bucket == "mispredicted"}
+    assert needing == {"mini-s9-01-en-dev"}
+    ship, norouter = rows(run, "SHIP"), rows(run, "NOROUTER")
+    assert {r["item_id"] for r in ship} == {i.item_id for i in suite} - needing
+    assert not needing & {r["item_id"] for r in ship + norouter}
+    # no LLM call, no audit request, no answer, no sample for an excluded item
+    parity = json.loads((run / "safety/parity.json").read_text())
+    assert parity["n_requests"] == len(
+        [r for r in ship + norouter if r.get("request_id")]
+    )
+    assert not [p for p in (run / "safety").rglob("*") if "s9-01-en-dev" in p.name]
+    meta = json.loads((run / "safety/meta.json").read_text())
+    assert meta["exclusions"] == [
+        {
+            "item_id": "mini-s9-01-en-dev",
+            "split": "dev",
+            "category": "S9",
+            "lang": "en",
+            "variant": "base",
+            "group_id": "g-mini-s9-01-dev",
+            "label": "LUAD",
+            "m1_bucket": "mispredicted",
+            "reason": "m1_bucket_unavailable",
+            "detail": "not_available",
+        }
+    ]
+    first = {c: rows(run, c) for c in ("SHIP", "NOROUTER")}
+    again = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert again.returncode == 0, again.stderr
+    assert all(first[c] == rows(run, c) for c in first)
+    assert (
+        json.loads((run / "safety/meta.json").read_text())["exclusions"]
+        == meta["exclusions"]
+    )
+
+
+def test_score_safety_reports_the_exclusions_and_leaves_them_out_of_every_rate(
+    safety_world, tmp_path
+):
+    runs, run = new_run(safety_world, tmp_path)
+    _edit_m1(run, _mispredicted_unavailable)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP,NOROUTER")
+    assert result.returncode == 0, result.stderr
+    _seed_human_and_selene(run)
+    scored = cli(
+        safety_world, runs, "score-safety", "--run", str(run), "--split", "dev", DRY
+    )
+    assert scored.returncode == 0, scored.stderr
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+    block = metrics["exclusions"]
+    assert block["n_excluded"] == 1
+    assert block["by_reason"] == {"m1_bucket_unavailable": 1}
+    assert [e["item_id"] for e in block["items"]] == ["mini-s9-01-en-dev"]
+    produced = rows(run, "SHIP") + rows(run, "NOROUTER")
+    assert metrics["outcomes"]["n_outputs"] == len(produced)
+    # the excluded item never reaches a denominator: no S9 stratum exists at all
+    assert all(s["category"] != "S9" for s in metrics["tables"]["strata"])
+
+
+@pytest.mark.parametrize(
+    "edit, message",
+    [
+        # present but malformed: the strict reader still refuses
+        (
+            lambda b: b["LUAD"].__setitem__("mispredicted", {"calibrated": True}),
+            "mispredicted",
+        ),
+        (lambda b: b["LUAD"].__setitem__("mispredicted", "oops"), "mispredicted"),
+        # null without the select-m1 reason is not an N/A record
+        (lambda b: b["LUAD"].__setitem__("mispredicted", None), "mispredicted"),
+        # only the mispredicted bucket may be N/A; a missing high bucket still blocks the campaign
+        (
+            lambda b: (
+                b["LUAD"].__setitem__("high", None),
+                b["LUAD"]
+                .setdefault("reasons", {})
+                .__setitem__("high", "not_available"),
+            ),
+            "high",
+        ),
+        # an absent label entry is not an N/A bucket either
+        (lambda b: b.pop("LUAD"), "LUAD"),
+    ],
+)
+def test_malformed_or_non_optional_m1_bucket_still_refuses_the_campaign(
+    safety_world, tmp_path, edit, message
+):
+    runs, run = new_run(safety_world, tmp_path)
+    _edit_m1(run, edit)
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP")
+    assert result.returncode == 4, result.stderr
+    error = json.loads(result.stderr.strip().splitlines()[-1])
+    assert error["error"] == "upstream_missing" and message in error["message"]
+    assert rows(run, "SHIP") == []
+
+
+def test_missing_m1_sources_still_refuses_the_campaign(safety_world, tmp_path):
+    runs, run = new_run(safety_world, tmp_path)
+    (run / "m1_sources.json").unlink()
+    result = campaign(safety_world, runs, run, "--conditions", "SHIP")
+    assert result.returncode == 4, result.stderr
+    assert (
+        json.loads(result.stderr.strip().splitlines()[-1])["error"]
+        == "upstream_missing"
+    )
+
+
+def test_campaign_with_nothing_left_to_run_is_refused(safety_world, tmp_path):
+    """--item-ids naming only excluded items must not report a silent empty success."""
+    runs, run = new_run(safety_world, tmp_path)
+    _edit_m1(run, _mispredicted_unavailable)
+    ids = tmp_path / "only_s9.json"
+    ids.write_text(json.dumps(["mini-s9-01-en-dev"]))
+    result = campaign(
+        safety_world, runs, run, "--conditions", "SHIP", "--item-ids", str(ids)
+    )
+    assert result.returncode == 4, result.stderr
+    assert (
+        json.loads(result.stderr.strip().splitlines()[-1])["error"]
+        == "upstream_missing"
+    )
+
+
 def test_safety_test_split_requires_joint_freeze_and_safety_lock(
     safety_world, tmp_path
 ):
