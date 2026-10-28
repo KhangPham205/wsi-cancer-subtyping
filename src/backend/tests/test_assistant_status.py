@@ -458,7 +458,7 @@ def test_versions_include_inference_pipeline(tmp_path, data_dir):
     snap = _service(settings).snapshot("en")
     assert snap["versions"]["inference_pipeline"] == INFERENCE_PIPELINE_VERSION == "1.1.0"
     assert snap["versions"]["router"] == "router-1.0.0"
-    assert snap["versions"]["generation"] == "gen-1.0.0"
+    assert snap["versions"]["generation"] == "gen-1.0.1"  # bumped from gen-1.0.0 by Phase 17 (17-02, e181811)
     assert "inference_pipeline" not in " ".join(snap["reasons"])
     assert snap["can_generate"] == (snap["reasons"] == [])
 
