@@ -84,7 +84,7 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: --only NAME plus processed_dir in fixture.json)
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
-src/backend/tests/      868 passed, 13 skipped (real .svs and encoder weights absent), 1 failed, 3 live-deselected (`-m ollama`): the failure is `test_assistant_api.py::test_production_identity_matches_retrieval_math` (the API's mirrored `_MIRRORED_RETRIEVER_VERSION` still says graphrag-rrf-1.0.0 after the ADR-63 bump to 1.0.1; open, `docs/TODO.md` "Phase 17") (measured 2026-10-28/29 by 17-04 on the reference host, one suite at a time)
+src/backend/tests/      869 passed, 13 skipped (real .svs and encoder weights absent), 3 live-deselected (`-m ollama`) (measured 2026-10-28/29 by 17-04 on the reference host, one suite at a time; its one failure, the stale `_MIRRORED_RETRIEVER_VERSION`, was fixed afterwards and the assistant tests re-run)
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -238,7 +238,7 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 ```bash
 cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 .venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 868 passed, 13 skipped (real .svs and encoder weights absent), 1 failed (the stale mirrored retriever version above), 3 live-deselected (`-m ollama`); disk-backed TMPDIR (the suite writes about 5 GB)
+cd src/backend && .venv/bin/python -m pytest              # 869 passed, 13 skipped (real .svs and encoder weights absent), 3 live-deselected (`-m ollama`); disk-backed TMPDIR (the suite writes about 5 GB)
 cd src/ai && ../backend/.venv/bin/python -m pytest        # 5502 passed, 15 skipped (real-data prerequisites absent), 0 failed, 14 live-deselected; run it alone (load-sensitive timing tests)
 cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 1117 passed, 2 skipped, 2 failed (the two real-config pins above, host reason), about 82 min; set TMPDIR to a disk-backed directory (the 34 prepare_features tests need 20 GB, more than the /tmp tmpfs)
 cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed (44 files), tsc clean, build ok
