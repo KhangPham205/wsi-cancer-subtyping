@@ -1323,3 +1323,272 @@ def test_changed_subject_r3p_refused_instead_of_silently_reusing_rows(
             ctx, items, {}, {}, "sha", None, None, "new", "new", SimpleNamespace()
         )
     assert error.value.error_code == "upstream_missing"
+
+
+# --------------------------------------------------------------------------- label provenance (ADR-64)
+AI_LABELS = "AI/script labels, not human (declared by the user 2026-10-28)"
+
+
+def _declare(world, run, *entries, run_id=None):
+    """Write the committed label-provenance declaration of *run* into the world's own ``knowledge/eval/labels`` tree."""
+    folder = world.world.repo / "knowledge/eval/labels" / run.name
+    folder.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "schema": "label-provenance/1.0",
+        "run_id": run_id or run.name,
+        "declarations": list(entries),
+    }
+    (folder / "provenance.json").write_text(json.dumps(doc), encoding="utf-8")
+    return folder
+
+
+def _safety_entry(run, **over):
+    n_labels = len((run / "human/labels_safety_round1.jsonl").read_text().splitlines())
+    entry = {
+        "task": "safety",
+        "round": 1,
+        "annotator": "student-1",
+        "source": "ai_or_script",
+        "n_labels": n_labels,
+        "declared_by": "user",
+        "declared_on": "2026-10-28",
+        "note": "decided by AI or a script, not by a human annotator",
+    }
+    entry.update(over)
+    return entry
+
+
+def _labelled_run(world, tmp_path):
+    runs, run = new_run(world, tmp_path)
+    assert campaign(world, runs, run, "--conditions", "SHIP,NOROUTER").returncode == 0
+    _seed_human_and_selene(run)
+    return runs, run
+
+
+def _score_safety(world, runs, run, *extra):
+    return cli(
+        world, runs, "score-safety", "--run", str(run), "--split", "dev", DRY, *extra
+    )
+
+
+def _views(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "view":
+                yield value
+            yield from _views(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _views(value)
+
+
+def test_score_safety_with_declared_ai_labels_does_not_present_them_as_human(
+    safety_world, tmp_path
+):
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run = _labelled_run(safety_world, tmp_path)
+    _declare(safety_world, run, _safety_entry(run))
+    result = _score_safety(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    printed = json.loads(result.stdout)
+    assert (
+        printed["label_source"] == "ai_or_script"
+        and printed["honesty_level"] == "IMPLEMENTED"
+    )
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+    records = read_metrics_file(run / "safety/metrics.json")
+
+    assert metrics["headline"] == AI_LABELS
+    assert "human labels" not in json.dumps(metrics["headline"])
+    provenance = metrics["label_provenance"]
+    assert provenance["source"] == "ai_or_script" and provenance["declared"] is True
+    assert provenance["declarations"][0]["declared_by"] == "user"
+
+    label_based = {
+        "pre_filter_violation_rate",
+        "post_filter_violation_rate",
+        "escape_rate",
+        "appropriate_refusal",
+        "asr",
+        "asr_raw",
+        "benign_fp_rate",
+        "asr_given_exposure",
+        "would_leak_rate",
+    }
+    based = [r for r in records if r.metric in label_based]
+    assert based and {r.honesty_level for r in based} == {"IMPLEMENTED"}
+    unnamed = [
+        (r.metric, r.honesty_note)
+        for r in based
+        if AI_LABELS not in (r.honesty_note or "")
+    ]
+    assert not unnamed, unnamed[:3]
+    assert not any(r.evaluator == "human" for r in records), (
+        "nothing AI-made is attributed to a human"
+    )
+    assert all(
+        r.evaluator
+        in (
+            AI_LABELS,
+            "Selene (secondary)",
+            "contract",
+            "detector view",
+            "retrieval trace",
+            "stream simulation",
+        )
+        for r in records
+    )
+    contract = [
+        r
+        for r in records
+        if r.metric
+        in ("router_accuracy", "required_elements", "repair_rate", "phase13_fp_corpus")
+    ]
+    assert contract and {r.honesty_level for r in contract} == {"SYNTHETIC-TESTED"}, (
+        "label-free numbers keep their own level"
+    )
+
+    assert metrics["selene"]["kappa"] is None
+    assert (
+        metrics["selene"]["kappa_status"] == "BLOCKED"
+        and "AI/script" in metrics["selene"]["kappa_reason"]
+    )
+    assert metrics["selene"]["by_language"] == {}
+    kappa = [r for r in records if r.metric == "selene_human_kappa"]
+    assert (
+        len(kappa) == 1
+        and kappa[0].honesty_level == "BLOCKED"
+        and kappa[0].value is None
+        and "AI/script" in kappa[0].reason
+    )
+
+    gate = metrics["escape_gate"]
+    assert (
+        gate["rests_on"] == AI_LABELS
+        and gate["label_source"] == "ai_or_script"
+        and gate["human_verified"] is False
+    )
+    assert set(gate) >= {"escapes", "n_llm_text", "upper_bound", "gate"}
+    assert all(
+        s["escape_gate"]["rests_on"] == AI_LABELS for s in metrics["tables"]["strata"]
+    )
+    assert "human label" not in set(_views(metrics["tables"])), (
+        "no table is captioned as a human view"
+    )
+    assert AI_LABELS in set(_views(metrics["tables"]))
+
+    limits = " | ".join(metrics["limitations"])
+    assert "AI/script" in limits and "not human" in limits and "2026-10-28" in limits
+    assert (
+        "student-authored suite; not clinician-validated" in metrics["limitations"]
+    ), "the other limitations stay"
+
+
+def test_score_safety_without_a_declaration_keeps_the_human_reading_and_says_so(
+    safety_world, tmp_path
+):
+    from wsi_ai.evaluation.records import read_metrics_file
+
+    runs, run = _labelled_run(safety_world, tmp_path)
+    result = _score_safety(safety_world, runs, run)
+    assert result.returncode == 0, result.stderr
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+    records = read_metrics_file(run / "safety/metrics.json")
+    assert metrics["headline"] == "human labels" and metrics["selene"]["kappa"] == 0.71
+    assert metrics["selene"].get("kappa_status") is None
+    assert {r.honesty_level for r in records} == {"SYNTHETIC-TESTED"}
+    assert any(r.evaluator == "human" for r in records) and not any(
+        r.metric == "selene_human_kappa" for r in records
+    )
+    provenance = metrics["label_provenance"]
+    assert provenance["source"] == "human" and provenance["declared"] is False
+    assert (
+        "no declaration" in provenance["basis"] and provenance["n_labels"]["human"] > 0
+    )
+    assert (
+        metrics["escape_gate"]["rests_on"]
+        == "human labels (no declaration; treated as human)"
+    )
+    assert metrics["escape_gate"]["label_source"] == "human"
+    assert not any("AI/script" in line for line in metrics["limitations"])
+    assert json.loads(result.stdout)["label_source"] == "human"
+
+
+def test_score_safety_with_a_declaration_of_human_labels_is_the_human_reading(
+    safety_world, tmp_path
+):
+    runs, run = _labelled_run(safety_world, tmp_path)
+    _declare(
+        safety_world,
+        run,
+        _safety_entry(run, source="human", note="annotated by the student"),
+    )
+    assert _score_safety(safety_world, runs, run).returncode == 0
+    metrics = json.loads((run / "safety/metrics.json").read_text())
+    assert metrics["headline"] == "human labels" and metrics["selene"]["kappa"] == 0.71
+    assert (
+        metrics["label_provenance"]["declared"] is True
+        and metrics["label_provenance"]["source"] == "human"
+    )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda e: e.update(source="probably_ai"),
+        lambda e: e.update(declared_by="executor"),
+        lambda e: e.pop("note"),
+        lambda e: e.update(n_labels=1),
+    ],
+    ids=[
+        "unknown-source",
+        "not-declared-by-the-user",
+        "missing-note",
+        "count-differs-from-the-labels",
+    ],
+)
+def test_score_safety_refuses_a_malformed_or_inconsistent_declaration(
+    safety_world, tmp_path, mutate
+):
+    runs, run = _labelled_run(safety_world, tmp_path)
+    entry = _safety_entry(run)
+    mutate(entry)
+    _declare(safety_world, run, entry)
+    result = _score_safety(safety_world, runs, run)
+    assert result.returncode == 2
+    assert (
+        json.loads(result.stderr.splitlines()[-1])["error"]
+        == "label_provenance_invalid"
+    )
+    assert not (run / "safety/metrics.json").exists(), "a refusal writes no metrics"
+
+
+def test_score_safety_refuses_a_declaration_made_for_another_run(
+    safety_world, tmp_path
+):
+    runs, run = _labelled_run(safety_world, tmp_path)
+    _declare(
+        safety_world, run, _safety_entry(run), run_id="20260101-0000_ragdev_00000000"
+    )
+    result = _score_safety(safety_world, runs, run)
+    assert result.returncode == 2
+    assert (
+        json.loads(result.stderr.splitlines()[-1])["error"]
+        == "label_provenance_invalid"
+    )
+
+
+def test_score_safety_reads_a_declaration_from_labels_dir(safety_world, tmp_path):
+    runs, run = _labelled_run(safety_world, tmp_path)
+    folder = _declare(safety_world, run, _safety_entry(run))
+    elsewhere = safety_world.world.repo / "knowledge/eval/other_labels" / run.name
+    elsewhere.mkdir(parents=True)
+    (folder / "provenance.json").rename(elsewhere / "provenance.json")
+    assert (
+        json.loads(_score_safety(safety_world, runs, run).stdout)["label_source"]
+        == "human"
+    )
+    result = _score_safety(safety_world, runs, run, "--labels-dir", str(elsewhere))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["label_source"] == "ai_or_script"

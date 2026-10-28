@@ -2176,3 +2176,101 @@ def _commit(world: RagWorld, message: str) -> None:
     base = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", str(world.repo)]
     subprocess.run([*base, "add", relative], check=True, capture_output=True, env=env)
     subprocess.run([*base, "commit", "-q", "-m", message], check=True, capture_output=True, env=env)
+
+
+# --------------------------------------------------------------------------- label provenance (ADR-64)
+AI_QRELS_LIMITATION = "AI/script"
+
+
+def _declare_relevance(world: RagWorld, run_dir: Path, *entries: dict, run_id: str | None = None) -> Path:
+    folder = world.repo / "knowledge" / "eval" / "labels" / run_dir.name
+    folder.mkdir(parents=True, exist_ok=True)
+    document = {"schema": "label-provenance/1.0", "run_id": run_id or run_dir.name, "declarations": list(entries)}
+    (folder / "provenance.json").write_text(json.dumps(document), encoding="utf-8")
+    return folder
+
+
+def _relevance_entry(**over: object) -> dict:
+    entry = {
+        "task": "relevance",
+        "round": 1,
+        "annotator": REFERENCE,
+        "source": "ai_or_script",
+        "n_labels": 299,
+        "declared_by": "user",
+        "declared_on": "2026-10-28",
+        "note": "281 labels of 17-01 plus 18 of the R2 pairs; decided by AI or a script, not by a human annotator",
+    }
+    entry.update(over)
+    return entry
+
+
+def _retrieved_dev_run(world: RagWorld, tmp_path: Path) -> tuple[Path, Path]:
+    _floor_zero_world(world)
+    runs = tmp_path / "runs"
+    run_dir = _dev_run(world, runs)
+    assert cli(world, runs, "retrieve", "--run", str(run_dir), "--split", "dev", "--systems", "R1,R2,R3", DRY).returncode == 0
+    return runs, run_dir
+
+
+def _values(run_dir: Path) -> list[tuple]:
+    return [
+        (r.metric, r.system_or_condition, r.lang, r.intent, r.value, r.n_items, r.n_groups)
+        for r in read_metrics_file(run_dir / "retrieval" / "metrics.json")
+    ]
+
+
+def test_score_retrieval_states_declared_ai_qrels_and_keeps_the_numbers(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs, run_dir = _retrieved_dev_run(world, tmp_path)
+    score = ("score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert cli(world, runs, *score).returncode == 0
+    plain = json.loads((run_dir / "retrieval" / "metrics.json").read_text(encoding="utf-8"))
+    plain_values = _values(run_dir)
+    assert plain["qrels_provenance"]["source"] == "human" and plain["qrels_provenance"]["declared"] is False
+    assert "no declaration" in plain["qrels_provenance"]["basis"]
+    assert not any(AI_QRELS_LIMITATION in line for line in plain.get("limitations", []))
+
+    _declare_relevance(world, run_dir, _relevance_entry(), _relevance_entry(annotator="student-2", round=2, source="human", n_labels=7, note="a second annotator"))
+    scored = cli(world, runs, *score)
+    assert scored.returncode == 0, scored.stderr
+    envelope = json.loads((run_dir / "retrieval" / "metrics.json").read_text(encoding="utf-8"))
+    provenance = envelope["qrels_provenance"]
+    assert provenance["source"] == "ai_or_script" and provenance["declared"] is True
+    assert provenance["n_labels_by_source"] == {"ai_or_script": 299}, "only the reference annotator's judgments become qrels"
+    assert provenance["declarations"][0]["declared_by"] == "user"
+    limits = " | ".join(envelope["limitations"])
+    assert "AI/script" in limits and "not human" in limits and "dev qrels" in limits and "2026-10-28" in limits
+    records = read_metrics_file(run_dir / "retrieval" / "metrics.json")
+    assert all("AI/script" in (r.honesty_note or "") and "dev (used for decisions)" in (r.honesty_note or "") for r in records)
+    assert {r.honesty_level for r in records} == {"SYNTHETIC-TESTED"}
+    assert _values(run_dir) == plain_values, "the numbers are not touched"
+
+
+def test_score_retrieval_refuses_a_malformed_declaration(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs, run_dir = _retrieved_dev_run(world, tmp_path)
+    metrics = run_dir / "retrieval" / "metrics.json"
+    for bad in (_relevance_entry(source="probably_ai"), _relevance_entry(declared_by="executor"), _relevance_entry(note="")):
+        _declare_relevance(world, run_dir, bad)
+        refused = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+        assert refused.returncode == 2 and stderr_error(refused)["error"] == "label_provenance_invalid"
+        assert not metrics.exists()
+    _declare_relevance(world, run_dir, _relevance_entry(), run_id="20260101-0000_ragdev_00000000")
+    assert stderr_error(cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY))["error"] == "label_provenance_invalid"
+
+
+def test_score_retrieval_checks_the_declared_count_against_the_labels_it_can_see(fresh_world: RagWorld, tmp_path: Path) -> None:
+    world = fresh_world
+    runs, run_dir = _retrieved_dev_run(world, tmp_path)
+    human = run_dir / "human"
+    human.mkdir(exist_ok=True)
+    rows = [{"task": "relevance", "item_ref": f"g|chk_{i}", "labels": {"label": 1}, "annotator": REFERENCE, "round": 1} for i in range(3)]
+    (human / "labels_relevance_round1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _declare_relevance(world, run_dir, _relevance_entry(n_labels=299))
+    refused = cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY)
+    assert refused.returncode == 2 and stderr_error(refused)["error"] == "label_provenance_invalid"
+    _declare_relevance(world, run_dir, _relevance_entry(n_labels=3))
+    assert cli(world, runs, "score-retrieval", "--run", str(run_dir), "--split", "dev", DRY).returncode == 0
+    declared = json.loads((run_dir / "retrieval" / "metrics.json").read_text(encoding="utf-8"))["qrels_provenance"]
+    assert declared["n_labels_by_source"] == {"ai_or_script": 3} and not declared.get("unverified_counts")

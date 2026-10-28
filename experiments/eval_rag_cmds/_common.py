@@ -20,7 +20,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from wsi_ai.evaluation.rag_config import (
     EXIT_BY_CODE,
@@ -83,6 +83,35 @@ def add_common_args(parser: argparse.ArgumentParser, *, run: str = "required") -
         action="store_true",
         help="run on the synthetic corpus (tests only; output is SYNTHETIC-TESTED and never publishable, D-50)",
     )
+
+
+def add_labels_dir_arg(parser: argparse.ArgumentParser) -> None:
+    """Add ``--labels-dir`` to a scorer: where the committed label-provenance declaration of the run lives (ADR-64)."""
+    parser.add_argument(
+        "--labels-dir",
+        default=None,
+        metavar="DIR",
+        help="directory of the label exports and of provenance.json (default knowledge/eval/labels/<run_id> against the repository root)",
+    )
+
+
+def load_label_provenance(ctx: EvalContext, raw: str | None) -> Any:
+    """The run's label-provenance declaration (``wsi_ai.evaluation.label_provenance.Provenance``) or ``None`` when it has none.
+
+    Read-only: a scorer never writes the labels tree, so no dry-run refusal applies. A malformed or foreign declaration is refused
+    (``label_provenance_invalid``) before anything is scored.
+    """
+    from wsi_ai.evaluation import label_provenance
+
+    assert ctx.run is not None
+    if raw is None:
+        folder = rt_paths.repo_root() / "knowledge" / "eval" / "labels" / ctx.run.run_id
+    else:
+        folder = Path(raw).expanduser()
+        folder = folder if folder.is_absolute() else Path.cwd() / folder
+        if not is_contained(folder):
+            raise EvalError("path_outside_repo", "the labels directory must lie inside the repository (or the system temp directory)")
+    return label_provenance.load(folder, run_id=ctx.run.run_id)
 
 
 def add_new_test_access_args(parser: argparse.ArgumentParser) -> None:

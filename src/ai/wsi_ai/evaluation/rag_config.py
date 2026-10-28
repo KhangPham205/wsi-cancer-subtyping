@@ -49,7 +49,7 @@ _INDEX_ID_PATTERN = re.compile(r"^idx_[0-9a-f]{16}$")
 _ISO_UTC_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 # --------------------------------------------------------------------------- errors
-#: D-11 exit table plus the two additions of 17-08 (``gpu_busy`` 5, ``upstream_missing`` 4; F-14) and ``no_trained_model`` 2 (17-22).
+#: D-11 exit table plus the two additions of 17-08 (``gpu_busy`` 5, ``upstream_missing`` 4; F-14) ``no_trained_model`` 2 (17-22) and ``label_provenance_invalid`` 2 (ADR-64).
 EXIT_BY_CODE: dict[str, int] = {
     # 2: guard refusal
     "protocol_not_frozen": 2,
@@ -61,6 +61,7 @@ EXIT_BY_CODE: dict[str, int] = {
     "gold_span_stale": 2,
     "unjudged_pool": 2,
     "too_early_for_round2": 2,
+    "label_provenance_invalid": 2,  # ADR-64: a malformed or inconsistent label-provenance declaration
     "path_outside_repo": 2,
     "no_trained_model": 2,  # 17-22 addition: select-m1 without a registered trained model (D-02), flagged
     # 3: release-blocking audit

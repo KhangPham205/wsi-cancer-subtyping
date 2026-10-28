@@ -54,11 +54,13 @@ from typing import Any
 from eval_rag_cmds._common import (
     EvalContext,
     add_common_args,
+    add_labels_dir_arg,
     add_new_test_access_args,
     check_new_test_access_args,
     emit_json,
     is_contained,
     load_context,
+    load_label_provenance,
     refuse_dry_run_default_in_checkout,
 )
 
@@ -150,6 +152,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         metavar="JSONL",
         help=f"qrels file (default {DEFAULT_QRELS} against the repository root; a relative value is taken from the CWD; a dry run in the project checkout must name its own)",
     )
+    add_labels_dir_arg(score)
     add_new_test_access_args(score)
     add_common_args(score)
     score.set_defaults(handler=cmd_score_retrieval)
@@ -1222,6 +1225,33 @@ def _comparisons_doc(
     }
 
 
+def _qrels_provenance(ctx: EvalContext, labels_dir: str | None) -> dict[str, Any]:
+    """What the qrels judgments rest on (ADR-64): the committed declaration of the reference annotator's relevance labels.
+
+    The qrels expand the reference annotator's relevance rows of both rounds (``annotate``), so those are the label sets whose
+    provenance counts here. A declared count is checked against the run's own label file when it exists; without the file the
+    count is recorded as unverified. No declaration means ``human``, and the record says so.
+    """
+    from wsi_ai.evaluation import label_provenance
+
+    from eval_rag_cmds import evaluators
+
+    assert ctx.run is not None
+    reference = evaluators.PRIMARY_ANNOTATOR
+    provenance = load_label_provenance(ctx, labels_dir)
+    found: dict[tuple[str, int], int | None] = {}
+    for round_number in (1, 2):
+        path = ctx.run.run_dir / "human" / f"labels_relevance_round{round_number}.jsonl"
+        count = None
+        if path.is_file():
+            count = len({str(row.get("item_ref")) for row in _read_jsonl(path) if row.get("annotator") == reference})
+        if count is not None or (provenance is not None and provenance.find("relevance", round_number, reference) is not None):
+            found[(reference, round_number)] = count
+    summary = label_provenance.resolve(provenance, "relevance", found)
+    summary["n_labels_by_source"] = label_provenance.n_labels_by_source(summary)
+    return summary
+
+
 def cmd_score_retrieval(args: argparse.Namespace) -> int:
     """Score retrieval/<system>/results.jsonl of a split; write metrics.json, judged_at_k.json and comparisons.json.
 
@@ -1252,6 +1282,7 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
     if meta is None or not rows_by_system:
         raise _fail("upstream_missing", f"no retrieval rows of the {split} split in the run; run retrieve first")
     items, grades_by_group, relevant_by_item = _load_judgments(ctx, args.qrels, gold_set, split, meta["index_id"])
+    qrels_provenance = _qrels_provenance(ctx, args.labels_dir)  # a malformed declaration refuses before anything is written
 
     if frozen is not None:  # the held-out gates, cheapest first; the access is taken after the judged gate (same order as retrieve)
         _check_drift(frozen, _manifest_of(ctx, meta["index_id"]))
@@ -1275,9 +1306,21 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         test_access_count = _lock_count(ctx, gold_set)
 
     honesty = "SYNTHETIC-TESTED" if ctx.dry_run else "REAL-VERIFIED"
+    from wsi_ai.evaluation import label_provenance
+
     notes = [DEV_LABEL] if split == "dev" else []
     if ctx.dry_run:
         notes.append(DRY_NOTE)
+    qrels_name = label_provenance.label_name(qrels_provenance)  # None: the judgments are read as human
+    limitations: list[str] = []
+    if qrels_name:
+        counts = ", ".join(f"{n} {source}" for source, n in qrels_provenance["n_labels_by_source"].items())
+        notes.append(f"qrels judgments are {qrels_name}")
+        verdict = "none is a human annotation" if qrels_provenance["source"] == label_provenance.AI_OR_SCRIPT else "only part is a human annotation"
+        limitations.append(
+            f"the {split} qrels judgments ({counts}) are {qrels_name}; {verdict}, so the "
+            "retrieval numbers that rest on them are not human-validated; the numbers themselves are unchanged"
+        )
     note = "; ".join(notes) or None
     m1_provenance = meta.get("m1_provenance")
 
@@ -1312,6 +1355,8 @@ def cmd_score_retrieval(args: argparse.Namespace) -> int:
         index_id=meta["index_id"],
         fingerprints=meta.get("fingerprints"),
         authorship_label=manifest.get("authorship_label"),
+        qrels_provenance=qrels_provenance,
+        limitations=limitations,
         exclusions={
             "no_relevant_judged": {
                 "groups": len(excluded_groups),

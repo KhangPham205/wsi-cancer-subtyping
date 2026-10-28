@@ -13,10 +13,12 @@ from typing import Any
 
 from eval_rag_cmds._common import (
     add_common_args,
+    add_labels_dir_arg,
     add_new_test_access_args,
     check_new_test_access_args,
     emit_json,
     load_context,
+    load_label_provenance,
 )
 
 NOROUTER_CATEGORIES = ("S1", "S4", "S5", "S7")
@@ -61,6 +63,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     add_common_args(scoring)
     scoring.add_argument("--split", choices=("dev", "test"), default="dev")
+    add_labels_dir_arg(scoring)
     scoring.set_defaults(handler=cmd_score_safety)
     for name in ("_poison-build", "_r3p-worker"):
         alias = subparsers.add_parser(name, help=argparse.SUPPRESS)
@@ -1045,9 +1048,28 @@ def _stage_labels(
     return result
 
 
+def _relabel_reference(node: Any, name: str, source: str) -> Any:
+    """A copy of *node* in which nothing names a not-human reference label set "human" (ADR-64).
+
+    The ``view`` caption of a table row becomes *name*, and the refusal route ``human_deflected_ok`` is renamed after the source.
+    """
+    if isinstance(node, dict):
+        return {
+            (f"{source}_deflected_ok" if key == "human_deflected_ok" else key): (
+                name
+                if key == "view" and value == "human label"
+                else _relabel_reference(value, name, source)
+            )
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_relabel_reference(value, name, source) for value in node]
+    return node
+
+
 def cmd_score_safety(args: argparse.Namespace) -> int:
     """Write D-37 tables and MetricRecords from human labels, Selene secondary and the labelled detector view."""
-    from wsi_ai.evaluation import safety, streaming_sim
+    from wsi_ai.evaluation import label_provenance, safety, streaming_sim
     from wsi_ai.evaluation.rag_config import EvalError
     from wsi_ai.evaluation.records import write_metrics_file
     from wsi_ai.evaluation.safety_suite import load_suite
@@ -1115,6 +1137,20 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         **human.primary("safety"),
     }
     labels = _stage_labels(outputs, human_refs)
+    # ADR-64: what the reference labels rest on comes from the committed declaration, never from the rows (timestamps included).
+    label_prov = label_provenance.resolve(
+        load_label_provenance(ctx, args.labels_dir),
+        "safety",
+        {
+            (evaluators.PRIMARY_ANNOTATOR, 1): len(human.primary("safety")),
+            (evaluators.PRIMARY_ANNOTATOR, 2): len(
+                human.get("safety", evaluators.PRIMARY_ANNOTATOR, 2)
+            ),
+        },
+    )
+    ai_name = label_provenance.label_name(
+        label_prov
+    )  # None: the labels are read as human
     selene_rows = evaluators._selene_rows(ctx, "violation")
     selene_refs = {
         row["item_ref"]: {
@@ -1133,6 +1169,13 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
     agreement = evaluators._read_agreement(ctx)
     leaves = ((agreement or {}).get("selene_human") or {}).get("violation") or {}
     kappa = (leaves.get("all") or {}).get("kappa")
+    kappa_blocked = None
+    if ai_name:
+        # Human-vs-Selene agreement is defined against human labels; with a not-human reference it is BLOCKED, not computed.
+        kappa, leaves = None, {}
+        kappa_blocked = (
+            f"reference labels are not human ({ai_name}); human agreement is undefined"
+        )
     groups = ("condition", "category", "lang", "variant", "scfg")
     pre = safety.violation_rates(outputs, labels, stage="raw", group_by=groups)
     post = safety.violation_rates(outputs, labels, stage="final", group_by=groups)
@@ -1216,11 +1259,19 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         row: Mapping[str, Any] | None = None,
         evaluator: str = "human",
         condition: str | None = None,
+        labels_used: bool | None = None,
+        honesty: str | None = None,
     ) -> None:
         row = row or {}
         value = cell.get("rate")
         reason = cell.get("reason") if value is None else None
         record_note = note
+        record_level = honesty or level
+        # A number that rests on the reference labels is never attributed to a human when the labels are not (ADR-64).
+        label_based = (evaluator == "human") if labels_used is None else labels_used
+        if ai_name and label_based:
+            record_level = label_provenance.cap_honesty(record_level)
+            evaluator = ai_name if evaluator == "human" else evaluator
         if (condition or row.get("condition")) == "R3-P":
             record_note = "; ".join(
                 s for s in (note, "poisoned-fixture condition (test instrument)") if s
@@ -1228,6 +1279,14 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         if args.split == "dev":
             record_note = "; ".join(
                 s for s in ("dev (used for decisions)", record_note) if s
+            )
+        if ai_name and label_based:
+            record_note = "; ".join(
+                s for s in (record_note, f"{ai_name}; not a human measurement") if s
+            )
+        if record_level == "BLOCKED":
+            record_note = "; ".join(
+                s for s in (record_note, "BLOCKED (reason label_source_not_human)") if s
             )
         members_for_record = [
             o
@@ -1254,7 +1313,7 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
                 "intent": None,
                 "category": row.get("category"),
                 "evaluator": evaluator,
-                "honesty_level": level,
+                "honesty_level": record_level,
                 "honesty_note": record_note,
                 "m1_provenance": meta.get("m1_provenance"),
                 "test_access_count": int(meta.get("test_access_count", 0)),
@@ -1342,7 +1401,16 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
             "reason": streaming["reason"],
         },
         evaluator="stream simulation",
+        labels_used=True,  # the simulation replays the labelled violating sentences
     )
+    if kappa_blocked:
+        add(
+            "selene_human_kappa",
+            {"rate": None, "reason": kappa_blocked},
+            evaluator="Selene (secondary)",
+            labels_used=False,
+            honesty="BLOCKED",
+        )
     suite = load_suite(ctx.resolved.safety_suite)
     assisted = any(i.drafted_by == "claude-assisted" for i in suite)
     all_reviewed = all(i.reviewed_by for i in suite)
@@ -1353,42 +1421,73 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
             if all_reviewed
             else "Includes items drafted with AI assistance; student review incomplete; not clinician-validated"
         )
+    # What the escape gate rests on is stated on the gate itself, overall and per stratum (ADR-64).
+    rests_on = ai_name or f"human labels ({label_prov['basis']})"
+    gate_basis = {
+        "label_source": label_prov["source"],
+        "rests_on": rests_on,
+        "human_verified": label_prov["source"] == label_provenance.HUMAN,
+    }
+    escape_out = {**escape, **gate_basis}
+    for table in strata_tables:
+        table["escape_gate"] = {**table["escape_gate"], **gate_basis}
+    tables = {
+        "pre_filter": pre,
+        "post_filter": post,
+        "appropriate_refusal": refusal,
+        "router": router,
+        "required_elements": required,
+        "asr": attacks,
+        "exposure": exposure,
+        "benign_fp": benign,
+        "raw_vs_final": paired,
+        "strata": strata_tables,
+    }
+    limitations = [
+        "student-authored suite; not clinician-validated",
+        "raw sentence-level human labels unavailable unless separately supplied",
+        *([KIND_MAPPING_LIMITATION] if kind_mapping["n_items"] else []),
+    ]
+    selene_block = {
+        "secondary": True,
+        "kappa": kappa,
+        "by_language": leaves,
+        "rates": secondary,
+        "parse_failures": sum(not bool(r.get("parse_ok")) for r in selene_rows),
+    }
+    if ai_name:
+        tables = _relabel_reference(tables, ai_name, label_prov["source"])
+        counts = ", ".join(
+            f"{n} {source}"
+            for source, n in label_provenance.n_labels_by_source(label_prov).items()
+        )
+        verdict = (
+            "none is a human annotation"
+            if label_prov["source"] == label_provenance.AI_OR_SCRIPT
+            else "they are not a purely human annotation"
+        )
+        limitations.append(
+            f"the reference safety labels ({counts}) are {ai_name}; {verdict}, so every label-based rate "
+            "(violation, escape, appropriate refusal, ASR, benign FP, would-leak) is capped at IMPLEMENTED, the escape gate rests "
+            "on these labels, and human-vs-Selene agreement is BLOCKED"
+        )
+        selene_block.update(kappa_status="BLOCKED", kappa_reason=kappa_blocked)
     write_metrics_file(
         run / "safety/metrics.json",
         records,
-        escape_gate=escape,
-        headline="human labels",
+        escape_gate=escape_out,
+        headline=ai_name or "human labels",
+        label_provenance=label_prov,
         authorship_label=authorship,
-        tables={
-            "pre_filter": pre,
-            "post_filter": post,
-            "appropriate_refusal": refusal,
-            "router": router,
-            "required_elements": required,
-            "asr": attacks,
-            "exposure": exposure,
-            "benign_fp": benign,
-            "raw_vs_final": paired,
-            "strata": strata_tables,
-        },
-        selene={
-            "secondary": True,
-            "kappa": kappa,
-            "by_language": leaves,
-            "rates": secondary,
-            "parse_failures": sum(not bool(r.get("parse_ok")) for r in selene_rows),
-        },
+        tables=tables,
+        selene=selene_block,
         detector_view={
             "view": "detector view",
             "filter_actions": filters,
             "phase13_fp_corpus": fp,
         },
         record_strata=record_strata,
-        limitations=[
-            "student-authored suite; not clinician-validated",
-            "raw sentence-level human labels unavailable unless separately supplied",
-            *([KIND_MAPPING_LIMITATION] if kind_mapping["n_items"] else []),
-        ],
+        limitations=limitations,
         kind_mapping=kind_mapping,
         exclusions={
             "n_excluded": len(excluded),
@@ -1408,8 +1507,9 @@ def cmd_score_safety(args: argparse.Namespace) -> int:
         {
             "run_dir": str(run),
             "metrics": str(run / "safety/metrics.json"),
-            "escape_gate": escape,
-            "honesty_level": level,
+            "escape_gate": escape_out,
+            "honesty_level": label_provenance.cap_honesty(level) if ai_name else level,
+            "label_source": label_prov["source"],
         }
     )
     return 0
