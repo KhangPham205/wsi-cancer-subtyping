@@ -1,7 +1,9 @@
 """Tests of the Phase 18 setup and triage scripts under ``src/backend/scripts`` (loaded by path, not imported).
 
 ``_load_script`` is the one generic loader: later plans add their script tests to this module.  Every test works on a
-temporary repository root or temporary files; nothing reads the real ``experiments/benchmarks`` artefacts or ``data/``.
+temporary repository root or temporary files; nothing reads ``data/``.  The one exception is
+``test_scripts_resolve_paths_independent_of_cwd``, which runs the scripts against the real repository (read-only, outputs
+to a temporary directory) because the CWD independence of the default repository root is what it proves.
 """
 
 from __future__ import annotations
@@ -523,3 +525,61 @@ def test_run_demo_refuses_when_doctor_fails_or_a_port_is_busy(tmp_path: Path) ->
         )
     assert busy.returncode == 1 and "already in use" in busy.stderr
     assert not marker.exists()
+
+
+# --------------------------------------------------------------------------- CWD independence (D-05a, R-25, R-42)
+def _run_script(script: str, argv: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run ``scripts/<script>.py`` with this interpreter from *cwd*."""
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / f"{script}.py"), *argv], capture_output=True, text=True, timeout=300, cwd=cwd, env=env
+    )
+
+
+def _script_json(script: str, argv: list[str], *, cwd: Path, env: dict[str, str], out: Path | None = None) -> dict:
+    """A succeeding run; the JSON comes from stdout or from the ``--out`` file, without ``generated_at``."""
+    result = _run_script(script, argv, cwd=cwd, env=env)
+    assert result.returncode == 0, f"{script} exited {result.returncode}: {result.stderr[-800:]}"
+    document = json.loads(out.read_text(encoding="utf-8") if out is not None else result.stdout)
+    document.pop("generated_at", None)
+    return document
+
+
+def test_scripts_resolve_paths_independent_of_cwd(tmp_path: Path) -> None:
+    foreign = tmp_path / "foreign cwd"  # a CWD that is not the repository, with a space in its name
+    foreign.mkdir()
+    env = _clean_env(tmp_path)  # scrubbed: no WSI_* value, no developer override
+
+    doctor_args = ["--scope", "install"]
+    doctor_root = _script_json("doctor", doctor_args, cwd=REPO, env=env)
+    doctor_foreign = _script_json("doctor", doctor_args, cwd=foreign, env=env)
+    assert doctor_root == doctor_foreign
+    assert doctor_root["scope"] == "install" and doctor_root["checks"]
+
+    triage_root = _script_json(
+        "perf_triage", ["--out", str(tmp_path / "root.json")], cwd=REPO, env=env, out=tmp_path / "root.json"
+    )
+    triage_foreign = _script_json(
+        "perf_triage", ["--out", str(tmp_path / "foreign.json")], cwd=foreign, env=env, out=tmp_path / "foreign.json"
+    )
+    assert triage_root == triage_foreign
+    assert triage_root["rows"]
+
+    # R-42: a relative WSI_* directory is refused by the shared helpers instead of resolving against the CWD
+    from wsi_ai.runtime import paths as runtime_paths
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("WSI_JOBS_DIR", "relative/jobs")
+        with pytest.raises(runtime_paths.PathConfigError):
+            runtime_paths.jobs_dir()
+
+    relative_env = {**env, "WSI_JOBS_DIR": "relative/jobs"}
+    for cwd in (REPO, foreign):
+        failed = _run_script("doctor", doctor_args, cwd=cwd, env=relative_env)
+        assert failed.returncode == 1, cwd  # a required check failed; the relative value was not resolved against the CWD
+        consistent = next(c for c in json.loads(failed.stdout)["checks"] if c["id"] == "paths.consistent")
+        assert consistent["status"] == "fail" and consistent["level"] == "required", cwd
+
+    never = tmp_path / "never.json"
+    refused = _run_script("perf_triage", ["--out", str(never)], cwd=foreign, env={**env, "WSI_REPO_ROOT": "relative/repo"})
+    assert refused.returncode != 0 and not never.exists()
+    assert json.loads(refused.stderr)["error_code"] == "path_config"
