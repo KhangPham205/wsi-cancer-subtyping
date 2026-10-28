@@ -137,10 +137,10 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 39/48 plans; Waves 1-12 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); 17-04 dev-only closure next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (closed dev-only 2026-10-29: 40/48 plans; Waves 1-13 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); verification pending)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 4 (18-14) next, after 17-04)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 4 (18-14) next)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -985,7 +985,7 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
   `docs/phase17-report.md`, `systems_v1.json`) are DEFERRED with 17-41..17-48 and are not produced in v1. 17-04 closes
   the phase on development evidence only (dev labels AI/script-made, ADR-64); EVR-01..EVR-06 stay open at no level above
   IMPLEMENTED.*
-**Plans**: 39/48 plans executed (Waves 1-12 complete). De-scope 2026-10-28 (user-approved): 17-41..17-48 are DEFERRED (not run; no held-out access taken; the joint freeze 48fcac9 stays committed; marked `status: superseded`), and 17-04 is rescoped to a dev-only closure (Wave 13, next). Earlier: Wave 12 committed the joint freeze (48fcac9) with the user's approval and the ADR-63 rcfg change recorded. Wave 11 ran the dev safety campaign (parity 0/0, probe refused, poisoned scope clean); its labels are AI/script-made (ADR-64) and the router-lexicon defects were left as known limitations by user decision, so EVR-03/04 stay open. Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access.
+**Plans**: 40/48 plans executed (Waves 1-13 complete; Phase 17 closed dev-only 2026-10-29). De-scope 2026-10-28 (user-approved): 17-41..17-48 are DEFERRED (not run; no held-out access taken; the joint freeze 48fcac9 stays committed; marked `status: superseded`), and 17-04 is rescoped to a dev-only closure (Wave 13, complete 2026-10-29). Earlier: Wave 12 committed the joint freeze (48fcac9) with the user's approval and the ADR-63 rcfg change recorded. Wave 11 ran the dev safety campaign (parity 0/0, probe refused, poisoned scope clean); its labels are AI/script-made (ADR-64) and the router-lexicon defects were left as known limitations by user decision, so EVR-03/04 stay open. Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access.
 
 Plans:
 **Wave 1**
@@ -1065,7 +1065,7 @@ Plans:
 
 **Wave 13** *(blocked on Wave 12 completion)*
 
-- [ ] 17-04-PLAN.md — Dev-only Phase 17 closure: ADR-65..ADR-70 on committed dev evidence with the dev-only caveat, Key numbers (dev-measured rows only), docs with the deferrals, EVR traceability at no level above IMPLEMENTED, five suites vs baseline, met/deferred exit checklist (EVR-01..06)
+- [x] 17-04-PLAN.md — Dev-only Phase 17 closure: ADR-65..ADR-70 on committed dev evidence with the dev-only caveat, Key numbers (dev-measured rows only), docs with the deferrals, EVR traceability at no level above IMPLEMENTED, five suites vs baseline, met/deferred exit checklist (EVR-01..06)
 
 **Deferred 2026-10-28** *(user de-scope; held-out not run; `status: superseded`, not scheduled)*
 
@@ -1210,5 +1210,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 39/48 | In Progress (17-04 dev-only closure next; 8 held-out plans deferred 2026-10-28) | - |
+| 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress (14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
