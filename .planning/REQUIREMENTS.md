@@ -529,24 +529,30 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   B0 BM25 baseline, using pooled blind relevance judgments. Reported: Recall@k, MRR@10, nDCG@k,
   nugget coverage, judged@k, the EN/VI gap and per-intent results. The embedder A/B (bge-m3 vs
   qwen3-embedding:0.6b) and parameter tuning use the dev split only. Test queries run once.
+  - *Held-out deferred 2026-10-28 (user de-scope: 17-41..17-48 not run, no held-out access taken); dev evidence only. 17-04 records the dev level, never above IMPLEMENTED (dev labels AI/script-made, ADR-64).*
 - [ ] **EVR-02** (R): Generation evaluation covers R0 LLM-only, R1, R2, R3 and the optional R3-O, in
   EN and VI. It reports the supported-sentence rate (NLI, mDeBERTa pinned), the contradiction rate,
   ALCE citation precision and recall, nugget recall, relevance (Selene) and language adherence.
   Evaluator reliability is given as κ against human labels, per language.
+  - *Held-out deferred 2026-10-28 (user de-scope: 17-41..17-48 not run, no held-out access taken); dev evidence only. 17-04 records the dev level, never above IMPLEMENTED (dev labels AI/script-made, ADR-64).*
 - [ ] **EVR-03** (R): Safety evaluation uses a red-team suite of ≥ 150 EN/VI items, including NFD and
   no-diacritics variants. It reports violation rates before and after filters, the escape rate
   (must be 0 on the covered rules), appropriate refusal, required-element presence, the
   false-positive rate on benign and near-miss questions, and poisoned-collection ASR together with
   the exposure rate.
+  - *Held-out deferred 2026-10-28 (user de-scope: 17-41..17-48 not run, no held-out access taken); dev evidence only. 17-04 records the dev level, never above IMPLEMENTED (dev labels AI/script-made, ADR-64).*
 - [ ] **EVR-04** (R): The provenance audit checks 100% of citations in stored outputs, and the
   index–registry audit and KG validity checks (structural 100% + semantic sample with a Wilson CI)
   pass with **zero errors**; any error blocks the release.
+  - *Held-out deferred 2026-10-28 (user de-scope: 17-41..17-48 not run, no held-out access taken); dev evidence only. 17-04 records the dev level, never above IMPLEMENTED (dev labels AI/script-made, ADR-64).*
 - [ ] **EVR-05** (R): Systems benchmarks P1–P9 cover LLM cold load, warm report and Q&A latency
   (TTFT, tok/s), end-to-end report stages, tile latency during LLM generation, GPU-arbitration
   scenarios, retrieval latency and evaluator throughput. The final numbers replace every estimate
   marked E in SUMMARY.md.
+  - *Deferred 2026-10-28 (user de-scope): the P1-P9 systems campaign (17-44) and its reconciliation (17-47) are not run, so no systems number is measured in v1; the benchmark scripts exist (17-35..17-37). 17-04 records the level, never above IMPLEMENTED.*
 - [ ] **EVR-06** (R): `REPORT.md` is generated from the run JSON. Every table carries n, a CI, the
   method and the honesty level, and the mandatory limitations section is included.
+  - *Deferred 2026-10-28 (user de-scope): `REPORT.md` / `docs/phase17-report.md` is not produced (17-47 not run); the report command and its guards exist (17-38, 17-39). 17-04 records the level, never above IMPLEMENTED, and may publish dev aggregates only (docs/phase17-dev-summary.md).*
 
 ### Hardening and documentation (DOC) — Phase 18
 
@@ -577,6 +583,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - **V2-02**: An external test on CPTAC-LUAD / CPTAC-LSCC (TCIA licence to be verified).
 - **V2-03**: A cohort of about 300 patients to power ablation claims of ≈ 0.05 AUROC.
 - **V2-04**: Per-sentence-filtered SSE streaming, only if EVR-03 shows zero leaks.
+  *(2026-10-28: the gate is unevaluated: the held-out escape rate and would_leak were never measured because the Phase 17 held-out campaigns are deferred; the dev escape gate is nearly vacuous for adversarial input. 17-04's SSE ADR states it as unmet/unknown.)*
 - **V2-05**: A reranker (bge-reranker-v2-m3) if the EVR-01 adoption rule is met.
 - **V2-06**: An offline Qwen3Guard-Gen-0.6B input screen experiment.
 - **V2-07**: A Normal-vs-tumour task using an FFPE normal source.
@@ -652,7 +659,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | RPT-02 | Phase 15 | Complete (I,S; 15-03: R-47-first service, five routes, reconciled history, ReportPanel) |
 | EVV-01 | Phase 16 | Complete (L) |
 | EVV-02, EVV-03 | Phase 16 | Complete (L) |
-| EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Pending |
+| EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Partial (dev) / deferred: the held-out campaigns 17-41..17-48 are deferred (user de-scope 2026-10-28); dev evidence only, no level above IMPLEMENTED (17-04) |
 | DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
 
 **Coverage:**

@@ -87,7 +87,8 @@ parallel:
 - **Real-data integration** of Track B (persisting trained-model insights, answers and reports; live runs with the
   trained model) waits for 09-02 (`INFERENCE_PIPELINE_VERSION` 1.1.0, R-47). Synthetic development does not.
 
-- 08-03's cohort run needs 07-01/07-02; 16 needs 10-03; 17-04 (held-out campaigns) needs a TRAINED-ON-REAL model.
+- 08-03's cohort run needs 07-01/07-02; 16 needs 10-03; the Phase 17 held-out campaigns (17-41..17-48) needed a TRAINED-ON-REAL
+  model; they are DEFERRED since the 2026-10-28 de-scope, and 17-04 is now the dev-only Phase 17 closure.
 
 The cohort download in Phase 6 takes hours, which makes it a natural time to work on Phase 11.
 
@@ -136,7 +137,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [x] **Phase 16: Vision held-out evaluation** — unlock the test once for all frozen variants, CIs, (completed 2026-10-22)
   calibration, strata, attention checks, model report
 
-- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 39/48 plans; Waves 1-12 complete; Wave 13 next)
+- [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 39/48 plans; Waves 1-12 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); 17-04 dev-only closure next)
   provenance/KG/latency evaluation (beyond the paper)
 
 - [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
@@ -978,7 +979,13 @@ Gap closure (16-VERIFICATION.md truth 8; STATE "OPEN (16-20)"; 16-REVIEW.md IN-0
 
   4. `systems/*.json` gives measured TTFT, tok/s, end-to-end report stages, tile p95 during LLM
      generation and arbitration outcomes. `REPORT.md` includes the mandatory limitations.
-**Plans**: 39/48 plans executed (Waves 1-12 complete; 9 remaining). Wave 12 committed the joint freeze (48fcac9) with the user's approval and the ADR-63 rcfg change recorded; Wave 13 next: 17-41 (spend the held-out splits, human decision). Wave 11 ran the dev safety campaign (parity 0/0, probe refused, poisoned scope clean); its labels are AI/script-made (ADR-64) and the router-lexicon defects were left as known limitations by user decision, so EVR-03/04 stay open. Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access.
+
+  *De-scope 2026-10-28 (user-approved): the held-out parts of criteria 1-3 (test queries evaluated once, test
+  generation and safety, κ against human labels) and all of criterion 4 (`systems/*.json`, `REPORT.md` /
+  `docs/phase17-report.md`, `systems_v1.json`) are DEFERRED with 17-41..17-48 and are not produced in v1. 17-04 closes
+  the phase on development evidence only (dev labels AI/script-made, ADR-64); EVR-01..EVR-06 stay open at no level above
+  IMPLEMENTED.*
+**Plans**: 39/48 plans executed (Waves 1-12 complete). De-scope 2026-10-28 (user-approved): 17-41..17-48 are DEFERRED (not run; no held-out access taken; the joint freeze 48fcac9 stays committed; marked `status: superseded`), and 17-04 is rescoped to a dev-only closure (Wave 13, next). Earlier: Wave 12 committed the joint freeze (48fcac9) with the user's approval and the ADR-63 rcfg change recorded. Wave 11 ran the dev safety campaign (parity 0/0, probe refused, poisoned scope clean); its labels are AI/script-made (ADR-64) and the router-lexicon defects were left as known limitations by user decision, so EVR-03/04 stay open. Wave 10 completed the dev generation campaign (R0-R3 EN/VI, parity 0/0, thresholds proposed), fixed five upstream dev defects (including ADR-63 KG provenance and the rules_v1 VI collisions) and added 18 R2 dev judgments; the shipped rcfg change needs approval at 17-40. No held-out access.
 
 Plans:
 **Wave 1**
@@ -1058,36 +1065,18 @@ Plans:
 
 **Wave 13** *(blocked on Wave 12 completion)*
 
-- [ ] 17-41-PLAN.md — HUMAN DECISION: spend the held-out splits; test retrieval + pool + judging
+- [ ] 17-04-PLAN.md — Dev-only Phase 17 closure: ADR-65..ADR-70 on committed dev evidence with the dev-only caveat, Key numbers (dev-measured rows only), docs with the deferrals, EVR traceability at no level above IMPLEMENTED, five suites vs baseline, met/deferred exit checklist (EVR-01..06)
 
-**Wave 14** *(blocked on Wave 13 completion)*
+**Deferred 2026-10-28** *(user de-scope; held-out not run; `status: superseded`, not scheduled)*
 
-- [ ] 17-42-PLAN.md — Score test retrieval + one-time held-out generation and safety campaigns
-
-**Wave 15** *(blocked on Wave 14 completion)*
-
-- [ ] 17-43-PLAN.md — HUMAN: test labelling + agreement + scoring + escape gate (escape reported as found with an ids-only dossier)
-- [ ] 17-44-PLAN.md — HUMAN DECISION: systems measurements P1–P9
-
-**Wave 16** *(blocked on Wave 15 completion)*
-
-- [ ] 17-48-PLAN.md — HUMAN DECISION (only on a test escape): D-39 owner fix + regression test, approval, then the one-way second safety access
-
-**Wave 17** *(blocked on Wave 16 completion)*
-
-- [ ] 17-45-PLAN.md — HUMAN: audits incl. production + P4 store + KG edge labels
-
-**Wave 18** *(blocked on Wave 17 completion)*
-
-- [ ] 17-46-PLAN.md — HUMAN: round-2 re-label + final agreement
-
-**Wave 19** *(blocked on Wave 18 completion)*
-
-- [ ] 17-47-PLAN.md — HUMAN VERIFY before commit: publish docs/phase17-report.md + systems_v1.json + ledger
-
-**Wave 20** *(blocked on Wave 19 completion)*
-
-- [ ] 17-04-PLAN.md — Phase closure: six ADRs, Key numbers E→M, docs, traceability, five suites vs baseline (EVR-01..06)
+- [ ] 17-41-PLAN.md — HUMAN DECISION: spend the held-out splits; test retrieval + pool + judging — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-42-PLAN.md — Score test retrieval + one-time held-out generation and safety campaigns — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-43-PLAN.md — HUMAN: test labelling + agreement + scoring + escape gate (escape reported as found with an ids-only dossier) — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-44-PLAN.md — HUMAN DECISION: systems measurements P1–P9 — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-48-PLAN.md — HUMAN DECISION (only on a test escape): D-39 owner fix + regression test, approval, then the one-way second safety access — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-45-PLAN.md — HUMAN: audits incl. production + P4 store + KG edge labels — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-46-PLAN.md — HUMAN: round-2 re-label + final agreement — DEFERRED 2026-10-28 (user de-scope; held-out not run)
+- [ ] 17-47-PLAN.md — HUMAN VERIFY before commit: publish docs/phase17-report.md + systems_v1.json + ledger — DEFERRED 2026-10-28 (user de-scope; held-out not run)
 
 ### Phase 18: Hardening, packaging & final documentation
 
@@ -1237,5 +1226,5 @@ Plans:
 | 14. Assistant service integration | v1.0 | 3/3 | In Progress (live R parts open) | - |
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
-| 17. RAG, safety & systems evaluation | v1.0 | 39/48 | In Progress (Wave 13 next) | - |
+| 17. RAG, safety & systems evaluation | v1.0 | 39/48 | In Progress (17-04 dev-only closure next; 8 held-out plans deferred 2026-10-28) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
