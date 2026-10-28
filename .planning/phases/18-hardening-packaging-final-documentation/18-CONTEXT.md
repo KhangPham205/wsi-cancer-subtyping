@@ -2,7 +2,7 @@
 
 **Gathered:** 2026-09-28 (reviewed 2026-09-29) (reconciled 2026-09-29)
 **Status:** Ready for planning
-**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** DOC-01, DOC-02, DOC-03, DOC-04 · **Honesty target:** DOC-01 R (REAL-VERIFIED reproduction run and real-data profiling) · DOC-02 I · DOC-03 I · DOC-04 I+S · **Depends on:** Phase 16 (held-out vision results, updated model card), Phase 17 (RAG/safety/systems evaluation, `systems_v1.json`, `docs/phase17-report.md`, frozen config fingerprints). It also consumes artefacts of Phases 4–15 (listed in D-01). The cross-phase decisions R-25..R-40 (SUMMARY.md, 2026-09-29) apply to every script, test and document here and win over any older wording (D-05a).
+**Milestone:** v1.0 ClinicGraphRAG-WSI · **Requirements:** DOC-01, DOC-02, DOC-03, DOC-04 · **Honesty target:** DOC-01 R (REAL-VERIFIED reproduction run and real-data profiling) · DOC-02 I · DOC-03 I · DOC-04 I+S · **Depends on:** Phase 16 (held-out vision results, updated model card), Phase 17 (RAG/safety/systems evaluation, `systems_v1.json`, `docs/phase17-report.md`, frozen config fingerprints). It also consumes artefacts of Phases 4–15 (listed in D-01). The cross-phase decisions R-25..R-40 (SUMMARY.md, 2026-09-29) apply to every script, test and document here and win over any older wording (D-05a). **De-scope 2026-10-28 (user-approved; dated note, the text below is kept as history):** Phase 17 closes on development evidence only (17-04 rescoped; the held-out campaigns 17-41..17-48 are deferred), so `experiments/benchmarks/systems_v1.json`, `systems/*.json` and `docs/phase17-report.md` are not produced in v1; Phase 18 consumes the joint freeze (48fcac9) and the dev-only 17-04 SUMMARY instead. Phase 18 keeps 14 of its 23 remaining plans for an end-to-end course demo and the docs (18-14, 18-20, 18-21, 18-24, 18-27, 18-25, 18-26, 18-28, 18-29, 18-34, 18-30, 18-01, 18-32, 18-02) and defers 9 (18-15, 18-16 and 18-31 scripted clean-checkout reproduction; 18-17, 18-18, 18-33 and 18-19 lint gate and the gold.py U-7 decision; 18-22 and 18-23 profiling and fixes), marked `status: superseded` with a `deferred:` note. DOC-01 closes at I (scripts plus doctor), not R; the ruff gate is recorded non-gating. Future Phases 19 (core model) and 20 (dataset) are not yet planned. Where the text below names those artefacts or plans, it describes the original plan.
 **Reconciliation 2026-09-29:** applies SUMMARY R-41..R-51 from the cross-phase review (`.planning/reviews/2026-09-29-cross-phase/`, `18-REVIEWS.md`) and the now-existing 05- and 11-CONTEXT; these win over any older wording below. XR-06 (R-46): the reproduction checks the rebuilt index only through the public verifier/opener after publish; staged validation is internal to Phase 11's builder (D-24 R06). XR-13 (R-51): R05/R06 use Phase 11's exact `sources validate` + `sources verify` against `knowledge/sources.lock.yaml` and the `index build` directory flags, with read-only real raw inputs, temp normalized/index/`active.json` outputs, the cloned registry and lock, and no network; the former "UNVERIFIED Phase 11 CLI/env name" notes are replaced by 11-CONTEXT's exact names (D-01, D-22, D-24). R-42: every `WSI_*` directory value is absolute (D-05a).
 
 <domain>
@@ -76,8 +76,8 @@
     - the committed aggregate `docs/vision-heldout-report.md`;
     - `experiments/configs/paper_reference_values.yaml` (16 D-31: paper values with page numbers).
   - **Phase 17:**
-    - `experiments/benchmarks/systems_v1.json` and `experiments/runs/<run>/systems/*.json`;
-    - `docs/phase17-report.md`;
+    - `experiments/benchmarks/systems_v1.json` and `experiments/runs/<run>/systems/*.json`; *(deferred 2026-10-28: not produced in v1, 17-44/17-47 deferred)*
+    - `docs/phase17-report.md`; *(deferred 2026-10-28: not produced in v1, 17-47 deferred)*
     - the `rcfg_`/`gcfg_` fingerprints from `eval_rag.py freeze` (17 D-01);
     - the reconciled SUMMARY.md "Key numbers" (17 D-48).
 - **D-02 `experiments/configs/release_v1.yaml`:** (committed; schema `release/1`; IDs, digests and sha256 values only; no absolute paths; no TCGA barcodes):
@@ -601,7 +601,7 @@ SCRATCH="$(mktemp -d)"
 - **Objective:** Freeze the evaluated release, triage the measured bottlenecks, apply the hardening and ≤ 3 non-semantic fixes, package v1.0.0, and prove a clean-checkout reproduction on real artefacts.
 - **Requirements:** DOC-01 (R). It also keeps DOC-04 green.
 - **depends_on (R-37):**
-  - the evaluated inputs: 16-02 (evaluated cards, `REPORT.md`, `docs/vision-heldout-report.md`) and 17-04 (`systems_v1.json`, `docs/phase17-report.md`; the 17-01/17-02 freezes come before it);
+  - the evaluated inputs: 16-02 (evaluated cards, `REPORT.md`, `docs/vision-heldout-report.md`) and 17-04 (`systems_v1.json`, `docs/phase17-report.md`; the 17-01/17-02 freezes come before it); *(2026-10-28: 17-04 is the dev-only closure; `systems_v1.json` and `docs/phase17-report.md` are deferred and not produced in v1)*
   - the code it calls:
     - 04-01 (JSON hygiene test, health change);
     - 05-04 (`wsi_ai.runtime.{paths,gpu_lease}`: the R-25/R-42 path helper and `GpuLease`/`read_holder`; 05 D-01, D-41);

@@ -559,6 +559,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 - [ ] **DOC-01** (R): Measured bottlenecks are profiled and fixed. Setup is reproducible from a
   clean venv: extras, weights CLI, Ollama pulls with digests, dataset builder and downloader, index
   build and activate, model registration.
+  - *2026-10-28 de-scope (user-approved): v1 targets I for DOC-01 (setup scripted with bootstrap.sh, run_demo.sh, freeze_constraints.py and the doctor, plus the documented manual clean setup); the real-data profiling and fixes (18-22, 18-23) and the scripted clean-checkout reproduction (18-15, 18-16, 18-31) are deferred, so R is not claimed.*
 - [ ] **DOC-02** (I): Docs are updated: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-25+),
   `docs/DEV_GUIDE.md`, `docs/PLAN.md` (pointer), `docs/TODO.md`, `AGENTS.md` (test counts, new
   rules) and the README (acknowledgements, licences, honesty levels).
@@ -567,6 +568,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   deviations P1–P11, and limitations. It comes with a demo script.
 - [ ] **DOC-04** (I,S): All test suites are green, and the counts are recorded: wsi_ai, backend,
   experiments, vitest, Playwright.
+  - *2026-10-28 de-scope: the ruff F/B gate is recorded non-gating in v1 (the lint plans 18-17, 18-18, 18-19 and 18-33 are deferred); the test suites stay gating.*
 
 ## v2 Requirements (deferred; tracked, not in this roadmap)
 
@@ -660,7 +662,7 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | EVV-01 | Phase 16 | Complete (L) |
 | EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Partial (dev) / deferred: the held-out campaigns 17-41..17-48 are deferred (user de-scope 2026-10-28); dev evidence only, no level above IMPLEMENTED (17-04) |
-| DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending |
+| DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending (2026-10-28 de-scope: DOC-01 targets I; reproduction, profiling and lint deferred; the ruff gate is non-gating) |
 
 **Coverage:**
 - v1 requirements: 96 total

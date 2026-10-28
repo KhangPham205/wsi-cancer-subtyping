@@ -140,7 +140,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (in progress: 39/48 plans; Waves 1-12 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); 17-04 dev-only closure next)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; Wave 4 next)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 11/34 plans; Waves 1-3 done 2026-10-22/23; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 4 (18-14) next, after 17-04)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -1094,7 +1094,12 @@ Plans:
 
   3. `docs/v1-report.md` (Vietnamese) contains the paper-vs-ours table, honesty levels, deviations
      P1–P11, limitations and the demo script.
-**Plans**: 11/34 plans executed
+
+  *De-scope 2026-10-28 (user-approved; the repo's goal is an end-to-end course-project demo): criterion 1 is met as a
+  documented manual clean setup (DEV_GUIDE section 14: bootstrap.sh → doctor → run_demo.sh) at I; the scripted
+  clean-checkout reproduction (R), the profiling and performance fixes and the lint clean-up are DEFERRED, and the ruff
+  gate is recorded non-gating. DOC-01 closes at I.*
+**Plans**: 11/34 plans executed; 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
 
 Plans:
 **Wave 1**
@@ -1123,85 +1128,64 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 18-15-PLAN.md — reproduce_v1 STEPS, per-step environment table, R05/R06 (XR-13, XR-06)
+- [ ] 18-20-PLAN.md — [rag-build] install behind the legitimacy checkpoint, constraints file, XR-06 builder tests
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 18-16-PLAN.md — reproduce_v1 guards, R01-R12 runners, repro-run/1 record
+- [ ] 18-21-PLAN.md — release_v1.yaml: preview, user review, freeze (Phase 17 joint freeze, RAG locks 0)
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
-- [ ] 18-17-PLAN.md — Lint gate part 1: backend, vision, generation, retrieval
+- [ ] 18-24-PLAN.md — ARCHITECTURE v1.0 and docs-consistency tests (merges the dev-only 17-04 evaluation section)
+- [ ] 18-27-PLAN.md — Demo selection (U-3), demo block, rehearsal (may run alongside 18-24)
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
-- [ ] 18-18-PLAN.md — Lint gate part 2: knowledge package with values-unchanged re-pin and equivalence step
-- [ ] 18-33-PLAN.md — Lint gate part 3: experiments spikes and tests
+- [ ] 18-25-PLAN.md — DEV_GUIDE (15 sections, manual clean setup) and docs tests
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 18-19-PLAN.md — Gate entry check and the gold.py F821 decision (U-7)
+- [ ] 18-26-PLAN.md — DECISIONS: ADR-A, ADR-B (after ADR-70), R-01..R-52 coverage table
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
-- [ ] 18-20-PLAN.md — [rag-build] install behind the legitimacy checkpoint, constraints file, XR-06 builder tests
+- [ ] 18-28-PLAN.md — README, AGENTS, PLAN, TODO (U-4, deferred work, Phases 19/20 pointers) and docs tests
 
 **Wave 11** *(blocked on Wave 10 completion)*
 
-- [ ] 18-21-PLAN.md — release_v1.yaml: preview, user review, freeze, versions.py lint
+- [ ] 18-29-PLAN.md — Vietnamese v1 report part 1, snapshot, checker
 
 **Wave 12** *(blocked on Wave 11 completion)*
 
-- [ ] 18-22-PLAN.md — Real API latency, inference e2e and bottlenecks table
+- [ ] 18-34-PLAN.md — Vietnamese v1 report part 2 (sections 13, 14, 16, 17, appendices B and C)
 
 **Wave 13** *(blocked on Wave 12 completion)*
 
-- [ ] 18-23-PLAN.md — At most three user-approved performance fixes with D-04 evidence
+- [ ] 18-30-PLAN.md — docs/test-counts.json and the count-quote test (ruff gate non-gating deviation)
 
 **Wave 14** *(blocked on Wave 13 completion)*
 
-- [ ] 18-24-PLAN.md — ARCHITECTURE v1.0 and docs-consistency tests
-- [ ] 18-27-PLAN.md — Demo selection (U-3), demo block, rehearsal
+- [ ] 18-01-PLAN.md — DOC-01 closure at I: exit checklist, XR-06 builder tests, invariants, optional fresh-venv bootstrap
 
 **Wave 15** *(blocked on Wave 14 completion)*
 
-- [ ] 18-25-PLAN.md — DEV_GUIDE (15 sections) and docs tests
+- [ ] 18-32-PLAN.md — Report sections 12 and 15, final honesty levels, demo rehearsal check
 
 **Wave 16** *(blocked on Wave 15 completion)*
 
-- [ ] 18-26-PLAN.md — DECISIONS: ADR-A, ADR-B, R-01..R-52 coverage table
-
-**Wave 17** *(blocked on Wave 16 completion)*
-
-- [ ] 18-28-PLAN.md — README, AGENTS, PLAN, TODO (U-4) and docs tests
-
-**Wave 18** *(blocked on Wave 17 completion)*
-
-- [ ] 18-29-PLAN.md — Vietnamese v1 report part 1, snapshot, checker
-
-**Wave 19** *(blocked on Wave 18 completion)*
-
-- [ ] 18-34-PLAN.md — Vietnamese v1 report part 2 (sections 13, 14, 16, 17, appendices B and C)
-
-**Wave 20** *(blocked on Wave 19 completion)*
-
-- [ ] 18-30-PLAN.md — docs/test-counts.json and the count-quote test
-
-**Wave 21** *(blocked on Wave 20 completion)*
-
-- [ ] 18-31-PLAN.md — Clean-checkout reproduction (U-1)
-
-**Wave 22** *(blocked on Wave 21 completion)*
-
-- [ ] 18-01-PLAN.md — DOC-01 closure: exit checklist, XR-06/XR-13 re-check, invariants
-
-**Wave 23** *(blocked on Wave 22 completion)*
-
-- [ ] 18-32-PLAN.md — Report sections 12 and 15, final honesty levels, demo rehearsal check
-
-**Wave 24** *(blocked on Wave 23 completion)*
-
 - [ ] 18-02-PLAN.md — DOC-02/03/04 closure: U-2, final counts check, U-9, then U-5
+
+**Deferred 2026-10-28** *(user de-scope; not run in v1; `status: superseded`, not scheduled)*
+
+- [ ] 18-15-PLAN.md — reproduce_v1 STEPS, per-step environment table, R05/R06 (XR-13, XR-06) — DEFERRED 2026-10-28 (user de-scope; clean-checkout reproduction not run)
+- [ ] 18-16-PLAN.md — reproduce_v1 guards, R01-R12 runners, repro-run/1 record — DEFERRED 2026-10-28 (user de-scope; clean-checkout reproduction not run)
+- [ ] 18-31-PLAN.md — Clean-checkout reproduction (U-1) — DEFERRED 2026-10-28 (user de-scope; clean-checkout reproduction not run)
+- [ ] 18-17-PLAN.md — Lint gate part 1: backend, vision, generation, retrieval — DEFERRED 2026-10-28 (user de-scope; lint gate not run)
+- [ ] 18-18-PLAN.md — Lint gate part 2: knowledge package with values-unchanged re-pin and equivalence step — DEFERRED 2026-10-28 (user de-scope; lint gate not run)
+- [ ] 18-33-PLAN.md — Lint gate part 3: experiments spikes and tests — DEFERRED 2026-10-28 (user de-scope; lint gate not run)
+- [ ] 18-19-PLAN.md — Gate entry check and the gold.py F821 decision (U-7) — DEFERRED 2026-10-28 (user de-scope; lint gate and gold.py decision not run)
+- [ ] 18-22-PLAN.md — Real API latency, inference e2e and bottlenecks table — DEFERRED 2026-10-28 (user de-scope; profiling not run)
+- [ ] 18-23-PLAN.md — At most three user-approved performance fixes with D-04 evidence — DEFERRED 2026-10-28 (user de-scope; profiling not run)
 
 ## Progress
 
@@ -1227,4 +1211,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 39/48 | In Progress (17-04 dev-only closure next; 8 held-out plans deferred 2026-10-28) | - |
-| 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress|  |
+| 18. Hardening, packaging & final docs | v1.0 | 11/34 | In Progress (14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
