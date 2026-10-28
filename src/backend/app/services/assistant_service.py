@@ -121,7 +121,7 @@ PUBLIC_MESSAGES: dict[str, str] = {
 # fails that test loudly instead of silently forking ins_/ans_.
 # ---------------------------------------------------------------------------
 #: wsi_ai/retrieval/__init__.py: RETRIEVER_VERSION.
-_MIRRORED_RETRIEVER_VERSION = "graphrag-rrf-1.0.0"
+_MIRRORED_RETRIEVER_VERSION = "graphrag-rrf-1.0.1"
 #: wsi_ai/retrieval/config.py: RetrieverConfig defaults (asdict, sorted keys).
 _MIRRORED_RETRIEVER_CONFIG: dict[str, Any] = {
     "mode": "hybrid",
