@@ -140,7 +140,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (closed dev-only 2026-10-29: 40/48 plans; Waves 1-13 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); verification pending)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 17/34 plans; Waves 1-8 done 2026-10-22/23/29; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 9 (18-26) next)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 18/34 plans; Waves 1-9 done 2026-10-22/23/29; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 10 (18-28) next)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -1099,7 +1099,7 @@ Plans:
   documented manual clean setup (DEV_GUIDE section 14: bootstrap.sh → doctor → run_demo.sh) at I; the scripted
   clean-checkout reproduction (R), the profiling and performance fixes and the lint clean-up are DEFERRED, and the ruff
   gate is recorded non-gating. DOC-01 closes at I.*
-**Plans**: 17/34 plans executed; 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
+**Plans**: 18/34 plans executed; 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
 
 Plans:
 **Wave 1**
@@ -1145,7 +1145,7 @@ Plans:
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 18-26-PLAN.md — DECISIONS: ADR-A, ADR-B (after ADR-70), R-01..R-52 coverage table
+- [x] 18-26-PLAN.md — DECISIONS: ADR-A, ADR-B (after ADR-70), R-01..R-52 coverage table
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
@@ -1211,4 +1211,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
-| 18. Hardening, packaging & final docs | v1.0 | 17/34 | In Progress (Waves 4-8 done; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
+| 18. Hardening, packaging & final docs | v1.0 | 18/34 | In Progress (Waves 4-9 done; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
