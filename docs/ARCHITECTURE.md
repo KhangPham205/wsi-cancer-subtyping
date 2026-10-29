@@ -801,41 +801,71 @@ Worker (cpu lane): re-hash snapshot → R-47 re-check → freshness → overview
  PDF anchor; history lists newest-first (50 cap), delete removes row plus directory.
 ```
 
-## API contracts
+## 4. API contracts
 
-All under `/api`. Errors: `{error: {code, detail}}`, no internal paths.
+The API is local and unauthenticated (section 8). Every path in the table is mounted under `/api` (`app/main.py` includes
+the nine routers with that prefix). The table has exactly one row per `(method, path)` of `app.openapi()["paths"]`, with the
+FastAPI path pattern and the upper-case method, so `test_every_api_route_is_documented` fails when a route is added, renamed
+or removed without a row here.
 
-| Method | Path | Notes |
-|--------|------|-------|
-| GET | `/health`, `/slides`, `/slides/{id}` | Phase 1 |
-| GET | `/slides/{id}/slide.dzi`, `/slides/{id}/slide_files/{L}/{C}_{R}.jpeg` | Phase 1, ETag |
-| POST/GET | `/slides/{id}/tissue-mask[/{mask_id}[/overlay]]` | Phase 2 |
-| POST | `/slides/{id}/patches/preview`, `/slides/{id}/patches/extract` | Phase 2 |
-| GET | `/slides/{id}/patches/{extraction_id}/preview/{patch_id}` | Phase 2, JPEG |
-| GET | `/encoders` | Encoder specs + weight availability; Phase 8 adds `library`, `license_id`, `license_url`, `license_requires_acceptance`, `license_accepted`, `weights_size_bytes` |
-| GET | `/models` | Trusted checkpoints (synthetic fixtures hidden); Phase 7 adds the model-card summary fields (below); Phase 8 adds `ModelInfo.encoder_ids` (the checkpoint's encoder list, `[encoder_id]` for single-encoder models); Phase 9 adds `fusion`, `deployed`, `refit_note` and `calibration_note` (all optional; empty without a valid card) |
-| GET | `/slides/{id}/analysis-status` | Aggregate for the AI panel |
-| GET | `/slides/{id}/patch-extractions` | Saved manifests (`ready`/`stale`/`empty`) |
-| GET | `/slides/{id}/features`, `/slides/{id}/features/{feature_id}` | Caches / status; the status response carries `feature_ids`, `encoder_ids` and `caches` (request order) next to the part-0 `feature_id`, `encoder_id`, `cache`; a part of a composite job is also found by its own `feature_id` |
-| POST | `/slides/{id}/features/extract` | 200 cached · 202 queued/running. Phase 8: body takes `encoder_ids` (1 to 4, unique ids), mutually exclusive with `encoder_id` (both set: 422); unknown id 422 `unknown_encoder`; unavailable (weights missing or licence not accepted) 409 `encoder_unavailable`; one job for the missing parts under a composite dedup key |
-| POST | `/slides/{id}/predict` | 200 stored result · 202 job · 404 `model_unavailable` · 422 `incompatible_model`. Phase 9: a multi-encoder (dual-path) model is accepted and submits one `inference` job; the Phase 8 refusal is gone. A missing branch weight is 409 `encoder_unavailable` and a checksum or fingerprint mismatch 422 `incompatible_model`, both naming `part k (role)` and creating no job |
-| GET | `/inference/{inference_id}`, `/jobs/{job_id}` | Status/result; Phase 9: the result carries the nine optional 1.1.0 fields, the status response carries `feature_ids`, and a stored 1.0.0 result still validates |
-| GET | `/inference/{inference_id}/attention/summary`, `/heatmap.png`, `/attention/cells`, `/overview.jpg`, `/patches/{patch_index}/image` | Phase 10 explainability; each call checks freshness first (409 `stale_inference`, 409 `heatmap_unavailable`, 422 `invalid_heatmap_params`); `hm1-` ETags; images `private, max-age=3600`, JSON `private, no-cache`; parameters and codes in "Phase 10: explainability and the Screening tab" |
-| GET | `/inference/{inference_id}/screening`, `/models/{model_id}/card`, `/about/data` | Phase 10 screening payload (`sc1-`), model-card view (`mc1-`; 404 `model_card_not_found`, 409 `model_card_invalid`, 404 `model_unavailable`) and About data (no ETag) |
-| GET | `/assistant/safety-texts` | Phase 10 backend-owned safety texts v0, `lang` `en` or `vi`, `st1-` ETag, VI flagged UNVERIFIED; Phase 14 serves the merged `safety_texts.v1` + `assistant_ui.v1` sets through the same shape |
-| GET | `/assistant/status` | Phase 14 `assistant-status/1` (always 200, even disabled/degraded): LLM/embedder/index/GPU/queue snapshot, `can_generate`, D-38 `reasons`, backend-owned message with `admin_hint` only for `model_missing`; no host, port, path or PID |
-| GET | `/assistant/suggested-questions` | Phase 14 suggested questions in the locked paper order (`lang` `en` or `vi`) |
-| POST | `/inference/{inference_id}/insight` | Phase 14: 200 completed (cached) · 202 queued/running; router-terminal n/a; R-47 409 `inference_pipeline_stale`, 409 `synthetic_model_refused`, 404 `model_unavailable`; preflight 503s create no job |
-| GET | `/inference/{inference_id}/insight`, `/insights/{insight_id}` | Phase 14 insight read/poll; never generates |
-| POST | `/inference/{inference_id}/followups` | Phase 14: 200 router-terminal/cached · 202 job; 422 `question_empty`/`question_too_long`, 409 `conversation_limit_reached`/`turn_in_progress` |
-| GET | `/qa/{qa_id}`, `/inference/{inference_id}/conversation`, `/conversations/{id}` | Phase 14 Q&A poll and conversation reads (empty turns when none) |
-| DELETE | `/conversations/{conversation_id}` | Phase 14: 204 cascade · 409 `turn_in_progress` |
-| GET | `/evidence/{index_id}/chunks/{chunk_id}` | Phase 14 licence-aware evidence chunk (`lang`, `fixture` flag, `snippet_withheld`, translation notice only for VI) |
-| POST | `/inference/{inference_id}/reports` | Phase 15: 202 queued/running (cpu lane) · 200 completed dedup; 404 `inference_not_found`/`model_unavailable`, 409 `stale_inference`/`synthetic_model_refused`/`inference_pipeline_stale` (R-47, before any selection or write), 422 `invalid_report_selection`, 503 `assistant_disabled` |
-| GET | `/reports/{report_id}` | Phase 15 report row with reconciled status (failed/crashed/missing jobs fail; NULL-job rows left alone 60 s) |
-| GET | `/reports/{report_id}/pdf` | Phase 15 PDF attachment (`AI-Screening-Support-Report_<rep>.pdf`, private 1 h, nosniff); 409 `report_not_ready`, 404 `report_not_found` |
-| GET | `/inference/{inference_id}/reports[?lang=]` | Phase 15 newest-first history, capped at 50 (read-only for stale pipelines) |
-| DELETE | `/reports/{report_id}` | Phase 15: 204 removes row plus directory; 409 `report_busy` while rendering |
+- **Error body.** A handled error is `{"error": {"code", "detail"}}` with a stable `code` (the `WsiError` subclasses of
+  `app/errors.py`); an unhandled exception is a generic 500 `internal_error` with no stack trace. FastAPI's own request
+  validation keeps its default 422 body.
+- **Identifiers.** A path identifier that does not match its pattern (section 5) is answered 400, 404, 405 or 422, never 500
+  (`tests/test_route_id_validation.py` fuzzes every GET and DELETE path parameter).
+- **No paths, no barcodes.** No response body or header carries a filesystem path, a TCGA barcode or a GDC UUID; ids and
+  counts only (`tests/test_no_path_leaks.py` scans every GET route in the OpenAPI document, on a success pass and an error pass).
+- **Work routes.** A POST that starts work answers 200 when the result already exists and 202 with the job otherwise;
+  the UI polls the GET routes. Nothing here blocks tile serving: the heavy work runs in worker processes (section 1).
+
+| Method | Path | Purpose | Response / errors |
+|--------|------|---------|-------------------|
+| `GET` | `/api/health` | Liveness: OpenSlide version, slide count, installed backend version, data-directory flag; never a path | 200 `{status, openslide_version, slides_count, app_version, data_dir_ok}` |
+| `GET` | `/api/slides` | List the discovered slides (opaque `slide_id`, display name, size; TCGA names are redacted) | 200 list of `{slide_id, display_name, file_size_bytes, status}`; the listing is cached against the top-level data directory's modification time |
+| `GET` | `/api/slides/{slide_id}` | Metadata of one slide (level-0 size, levels, MPP, objective power, vendor, `file_size_bytes`, `dzi_url`) | 200; 404 `slide_not_found`, 422 `slide_unsupported`, 500 `slide_corrupted` |
+| `GET` | `/api/slides/{slide_id}/slide.dzi` | Deep Zoom descriptor for OpenSeadragon | 200 XML with `ETag`, `X-Slide-Version`, `Cache-Control: public, max-age=300, must-revalidate`; 304 on a matching `If-None-Match`; 404 `slide_not_found` |
+| `GET` | `/api/slides/{slide_id}/slide_files/{level}/{tile}.jpeg` | One Deep Zoom tile (`{tile}` is `<column>_<row>`), ICC to sRGB | 200 JPEG with the same cache headers; 304; 404 `invalid_tile_coordinate`, `tile_out_of_bounds`, `slide_not_found` |
+| `POST` | `/api/slides/{slide_id}/tissue-mask` | Generate (or return the cached) tissue mask for the slide; an empty body means the default detection parameters | 200 mask metadata with `mask_id`; 422 `invalid_processing_config`; 404 `slide_not_found` |
+| `GET` | `/api/slides/{slide_id}/tissue-mask/{mask_id}` | Metadata of a cached mask of this slide | 200; 404 `tissue_mask_not_found` (also when the mask belongs to another slide) |
+| `GET` | `/api/slides/{slide_id}/tissue-mask/{mask_id}/overlay` | The mask as a transparent PNG over the level-0 extent | 200 PNG with `X-Mask-Width`, `X-Mask-Height`, `X-Level0-Width`, `X-Level0-Height`; 404 `tissue_mask_not_found` |
+| `POST` | `/api/slides/{slide_id}/patches/preview` | Patch-grid preview for an extraction configuration, an optional ROI and an optional mask (metadata only, no pixels read) | 200 grid preview with `extraction_id` and counts; 422 `extraction_config_error`, `patch_count_limit_exceeded` |
+| `POST` | `/api/slides/{slide_id}/patches/extract` | Run the same extraction and persist `patches.h5` plus `patch_manifest.json` | 200 `{extraction_id, slide_id, patch_count, total_candidates, accepted_count, rejected_count, effective MPP, mpp_tolerance_applied}`; ids and counts only, never a path |
+| `GET` | `/api/slides/{slide_id}/patches/{extraction_id}/preview/{patch_id}` | One patch as a JPEG read from the slide with the persistent pipeline's logic | 200 JPEG with `X-Patch-*` geometry headers; 404 `patch_not_found` (the preview grids live in process memory and are lost on restart), `slide_not_found` |
+| `GET` | `/api/slides/{slide_id}/patch-extractions` | Saved manifests of the slide with their state (`ready`, `stale`, `empty`) | 200 list |
+| `GET` | `/api/encoders` | Encoder specs with weight availability and licence fields (`license_id`, `license_url`, `license_requires_acceptance`, `license_accepted`) | 200 list |
+| `GET` | `/api/models` | Trusted checkpoints of the local registry (synthetic fixtures hidden) with the model-card summary fields (`fusion`, `deployed`, `held_out_*`, calibration and scope notes) | 200 list, possibly empty |
+| `GET` | `/api/slides/{slide_id}/analysis-status` | Aggregate state for the AI panel: manifests, caches, results, active jobs | 200; 404 `slide_not_found` |
+| `GET` | `/api/slides/{slide_id}/features` | Feature caches of the slide | 200 list |
+| `POST` | `/api/slides/{slide_id}/features/extract` | Request feature extraction for one `encoder_id` or one to four `encoder_ids` (mutually exclusive); one job covers the missing parts | 200 all cached; 202 queued or running; 422 `unknown_encoder`, `invalid_patch_manifest` or a body error; 409 `encoder_unavailable`, `stale_patch_manifest`, `empty_patch_manifest`; 404 `patch_manifest_not_found` |
+| `GET` | `/api/slides/{slide_id}/features/{feature_id}` | Status of one cache, or of the composite job that owns it | 200 with `feature_ids`, `encoder_ids`, `caches`; 404 `feature_not_found` |
+| `POST` | `/api/slides/{slide_id}/predict` | Request a prediction for `{extraction_id, model_id}`; one `inference` job for the model's encoder parts | 200 stored result; 202 job; 404 `model_unavailable`, `patch_manifest_not_found`; 422 `incompatible_model`; 409 `encoder_unavailable` (the message names `part k (role)` for a multi-part model) |
+| `GET` | `/api/inference/{inference_id}` | Status and result of an inference (`result.json` fields, calibration fields, 1.1.0 fields) | 200; 404 `inference_not_found` |
+| `GET` | `/api/jobs/{job_id}` | State, stage and progress of a job | 200; 404 `job_not_found` |
+| `GET` | `/api/inference/{inference_id}/attention/summary` | `attention-summary/1`: grid, concentration statistics, top and bottom patches, legends | 200 JSON with `hm1-` ETag; 404 `inference_not_found`, `model_unavailable`; 409 `stale_inference`, `heatmap_unavailable`; 422 invalid parameter |
+| `GET` | `/api/inference/{inference_id}/heatmap.png` | Attention (or per-class contribution) heatmap as a 1 px per cell RGBA PNG | 200 PNG, `private, max-age=3600`; same errors; 422 `invalid_heatmap_params` |
+| `GET` | `/api/inference/{inference_id}/attention/cells` | `attention-cells/1` per-cell values for hover, gzipped in the route when accepted | 200 JSON, `Vary: Accept-Encoding`; same errors |
+| `GET` | `/api/inference/{inference_id}/overview.jpg` | Slide thumbnail, optionally with the heatmap burned in; synthetic results carry a server-side watermark | 200 JPEG, `private, max-age=3600`; same errors |
+| `GET` | `/api/inference/{inference_id}/patches/{patch_index}/image` | JPEG thumbnail of one patch of the persisted manifest | 200 JPEG; 404 `patch_not_found`; 409 `stale_inference` |
+| `GET` | `/api/inference/{inference_id}/screening` | `screening/1` payload: predicted class, confidence kind, scope text, card summary, heatmap availability | 200 JSON with `sc1-` ETag, `private, no-cache`; 404, 409 `stale_inference` |
+| `GET` | `/api/models/{model_id}/card` | `model-card-view/1`, the tolerant projection of the registered card (the raw card is never served) | 200 JSON with `mc1-` ETag; 404 `model_unavailable`, `model_card_not_found`; 409 `model_card_invalid` |
+| `GET` | `/api/about/data` | `about-data/1`: the TCGA acknowledgement and citation constants, served verbatim | 200 JSON, no ETag |
+| `GET` | `/api/assistant/safety-texts` | Backend-owned safety texts (merged `safety_texts` and `assistant_ui` sets) for `lang` `en` or `vi`, with the UNVERIFIED keys | 200 JSON with `st1-` ETag; 304 |
+| `GET` | `/api/assistant/status` | `assistant-status/1`: LLM, embedder, index, GPU and queue snapshot, `can_generate`, reasons; no host, port, path or PID | always 200, also when the assistant is disabled or degraded |
+| `GET` | `/api/assistant/suggested-questions` | Suggested follow-up questions in the locked order for `lang` | 200 list |
+| `POST` | `/api/inference/{inference_id}/insight` | Create (or reuse) the insight report of an inference for a language | 200 completed or cached; 202 job; 404 `inference_not_found`, `model_unavailable`; 409 `stale_inference`, `synthetic_model_refused`, `inference_pipeline_stale`; 503 `assistant_disabled`, `llm_*`, `index_unavailable`, `index_incompatible` (no job is created) |
+| `GET` | `/api/inference/{inference_id}/insight` | Read the insight of an inference for `language`; never generates | 200; 404 `insight_not_found` |
+| `GET` | `/api/insights/{insight_id}` | Read or poll one insight by id | 200; 404 `insight_not_found` |
+| `POST` | `/api/inference/{inference_id}/followups` | Ask a follow-up question: sanitise, route, then answer (router-terminal answers need no job) | 200 terminal or cached; 202 job; 422 `question_empty`, `question_too_long`; 409 `conversation_limit_reached`, `turn_in_progress`; the insight errors above |
+| `GET` | `/api/qa/{qa_id}` | Read or poll one question and answer turn | 200; 404 `qa_not_found` |
+| `GET` | `/api/inference/{inference_id}/conversation` | The conversation of an inference for `language` (empty turns when none) | 200 |
+| `GET` | `/api/conversations/{conversation_id}` | One conversation by id | 200; 404 `conversation_not_found` |
+| `DELETE` | `/api/conversations/{conversation_id}` | Delete a conversation and its turns | 204; 404 `conversation_not_found`; 409 `turn_in_progress` |
+| `GET` | `/api/evidence/{index_id}/chunks/{chunk_id}` | One licence-aware evidence chunk (`snippet_withheld` when the licence forbids display; translation notice only for `vi`) | 200; 404 `evidence_not_found` |
+| `POST` | `/api/inference/{inference_id}/reports` | Create a screening-support report (optional insight and Q&A selection); one `report_pdf` job on the cpu lane | 200 completed (deduplicated by `rep_`); 202 queued or running; 404 `inference_not_found`, `model_unavailable`; 409 `stale_inference`, `synthetic_model_refused`, `inference_pipeline_stale`; 422 `invalid_report_selection`; 503 `assistant_disabled` |
+| `GET` | `/api/inference/{inference_id}/reports` | Report history of an inference, newest first, capped at 50; optional `lang` filter | 200 list |
+| `GET` | `/api/reports/{report_id}` | One report row with its reconciled status | 200; 404 `report_not_found` |
+| `GET` | `/api/reports/{report_id}/pdf` | The PDF as an attachment (`AI-Screening-Support-Report_<report_id>.pdf`) | 200 `application/pdf`, `private, max-age=3600`, `nosniff`; 409 `report_not_ready`; 404 `report_not_found` |
+| `DELETE` | `/api/reports/{report_id}` | Delete a report row and its directory | 204; 404 `report_not_found`; 409 `report_busy` while rendering |
 
 ## On-disk artifacts (outside `src/`)
 

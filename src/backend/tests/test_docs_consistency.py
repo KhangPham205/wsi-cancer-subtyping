@@ -1,0 +1,182 @@
+"""DOC-02 (D-27, 18-24): the docs match the code, enforced by the backend suite.
+
+Torch-free.  The tests read only ``docs/*.md``, ``README.md``, ``AGENTS.md`` and ``experiments/README.md`` and the
+code they are compared with; never ``.planning/`` and never ``.env*``.  This module holds the shared helpers (the
+repository root, a markdown-table parser and a by-path script loader) and the first tests; later Phase 18 plans
+add their tests to the same file and reuse the helpers.
+
+* ``test_every_api_route_is_documented``: the set of ``(METHOD, path)`` of ``app.openapi()["paths"]`` equals the rows
+  of the ARCHITECTURE section 4 API table.  The OpenAPI document is the source, never ``app.routes``: the routers are
+  included with the prefix ``/api`` and the route list does not flatten them on this FastAPI version, so a walk over it
+  would see almost nothing and still pass (18-PATTERNS discrepancy 1; same reason as ``test_no_path_leaks.py``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+
+REPO = Path(__file__).resolve().parents[3]
+DOCS = REPO / "docs"
+ARCHITECTURE = DOCS / "ARCHITECTURE.md"
+WSI_AI = REPO / "src" / "ai" / "wsi_ai"
+SCRIPTS = REPO / "src" / "backend" / "scripts"
+
+#: The only methods an OpenAPI path item can carry that are operations (the rest are ``parameters`` and the like).
+HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+
+#: ``## 4. API contracts`` style heading of a numbered ARCHITECTURE section.
+_SECTION_HEADING = re.compile(r"^## (\d+)\. .*$", re.MULTILINE)
+_ANY_H2 = re.compile(r"^## .*$", re.MULTILINE)
+_TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
+
+
+# --------------------------------------------------------------------------- helpers
+@dataclass(frozen=True)
+class MarkdownTable:
+    """One pipe table: the header cells and the body rows, every cell stripped."""
+
+    header: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+def split_row(line: str) -> list[str]:
+    """Cells of one ``| a | b |`` row; a pipe inside backticks is not a separator."""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    cells: list[str] = []
+    current: list[str] = []
+    in_code = False
+    for char in body:
+        if char == "`":
+            in_code = not in_code
+        if char == "|" and not in_code:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    cells.append("".join(current).strip())
+    return cells
+
+
+def parse_md_tables(text: str) -> list[MarkdownTable]:
+    """Every pipe table of *text*, in order (a table is a header row, a separator row and the rows that follow)."""
+    lines = text.splitlines()
+    tables: list[MarkdownTable] = []
+    index = 0
+    while index < len(lines) - 1:
+        head, separator = lines[index], lines[index + 1]
+        if head.lstrip().startswith("|") and separator.lstrip().startswith("|"):
+            sep_cells = split_row(separator)
+            if sep_cells and all(_TABLE_SEPARATOR_CELL.match(cell) for cell in sep_cells):
+                rows: list[tuple[str, ...]] = []
+                cursor = index + 2
+                while cursor < len(lines) and lines[cursor].lstrip().startswith("|"):
+                    rows.append(tuple(split_row(lines[cursor])))
+                    cursor += 1
+                tables.append(MarkdownTable(tuple(split_row(head)), tuple(rows)))
+                index = cursor
+                continue
+        index += 1
+    return tables
+
+
+def numbered_section(text: str, number: int) -> str:
+    """The body of the ``## <number>. ...`` section of an ARCHITECTURE-style document (to the next ``## `` heading of any kind)."""
+    for match in _SECTION_HEADING.finditer(text):
+        if int(match.group(1)) == number:
+            following = _ANY_H2.search(text, match.end())
+            end = following.start() if following else len(text)
+            return text[match.end() : end]
+    raise AssertionError(f"no '## {number}. ' section found")
+
+
+def table_with_header(text: str, header: tuple[str, ...]) -> MarkdownTable:
+    """The one table of *text* whose header cells equal *header*."""
+    found = [table for table in parse_md_tables(text) if table.header == header]
+    assert len(found) == 1, f"expected exactly one table with header {header}, found {len(found)}"
+    return found[0]
+
+
+def strip_code(cell: str) -> str:
+    """A cell without its surrounding backticks."""
+    return cell.strip().strip("`").strip()
+
+
+def load_script(name: str) -> ModuleType:
+    """Import ``src/backend/scripts/<name>.py`` by path (the scripts directory is not a package)."""
+    path = SCRIPTS / f"{name}.py"
+    assert path.is_file(), f"no such script: src/backend/scripts/{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_docs_script_{name}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def architecture_text() -> str:
+    return ARCHITECTURE.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- routes
+API_TABLE_HEADER = ("Method", "Path", "Purpose", "Response / errors")
+
+
+def openapi_operations(app) -> set[tuple[str, str]]:
+    """``(METHOD, path)`` of every operation of ``app.openapi()["paths"]`` (the path keeps its ``/api`` prefix)."""
+    return {
+        (method.upper(), path)
+        for path, item in app.openapi()["paths"].items()
+        for method in item
+        if method in HTTP_METHODS
+    }
+
+
+def documented_operations() -> tuple[list[tuple[str, str]], list[str]]:
+    """The ``(METHOD, path)`` pairs of the section 4 API table in document order, plus the malformed-row messages."""
+    section = numbered_section(architecture_text(), 4)
+    table = table_with_header(section, API_TABLE_HEADER)
+    pairs: list[tuple[str, str]] = []
+    problems: list[str] = []
+    for row in table.rows:
+        if len(row) != len(API_TABLE_HEADER):
+            problems.append(f"row has {len(row)} cells, expected {len(API_TABLE_HEADER)}: {row[:2]}")
+            continue
+        method, path = strip_code(row[0]), strip_code(row[1])
+        if method != method.upper() or method.lower() not in HTTP_METHODS:
+            problems.append(f"method {method!r} is not an upper-case HTTP method")
+        if not path.startswith("/api/") or " " in path:
+            problems.append(f"path {path!r} is not one exact route path starting with /api/")
+        pairs.append((method, path))
+    return pairs, problems
+
+
+def test_openapi_inventory_is_not_blind(app) -> None:
+    """The comparison below is only meaningful when the OpenAPI document lists the whole API."""
+    operations = openapi_operations(app)
+    assert len(operations) >= 40, len(operations)
+    assert ("GET", "/api/health") in operations
+    assert ("POST", "/api/slides/{slide_id}/predict") in operations
+
+
+def test_every_api_route_is_documented(app) -> None:
+    pairs, problems = documented_operations()
+    assert not problems, "malformed API table rows:\n" + "\n".join(problems)
+    duplicates = sorted({pair for pair in pairs if pairs.count(pair) > 1})
+    assert not duplicates, f"routes listed more than once in the ARCHITECTURE API table: {duplicates}"
+    documented = set(pairs)
+    actual = openapi_operations(app)
+    missing = sorted(actual - documented)
+    stale = sorted(documented - actual)
+    assert not missing and not stale, (
+        "ARCHITECTURE section 4 API table and app.openapi() differ:\n"
+        f"  routes without a row: {missing}\n"
+        f"  rows without a route: {stale}"
+    )
+
