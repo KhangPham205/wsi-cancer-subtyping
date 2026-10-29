@@ -41,10 +41,14 @@ Levels are the ones reached, taken from the owning phase evidence in [`docs/TODO
 | Vietnamese medical review of UI and report texts | BLOCKED | UI-05: no native medical reviewer; all Vietnamese strings stay UNVERIFIED |
 | RAG, safety and systems evaluation | IMPLEMENTED | Phase 17, development split only; relevance and safety labels are AI/script-made, not human; held-out campaigns deferred; EVR-01..EVR-06 stay open |
 | Release freeze, packaging and demo rehearsal | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 18; frozen tree in `experiments/configs/release_v1.yaml` (ADR-72); the demo rehearsal record is mechanics only |
+| Documentation and test record (DOC-01..DOC-04) | IMPLEMENTED | Phase 18 final levels: DOC-01 I (R not reached: the scripted reproduction and the profiling were deferred on 2026-10-28, and the optional fresh-venv bootstrap was skipped by the user), DOC-02 I, DOC-03 I (the Vietnamese report passes its checker; the user's review U-9 is pending), DOC-04 I, partly met (counts recorded in `docs/test-counts.json`; two experiments tests fail on this host, see `docs/TODO.md`) |
 
-The documentation requirements DOC-01, DOC-03 and DOC-04 are pending, and DOC-02 (this README, `AGENTS.md`,
-`docs/PLAN.md` and `docs/TODO.md`) is finalised with them by plan 18-32 (see [`docs/TODO.md`](docs/TODO.md)). The clean-venv install from the constraints file has not been proven on a
-clean machine, and the scripted clean-checkout reproduction is deferred. Phases 19 (core model) and 20 (dataset)
+The documentation requirements reached their final v1 levels in plan 18-32 and none is rounded up: DOC-01 is at I (setup scripted with the
+bootstrap script and the doctor; R is not claimed), DOC-02 and DOC-03 are at I, and DOC-04 is at I and only partly met because the recorded
+`experiments` suite has two failing tests on this host (the counts are in `docs/test-counts.json`; the evidence pointers are in
+[`docs/TODO.md`](docs/TODO.md) and in Appendix B of the report). The clean-venv install from the constraints file has not been proven on a
+clean machine (the optional fresh-venv bootstrap was skipped), and the scripted clean-checkout reproduction is deferred. UI-05 stays
+BLOCKED (no native Vietnamese medical reviewer). Phases 19 (core model) and 20 (dataset)
 are future work that is not planned yet.
 
 ## Honesty levels
@@ -83,7 +87,7 @@ the Screening tab (heatmap, patches, insight, Q&A, report). If a model is missin
 - Reports: [baseline MIL](docs/phase7-report.md), [dual-path features](docs/phase8-report.md),
   [knowledge base](docs/phase11-report.md) and [corpus](docs/corpus/corpus_report_2026.10.0.md),
   [held-out vision evaluation](docs/vision-heldout-report.md), [Phase 17 dev summary](docs/phase17-dev-summary.md)
-- The final project report is [`docs/v1-report.md`](docs/v1-report.md) (Vietnamese; the first part was written by plan 18-29, sections 12 and 15 are completed by 18-32 and the rest by 18-34)
+- The final project report is [`docs/v1-report.md`](docs/v1-report.md) (Vietnamese; complete, with every number traced to its source by `experiments/check_report_sources.py`; the user's review U-9 is pending)
 - Agent entry point: [`AGENTS.md`](AGENTS.md)
 
 ## Acknowledgements & data

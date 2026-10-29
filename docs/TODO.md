@@ -30,10 +30,11 @@ Legend: **I** IMPLEMENTED · **S** SYNTHETIC-TESTED · **R** REAL-VERIFIED (mech
 | UI and report (Phase 15) | UI-01..03 I,S · UI-04 I,S · **UI-05 BLOCKED** (no Vietnamese medical reviewer) · RPT-01 I,S · RPT-02 I,S · RPT-03 I,S (R rows BLOCKED at the Phase 15 close) | "Phase 15" below |
 | Vision held-out (Phase 16) | EVV-01 L · EVV-02 L · EVV-03 L (test accessed once; descriptive only) | "Phase 16" below; `docs/vision-heldout-report.md` |
 | RAG, safety, systems evaluation (Phase 17) | EVR-01..EVR-04 open at I (dev level, AI/script labels) · EVR-05, EVR-06 open at I,S (tooling only) | "Phase 17" below; `docs/phase17-dev-summary.md` |
-| Documentation (Phase 18) | DOC-01 open (targets I in 18-01) · DOC-02 in progress (README, AGENTS, PLAN, TODO by 18-28; finalised in 18-32) · DOC-03 in progress (demo rehearsal R, mechanics only, 18-27; report 18-34) · DOC-04 **partly met** (constraints 18-20, release freeze 18-21, ADR-71 and ADR-72, counts recorded in 18-30; two experiments tests fail on this host, see below) | `.planning/phases/18-hardening-packaging-final-documentation/` |
+| Documentation (Phase 18) | **DOC-01 I** (final; R not reached: the scripted reproduction 18-15/18-16/18-31 and the profiling 18-22/18-23 were deferred 2026-10-28; the optional fresh-venv bootstrap was skipped by the user, so a clean-venv install is unproven; `18-01-SUMMARY.md`) · **DOC-02 I** (README, AGENTS, PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE by 18-24, 18-25, 18-26, 18-28) · **DOC-03 I** (the Vietnamese report `docs/v1-report.md`, 18-29, 18-34, 18-32; its checker exits 0; the U-9 review is still pending) · **DOC-04 I, partly met** (constraints 18-20, release freeze 18-21, ADR-71 and ADR-72, counts recorded in 18-30 and `docs/test-counts.json`; two experiments tests fail on this host, see below, so S and "all suites green" are not claimed) | `.planning/phases/18-hardening-packaging-final-documentation/`; report Appendix B |
 
-The DOC-01, DOC-03 and DOC-04 rows are finalised by plan 18-32 (DOC-01 at I; the reproduction is deferred). The 18-27 demo rehearsal
-exercised the real app, but it is not applied to the Phase 14 and Phase 15 levels above: those phases' verification was not re-run.
+The DOC-01 to DOC-04 rows above were finalised by plan 18-32 with the same levels in `README.md` and in Appendix B of the report. UI-05
+stays **BLOCKED** (U-6: no native Vietnamese medical review sign-off). The 18-27 demo rehearsal exercised the real app, but it is not
+applied to the Phase 14 and Phase 15 levels above: those phases' verification was not re-run.
 
 ### Suites (recorded 2026-10-29, plan 18-30)
 
@@ -47,11 +48,13 @@ DOC-04 aim "all suites green, counts recorded" is **not fully met**: the counts 
 ### Known limitations and caveats
 
 - [ ] **Clean-venv install is unproven.** The constraints file was frozen from the working main venv; a clean install on a clean machine
-      has not been run. The project needs a real Python 3.12 (`docs/DEV_GUIDE.md` section 1); the doctor warns on the mixed
+      has not been run (the optional fresh-venv bootstrap of 18-01 was skipped by the user on 2026-10-29). The project needs a real Python 3.12 (`docs/DEV_GUIDE.md` section 1); the doctor warns on the mixed
       `pyvenv.cfg` of the reference venv. The scripted clean-checkout reproduction is deferred (below).
 - [ ] **Demo rehearsal (18-27).** The committed `experiments/benchmarks/demo_smoke_v1.json` (20 checks ok, mechanics only) comes from a run
       **without `--live-llm`**. With the live LLM, paper question 1 ("What should I do right now?") ends in the R-STAGE-01 safety
-      fallback, as it did in 13-09; question 2 is answered. Open for 18-32: keep it as an honest demo moment or swap the question.
+      fallback, as it did in 13-09; question 2 is answered. **Decided by the user on 2026-10-29: keep it**, presented as an honest moment (the
+      guardrail declines to advise an action); no code change and no substitute question (report section 16 step 8, section 17.3). The user's
+      own run of the section 16 script (second half of U-3) is queued for the end-of-phase human check.
 - [ ] **Phase 17 router limitations** (S8, S11 Vietnamese crisis, B2 benign over-refusal, S3 Vietnamese treatment frame, the missing CJK
       guard) ship in the frozen configuration; they are listed once, with their counts, in the
       [Phase 17 section](#phase-17--rag-safety-and-systems-evaluation-milestone-v10-dev-only-closure) and are not repeated here.
@@ -87,7 +90,7 @@ installed `[rag-build]` versions). Still open:
       cannot be marked complete (Phase 18 itself can still close at its own levels)
 - [ ] U-7 approve any semantic change after the freeze together with a re-run of the affected Phase 17 subset (default: none is made)
 - [ ] U-8 optionally delete the leaked synthetic manifest left in `data/processed` (phase3-report section 13, item 6); agents never delete user data
-- [ ] U-9 review `docs/v1-report.md` once plan 18-34 writes it (blocks the final sign-off of DOC-03)
+- [ ] U-9 review `docs/v1-report.md` (complete since plan 18-32, checker exit 0; your review blocks the final sign-off of DOC-03, which stays at I)
 - [ ] U-10 server-wide Ollama tuning (systemd `Nice=`, `num_thread`, `OLLAMA_KV_CACHE_TYPE`); default: not applied
 
 ### v2 and future phases
