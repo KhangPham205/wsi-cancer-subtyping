@@ -999,6 +999,48 @@ cd src/backend
   --weights-dir ../../data/models/encoders
 ```
 
+## 14. Clean setup (manual)
+
+A short, manual path from a fresh checkout to a running demo on a Linux machine of the reference class (Python 3.12,
+Node 18 or newer, libopenslide, an NVIDIA GPU, a local Ollama). Every step is a shipped script or a named user action; there
+is no other step. `$REPO` is the repository root (`REPO="$(git rev-parse --show-toplevel)"`); quote it, because a
+checkout path may contain spaces.
+
+1. **Provide a real Python 3.12 interpreter**, for example `uv python install 3.12` or the distribution's `python3.12`
+   package (section 1, "Python 3.12"). The `src/backend/.venv` this step builds is the only environment the app needs.
+2. **Install the project** with the bootstrap script. Preview it first: `--dry-run` prints every command and runs none.
+
+   ```bash
+   cd "$REPO"
+   bash scripts/bootstrap.sh --python <path to python3.12> --dry-run
+   bash scripts/bootstrap.sh --python <path to python3.12> --with-frontend
+   ```
+
+   It creates `src/backend/.venv`, installs `src/ai` and `src/backend[dev]` (editable) under
+   `-c requirements/constraints-linux-py312.txt`, runs `npm ci` with `--with-frontend`, and ends with
+   `doctor.py --scope install`. It installs packages only: it never downloads weights, models or data (section 2).
+3. **User actions the script does not do** (each is documented once, and the doctor reports any that is missing):
+   - the encoder weights, with the licence acceptance made by the user only (section 4);
+   - the two Ollama pulls, `qwen2.5:7b-instruct-q4_K_M` and `bge-m3:567m`, digests verified by the doctor (section 5);
+   - the knowledge index, built and activated (section 6);
+   - the registered model and, for the demo, the slides of the cohort (sections 7 and 8).
+4. **Check the runtime** with the doctor; the demo launcher refuses to start unless this exits 0:
+
+   ```bash
+   "$REPO/src/backend/.venv/bin/python" "$REPO/src/backend/scripts/doctor.py" --scope runtime
+   ```
+
+5. **Start the demo** with the launcher (loopback only: the API on `127.0.0.1:8000`, the UI on `127.0.0.1:4173`):
+
+   ```bash
+   bash scripts/run_demo.sh
+   ```
+
+What this section does not claim. The scripted clean-checkout reproduction (`reproduce_v1.py`, steps R01 to R12 and a
+`repro_v1.json` record; plans 18-15, 18-16 and 18-31) was deferred on 2026-10-28 and does not exist in v1, so no step
+duration or download size is measured here. A clean-venv install from the constraints file has not been proven on this host:
+the file was frozen from the working main venv, and the optional evidence run belongs to plan 18-01.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |

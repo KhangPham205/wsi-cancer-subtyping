@@ -16,6 +16,11 @@ encoder, or model code here.
 > stays locked until the single unlock of Phase 16, whose written procedure is the "Phase 16 held-out evaluation"
 > section below (code implemented and tested on synthetic fixtures; no real held-out result exists yet).
 
+> **v1 clean setup.** The manual path from a fresh checkout to a running demo (`scripts/bootstrap.sh`, then the runtime
+> doctor, then `scripts/run_demo.sh`) is section 14 of [`docs/DEV_GUIDE.md`](../docs/DEV_GUIDE.md#14-clean-setup-manual).
+> The scripted clean-checkout reproduction is deferred (2026-10-28) and does not exist in v1. Run the commands below from
+> the repository root with the shared backend venv, as the runbooks say.
+
 ## Layout
 
 | Path | Purpose |

@@ -221,3 +221,52 @@ def test_architecture_lists_every_wsi_ai_package() -> None:
     for row in table.rows:
         assert len(row) == len(PACKAGE_TABLE_HEADER), row
         assert row[1] in {"no", "yes", "mixed", "lazy"}, f"torch column of {row[0]} must be no, yes, mixed or lazy"
+
+
+# --------------------------------------------------------------------------- DEV_GUIDE (18-25)
+DEV_GUIDE = DOCS / "DEV_GUIDE.md"
+BOOTSTRAP_SH = REPO / "scripts" / "bootstrap.sh"
+RUN_DEMO_SH = REPO / "scripts" / "run_demo.sh"
+DOCTOR_PY = SCRIPTS / "doctor.py"
+
+_FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
+
+
+def dev_guide_text() -> str:
+    return DEV_GUIDE.read_text(encoding="utf-8")
+
+
+def test_dev_guide_clean_setup_uses_shipped_scripts() -> None:
+    """Section 14 is a manual path built only from shipped scripts, in the order bootstrap, doctor, demo (D-27, D-29).
+
+    The scripted clean-checkout reproduction (``reproduce_v1``) is deferred (2026-10-28), so the guide cannot
+    be checked against its step list; this test keeps the manual sequence from drifting from the scripts instead:
+    the section names the three scripts in order, the runtime doctor sits between bootstrap and the demo launcher,
+    each named script exists, and every ``--flag`` written on a line that names a script is a flag of that script.
+    """
+    for script in (BOOTSTRAP_SH, DOCTOR_PY, RUN_DEMO_SH):
+        assert script.is_file(), f"section 14 names {script.relative_to(REPO)} but the file does not exist"
+    section = numbered_section(dev_guide_text(), 14)
+
+    positions = {name: section.find(name) for name in ("scripts/bootstrap.sh", "doctor.py", "scripts/run_demo.sh")}
+    assert all(position >= 0 for position in positions.values()), f"section 14 must name all three scripts: {positions}"
+    assert positions["scripts/bootstrap.sh"] < positions["doctor.py"] < positions["scripts/run_demo.sh"], (
+        f"section 14 must name bootstrap.sh, doctor.py and run_demo.sh in that order: {positions}"
+    )
+    runtime_match = re.search(r"doctor\.py[\"']?\s+--scope runtime", section)
+    runtime_doctor = runtime_match.start() if runtime_match else -1
+    assert positions["scripts/bootstrap.sh"] < runtime_doctor < positions["scripts/run_demo.sh"], (
+        "section 14 must run 'doctor.py --scope runtime' after bootstrap.sh and before run_demo.sh"
+    )
+
+    sources = {
+        "scripts/bootstrap.sh": BOOTSTRAP_SH.read_text(encoding="utf-8"),
+        "doctor.py": DOCTOR_PY.read_text(encoding="utf-8"),
+        "scripts/run_demo.sh": RUN_DEMO_SH.read_text(encoding="utf-8"),
+    }
+    unknown: list[str] = []
+    for line in section.splitlines():
+        for name, source in sources.items():
+            if name in line:
+                unknown.extend(f"{name} {flag}" for flag in _FLAG.findall(line) if flag not in source)
+    assert not unknown, f"section 14 writes flags the scripts do not define: {unknown}"
