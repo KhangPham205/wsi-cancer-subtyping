@@ -43,9 +43,17 @@ from wsi_ai.tasks.splits import load_cv_split
 import analyze_cv
 import cv_common
 import run_ablation
+from split_rederivation_staging import stage_real_split_rederivations
 
 REPO = Path(__file__).resolve().parents[2]
 REAL_CONFIG = REPO / "experiments" / "configs" / "ablation_table5.yaml"
+# The CV split files were re-frozen after the 2026-10-26 re-acquisition (c5cb694, ADR-73): the committed config carries
+# the re-derived shas, and each stands in for its original pin only through the recomputed proof
+# (cv_common.rederived_original_split_sha).
+REDERIVED_CV_SPLIT_SHA256 = "59a3ca3d31738fb9fcbcd6113fc658bf89cb727d809884eb4e8a7249ff0feb32"
+REDERIVED_PATIENT_SPLIT_SHA256 = "bf709b0bb3dede3d19117b30be198f3dbb889b45886ab7dc41cbc286a41de484"
+ORIGINAL_CV_SPLIT_SHA256 = "f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5"
+ORIGINAL_PATIENT_SPLIT_SHA256 = "8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020"
 
 
 @pytest.fixture
@@ -115,9 +123,9 @@ def test_real_ablation_config_is_pinned_and_materialises():
     assert cfg["provenance"] == "trained_on_labeled_data" and cfg["test_policy"] == "locked"
     assert cfg["variants"]["V6"] == {"enabled": False} and "learning_rate" not in cfg["training"] and "device" not in cfg["training"]
     assert cfg["sensitivity"]["patient_grouped"]["variants"] == ["V0", "V4"]
-    # pinned by 09-23 (frozen patient-grouped sensitivity split, cv_split_patient_v1.json)
-    assert cfg["sensitivity"]["patient_grouped"]["split_sha256"] == "8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020"
-    assert cfg["cv"]["split_sha256"] == "f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5"
+    # pinned by 09-23 (frozen patient-grouped sensitivity split), re-derived 2026-10-26 (c5cb694, ADR-73)
+    assert cfg["sensitivity"]["patient_grouped"]["split_sha256"] == REDERIVED_PATIENT_SPLIT_SHA256
+    assert cfg["cv"]["split_sha256"] == REDERIVED_CV_SPLIT_SHA256
     assert cfg["reference_runs"]["v0_cv"] == "../runs/20261015-2325_cv_v0_1d848a6d"
     assert cfg["v0_reference"]["model_id"] == "tcga_nsclc_v0_abmil_resnet50trunc_v1" and cfg["budget"]["max_projected_hours"] == 36
     # the pins name the committed protocol and shared-hparams files (a protocol v4 or an edit must update them)
@@ -133,6 +141,24 @@ def test_real_ablation_config_is_pinned_and_materialises():
         materialised = run_ablation.materialise_variant_config(cfg, variant, device="cuda")
         assert materialised["model"] == defaults["model"]
         assert {k: v for k, v in materialised["training"].items() if k != "device"} == defaults["training"]
+
+
+def test_real_ablation_split_pins_are_proven_rederivations():
+    """Each re-derived pin of the committed config stands in for its original only through the recomputed proof."""
+    protocol = yaml.safe_load((REPO / "experiments" / "configs" / "eval_protocol.yaml").read_text(encoding="utf-8"))
+    task_id = protocol["task_id"]
+    if not stage_real_split_rederivations(task_id):
+        pytest.skip(
+            "the git-ignored split re-derivation record is absent (a fresh clone without the data tree); the config-literal "
+            "pins are still checked by test_real_ablation_config_is_pinned_and_materialises"
+        )
+    cfg = run_ablation.load_ablation_config(REAL_CONFIG)
+    assert cfg["cv"]["split_sha256"] == REDERIVED_CV_SPLIT_SHA256
+    assert cfg["sensitivity"]["patient_grouped"]["split_sha256"] == REDERIVED_PATIENT_SPLIT_SHA256
+    assert cv_common.rederived_original_split_sha(task_id, REDERIVED_CV_SPLIT_SHA256) == ORIGINAL_CV_SPLIT_SHA256
+    assert cv_common.rederived_original_split_sha(task_id, REDERIVED_PATIENT_SPLIT_SHA256) == ORIGINAL_PATIENT_SPLIT_SHA256
+    assert ORIGINAL_CV_SPLIT_SHA256 == protocol["amendments"][0]["cv_split_sha256"]
+    assert cv_common.rederived_original_split_sha(task_id, "0" * 64) is None
 
 
 def test_load_ablation_config_refuses_bad_files(world, capsys):
