@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -600,6 +601,18 @@ def test_normalize_skip_reason_never_raises_on_leftover_absolute_paths() -> None
     roots = collector.normalizing_roots(REPO_ROOT)
     assert collector.normalize_skip_reason(f"{REPO_ROOT}/a/b.py:3 and /usr/bin/python3 and /etc/x/y", roots) == "$REPO/a/b.py:3 and [path] and [path]"
     assert collector.normalize_skip_reason("", roots) == ""
+
+
+def test_normalize_skip_reason_drops_artifact_file_extension_tokens() -> None:
+    """18-30: the 18-03 hygiene scan (experiments spikelib) rejects a key with an artifact token such as ``.svs``, so no key keeps one."""
+    roots = collector.normalizing_roots(REPO_ROOT)
+    assert collector.normalize_skip_reason("No genuine .svs file in /usr/data/raw", roots) == "No genuine svs file in [path]"
+    assert collector.normalize_skip_reason("needs a real .svs and encoder weights", roots) == "needs a real svs and encoder weights"
+    artifact = re.compile(r"\.(?:svs|tif|tiff|csv|h5|pt|safetensors|part)(?![A-Za-z0-9_])", re.IGNORECASE)
+    for text in ("cache.h5 and weights.pt and slide.TIFF missing", "partial .part file", "labels.csv absent", "plain text, no token"):
+        assert not artifact.search(collector.normalize_skip_reason(text, roots)), text
+    assert collector.normalize_skip_reason("plain text, no token", roots) == "plain text, no token"
+    assert collector.normalize_skip_reason("see .gitignore and v1.0 notes", roots) == "see .gitignore and v1.0 notes"
 
 
 def test_machine_info_has_hardware_names_only(tmp_path: Path) -> None:
