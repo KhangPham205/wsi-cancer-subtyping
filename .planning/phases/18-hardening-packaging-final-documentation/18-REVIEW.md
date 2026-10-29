@@ -1,323 +1,166 @@
 ---
 phase: 18-hardening-packaging-final-documentation
-reviewed: 2026-10-29T00:00:00Z
+reviewed: 2026-10-30T00:00:00Z
 depth: standard
-files_reviewed: 47
+files_reviewed: 8
 files_reviewed_list:
-  - experiments/benchmarks/benchmark_inference_e2e.py
-  - experiments/check_report_sources.py
-  - experiments/eval_rag_cmds/freeze.py
-  - experiments/eval_rag_cmds/retrieval.py
-  - experiments/tests/test_benchmark_inference_e2e.py
-  - experiments/tests/test_benchmark_json_hygiene.py
-  - experiments/tests/test_check_report_sources.py
-  - scripts/bootstrap.sh
-  - scripts/run_demo.sh
-  - src/ai/pyproject.toml
-  - src/ai/tests/conftest.py
-  - src/ai/tests/test_committed_json.py
-  - src/ai/tests/test_eval_rag_live_fingerprints.py
-  - src/ai/tests/test_maintenance.py
-  - src/ai/tests/test_real_state_guard_sidecars.py
-  - src/ai/tests/test_release.py
-  - src/ai/tests/test_report_sources.py
-  - src/ai/tests/test_version_identity_invariance.py
-  - src/ai/wsi_ai/committed_json.py
-  - src/ai/wsi_ai/evaluation/rag_run.py
-  - src/ai/wsi_ai/evaluation/report_sources.py
-  - src/ai/wsi_ai/__init__.py
-  - src/ai/wsi_ai/maintenance.py
-  - src/ai/wsi_ai/release.py
-  - src/backend/app/api/routes/slides.py
-  - src/backend/app/main.py
-  - src/backend/app/schemas/slides.py
-  - src/backend/app/services/assistant_service.py
-  - src/backend/app/services/slide_registry.py
-  - src/backend/pyproject.toml
-  - src/backend/scripts/collect_test_counts.py
   - src/backend/scripts/demo_smoke.py
-  - src/backend/scripts/doctor.py
-  - src/backend/scripts/freeze_constraints.py
-  - src/backend/scripts/perf_triage.py
-  - src/backend/scripts/profile_api.py
-  - src/backend/tests/test_api_slides.py
-  - src/backend/tests/test_collect_test_counts.py
+  - scripts/run_demo.sh
   - src/backend/tests/test_demo_smoke.py
-  - src/backend/tests/test_docs_consistency.py
-  - src/backend/tests/test_doctor.py
-  - src/backend/tests/test_no_path_leaks.py
-  - src/backend/tests/test_profile_api.py
-  - src/backend/tests/test_registry.py
-  - src/backend/tests/test_route_id_validation.py
   - src/backend/tests/test_setup_scripts.py
-  - src/frontend/src/services/api.ts
+  - experiments/tests/split_rederivation_staging.py
+  - experiments/tests/test_split_rederivation.py
+  - experiments/tests/test_ablation.py
+  - experiments/tests/test_evaluate_test.py
 findings:
-  critical: 1
-  warning: 8
-  info: 6
-  total: 15
+  critical: 0
+  warning: 5
+  info: 3
+  total: 8
 status: issues_found
 ---
 
-# Phase 18: Code Review Report
+# Phase 18: Code Review Report (re-review after 18-35 and 18-36)
 
-**Reviewed:** 2026-10-29
+**Reviewed:** 2026-10-30
 **Depth:** standard
-**Files Reviewed:** 47
+**Files Reviewed:** 8
 **Status:** issues_found
 
 ## Summary
 
-Scope was the Phase 18 delta (diff base `a3f1ff9^`), not unrelated Phase 14/15/17 code that happens to share a file.
-`assistant_service.py`, most of `retrieval.py`/`freeze.py` and most of `main.py` are Phase 14/15/17 code. The only
-Phase 18 changes in them are the 18-21 `rcfg_identity` / `tuned_retriever_config` refactor (behaviour-preserving, checked
-line by line against the removed code) and the 18-07 version wiring in `main.py`. `assistant_service.py` has no Phase 18
-change at all; its one in-range edit is the Phase 17 `graphrag-rrf-1.0.1` mirror.
+Scope: `git diff d6627a9..HEAD` over the eight files (18-35 split-pin tests through `cv_common.rederived_original_split_sha`;
+18-36 `demo_smoke.py guard` and the live check in `run_demo.sh`). No blocker found. Answers to the four focus questions:
 
-The new library code (`committed_json.py`, `release.py`, `maintenance.py`, `report_sources.py`) is generally careful:
-atomic writes, argv-only subprocesses, path-leak-free messages and containment checks on the destructive paths. The
-destructive path of `maintenance.prune-tmp --apply` holds up (symlink refusal, strict parent equality, re-check before
-removal). I ran two targeted tests (`test_frozen_tree_matches_release`, `test_default_patterns_match_the_real_tracked_tree`);
-both pass.
-
-The main concern is the R-32 "demo can never show test doubles as real" guard in `run_demo.sh`. It is built on a doctor that
-deliberately ignores `src/backend/.env`, which is the file the demo API actually reads. The remaining findings are
-robustness gaps in the operator scripts. Nothing here is user-decided, so none of the excluded items (ruff_gate non-gating,
-the two split-pin host failures, the engine.py exemption) are reported.
-
-## Critical Issues
-
-### CR-01: `run_demo.sh` R-32 gate cannot see test doubles set in `src/backend/.env`
-
-**File:** `scripts/run_demo.sh:123` (and `src/backend/scripts/doctor.py:429-435, 971-988`)
-**Issue:** The header promises that `doctor.py --scope runtime` "fails when a test double is enabled, so a demo can never
-show fakes as real". The doctor builds `Settings(_env_file=None)` and reads `ctx.environ` (the shell environment) only.
-The API that `run_demo.sh` then starts (`cd src/backend && uvicorn app.main:app`, line 178) uses
-`SettingsConfigDict(env_file=".env")` (`app/core/config.py:31`), so it loads `src/backend/.env`. A `.env` containing
-`WSI_ALLOW_SYNTHETIC_MODELS=true`, `WSI_LLM_PROVIDER=fake` plus `WSI_ALLOW_FAKE_LLM`, or `WSI_RETRIEVER=fixture` leaves
-`env.test_doubles_off` at `ok` and `env.unknown_wsi_keys` at `ok`. The only signal is an `ok` result with a hint that the
-file exists. The demo then starts with doubles active and nothing refuses. `demo_smoke.py` does check the live
-`assistant-status/1` `test_mode`, but `run_demo.sh` itself never does, and the smoke is a separate manual step. I could not
-read `.env` (rule), so this is derived from the code paths, not from a reproduction.
-**Fix:** Make the launcher check what the server actually runs with. After `/api/health` is up, GET `/api/assistant/status`
-and refuse (stop both groups, exit 1) when `test_mode` reports `fake_provider`, `fixture_retriever` or
-`synthetic_models_allowed`, or when `index.reason_code` is a synthetic one (reuse `demo_smoke.active_doubles`). Alternatively
-have the doctor construct `Settings()` with the dotenv inside a child process and report only the names of the switches that
-resolve on (never values), keeping its "never opens .env" promise for its own process.
-
-```bash
-# run_demo.sh, after the health loop
-"$VENV_PY" "$BACKEND/scripts/demo_smoke.py" guard --base-url "$API_URL" || die "a test double is active in the running API"
-```
+1. **Launcher fails closed on every non-zero guard exit and stops both process groups: yes.** `run_demo.sh:213` is
+   `if ! "$VENV_PY" "$DEMO_SMOKE" guard ... >/dev/null; then die ...`; `if !` catches any non-zero status (1, 2, an import
+   error, a missing script), `die` exits 1, the `EXIT` trap runs `cleanup` which calls `stop_group` for the UI and the API
+   (TERM, then KILL). Only exit 1 is exercised end to end (see IN-02).
+2. **Switch-value leak: none found.** `active_doubles` / `active_test_doubles` emit only `status.<path>` and `env.<NAME>`
+   strings; `_Fail` reasons are `http_<code>` / fixed codes; stdout of a successful guard is discarded by the launcher and
+   stderr carries names only. `test_guard_names_switches_only_never_values` covers case/whitespace variants.
+3. **A differing split without a proof passing a pin test:** `test_real_heldout_plan_is_pinned` cannot pass (no record ->
+   `None` != pin; broken record -> `CliError`; the proof is bound to the plan pin by the equality). The ablation pin test
+   does not hash the real on-disk split at all and skips without a record (WR-03).
+4. **End-to-end launcher tests leaving a process on 127.0.0.1:8000:** possible in the interrupted-run and killed-pytest
+   cases (WR-01, WR-02). The normal and the failing-assertion paths are covered by the pid-file safety net.
 
 ## Warnings
 
-### WR-01: `bootstrap.sh --recreate` deletes the venv, then cannot recreate it when the interpreter lives inside that venv
+### WR-01: Guard fails open when `test_mode` is absent or not a bool (docstring and launcher text claim fail-closed)
 
-**File:** `scripts/bootstrap.sh:79-84, 105-112, 202-205`
-**Issue:** With the venv activated, `command -v python3.12` resolves to `<venv>/bin/python3.12`. `PYTHON` keeps that
-path. Step 1 (`import venv, ensurepip`) passes, then `rm -rf -- "$VENV"` removes the interpreter, and
-`"$PYTHON" -m venv "$VENV"` fails with "No such file". The user is left with no venv and a non-zero exit. "Activate, then
-re-run bootstrap with `--recreate`" is a normal workflow, and the same applies to `--python .venv/bin/python`.
-**Fix:** Resolve the interpreter to its real path before any side effect and refuse one that lives under `$VENV`:
-```bash
-PYTHON="$(readlink -f -- "$PYTHON")"
-case "$PYTHON" in "$VENV"/*) die "the interpreter lives inside the venv to be recreated; pass --python <system python>";; esac
-```
-Run the case check after `VENV` is computed (the realpath of a venv symlink points at the base interpreter, so also compare the unresolved path).
-
-### WR-02: `create_app()` hard-fails when `wsi-backend` metadata is absent, while `/api/health` tolerates it
-
-**File:** `src/backend/app/main.py:159` (vs `src/backend/app/api/routes/slides.py:18-23`)
-**Issue:** `importlib.metadata.version("wsi-backend")` raises `PackageNotFoundError` at app construction time. The health
-route and `doctor.py` both treat "not installed" as a supported state (`"unknown"`; "a bare checkout works too", doctor
-line 78). On a checkout run through `--app-dir`/`PYTHONPATH` without the editable install, `import app.main` followed by
-`create_app()` crashes, so the "unknown" branch of `_app_version` can never be reached through the app. The OpenAPI version
-and `/api/health` `app_version` also diverge on that path, which D-19 says must agree.
-**Fix:** Share one helper and use it in both places:
+**File:** `src/backend/scripts/demo_smoke.py:476-491` (also `fetch_assistant_status` 494-498)
+**Issue:** `_test_mode()` returns `{}` for a missing or non-mapping `test_mode`, and each flag is checked with `is True`. A
+200 response with `schema_version == "assistant-status/1"` that lacks `test_mode`, or reports `"true"`/`1`, is accepted by
+`guard` (and by `prepare`/`run`) as "no double". The guard's stated purpose is to refuse when the doubles "cannot be ruled
+out" (`_guard_real_app` raises `status_unavailable` for exactly that reason), and the launcher prints "no test double
+reported". The server schema defaults `test_mode` today, so this is latent, but any contract drift or a proxy answering on
+8000 turns the guard into a pass-through.
+**Fix:** Validate the slice in `fetch_assistant_status`:
 ```python
-def app_version() -> str:
-    try:
-        return importlib.metadata.version("wsi-backend")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+mode = payload.get("test_mode")
+if not isinstance(mode, dict) or any(not isinstance(mode.get(f), bool) for f in TEST_MODE_FLAGS):
+    raise _Fail("unexpected_payload")
 ```
-(put it in `app/core/` and import it from `main.py` and `slides.py`).
+and add a parametrised guard test (missing key, `null`, `"true"`) expecting exit 1 `status_unavailable`.
 
-### WR-03: `run_demo.sh` build-staleness rule is narrower than the doctor's, so the doctor's hint is false
+### WR-02: Launcher e2e test 1 has no safety net for non-timeout exceptions, so a stub can outlive the run on port 8000
 
-**File:** `scripts/run_demo.sh:79-82` vs `src/backend/scripts/doctor.py:902-913`
-**Issue:** `frontend_build_needed` compares `dist/index.html` only with files under `src/frontend/src`.
-`check_frontend_build` also treats `package.json`, `vite.config.ts` and `index.html` as sources and warns "dist/ is older
-than the sources; run_demo.sh rebuilds it". After editing `vite.config.ts` (for example the `/api` proxy target) or
-`index.html`, the doctor says the demo will rebuild, but the launcher serves the stale `dist`.
-**Fix:** Make the launcher check the same set:
-```bash
-frontend_build_needed() {
-  [[ ! -f "$FRONTEND/dist/index.html" ]] && return 0
-  for p in "$FRONTEND/package.json" "$FRONTEND/vite.config.ts" "$FRONTEND/index.html"; do
-    [[ "$p" -nt "$FRONTEND/dist/index.html" ]] && return 0
-  done
-  [[ -n "$(find "$FRONTEND/src" -type f -newer "$FRONTEND/dist/index.html" -print -quit 2>/dev/null)" ]]
-}
-```
+**File:** `src/backend/tests/test_setup_scripts.py:705-712` (stub `_STUB_API` at 534-566)
+**Issue:** The cleanup `try/finally` (`_kill_stub_processes`) starts only after `proc.communicate()` returns. Only
+`TimeoutExpired` is handled. Any other exception during `communicate` (KeyboardInterrupt, a pytest-timeout plugin, a
+harness kill) leaves the launcher, which is in its own session (`start_new_session=True`), running. If the guard ever
+regressed to pass, that launcher sits in the ready loop for ever with the stub API bound to 127.0.0.1:8000 and the UI
+`sleep 300`. The stub API also has no parent-death or idle timeout, so a SIGKILLed pytest leaves it bound until killed by
+hand. In the timeout path the pid file may not exist yet when `_kill_stub_processes` runs, so a stub that bound the port
+just before the kill is missed.
+**Fix:** Wrap the whole launch in one `try/finally` that always runs `_kill_stub_processes(api_pid, ui_pid)` after
+`os.killpg(proc.pid, SIGKILL)` when `proc.poll() is None`, and give the stub a watchdog, for example
+`threading.Timer(120, lambda: os._exit(0)).start()` before `serve_forever()`.
 
-### WR-04: `doctor.py` exits 0 when required release-dependent checks are `skip`
+### WR-03: Ablation pin test never ties the proven shas to the split files the pipeline loads
 
-**File:** `src/backend/scripts/doctor.py:499-506, 1153-1155`
-**Issue:** `need_release` returns `skip` when `release_v1.yaml` is absent. `exit_code` only counts
-`required` + `fail`, so `models.deployed`, `models.baseline`, `ollama.llm_digest` and every `full`-scope release check skip,
-and `--scope runtime` can exit 0 (the demo gate) without ever verifying the deployed model, its weights hash or the LLM
-digest chain. The file exists today, so this is latent. A deleted or mis-pathed release file silently weakens the gate
-instead of tripping it.
-**Fix:** Treat a `skip` of a `required` check in `runtime`/`full` scope as a failure, or at least make `exit_code` nonzero
-when any required check was skipped for `release_absent`:
-```python
-failed = any(e["level"] == "required" and e["status"] in ("fail", "skip") for e in self.checks)
-```
-(adjust to exempt genuine "not declared" skips such as an undeclared extra).
+**File:** `experiments/tests/test_ablation.py:146-162`
+**Issue:** `test_real_ablation_split_pins_are_proven_rederivations` proves that a record exists whose
+`rederived_split_file` hashes to the pinned sha and whose restored provenance reproduces the original. It never hashes the
+real `cv_split_v1.json` / `cv_split_patient_v1.json` (the files `run_ablation` reads via `cv.split_file`), nor checks that
+the record names them. With a record present and a different on-disk split the test passes; without a record it skips, so
+the proof the docstring promises ("each re-derived pin ... through the recomputed proof") is not tied to the data that is
+actually used. (`run_ablation` re-checks the sha at run time, lines 857 and 907, so this is a test-coverage gap, not a
+pipeline hole.)
+**Fix:** After staging, assert for both records that `Path(record["rederived_split_file"]).name` equals
+`Path(cfg["cv"]["split_file"]).name` (and the patient equivalent), and that
+`hashlib.sha256((REPO/"data"/"splits"/task_id/name).read_bytes()).hexdigest()` equals the pin, like
+`test_real_heldout_plan_is_pinned` does with `REAL_SPLIT`.
 
-### WR-05: `perf_triage` claims "within budget" when the completeness flag is missing
+### WR-04: Staging-refusal test targets the real `data/` tree; a regression writes there and the test then fails for ever
 
-**File:** `src/backend/scripts/perf_triage.py:354-360, 438-447`
-**Issue:** `complete` is `None` when `complete_pointer` does not resolve or is not a bool. Only `complete is False` counts
-as `incomplete`. For B5 and B11, whose docstring says partial route coverage must never yield a within-budget claim, an
-artefact that lacks `/summary/B5/complete` (older schema, hand edit) is accepted as complete and recorded `within_budget` /
-`accept`. The risk is a silent over-claim.
-**Fix:** Treat an unresolvable completeness flag as "unknown", not "complete":
-```python
-incomplete = [i.source.id for i in resolved.values()
-              if i.source.complete_pointer is not None and i.complete is not True]
-```
+**File:** `experiments/tests/test_split_rederivation.py:170-180`
+**Issue:** The test sets `WSI_SPLITS_DIR` to `<repo>/data/splits_staging_refusal_probe`. If the guard in
+`stage_real_split_rederivations` ever regressed, `destination.mkdir(parents=True)` and `copyfile` would create and fill a
+directory in the real, git-ignored, irreplaceable data tree. The assertion `not inside.exists()` then flags it, but the
+leftover directory stays and makes every later run fail until it is removed by hand. The project rule is that tests never
+write under `data/`.
+**Fix:** Redirect the guard's notion of the data tree to tmp instead of the real one:
+`monkeypatch.setattr(split_rederivation_staging, "REPO_ROOT", tmp_path / "fake_repo")`, create `fake_repo/data`, and point
+`WSI_SPLITS_DIR` inside it. Same assertions, no real path touched.
 
-### WR-06: `benchmark_inference_e2e.stop_child` can leave worker processes running
+### WR-05: Launcher e2e tests skip silently when port 8000 is busy, so the CR-01 regression tests do not run on a developer machine
 
-**File:** `experiments/benchmarks/benchmark_inference_e2e.py:270-286`
-**Issue:** The loop sends SIGTERM to the process group and then waits for the group *leader* only. As soon as uvicorn exits,
-`proc.wait` returns and the loop `break`s, so SIGKILL is never sent to remaining group members. A predict worker that is
-mid-model-load or holds the GPU lease and ignores TERM survives, while `_run_real` then removes the scratch directory it
-is working in. The docstring claims it stops "everything it spawned", and a surviving worker holds the production
-`gpu_lock_path()` the module warns about.
-**Fix:** After the leader exits, check the group and SIGKILL whatever remains:
-```python
-def _group_alive(pgid):
-    try: os.killpg(pgid, 0); return True
-    except ProcessLookupError: return False
-...
-deadline = time.monotonic() + grace_s
-while _group_alive(proc.pid) and time.monotonic() < deadline: time.sleep(0.1)
-if _group_alive(proc.pid): os.killpg(proc.pid, signal.SIGKILL)
-```
-
-### WR-07: Several CLIs and helpers crash with a traceback on malformed input instead of their documented error exit
-
-**File:** `src/ai/wsi_ai/release.py:293-297`; `src/ai/wsi_ai/evaluation/report_sources.py:277-278`;
-`src/backend/scripts/demo_smoke.py:1042-1055`; `src/backend/scripts/doctor.py:1299-1300`
-**Issue:** Each case below was reproduced with the venv interpreter.
-- `compile_pattern("a/[z-a]")` raises `re.error`, which is not a `ReleaseError`. `parse_release` / `release check` /
-  `release freeze` then escape `main()`'s `except (ReleaseError, PathConfigError)` with a traceback instead of the
-  documented exit 2 JSON.
-- `_number_matches(1e25, Decimal(1), 4, 1)` raises `decimal.InvalidOperation` from `quantize` (it is outside the `try`),
-  so a very large artefact value crashes `check_sources`.
-- `validate_base_url("http://[::1")` raises `ValueError` from `urlsplit`, so `demo_smoke prepare/run` exits with a
-  traceback, not a "usage" exit 2.
-- `doctor.main` does not guard `report.to_dict()`; `assert_no_absolute_paths` raising there exits 1, which collides with
-  the "required check failed" code.
-**Fix:** Wrap and map to the module's own error type:
-```python
-try: return re.compile("".join(parts))
-except re.error: raise ReleaseError("a frozen-tree pattern is not a valid glob") from None
-```
-```python
-try: matched = any(exact.quantize(quantum, rounding=m) == shown for m in (...))
-except InvalidOperation: return False
-```
-```python
-try: parts = urlsplit(value)
-except ValueError: raise DemoError("base_url_invalid", "--base-url is not a valid URL") from None
-```
-
-### WR-08: `collect_test_counts.subprocess_runner` has no timeout and discards stderr
-
-**File:** `src/backend/scripts/collect_test_counts.py:524-543`
-**Issue:** The suites include Playwright and a live-Ollama pytest. A hung child (a held port, a stuck browser, an Ollama
-that never answers) blocks the collector forever, and the record is the evidence for DOC-04. stderr is sent to
-`DEVNULL`, so a suite that dies before writing its reporter file shows only "the reporter wrote no output" with no
-diagnostics. Other Phase 18 scripts do pass timeouts to `subprocess.run`.
-**Fix:** Add a per-suite `timeout_s` (default a generous bound, for example 3600 s) to `Suite`, pass it to
-`subprocess.run`, and map `subprocess.TimeoutExpired` to `RunOutput(returncode=124, started=True)` so `_count_run` records
-`errors=1` with a "timed out" note. Capture the last lines of stderr (normalised through `normalize_skip_reason`) into
-the suite's `conditions`.
+**File:** `src/backend/tests/test_setup_scripts.py:662-664`
+**Issue:** `_require_free_api_port()` turns "something listens on 127.0.0.1:8000" into `pytest.skip`. A developer who runs
+the real API (the normal state of this project) or a stale stub from WR-02 gets a green suite with the guard end-to-end
+tests skipped. The check is also a time-of-check race for any second concurrent run.
+**Fix:** Keep the skip out of the default path: fail with a clear message under a CI marker/env (for example
+`if os.environ.get("CI"): pytest.fail(...)`), and name the skip in the final summary (`-rs` is already on). Optionally
+make the launcher port overridable through an env var so the tests can bind an ephemeral port.
 
 ## Info
 
-### IN-01: Assistant real-state guard ignores SQLite sidecars without the `#rows` fingerprint the jobs guard has
+### IN-01: `_process_gone` is Linux-only and reports "gone" for a live process when `/proc` is missing
 
-**File:** `src/ai/tests/conftest.py:367-373`, `src/ai/tests/test_real_state_guard_sidecars.py:1-48`
-**Issue:** 18-30 makes `_assistant_state_snapshot` skip `-wal/-shm/-journal`, justified in the docstring by "the owning DB
-file's size and mtime still show a real write". For a WAL-mode database a committed write lands in the `-wal` file and the
-main file changes only at a checkpoint. A write through a connection that stays open (or an app that is still running) is
-then invisible, while the jobs guard in the same file compensates with a read-only `#rows` fingerprint. The assistant
-guard has no such fallback, so R-40 is weaker there.
-**Fix:** Reuse the `_assistant_jobs_state_snapshot` row-fingerprint logic for `data/assistant/*.sqlite3`, or correct the
-docstring and test so they do not claim the main file always shows a real write.
+**File:** `src/backend/tests/test_setup_scripts.py:592-601`
+**Issue:** After `os.kill(pid, 0)` succeeds, a missing `/proc/<pid>/stat` (macOS, a restricted container) returns `True`, so
+`_assert_stub_processes_gone` passes vacuously. A `PermissionError` from `os.kill` (recycled pid of another user) is also
+unhandled.
+**Fix:** Return `False` when `/proc` is unavailable (or skip the test off Linux), and catch `PermissionError` as "alive".
 
-### IN-02: Honesty-level ranking is defined four times with two different defaults for unknown tokens
+### IN-02: Only guard exit 1 is exercised through the launcher; the `die` text overstates for non-refusal failures
 
-**File:** `src/ai/wsi_ai/evaluation/report_sources.py:102,256`; `src/backend/scripts/perf_triage.py:65,317`;
-`experiments/benchmarks/systems_summary.py:72`; `src/backend/scripts/collect_test_counts.py:97-99`
-**Issue:** `report_sources` ranks an unknown token as 99 (highest) and `perf_triage` as 0 (lowest). Both only ever receive
-`HONESTY_LEVELS` tokens today. A future level would be handled in opposite directions by two consumers of the same
-`honesty_tokens()` output.
-**Fix:** Put one ordered tuple and a `lowest_honesty()` helper next to `honesty_tokens` in `wsi_ai/committed_json.py` and
-import it everywhere.
+**File:** `scripts/run_demo.sh:213-215`, `src/backend/tests/test_setup_scripts.py:690-722`
+**Issue:** The parametrised launcher test covers two switch refusals and a 503. Exit 2 (guard usage or missing script) and
+a guard crash (traceback) rely on `if !` alone and are untested. The `die` text says "the switch names are in the line
+above", which is false for those cases (no JSON line, or a traceback).
+**Fix:** Add one case whose venv stub makes the `guard` call exit 2 (for example the stub `python` exits 2 for `*/demo_smoke.py`
+when `guard` is given) and assert exit 1, "both servers are stopped" and no "ready:". Reword to "(see the guard output above)".
 
-### IN-03: RFC 6901 token decoding is copied three times, and `pointer_tokens` skips the `~` validation
+### IN-03: The clean-status test stops the launcher with SIGINT, which is ignored when pytest runs as a background job
 
-**File:** `src/ai/wsi_ai/evaluation/report_sources.py:298-304, 478-479`; `src/ai/wsi_ai/committed_json.py:159-171`
-**Issue:** `committed_json._pointer_tokens` rejects a bad `~` escape. `report_sources.pointer_tokens` and
-`_nearest_label` decode without that check. The `report_sources` copy is meant to round-trip pointers the resolver has
-already accepted, but `snapshot_document` calls `pointer_tokens(pointer)` on the raw note text first.
-**Fix:** Export `pointer_tokens` from `committed_json` and call it from `report_sources`.
-
-### IN-04: `PHASE18_SCHEMAS` is a registry no production code consults
-
-**File:** `src/ai/wsi_ai/committed_json.py:44-56, 119-148`
-**Issue:** `write_committed_json` enforces only "a string `schema` key", not membership in `PHASE18_SCHEMAS`; the set is
-referenced only by tests. A typo such as `"api-latency/2"` is written and escapes the Phase 4 dispatch the module
-docstring says the key exists for.
-**Fix:** Either enforce `payload["schema"] in PHASE18_SCHEMAS` (with an explicit opt-out for non-Phase-18 callers) or
-document that the set is a test fixture.
-
-### IN-05: Smaller operator-tool gaps
-
-**File:** `src/ai/wsi_ai/maintenance.py:501-504`; `scripts/run_demo.sh:205`; `experiments/benchmarks/benchmark_inference_e2e.py:441-446`;
-`src/backend/tests/test_no_path_leaks.py:123-124`
-**Issue:**
-- `maintenance` with no `--data-root` skips the `is_dir` check that an explicit root gets. A missing default root yields
-  `ok: true`, zero candidates and `unreadable: ["."]`, which looks like a clean data root.
-- `run_demo.sh` prints `http://localhost:<port>` although the UI is bound to `127.0.0.1` only. A resolver that prefers
-  `::1` first can show a confusing connection error.
-- `spawn_load_seconds` treats `completed` as the first compute stage. When `mil_inference` is shorter than the 0.25 s poll
-  interval, the whole wall time counts as spawn/load and B10 reads as 100 percent. The bias is conservative, but it is unlabelled.
-- `test_get_responses_contain_no_filesystem_paths` asserts only `ok >= 1`. Only `slide_id` and `mask_id` are filled with real
-  ids, so Phase 14/15 success bodies (screening, insight, report) are never scanned on the success pass. The docstring
-  implies more coverage than the test gives.
-**Fix:** Apply `is_dir` to the default root too; print `http://127.0.0.1:$UI_PORT`; record `spawn_load_s: null` when the
-first observed stage is `completed`; assert a minimum 200-count on the success pass or add fixtures for the later routes.
-
-### IN-06: Percentile label overstates what `profile_api` computes for small `--repeats`
-
-**File:** `src/backend/scripts/profile_api.py:132-134, 53`
-**Issue:** `sorted(values)[int(q * (n - 1))]` is recorded as `p95_ms`. With the default 30 repeats it is index 27 of 0..29,
-about the 93rd percentile; with fewer than 20 repeats it is not the maximum either. It is disclosed in
-`percentile_method` and shared with other Phase 10/17 benchmarks, so it is only a labelling concern against the B5 (p95 <= 20 ms)
-and B11 budgets.
-**Fix:** Keep the method for comparability, but state the effective percentile in `percentile_method`, or use the
-nearest-rank method (`ceil(q * n) - 1`).
+**File:** `src/backend/tests/test_setup_scripts.py:744-750`
+**Issue:** A non-interactive bash started with SIGINT ignored cannot trap it (pytest in a backgrounded CI step or under
+`nohup`). The launcher then waits out the 30 s `wait`, is SIGKILLed, and only the pid-file net stops the servers; the test
+fails on `_assert_stub_processes_gone` instead of testing the Ctrl-C path.
+**Fix:** Send `SIGTERM` (the launcher traps `TERM HUP` the same way and it is never inherited as ignored), or `signal.signal`
+-reset SIGINT to default via `preexec_fn`/`restore_signals` in the `Popen`.
 
 ---
 
-_Reviewed: 2026-10-29_
+_Reviewed: 2026-10-30_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Carried over from the first Phase 18 review (8bab3a5, 47 files, 2026-10-29)
+
+Added by the orchestrator so the open findings of the replaced report stay visible. Full text: `git show 8bab3a5:.planning/phases/18-hardening-packaging-final-documentation/18-REVIEW.md`.
+
+- **CR-01** (`run_demo.sh` R-32 gate cannot see test doubles set in `src/backend/.env`): **closed by 18-36** (live `demo_smoke.py guard` after `/api/health`, fail closed; DEV_GUIDE and ADR-71 name the three switches the live status cannot show). The new WR-01 above is a hardening note on that guard.
+- **Open, out of scope by the user's choice of 2026-10-29 (fix CR-01 only), advisory:**
+  - WR-01 `bootstrap.sh --recreate` with the interpreter inside the venv
+  - WR-02 `create_app()` hard-fails without `wsi-backend` metadata
+  - WR-03 `run_demo.sh` build-staleness rule narrower than the doctor's
+  - WR-04 `doctor.py` exits 0 when required release-dependent checks skip
+  - WR-05 `perf_triage` "within budget" without the completeness flag
+  - WR-06 `benchmark_inference_e2e.stop_child` can leave workers running
+  - WR-07 traceback crashes on malformed input in several CLIs
+  - WR-08 `collect_test_counts.subprocess_runner` has no timeout and discards stderr
+  - IN-01 to IN-06 (sidecar fingerprint, honesty ranking duplicates, RFC 6901 decoding copies, unused `PHASE18_SCHEMAS`, operator-tool gaps, percentile label)
