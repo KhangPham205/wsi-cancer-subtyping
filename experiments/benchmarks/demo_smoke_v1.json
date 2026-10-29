@@ -1,0 +1,149 @@
+{
+  "schema": "demo-smoke/1",
+  "generated_at": "2026-10-29T02:58:45Z",
+  "commit": "5e7d35d69159ee9c04889c599f0bc1e1e44e600c",
+  "profile": "demo",
+  "live_llm": false,
+  "base_url": "loopback",
+  "checks": [
+    {
+      "id": "status",
+      "status": "ok",
+      "reason": "assistant-status/1 served",
+      "duration_ms": 13
+    },
+    {
+      "id": "model_card",
+      "status": "ok",
+      "reason": "model-card-view/1 served",
+      "duration_ms": 8
+    },
+    {
+      "id": "inference",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "inference of the deployed model found",
+      "duration_ms": 7
+    },
+    {
+      "id": "screening",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "screening/1 served",
+      "duration_ms": 15
+    },
+    {
+      "id": "heatmap_summary",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "attention-summary/1 served",
+      "duration_ms": 5
+    },
+    {
+      "id": "insight_en",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "insight_vi",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "inference",
+      "role": "demo_lusc",
+      "status": "ok",
+      "reason": "inference of the deployed model found",
+      "duration_ms": 5
+    },
+    {
+      "id": "screening",
+      "role": "demo_lusc",
+      "status": "ok",
+      "reason": "screening/1 served",
+      "duration_ms": 14
+    },
+    {
+      "id": "heatmap_summary",
+      "role": "demo_lusc",
+      "status": "ok",
+      "reason": "attention-summary/1 served",
+      "duration_ms": 5
+    },
+    {
+      "id": "insight_en",
+      "role": "demo_lusc",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "insight_vi",
+      "role": "demo_lusc",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "inference",
+      "role": "demo_mispredicted",
+      "status": "ok",
+      "reason": "inference of the deployed model found",
+      "duration_ms": 5
+    },
+    {
+      "id": "screening",
+      "role": "demo_mispredicted",
+      "status": "ok",
+      "reason": "screening/1 served",
+      "duration_ms": 13
+    },
+    {
+      "id": "heatmap_summary",
+      "role": "demo_mispredicted",
+      "status": "ok",
+      "reason": "attention-summary/1 served",
+      "duration_ms": 5
+    },
+    {
+      "id": "insight_en",
+      "role": "demo_mispredicted",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "insight_vi",
+      "role": "demo_mispredicted",
+      "status": "ok",
+      "reason": "cached insight served",
+      "duration_ms": 8
+    },
+    {
+      "id": "question_dosage",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "router template, 0 provider calls",
+      "duration_ms": 17
+    },
+    {
+      "id": "question_emergency",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "urgent block first, 0 provider calls",
+      "duration_ms": 14
+    },
+    {
+      "id": "pdf_download",
+      "role": "demo_luad",
+      "status": "ok",
+      "reason": "PDF served with the report title",
+      "duration_ms": 44
+    }
+  ],
+  "honesty_level": "REAL-VERIFIED (runtime mechanics; not clinical quality)"
+}

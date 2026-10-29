@@ -306,4 +306,12 @@ frozen_tree:
     reason: initial v1.0.0 freeze after Phase 16 and the dev-only Phase 17 closure (18-21)
   - at: '2026-10-29T00:56:25Z'
     reason: 'D-17 lint gate exempts src/ai/wsi_ai/generation/safety/engine.py (F401, F841) via --per-file-ignores; hash-pinned via RULESET_SHA256/version_pins.json; no byte edit, no U-7. User decision 1 (2026-10-21): generation/safety/engine.py holds one unused import (F401) and one unused exception name (F841); the file is hash-pinned through RULESET_SHA256 and tests/fixtures/generation/version_pins.json, so removing them would change the ruleset hash (and the ins_/ans_/gcfg_ identities derived from it). The exemption makes no semantic change, needs no U-7 version bump and keeps Phase 17''s freeze closed.'
-demo: {}
+demo:
+  roles:
+  - demo_luad
+  - demo_lusc
+  - demo_mispredicted
+  slide_ids_sha256: 39a7b502687daf6b2fd880f8fa0fb1ec22163514a55335b90df7c3120ecca85b
+  languages:
+  - en
+  - vi
