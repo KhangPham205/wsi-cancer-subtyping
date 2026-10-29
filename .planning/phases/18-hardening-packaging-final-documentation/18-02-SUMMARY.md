@@ -3,7 +3,7 @@ phase: 18-hardening-packaging-final-documentation
 plan: 02
 subsystem: closure
 tags: [closure, doc-02, doc-03, doc-04, exit-checklist, u-2, u-5, u-9, d-35, d-47, closure-18-02, descope-2026-10-28]
-status: in-progress   # U-9 (report sign-off) and U-5 (venv keep or recreate) are still pending; the orchestrator fills them in and sets complete
+status: complete   # U-5 keep; U-9 sign-off and the demo rehearsal deferred by the user to after the phase ("later", 2026-10-29)
 
 requires:
   - phase: 18-32
@@ -22,7 +22,7 @@ affects: [DOC-02, DOC-03, DOC-04]
 
 actuals:
   tokens: 2400    # chars/4 over the realized diff dda1cc4..4f6c767 (9566 chars), before this SUMMARY
-  tasks: 2        # Task 1 (user) and Task 2 (agent part); Task 3 (U-5) is pending
+  tasks: 3        # Task 1 (user, dda1cc4), Task 2 (agent), Task 3 (U-5: keep)
   commits: 1      # 4f6c767; the user's dda1cc4 is not counted
 
 key-files:
@@ -75,7 +75,7 @@ Every DOC-02 item is green, so `requirements-completed` lists DOC-02.
 | D-40 headings, D-41 table, P1-P11, section 14 limitations, section 16 demo script | `grep -n "^## " docs/v1-report.md`; the checker | 17 numbered sections plus Appendices A-C and the acknowledgement block; section 13 is `Khác biệt so với bài báo (P1-P11)` and P1..P11 all appear; section 14 `Giới hạn`; section 16 `Kịch bản demo` |
 | Paper-vs-ours table: no synthetic value, every metric cell has n, a CI and a model-selection or held-out label | the checker plus 18-32's review of section 3 | no issue reported; no new check beyond the checker was run by this plan |
 | `demo_smoke_v1.json` passes | `"$PY" -c "import json; d=json.load(open('experiments/benchmarks/demo_smoke_v1.json')); assert all(c['status'] in ('ok','skipped_by_policy') for c in d['checks'])"` | exit 0; 20 checks, all `ok` |
-| U-9 review requested | text below | **U-9: pending (requested at end of phase)** |
+| U-9 review requested | text below | **U-9: later** (user, 2026-10-29); open user action, DOC-03 stays at I |
 
 ### DOC-04 exit items
 
@@ -136,16 +136,16 @@ DOC-02 and DOC-03 were unclassified by the edge probe. Their boundary behaviour 
 ## Open user actions
 
 - **U-6 / UI-05: BLOCKED.** No native Vietnamese medical review sign-off. Report 14.2 and 17.1, Appendix B and README say so; DOC-02..04 do not depend on it.
-- **U-9: pending (requested at end of phase).** Review request below.
-- **U-5: pending.** Keep (default) or recreate the main venv with `bash scripts/bootstrap.sh --recreate --with-frontend`. Task 3 belongs to the orchestrator and was not run. After a recreate, the plan requires `doctor.py --scope install`, `"$PY" -c "import bs4, lxml.etree, pypdf"` and `collect_test_counts.py --check docs/test-counts.json` in the new venv, with all three recorded here.
-- **End-of-phase demo rehearsal** (report section 16, `run_demo.sh`), from 18-32: the user has not rehearsed. Report section 17.3 says the outcome goes in a SUMMARY, not in the report. Paper question 1 (demo step 8) stays as decided on 2026-10-29: the R-STAGE-01 safety fallback is shown as the guardrail working as designed.
+- **U-9: later (user, 2026-10-29).** Requested at the end of the phase; the user will review after the phase. DOC-03 stays at I until the sign-off is recorded. Review request below.
+- **U-5: keep (user, 2026-10-29).** The main venv is kept; the doctor `python.venv_config` warning remains; no re-check is needed because every recorded count came from this venv. Original question: Keep (default) or recreate the main venv with `bash scripts/bootstrap.sh --recreate --with-frontend`. Task 3 belongs to the orchestrator and was not run. After a recreate, the plan requires `doctor.py --scope install`, `"$PY" -c "import bs4, lxml.etree, pypdf"` and `collect_test_counts.py --check docs/test-counts.json` in the new venv, with all three recorded here.
+- **End-of-phase demo rehearsal** (report section 16, `run_demo.sh`), from 18-32: asked at the end of the phase; the user answered "later" (2026-10-29) and will rehearse before the presentation. Report section 17.3 says the outcome goes in a SUMMARY, not in the report. Paper question 1 (demo step 8) stays as decided on 2026-10-29: the R-STAGE-01 safety fallback is shown as the guardrail working as designed.
 - **DOC-04 follow-up (decision for the user):** the two experiments pins (`test_real_ablation_config_is_pinned_and_materialises`, `test_evaluate_test.py::test_real_heldout_plan_is_pinned`) still compare to the original split-file sha. Either re-pin them to the re-derived files under a recorded ADR, or restore the original split files. Until then DOC-04 cannot reach all-green.
 
 ## U-9 review request (text for the user)
 
 > Please read `docs/v1-report.md` (Vietnamese). I need your check on content accuracy and on any format your supervisor requires. Look especially at: the paper-vs-ours table (section 3) and the honesty level on every number; the deviations P1-P11 (section 13); the limitations (section 14); the test section (section 15), which states that two experiments tests fail on this host because the split files were re-derived after the data restore; the demo script (section 16); and the blockers and v2 list (section 17), including UI-05 BLOCKED (no native Vietnamese medical review). Reply "approved", "changes: ..." (I apply them as docs-only edits and re-run the report checker and the docs tests), or "later". DOC-03 stays at level I until you sign off.
 
-**U-9: pending (requested at end of phase)**
+**U-9: later (user, 2026-10-29)**
 
 ## Authentication gates
 
