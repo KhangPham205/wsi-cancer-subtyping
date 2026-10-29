@@ -6,10 +6,10 @@ current_phase: 18
 current_phase_name: Hardening, packaging & final documentation
 current_plan: "25 of 34 (25/34 complete; Waves 1-16 complete; 9 deferred 2026-10-28; next: Phase 18 verification)"
 status: executing
-stopped_at: "Phase 18 Wave 16 complete (18-02 dbb4606; all 25 kept plans executed); next: Phase 18 verification"
+stopped_at: "Phase 18 verification gaps_found (7b87f26): DOC-04 experiments suite not green (2 split-pin failures), CR-01 doc overclaim; awaiting user decision"
 last_updated: "2026-10-29T18:30:00+07:00"
 last_activity: 2026-10-29
-last_activity_desc: Wave 16 done: 18-02 closure (U-2 dda1cc4, --check 9/9 equal to the record, checker and docs tests green; U-5 keep; U-9 and demo rehearsal later); next Phase 18 verification
+last_activity_desc: Phase 18 code review 8bab3a5 (1 critical CR-01, 8 warnings) and verification 7b87f26 gaps_found 5/6; phase stays open pending the split-pin decision and CR-01
 state_head: d11da4d
 progress:
   total_phases: 15
