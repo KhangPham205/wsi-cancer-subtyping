@@ -824,7 +824,9 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
 
 Copy `.env.example` to `src/backend/.env` (the example files are user-edited: an agent deny rule blocks them, so adding a key is a
 user action and this table is the source). Every backend setting is an environment variable with the prefix `WSI_`, typed by
-`app.core.config.Settings`; an invalid value fails loudly at startup. Relative paths resolve against the backend working directory (`src/backend`).
+`app.core.config.Settings`; an invalid value fails loudly at startup. The table has one row per `Settings` field and a test
+(`test_every_setting_is_documented`) keeps it that way; a second test (`test_documented_wsi_keys_exist`) fails on any `WSI_*` key
+in this guide that no code reads. Relative paths resolve against the backend working directory (`src/backend`).
 
 **Placeholders.** Committed documents and JSON write host roots as `$REPO`, `$CLONE`, `$DATA_ROOT`, `$TMP` and `$RUNS`, never
 as the angle-bracket forms `<repo>`, `<clone>` or `<data-root>`, and never as an absolute path.
@@ -835,56 +837,76 @@ as the angle-bracket forms `<repo>`, `<clone>` or `<data-root>`, and never as an
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WSI_DATA_DIR` | `../../data/raw` | Slide directory |
+| `WSI_DATA_DIR` | `../../data/raw` | Slide directory (the raw slides; derived artifacts go to the processed directory) |
 | `WSI_PROCESSED_DIR` | `../../data/processed` | Manifests, feature caches, inference results |
-| `WSI_MODELS_DIR` | `../../data/models/checkpoints` | Trusted MIL checkpoint registry |
-| `WSI_ENCODER_WEIGHTS_DIR` | `../../data/models/encoders` | Installed encoder weights |
-| `WSI_JOBS_DIR` | `../../data/jobs` | SQLite job store + worker logs |
-| `WSI_AI_DEVICE` | `auto` | `auto` / `cpu` / `cuda` (explicit `cuda` never falls back silently) |
+| `WSI_TILE_SIZE` | `254` | Deep Zoom tile size (254 plus 2 x overlap = 256 px tiles) |
+| `WSI_OVERLAP` | `1` | Deep Zoom tile overlap in pixels |
+| `WSI_LIMIT_BOUNDS` | `false` | Keep the full level-0 coordinate system (no cropped bounds), so patch and ROI overlays align with native WSI pixels |
+| `WSI_JPEG_QUALITY` | `85` | Tile JPEG quality |
+| `WSI_MAX_OPEN_SLIDES` | `4` | Size of the open-slide handle pool |
+| `WSI_OPENSLIDE_CACHE_BYTES` | `134217728` | OpenSlide decoded-tile cache in bytes (128 MiB; `0` disables it; used only when the openslide-python binding exposes the cache) |
+| `WSI_MODELS_DIR` | `../../data/models/checkpoints` | Trusted MIL checkpoint registry (`<models dir>/<model_id>/`) |
+| `WSI_ENCODER_WEIGHTS_DIR` | `../../data/models/encoders` | Installed encoder weights (section 4) |
+| `WSI_JOBS_DIR` | `../../data/jobs` | SQLite job store, worker logs and `gpu.lock` |
+| `WSI_AI_DEVICE` | `auto` | `auto` / `cpu` / `cuda` (an explicit `cuda` never falls back silently) |
 | `WSI_AI_PRECISION` | `auto` | `auto` (fp16 autocast on CUDA, fp32 on CPU) / `fp32` / `fp16` / `bf16` |
 | `WSI_AI_BATCH_SIZE` | `32` | Encoder batch size |
 | `WSI_AI_NUM_WORKERS` | `2` | DataLoader workers per job |
-| `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent worker processes |
-| `WSI_AI_WORKER_ENABLED` | `true` | Start the dispatcher with the app |
-| `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
-| `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
-| `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
-| `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
-| `WSI_ASSISTANT_ENABLED` | `true` | Phase 14: serve insight, follow-up, conversation and evidence routes (`false` → 503 `assistant_disabled`) |
-| `WSI_ASSISTANT_DIR` | `<data>/assistant` | Phase 14: `assistant.sqlite3` home (absolute only; R-42) |
-| `WSI_AUDIT_DB` | `<assistant>/audit.sqlite3` | Phase 14: append-only generation audit (absolute only; R-42) |
-| `WSI_AUDIT_STORE_RAW` | `true` | Phase 13 name: keep raw LLM text in the gated audit row |
-| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11/13 name: git-tracked registry, glossary, query templates (absolute only; R-42) |
-| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 14: RAG index directory (absolute only; R-42) |
-| `WSI_RAG_INDEX_ID` | unset | Phase 12 name: pin overriding `active.json` |
-| `WSI_RETRIEVER` | `graphrag` | Phase 14: `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
-| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Phase 11/12 name: test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec (R-32/R-46) |
-| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | Phase 14: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
-| `WSI_LLM_PROVIDER` | `ollama` | Phase 13 name: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
-| `WSI_LLM_FAKE_SCENARIO` | `normal` | Phase 13 name: `FakeProvider` scenario |
-| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Phase 13 name: must be a key of `LLM_SPECS` (digest pinned in code) |
-| `WSI_LLM_NUM_CTX` | `8192` | Phase 13 name |
-| `WSI_LLM_NUM_THREAD` | unset | Phase 13 name |
-| `WSI_LLM_KEEP_ALIVE` | `10m` | Phase 13 name |
-| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Phase 13 name (validator: ≤ 2) |
-| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Phase 13 name (validator: ≤ 1) |
-| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Phase 13 name |
-| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Phase 13 name |
-| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Phase 13 name |
-| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Phase 13 name |
-| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Phase 13 name |
-| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Phase 13 name: loopback only, server-side |
-| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Phase 13 name, shared with the Phase 14 status probe |
-| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Phase 14: status snapshot cache TTL (seconds) |
-| `WSI_GPU_LEASE_WAIT_S` | `1800` | Phase 14: GPU lease wait for worker jobs (seconds) |
-| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
-| `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
-| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
-| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Phase 15: Q&A pairs per report (an agent deny rule blocks `.env.example`, so the user adds these four lines by hand) |
-| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Phase 15: overview long edge (JPEG q85) |
-| `WSI_REPORT_TOP_K` | `8` | Phase 15: top-attended patches per report (256 px tiles) |
-| `WSI_REPORT_RENDERER` | `weasyprint` | Phase 15: only `weasyprint` is implemented (anything else fails closed at startup) |
-| `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
+| `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent gpu-lane worker processes (keep 1 on a single GPU) |
+| `WSI_AI_WORKER_ENABLED` | `true` | Start the job dispatcher with the app |
+| `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only: show synthetic test-fixture checkpoints (hidden with 404 `model_unavailable` otherwise) |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only, server-side; the GPU lease unloads models from it) |
+| `WSI_GPU_LEASE_WAIT_S` | `1800` | GPU lease wait for worker jobs, in seconds |
+| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Concurrent cpu-lane workers (report jobs) |
+| `WSI_GPU_LOCK_PATH` | unset | Override of the `gpu.lock` path (absolute only); unset means `gpu.lock` under the resolved jobs directory |
+| `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Byte budget of the in-memory explainability render caches (64 MiB); a single larger value is rendered but not stored |
+| `WSI_ASSISTANT_ENABLED` | `true` | Serve the insight, follow-up, conversation and evidence routes (`false` gives 503 `assistant_disabled`) |
+| `WSI_ASSISTANT_DIR` | unset | Home of `assistant.sqlite3` (absolute only; unset means `$DATA_ROOT/assistant`) |
+| `WSI_AUDIT_DB` | unset | Append-only generation audit database (absolute only; unset means `audit.sqlite3` under the assistant directory) |
+| `WSI_KNOWLEDGE_DIR` | unset | Git-tracked registry, glossary and query templates (absolute only; unset means `$REPO/knowledge`) |
+| `WSI_INDEXES_DIR` | unset | RAG index directory (absolute only; unset means `$REPO/data/indexes/rag`) |
+| `WSI_RAG_INDEX_ID` | unset | Pin of one index id overriding `active.json`; unset follows `active.json` and never falls back to another index |
+| `WSI_RETRIEVER` | `graphrag` | `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec |
+| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
+| `WSI_LLM_PROVIDER` | `ollama` | `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_LLM_FAKE_SCENARIO` | `normal` | `FakeProvider` scenario (tests only) |
+| `WSI_ALLOW_FAKE_LLM` | `false` | Generation tests only: admits `FakeProvider` and `FixtureRetriever` and implies fixture evidence; production never sets it. A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only |
+| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Must be a key of `LLM_SPECS` (digest pinned in code, never an env value) |
+| `WSI_LLM_NUM_CTX` | `8192` | Model context length (semantic: changing it needs a user decision, section 5) |
+| `WSI_LLM_NUM_THREAD` | unset | Ollama `num_thread` (semantic: stays unset in v1, section 5) |
+| `WSI_LLM_KEEP_ALIVE` | `10m` | Ollama `keep_alive` for the generation requests |
+| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Repair attempts of the report insight (validator: at most 2) |
+| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Repair attempts of a follow-up answer (validator: at most 1) |
+| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Token budget of the report insight |
+| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Token budget of a follow-up answer |
+| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Seconds to the first streamed chunk |
+| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Seconds of silence between chunks |
+| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Seconds for one whole generation |
+| `WSI_AUDIT_STORE_RAW` | `true` | Keep the raw LLM text in the gated audit row |
+| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Bound of each status probe request, shared with the assistant status probe |
+| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Status snapshot cache TTL in seconds |
+| `WSI_QA_MAX_TURNS` | `30` | Q&A turns per conversation |
+| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Q&A question cap (NFC code points) |
+| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Q&A pairs per report |
+| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Overview long edge in the PDF (JPEG q85) |
+| `WSI_REPORT_TOP_K` | `8` | Top-attended patches per report (256 px tiles) |
+| `WSI_REPORT_RENDERER` | `weasyprint` | Only `weasyprint` is implemented (anything else fails closed at startup) |
+| `WSI_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed browser origins |
+
+### Keys read outside `Settings`
+
+These `WSI_*` keys are read by `wsi_ai`, the knowledge and retrieval CLIs, the test harness or the frontend build, not by
+`Settings`. The directory keys of `wsi_ai.runtime.paths` are in "Paths and environment" below.
+
+| Variable | Read by | Description |
+|----------|---------|-------------|
+| `WSI_API_PROXY_TARGET` | `vite.config.ts` | Vite `/api` proxy target for `npm run dev` and `vite preview` (default `http://localhost:8000`; `run_demo.sh` sets it to the loopback API) |
+| `WSI_NCBI_TOOL`, `WSI_NCBI_EMAIL`, `WSI_NCBI_API_KEY` | knowledge fetch | E-utilities identification for PMC efetch and the NCI glossary API (optional, never logged) |
+| `WSI_KB_EMBED_TIMEOUT_S`, `WSI_KB_HTTP_TIMEOUT_S` | knowledge CLI | Ollama embed and fetch timeouts (`120` and `30` seconds) |
+| `WSI_RAG_EMBED_TIMEOUT_S` | retrieval CLI | Ollama embed timeout for the batched `/api/embed` call (`60` seconds) |
+| `WSI_E2E_REPORT`, `WSI_E2E_FIXTURE_JSON` | live and browser tests | record path of the assistant E2E (must stay under `experiments/`) and the seeded-fixture JSON path |
+| `WSI_TEST_WRITE_GOLDEN` | encoder golden test | set to `1` to regenerate `encoder_golden.json` deliberately |
 
 ### Paths and environment
 
@@ -931,7 +953,7 @@ Run each suite alone, from its own directory, with the venv interpreter by an **
 relative interpreter path such as `../src/backend/.venv/bin/python`: `sys.executable` then keeps the `..` segment and
 `experiments/tests/test_eval_rag_generation_cli.py::test_nli_runtime_missing_exit_4_cli` fails for that reason alone.
 
-**Disk-backed `TMPDIR`.** The full backend and experiments suites write several GB of temporary files (about 5 GB measured).
+**Disk-backed `TMPDIR`.** The full backend and experiments suites write several GB of temporary files (about 5 GB measured for the two; `AGENTS.md` records a larger margin for the experiments suite).
 When `/tmp` is a small tmpfs, point `TMPDIR` at a disk-backed directory first; the commands below assume it:
 
 ```bash
@@ -1313,30 +1335,107 @@ the file was frozen from the working main venv, and the optional evidence run be
 
 ## 15. Troubleshooting
 
-Common symptoms and fixes.
+Every error code of the API and the worker. A `WsiError` code is returned as `{"error": {"code", "detail"}}` with the HTTP status
+shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/logs/<job_id>.log`. One test
+(`test_every_api_error_code_is_documented`) keeps this table equal to the `WsiError` subclasses of `app/errors.py` and to
+`wsi_ai.workers.errors.KNOWN_ERROR_CODES`.
+
+| Code | Where | Cause | Fix |
+|------|-------|-------|-----|
+| `artifact_missing` | job | A stored answer artifact is missing | Submit the request again |
+| `assistant_disabled` | HTTP 503; worker | `WSI_ASSISTANT_ENABLED` is `false` | Enable it, or use only the status and texts routes |
+| `config_invalid` | job | The generation settings are invalid | Correct the `WSI_LLM_*` keys |
+| `conversation_limit_reached` | HTTP 409; worker | The turn cap (`WSI_QA_MAX_TURNS`) was reached | Start a new conversation |
+| `conversation_not_found` | HTTP 404; worker | Unknown or malformed conversation id | Check the id |
+| `cuda_out_of_memory` | job | Batch too large for the free VRAM (after the split retries) | Lower `WSI_AI_BATCH_SIZE`, use fp16, or `WSI_AI_DEVICE=cpu` |
+| `device_unavailable` | job | `cuda` was requested without a usable GPU | Use `auto` or `cpu` |
+| `empty_bag` | job | There are no features to aggregate for this slide | Extract features first |
+| `empty_patch_manifest` | HTTP 409; worker | The patch manifest contains no patches | Detect tissue again or widen the ROI, then Extract & Save |
+| `encoder_unavailable` | HTTP 409; worker | Encoder weights are not installed, not accepted for their licence, or fail their checksum | Run the weights download command (section 4); the licence acceptance is the user's |
+| `evidence_not_found` | HTTP 404; worker | Unknown evidence chunk, or an evidence read in fixture mode | Check the id; evidence needs a real index |
+| `extraction_config_error` | HTTP 422 | The patch extraction settings are invalid | Correct the setting named in the detail |
+| `feature_cache_busy` | job | The feature cache is locked by another process | Wait for that process, then retry |
+| `feature_cache_error` | job | The feature cache cannot be read or written | Check disk space and permissions under `WSI_PROCESSED_DIR` |
+| `feature_not_found` | HTTP 404 | No feature cache exists for this slide and encoder | Run Extract features first |
+| `file_unavailable` | job | A required file is missing or unreadable | Read the worker log for the file role and restore it |
+| `generation_cancelled` | job | The generation was cancelled | Submit again |
+| `generation_config_invalid` | job | The generation settings are invalid | Correct the `WSI_LLM_*` keys |
+| `generation_error` | job | The generation failed | Read the audit row and the worker log; retry |
+| `gpu_busy` | job; CLI | Another GPU consumer holds the lease, or too little VRAM is free | `python -m wsi_ai.runtime.gpu_lease status`; wait, or free the GPU and re-run (never a silent CPU fallback) |
+| `grounding_failed` | job | The retrieved evidence is not enough to answer safely | This is a refusal by design; ask a question the corpus covers |
+| `heatmap_unavailable` | HTTP 409 | The attention heatmap cannot be built (the detail is the reason: missing manifest, no class contribution or invalid attention) | Re-run the prediction so attention is stored, then reload the Screening tab |
+| `identity_mismatch` | job | The answer identity does not match the request | Submit the request again |
+| `incompatible_model` | HTTP 422; worker | The checkpoint does not match this data (encoder, dimension or task) | Use a model trained for the same encoders and task |
+| `index_incompatible` | HTTP 503; worker | The index is corrupt or incompatible, including its embedder | Rebuild or activate a compatible index; check the embedder digest |
+| `index_unavailable` | HTTP 503; worker | No active index, or it cannot be opened | Build and activate an index (section 6) |
+| `inference_not_found` | HTTP 404 | No inference result with this id | Check the id or run the prediction again |
+| `inference_pipeline_stale` | HTTP 409; worker | A trained-provenance result from an older inference pipeline | Re-run the analysis, then request the insight again |
+| `insight_not_found` | HTTP 404; worker | Unknown or malformed opaque insight id | Check the id |
+| `internal_error` | job; HTTP 500 | An unexpected error | Read the worker or backend log |
+| `interrupted` | job | The worker process ended while the job ran (for example a backend restart) | Submit again; cache and result reuse is automatic |
+| `invalid_checkpoint` | job | The model checkpoint is invalid | Re-register the checkpoint |
+| `invalid_heatmap_params` | HTTP 422 | An unknown heatmap layer or class | Use a layer and class offered by the Screening tab |
+| `invalid_patch_manifest` | HTTP 422; worker | The patch manifest fails validation | Re-run Extract & Save |
+| `invalid_precision` | job | The requested numerical precision is not supported | Use `auto`, `fp32`, `fp16` or `bf16` |
+| `invalid_processing_config` | HTTP 422 | A processing parameter is out of range | Correct the parameter named in the detail |
+| `invalid_question` | job | The question is empty | Type a question |
+| `invalid_report_selection` | HTTP 422 | The chosen insight or question cannot be used in this report | Choose items of the same slide and model |
+| `invalid_tile_coordinate` | HTTP 404 | The tile level, column or row is malformed | A viewer bug or a hand-written URL; reload the slide |
+| `job_not_found` | HTTP 404 | Unknown job id | Check the id; jobs live in the SQLite store under `WSI_JOBS_DIR` |
+| `llm_context_overflow` | job | The evidence is too large for the model context | Retry with a narrower question; `WSI_LLM_NUM_CTX` is a semantic setting (section 5) |
+| `llm_digest_mismatch` | HTTP 503; worker | The installed model digest differs from the `LLM_SPECS` pin | Hard failure: handle under U-7; never edit `LLM_SPECS` (section 5) |
+| `llm_model_missing` | HTTP 503; worker | The pinned model tag is not installed | `ollama pull <tag>` (section 5) |
+| `llm_protocol_error` | job | The model gave an unreadable answer | Retry; if it persists, check the Ollama version |
+| `llm_timeout` | job | The model exceeded a timeout (`WSI_LLM_*_TIMEOUT_S`) | Retry when the model is warm; do not raise the bounds casually |
+| `llm_unavailable` | HTTP 503; worker | Ollama is unreachable | Start Ollama (section 5) and check `WSI_OLLAMA_HOST` |
+| `llm_unsupported_version` | HTTP 503; worker | The Ollama server is older than the required 0.5.0 | Upgrade Ollama |
+| `model_card_invalid` | HTTP 409 | The model card is unreadable or fails its schema | Regenerate the card; the detail lists the failing fields |
+| `model_card_not_found` | HTTP 404 | The model has no model card | Register the model with `experiments/register_model.py` (it writes the card) |
+| `model_unavailable` | HTTP 404; worker | No trained checkpoint is registered for this model id, or no completed prediction exists for the slide | Train and run `experiments/register_model.py`, or run the prediction first |
+| `patch_count_limit_exceeded` | HTTP 422 | The ROI would produce more patches than the limit | Choose a smaller ROI or a larger stride |
+| `patch_manifest_not_found` | HTTP 404 | No Phase 2 patch manifest exists for this slide | Run Extract & Save first |
+| `patch_not_found` | HTTP 404 | The requested patch is not in the manifest | Check the patch index against the manifest |
+| `path_config` | job | A relative `WSI_JOBS_DIR`, or the backend was started outside `src/backend` | Start from `src/backend` or export an absolute `WSI_JOBS_DIR` |
+| `qa_not_found` | HTTP 404; worker | Unknown or malformed answer id | Check the id |
+| `question_empty` | HTTP 422; worker | The question is empty after sanitising | Type a question |
+| `question_too_long` | HTTP 422; worker | The question exceeds `WSI_QA_MAX_QUESTION_CHARS` NFC code points | Shorten the question |
+| `report_asset_refused` | job | The report template referenced a disallowed asset | A template bug; report it |
+| `report_busy` | HTTP 409 | The report is still rendering | Wait for the render to finish |
+| `report_font_integrity` | job | The vendored report fonts fail their checksum | Restore `src/ai/wsi_ai/reporting/fonts/` from git; never use a system font |
+| `report_not_found` | HTTP 404 | Unknown report id | Check the id |
+| `report_not_ready` | HTTP 409 | The report PDF is not rendered yet | Wait and request it again |
+| `report_render_failed` | job | The report PDF could not be rendered | Read the worker log; check the poppler and Pango dependencies |
+| `report_renderer_unavailable` | job | The PDF renderer is not installed | Install the `report` extra (needs your approval) and Pango (section 1) |
+| `report_snapshot_invalid` | job | The stored report snapshot does not match its content hash | Generate the report again |
+| `slide_corrupted` | HTTP 500 | The slide file is truncated or damaged | Re-copy or re-download the slide |
+| `slide_not_found` | HTTP 404 | The slide id is not in the slide directory | Check the id and `WSI_DATA_DIR`; restart the backend after adding slides |
+| `slide_unreadable` | job | The slide file cannot be read | Check that the file exists and is readable |
+| `slide_unsupported` | HTTP 422 | OpenSlide cannot open this file format | Use a supported pyramidal slide format |
+| `stale_inference` | HTTP 409; worker | The slide file changed after the prediction | Re-run the prediction |
+| `stale_patch_manifest` | HTTP 409; worker | The slide file changed after the Phase 2 extraction | Re-run Extract & Save |
+| `synthetic_model_refused` | HTTP 409; worker | A synthetic test-fixture result outside test mode | Use a trained result; `WSI_ALLOW_SYNTHETIC_MODELS` is for tests only |
+| `task_unsupported` | job | This question type is not supported for the current result | Ask a supported question type |
+| `test_double_refused` | job | Test doubles or fixture evidence in a run that does not allow them | Unset the test-double switches (section 10) |
+| `tile_out_of_bounds` | HTTP 404 | The requested tile lies outside the pyramid | A viewer bug or a stale URL; reload the slide |
+| `tissue_mask_not_found` | HTTP 404 | No tissue mask exists for this slide and settings | Run Processing: detect tissue first |
+| `turn_in_progress` | HTTP 409; worker | A turn of this conversation is still running | Wait for it to finish |
+| `unknown_encoder` | HTTP 422 | The encoder id is not registered | Use an id from `/api/encoders` |
+| `unknown_job_kind` | job | The job kind is not registered | A version skew between app and worker; restart the backend |
+| `worker_crashed` | job | The worker process ended without reporting a result | Read `data/jobs/logs/<job_id>.log` and submit again |
+| `worker_launch_failed` | job | The AI worker process could not be started | Check the venv and `WSI_JOBS_DIR`; read the backend log |
+| `wsi_error` | HTTP 500 | Base class of the domain errors; reached only by a subclass that sets no code | Read the detail and the backend log; report it as a bug |
+
+Other symptoms:
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `encoder_unavailable` (409) | Weights not installed / checksum mismatch | Run the weights download command |
-| `model_unavailable` (404) | No trained checkpoint in `WSI_MODELS_DIR` | Train + `experiments/register_model.py` |
-| `stale_patch_manifest` (409) | Slide file changed after Phase 2 extraction | Re-run Extract & Save |
-| Job `failed` / `cuda_out_of_memory` | Batch too large for VRAM (after split retries) | Lower `WSI_AI_BATCH_SIZE`, use fp16, or `WSI_AI_DEVICE=cpu` |
-| Job `failed` / `device_unavailable` | `cuda` requested without a usable GPU | Use `auto` or `cpu` |
-| Job `failed` / `interrupted` | Backend restarted while the job ran | Submit again (cache/result reuse is automatic) |
-| Job `failed` / `gpu_busy`, CLI exit 5 | Another GPU consumer holds the lease, or too little VRAM is free | `gpu_lease status`; wait, or free the GPU and re-run |
-| Job `failed` / `path_config` | Relative `WSI_JOBS_DIR`, or the backend was started outside `src/backend` | Start from `src/backend` or export an absolute `WSI_JOBS_DIR` |
-| `gpu_lock_divergent` warning at startup | The resolved jobs-dir lock differs from the dispatcher lock path (a relative `WSI_JOBS_DIR` from another CWD) | Use an absolute `WSI_JOBS_DIR` so CLIs and the backend lock the same file |
 | R-40 guard failing (tests changed `data/assistant` or `data/jobs`) | A test submitted jobs in the dev app while tests ran, or a builder pointed at the real trees | Stop submitting jobs in the dev app while tests run; builders must resolve under tmp |
-| `assistant_disabled` (503) | `WSI_ASSISTANT_ENABLED=false` | Enable it, or use only status/texts routes |
-| `llm_unavailable` / `llm_unsupported_version` / `llm_model_missing` / `llm_digest_mismatch` (503) | Ollama unreachable or < 0.5.0, model tag absent, or digest differs from the `LLM_SPECS` pin | Start Ollama, `ollama pull <tag>`, check the digest pin |
-| `index_unavailable` / `index_incompatible` (503) | No active index, or a corrupt/incompatible one (including the embedder) | Build/activate a compatible index; check the embedder digest |
-| `synthetic_model_refused` (409) | A synthetic test-fixture result outside test mode | Enable `WSI_ALLOW_SYNTHETIC_MODELS` (tests only) or use a trained result |
-| `conversation_limit_reached` / `turn_in_progress` (409) | Turn cap reached, or a turn still running | Wait for the turn, or start a new conversation |
-| `inference_pipeline_stale` (409) | A trained-provenance result from an older inference pipeline | Re-run the analysis, then request the insight again |
-| `question_too_long` / `question_empty` (422) | Question over `WSI_QA_MAX_QUESTION_CHARS` NFC code points, or empty after sanitising | Shorten the question |
-| `insight_not_found` / `qa_not_found` / `conversation_not_found` / `evidence_not_found` (404) | Unknown or malformed opaque id, or a fixture-mode evidence read | Check the id; evidence needs a real index |
+| `gpu_lock_divergent` warning at startup | The resolved jobs-dir lock differs from the dispatcher lock path (a relative `WSI_JOBS_DIR` from another CWD) | Use an absolute `WSI_JOBS_DIR` so CLIs and the backend lock the same file |
 | `train_mil.py` exit 4 | Held-out test access refused | See `experiments/README.md` (`--new-test-access --reason`) |
-| Worker details | — | `data/jobs/logs/<job_id>.log` |
-| `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package |
-| Playwright: no tiles | OSD renders to canvas | Test asserts network requests (see `global.css` notes) |
+| `python.venv_config` warning from the doctor | The venv's `pyvenv.cfg` records another Python minor than the interpreter | Rebuild with a real 3.12 (`bash scripts/bootstrap.sh --recreate --python <python3.12>`), or ignore: it does not block the demo |
+| `release check` reports `unavailable (owner 17-05/17-08)` | Ollama is not reachable, so check 2 cannot recompute the fingerprints | Start Ollama and rerun |
+| `run_demo.sh` refuses to start | `doctor.py --scope runtime` failed (a required check, or a test double on) | Read the report named in the message and fix the failing check |
+| `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package (section 1) |
+| Playwright: no tiles | OpenSeadragon renders to canvas | The test asserts network requests (see `global.css` notes) |
+| Worker details | | `data/jobs/logs/<job_id>.log` |
 

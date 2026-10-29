@@ -11,15 +11,25 @@ add their tests to the same file and reuse the helpers.
   would see almost nothing and still pass (18-PATTERNS discrepancy 1; same reason as ``test_no_path_leaks.py``).
 * ``test_architecture_lists_every_wsi_ai_package``: every ``wsi_ai`` package directory and every top-level module has a
   row in the ARCHITECTURE section 2 package table (with its torch column), and no row names something that is gone.
+
+18-25 adds the DEV_GUIDE tests: ``test_dev_guide_clean_setup_uses_shipped_scripts`` (section 14 names the shipped scripts in
+order and only their flags), ``test_every_setting_is_documented`` (one section 10 row per ``Settings`` field, with its real
+default), ``test_documented_wsi_keys_exist`` (every ``WSI_*`` name is defined, with ``WSI_KEY_ALLOWLIST`` giving a reason for
+each key outside ``Settings``), ``test_every_api_error_code_is_documented`` (section 15 lists every ``WsiError`` and worker
+code) and ``test_dev_guide_lint_command_matches_ruff_gate_argv`` (the section 11 lint command is ``RUFF_GATE_ARGV``).
 """
 
 from __future__ import annotations
 
 import importlib.util
 import re
+import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 DOCS = REPO / "docs"
@@ -118,6 +128,7 @@ def load_script(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"_docs_script_{name}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses with postponed annotations look their module up by name
     spec.loader.exec_module(module)
     return module
 
@@ -270,3 +281,185 @@ def test_dev_guide_clean_setup_uses_shipped_scripts() -> None:
             if name in line:
                 unknown.extend(f"{name} {flag}" for flag in _FLAG.findall(line) if flag not in source)
     assert not unknown, f"section 14 writes flags the scripts do not define: {unknown}"
+
+
+# --------------------------------------------------------------------------- DEV_GUIDE settings, keys, codes
+CONFIG_HEADER = ("Variable", "Default", "Description")
+ERROR_TABLE_HEADER = ("Code", "Where", "Cause", "Fix")
+
+_WSI_KEY = re.compile(r"WSI_[A-Z0-9_]*[A-Z0-9]")
+
+#: ``WSI_*`` names DEV_GUIDE documents that ``app.core.config.Settings`` and ``wsi_ai.runtime.paths`` do not own, each with the
+#: reason it is legitimate.  Every entry must still be read by some source file (checked below), so a key that is renamed or
+#: removed cannot linger here.  Prefix patterns such as ``WSI_KB_*`` are documented as a prefix and skipped by the scan.
+WSI_KEY_ALLOWLIST: dict[str, str] = {
+    "WSI_API_PROXY_TARGET": "read by src/frontend/vite.config.ts for the Vite /api proxy; the backend never reads it",
+    "WSI_E2E_REPORT": "record path of the live assistant E2E test (src/backend/tests/test_assistant_live_ollama.py)",
+    "WSI_E2E_FIXTURE_JSON": "fixture JSON path read by the Playwright seeded specs (src/frontend/tests/browser)",
+    "WSI_REPO_ROOT": "repository-root override read by wsi_ai (cohort_io and the evaluation test world), not a Settings field",
+    "WSI_NCBI_TOOL": "E-utilities identification read by wsi_ai.knowledge.settings",
+    "WSI_NCBI_EMAIL": "E-utilities identification read by wsi_ai.knowledge.settings",
+    "WSI_NCBI_API_KEY": "E-utilities API key read by wsi_ai.knowledge.settings (never logged)",
+    "WSI_KB_EMBED_TIMEOUT_S": "Ollama embed timeout of the knowledge CLI (wsi_ai.knowledge.settings)",
+    "WSI_KB_HTTP_TIMEOUT_S": "fetch HTTP timeout of the knowledge CLI (wsi_ai.knowledge.settings)",
+    "WSI_RAG_EMBED_TIMEOUT_S": "Ollama embed timeout of the retrieval CLI (wsi_ai.retrieval.config)",
+    "WSI_TEST_WRITE_GOLDEN": "switch of the encoder golden test that regenerates its fixture (src/ai/tests/test_timm_encoders.py)",
+}
+
+#: Where a documented ``WSI_*`` name must be read for an allowlist entry to stay valid.
+_KEY_SOURCE_ROOTS = (
+    "src/ai/wsi_ai",
+    "src/ai/tests",
+    "src/backend/app",
+    "src/backend/tests",
+    "src/frontend/vite.config.ts",
+    "src/frontend/playwright.config.ts",
+    "src/frontend/tests",
+    "experiments",
+)
+_SKIPPED_DIRS = ("__pycache__", "node_modules", "runs", "benchmarks")
+
+
+def _source_files() -> list[Path]:
+    files: list[Path] = []
+    for relative in _KEY_SOURCE_ROOTS:
+        root = REPO / relative
+        if root.is_file():
+            files.append(root)
+            continue
+        for path in root.rglob("*"):
+            parts = path.relative_to(root).parts
+            if any(part in _SKIPPED_DIRS or part.startswith(".venv") for part in parts):
+                continue
+            if path.is_file() and path.suffix in {".py", ".ts", ".tsx"}:
+                files.append(path)
+    return files
+
+
+def settings_field_keys() -> dict[str, object]:
+    """``{WSI_<FIELD>: field info}`` of ``app.core.config.Settings`` (the env prefix is ``WSI_``)."""
+    from app.core.config import Settings
+
+    return {f"WSI_{name.upper()}": info for name, info in Settings.model_fields.items()}
+
+
+def default_matches(default: object, cell: str) -> bool:
+    """Does the documented default cell state *default*?  ``None`` is documented as ``unset``."""
+    if default is None:
+        return cell.strip().lower().startswith("unset")
+    text = strip_code(cell)
+    if isinstance(default, bool):
+        return text.lower() == str(default).lower()
+    if isinstance(default, (int, float)):
+        try:
+            return float(text) == float(default)
+        except ValueError:
+            return False
+    return text == str(default)
+
+
+def test_every_setting_is_documented() -> None:
+    """One row per ``Settings`` field in DEV_GUIDE section 10, with the field's real default (D-27, D-29)."""
+    fields = settings_field_keys()
+    assert len(fields) >= 50, len(fields)
+    assert "WSI_DATA_DIR" in fields and "WSI_LLM_MODEL" in fields
+    table = table_with_header(numbered_section(dev_guide_text(), 10), CONFIG_HEADER)
+    names = [strip_code(row[0]) for row in table.rows if row]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    assert not duplicates, f"settings listed more than once in DEV_GUIDE section 10: {duplicates}"
+    rows = {strip_code(row[0]): row for row in table.rows if len(row) == len(CONFIG_HEADER)}
+    missing = sorted(set(fields) - set(rows))
+    stale = sorted(set(rows) - set(fields))
+    assert not missing and not stale, (
+        "DEV_GUIDE section 10 table and Settings.model_fields differ:\n"
+        f"  settings without a row: {missing}\n"
+        f"  rows without a setting: {stale}"
+    )
+    wrong = [
+        f"{key}: documented {rows[key][1]!r}, code default {fields[key].default!r}"
+        for key in sorted(fields)
+        if not default_matches(fields[key].default, rows[key][1])
+    ]
+    assert not wrong, "DEV_GUIDE section 10 states a default the code does not have:\n" + "\n".join(wrong)
+    empty = sorted(key for key, row in rows.items() if not row[2].strip())
+    assert not empty, f"settings without a description: {empty}"
+
+
+def test_documented_wsi_keys_exist() -> None:
+    """Every ``WSI_*`` name in DEV_GUIDE is a Settings field, a ``runtime.paths`` directory variable or an allowlisted key."""
+    from wsi_ai.runtime import paths as runtime_paths
+
+    text = dev_guide_text()
+    known = set(settings_field_keys()) | set(runtime_paths._DIR_ENV_VARS) | set(WSI_KEY_ALLOWLIST)
+    documented: set[str] = set()
+    for match in _WSI_KEY.finditer(text):
+        if text.startswith("_*", match.end()):
+            continue  # a documented prefix such as WSI_KB_*
+        documented.add(match.group())
+    assert len(documented) >= 50, len(documented)
+    unknown = sorted(documented - known)
+    assert not unknown, (
+        f"DEV_GUIDE names WSI_* keys that no code defines: {unknown}\n"
+        "Fix the name, or add the key to WSI_KEY_ALLOWLIST with the reason it is read outside Settings."
+    )
+    sources = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in _source_files())
+    unread = sorted(key for key in WSI_KEY_ALLOWLIST if key not in sources)
+    assert not unread, f"allowlisted keys that no source file reads any more: {unread}"
+    missing_reason = sorted(key for key, reason in WSI_KEY_ALLOWLIST.items() if not reason.strip())
+    assert not missing_reason, f"allowlist entries without a reason: {missing_reason}"
+
+
+def _subclasses(cls: type) -> list[type]:
+    found: list[type] = []
+    for sub in cls.__subclasses__():
+        found.append(sub)
+        found.extend(_subclasses(sub))
+    return found
+
+
+def api_error_codes() -> set[str]:
+    """Every ``WsiError`` subclass code plus ``KNOWN_ERROR_CODES``; fails (never skips) when the worker taxonomy is absent."""
+    from app import errors
+
+    codes = {cls.code for cls in _subclasses(errors.WsiError)} | {errors.WsiError.code}
+    try:
+        from wsi_ai.workers import errors as worker_errors
+    except ImportError as exc:  # pragma: no cover - the module exists since Phase 14
+        pytest.fail(f"wsi_ai.workers.errors is missing (owner 14-03): {exc}")
+    known = getattr(worker_errors, "KNOWN_ERROR_CODES", None)
+    if known is None:  # pragma: no cover - the constant exists since Phase 14
+        pytest.fail("wsi_ai.workers.errors.KNOWN_ERROR_CODES is missing (owner 14-03)")
+    return codes | set(known)
+
+
+def test_every_api_error_code_is_documented() -> None:
+    """DEV_GUIDE section 15 has exactly one row per API and worker error code, each with a cause and a fix (D-27, D-29)."""
+    codes = api_error_codes()
+    assert len(codes) >= 60, len(codes)
+    assert {"slide_not_found", "gpu_busy", "llm_digest_mismatch", "report_busy"} <= codes
+    table = table_with_header(numbered_section(dev_guide_text(), 15), ERROR_TABLE_HEADER)
+    listed = [strip_code(row[0]) for row in table.rows if row]
+    duplicates = sorted({code for code in listed if listed.count(code) > 1})
+    assert not duplicates, f"error codes listed more than once in DEV_GUIDE section 15: {duplicates}"
+    missing = sorted(codes - set(listed))
+    stale = sorted(set(listed) - codes)
+    assert not missing and not stale, (
+        "DEV_GUIDE section 15 and the error taxonomies differ:\n"
+        f"  codes without a row: {missing}\n"
+        f"  rows without a code: {stale}"
+    )
+    incomplete = sorted(
+        strip_code(row[0]) for row in table.rows if len(row) != len(ERROR_TABLE_HEADER) or not all(cell.strip() for cell in row)
+    )
+    assert not incomplete, f"rows with an empty cell: {incomplete}"
+
+
+def test_dev_guide_lint_command_matches_ruff_gate_argv() -> None:
+    """The lint command of section 11 is ``collect_test_counts.RUFF_GATE_ARGV`` token for token, and is called non-gating."""
+    gate = load_script("collect_test_counts").RUFF_GATE_ARGV
+    section = numbered_section(dev_guide_text(), 11)
+    blocks = [block for block in re.findall(r"```bash\n(.*?)```", section, re.DOTALL) if "-m ruff check" in block]
+    assert len(blocks) == 1, f"expected one ruff command block in section 11, found {len(blocks)}"
+    documented = tuple(shlex.split(blocks[0].replace("\\\n", " ")))
+    assert documented == tuple(gate), f"section 11 lint command differs from RUFF_GATE_ARGV:\n  doc: {documented}\n  code: {tuple(gate)}"
+    assert "non-gating" in section
