@@ -1,32 +1,133 @@
 # Developer Guide
 
-> Verified commands as of 2026-09-23 (Phase 5 sections added 2026-10-12, Phase 10 sections and measured test counts 2026-10-19). Run from the repository root unless noted.
+> Verified commands as of 2026-10-29. Run from the repository root unless noted. `$REPO` is the repository root
+> (`REPO="$(git rev-parse --show-toplevel)"`) and `PY="$REPO/src/backend/.venv/bin/python"`; quote both, because a checkout
+> path may contain spaces. The guide has 15 numbered sections: 1 prerequisites, 2 bootstrap, 3 doctor, 4 weights, 5 Ollama,
+> 6 knowledge and index, 7 cohort, 8 features, training and registration, 9 running, 10 configuration, 11 testing,
+> 12 benchmarks and profiling, 13 maintenance, 14 clean setup (manual), 15 troubleshooting. Counts of tests are never copied
+> here: `AGENTS.md` carries the latest measured snapshot.
 
-## Prerequisites
+## 1. Prerequisites
 
 | Requirement | Version | Check |
 |-------------|---------|-------|
-| Python | ≥3.11, <3.15 (verified 3.12.3) | `python3 --version` |
-| Node.js | ≥18 | `node --version` |
-| libopenslide0 | 3.4.1 | `openslide-show-properties` or backend health |
-| NVIDIA driver + GPU | optional (verified RTX 3050 Laptop 4 GB, driver CUDA 13.2) | `nvidia-smi` |
+| Python | 3.12 (verified 3.12.3 earlier; the committed constraints were frozen on 3.12.14); `pyproject.toml` allows >=3.11, <3.15 | `python3.12 --version` |
+| Node.js | >=18 (24.18 present; the Playwright suite needs 20 or newer) | `node --version` |
+| libopenslide0 | >=3.4 (verified 3.4.1) | `openslide-show-properties` or backend health |
+| NVIDIA driver + GPU | optional (verified RTX 3050 Laptop 4 GB, driver CUDA 13.2); a GPU is needed for feature extraction and the local LLM at demo speed | `nvidia-smi` |
+| Ollama | 0.32.4 verified; the code requires 0.5.0 or newer | `curl -s http://127.0.0.1:11434/api/version` |
+| Pango | 1.52.1 verified (needed by WeasyPrint for the PDF report) | `doctor.py` check `sys.pango` |
+| poppler-utils | `pdftotext`, `pdffonts`, `pdfinfo`, `pdftoppm` (verified 24.02 and 26.01) | `pdftotext -v` |
 
 ```bash
-sudo apt install openslide-tools libopenslide0      # Debian/Ubuntu
-brew install openslide                              # macOS
+sudo apt install openslide-tools libopenslide0 poppler-utils fonts-noto-core   # Debian/Ubuntu (Pango comes with the image)
+brew install openslide                                                          # macOS
 ```
 
-## Python environment (one venv for API, worker, and experiments)
+### Python 3.12
+
+The project needs Python 3.12. `pyproject.toml` allows 3.11 to 3.14, but the committed constraints file was frozen on 3.12 and
+`scripts/bootstrap.sh` refuses any other minor version unless `--allow-python-minor` is given. Provide a real 3.12 interpreter
+first, for example with `uv python install 3.12` (then `uv python find 3.12` prints it) or the distribution package
+(`sudo apt install python3.12 python3.12-venv`; the venv module and `ensurepip` must import). Then pass it to the bootstrap:
+`bash scripts/bootstrap.sh --python <path to that python3.12>` (section 2).
+
+A virtual environment whose `python3.12` links into a runtime cache owned by another application, rather than into a
+standalone 3.12 install, can record a different version in its `pyvenv.cfg` than the interpreter that runs (the reference host
+shows 3.14 there). That is why the doctor reports `python.venv_config` as a warning: the interpreter is what runs, and the
+warning does not block the demo. A fresh venv built from a real 3.12 does not have it.
+
+One optional second environment exists for the Phase 17 NLI scorer (`experiments/.venv-eval`, section 11). Everything else
+runs in the one backend venv.
+
+## 2. Bootstrap
+
+`scripts/bootstrap.sh` builds the one venv for the API, the worker and the experiments (`src/backend/.venv`). Run it with
+`bash` from any directory (it finds the repository from its own location). It installs Python and npm packages only: it never
+downloads weights, models or data, and it never edits `.env` files.
 
 ```bash
-cd src/backend
-python -m venv .venv
-.venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"   # wsi-ai (+PyTorch) and backend
-.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+cd "$REPO"
+bash scripts/bootstrap.sh --python <path to python3.12> --dry-run    # prints every command, shell-quoted; runs none
+bash scripts/bootstrap.sh --python <path to python3.12> --with-frontend
 ```
 
-`wsi-ai[ml]` installs PyTorch/torchvision (verified torch 2.14.0+cu130). The
-FastAPI process does not import torch; worker processes and experiments do.
+| Flag | Meaning |
+|------|---------|
+| `--python PATH` | interpreter for the venv (default: the first `python3.12` on `PATH`; none found is an error that says so) |
+| `--allow-python-minor` | accept an interpreter that is not 3.12 (the constraints were frozen on 3.12) |
+| `--venv DIR` | venv directory (default `src/backend/.venv`); an existing one is refused without `--recreate` |
+| `--recreate` | delete the existing venv first (only a directory that holds `pyvenv.cfg` is ever deleted) |
+| `--extras LIST` | comma-separated extras of `src/ai` (default: every extra it declares except `dev`, that is `ml`, `rag-build`, `rag` and `report`); `src/backend` is always installed with `[dev]` |
+| `--with-frontend` | also run `npm ci` in `src/frontend` (the postinstall copies the OpenSeadragon navigation images) |
+| `--dry-run` | print the plan and run nothing |
+
+The five steps: (1) pre-check that the interpreter can `import venv, ensurepip`; (2) create the venv; (3)
+`pip install -c requirements/constraints-linux-py312.txt -e "src/ai[<extras>]" -e "src/backend[dev]"`; (4) `npm ci`
+(only with `--with-frontend`); (5) `doctor.py --scope install`. Everything is validated before the first side effect.
+
+**Constraints.** `requirements/constraints-linux-py312.txt` pins 105 packages (no hashes in v1), generated by
+`src/backend/scripts/freeze_constraints.py --out requirements/constraints-linux-py312.txt` from the working main venv on Python
+3.12.14. A real bootstrap run refuses when the file is missing (`--dry-run` only warns). A clean-venv install from this
+file has not been proven on this host: it was frozen from the main venv, not from a fresh install, and the optional evidence
+run is owned by plan 18-01. `torch==2.14.0` matches the installed `2.14.0+cu130` build under PEP 440.
+
+**Manual equivalent** (what steps 2 and 3 do):
+
+```bash
+cd "$REPO"
+python3.12 -m venv src/backend/.venv
+src/backend/.venv/bin/python -m pip install -c requirements/constraints-linux-py312.txt \
+    -e "src/ai[ml,rag-build,rag,report]" -e "src/backend[dev]"
+src/backend/.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+`wsi-ai[ml]` installs PyTorch and torchvision (verified torch 2.14.0+cu130). The FastAPI process does not import torch;
+worker processes and experiments do. Further extras (`rag-build`, `report`) are installed only with your approval.
+
+### Frontend
+
+```bash
+cd "$REPO/src/frontend" && npm ci          # or: bash scripts/bootstrap.sh --with-frontend
+```
+
+## 3. Doctor
+
+`src/backend/scripts/doctor.py` is one read-only health check of the install, the runtime and the release. It installs,
+builds, downloads, pulls, creates and deletes nothing: Ollama is probed with `GET` requests only, `nvidia-smi` is run with a fixed
+argument list and no CUDA context is created, the frontend checks look at `node_modules` and `dist`, and no `.env` file is ever
+opened (it reports only whether `src/backend/.env` exists).
+
+```bash
+"$PY" "$REPO/src/backend/scripts/doctor.py" --scope install            # the clean-venv check that bootstrap.sh runs
+"$PY" "$REPO/src/backend/scripts/doctor.py" --scope runtime --json <report.json>
+"$PY" "$REPO/src/backend/scripts/doctor.py" --scope full [--release experiments/configs/release_v1.yaml]
+```
+
+| Scope | Checks (ids) |
+|-------|--------------|
+| `install` (default) | `python.version`, `python.venv_config`, `pkg.constraints`, `pkg.extras.ml`, `pkg.extras.rag`, `pkg.extras.report`, `sys.openslide`, `sys.pango`, `sys.poppler`, `sys.node`, `paths.consistent` |
+| `runtime` (adds) | `gpu.nvidia_smi`, `weights.<encoder id>` (one per encoder), `models.deployed`, `models.baseline`, `models.synthetic_hidden`, `ollama.server`, `ollama.llm_digest`, `ollama.embedder_digest`, `index.active`, `knowledge.registry`, `disk.free`, `frontend.deps`, `frontend.build`, `env.unknown_wsi_keys`, `env.test_doubles_off` |
+| `full` (adds) | `cohort.labels`, `cohort.slides`, `git.data_ignored`, `release.frozen_tree` |
+
+The scopes nest. Each check has a level (`required`, `recommended`, `optional`) and a status (`ok`, `warn`, `fail`, `skip`); a
+check that is not `required` reports `warn` where a required one would `fail`, and a check whose input does not exist yet reports
+`skip` with its owner in the hint. The report is the schema `doctor/1` (`checks[{id, level, status, observed, expected, hint}]`,
+`summary`, `exit_code`) and holds repo-relative paths only. `--release PATH` names another release manifest (default
+`experiments/configs/release_v1.yaml`).
+
+**Exit codes:** `0` no required check failed; `1` a required check failed; `2` a usage error (a JSON object
+`{"error_code": "usage", "detail": ...}` on stderr).
+
+`env.test_doubles_off` fails when any of the six test-double switches of `wsi_ai.committed_json.TEST_DOUBLE_SWITCHES` is on
+(`WSI_ALLOW_FAKE_LLM`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ALLOW_SYNTHETIC_MODELS`, a `fake` `WSI_ASSISTANT_QUERY_EMBEDDER`, a
+`fake` `WSI_LLM_PROVIDER`, a `fixture` `WSI_RETRIEVER`), so a demo can never show a fake as real. It lists switch names only.
+
+## 4. Weights
+
+Encoder weights are an explicit, one-time user action: the loader never downloads implicitly, and only the `download` CLI
+touches the network. The doctor's `weights.<encoder id>` checks report whether each encoder is installed and verified. The
+licence acceptance of a non-commercial encoder is made by the user and by no agent (Q-C below).
 
 ### Encoder weights (explicit, one-time)
 
@@ -94,159 +195,220 @@ deliberately: `cd src/ai && WSI_TEST_WRITE_GOLDEN=1 ../backend/.venv/bin/python 
 Precision: both dual-path encoders run fp16 autocast (`auto_precision=None`); the real-patch
 parity test (`test_fp16_matches_fp32_on_real_cmu1_patches`, 256 CMU-1 rows) requires min cosine >= 0.999.
 
-### Evaluation environment (Phase 17): the one exception to the one-venv rule
+## 5. Ollama
 
-The generation evaluation scores NLI with a pinned mDeBERTa model, which needs `torch` and `transformers`. The backend venv must
-not gain them (a test proves `import transformers` fails there), so the NLI scorer runs in a second, isolated, hash-locked CPU
-environment, `experiments/.venv-eval/` (git-ignored, Python 3.12, about 1.5 GB). It is the only exception to the one-venv rule above;
-every other Phase 17 command, including the benchmark scripts, runs in the shared backend venv. Decision: ADR-66.
+The local LLM and the query embedder run in Ollama, an external system service (ADR-28). Tested server version: **0.32.4**
+(`curl -s http://127.0.0.1:11434/api/version`). The model store stays at Ollama's default location, outside `data/`;
+`OLLAMA_MODELS` is not touched. The pinned models are `qwen2.5:7b-instruct-q4_K_M` (`LLM_SPECS` holds no fallback entry in v1)
+and `bge-m3:567m`.
 
-```bash
-REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"
-# Create it only after approving the exact pins in experiments/requirements-eval.in (package-legitimacy gate; the lock holds
-# 52 packages with one sha256 each, wsi-ai excluded; torch 2.14.0+cpu, transformers 5.16.1)
-/usr/bin/python3.12 -m venv experiments/.venv-eval
-experiments/.venv-eval/bin/python -m pip install --require-hashes \
-    --extra-index-url https://download.pytorch.org/whl/cpu \
-    -r experiments/requirements-eval.lock
-experiments/.venv-eval/bin/python -m pip install --no-deps -e src/ai
-experiments/.venv-eval/bin/python -m pip check                  # expected: No broken requirements found
-```
-
-The weights are installed explicitly, never by the scorer. The CLI is torch-free, so either interpreter can run it:
+**The app never pulls (D-26).** `experiments/spikes/ollamalib.py` has no pull method and refuses `/api/pull`, and no app code,
+script or doctor check pulls. Downloading a model is always a user action:
 
 ```bash
-EPY="$REPO/experiments/.venv-eval/bin/python"
-"$EPY" -m wsi_ai.evaluation.evaluator_weights install --evaluator nli_mdeberta_v3_xnli    # 7 files, every sha256 verified
-"$EPY" -m wsi_ai.evaluation.evaluator_weights status                                       # missing | installed | verified | mismatch
+ollama pull qwen2.5:7b-instruct-q4_K_M   # about 4.68 GB, digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e
+ollama pull bge-m3:567m                  # about 1.2 GB,  digest 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab
+curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'   # compare with the digests above
 ```
 
-`install` writes `data/models/evaluators/nli_mdeberta_v3_xnli/` (revision `b5113eb38ab63efdd7f280f8c144ea8b13f978ce`, 552 MB,
-git-ignored); `status` prints one JSON object per evaluator and never a path. The Selene judge is an Ollama model, reported as
-`external` with its pinned digest; `ollama pull` installs it. Exit codes: 0 ok, 1 download failed, 2 usage, 3 sha256 mismatch.
+The doctor verifies the digests (`ollama.llm_digest` checks installed == `LLM_SPECS[tag]` == `release.llm.digest`;
+`ollama.embedder_digest` checks installed == release embedder == the index manifest). A missing model, or a digest that differs
+from the pin, is reported as BLOCKED by the spikes and as a failed check by the doctor, never measured or used silently.
 
-Run the NLI scorer's tests and the `nli` command with the eval interpreter; in the backend venv those tests skip with a reason:
+**A digest that differs after a pull is a hard failure.** It means the tag moved upstream. It is handled under U-7 (a user
+approval, together with a re-run of the affected evaluation subset) and **never** by editing `LLM_SPECS` or the release manifest
+to match. The release freeze covers `llm_specs.py`, so the edit would also fail the frozen-tree check.
+
+**Server-wide settings stay at their defaults (U-10).** `OLLAMA_KV_CACHE_TYPE`, a systemd `Nice=`, `num_thread`, `num_ctx`
+and `keep_alive` tuning are semantic or system-wide changes; they are applied only on the user's decision, and v1 applies none.
+
+Unload a model (frees its RAM and VRAM):
 
 ```bash
-"$EPY" -m pytest src/ai/tests/test_eval_nli_mdeberta.py          # 7 passed in the eval env; 7 skipped in the backend venv
-"$EPY" experiments/eval_rag.py nli --run <run> --split dev        # CPU only; exit 4 nli_runtime_missing without transformers
+curl -s http://127.0.0.1:11434/api/generate -d '{"model": "<tag>", "keep_alive": 0}'
+curl -s http://127.0.0.1:11434/api/ps   # {"models":[]} once nothing is loaded
 ```
 
-## Frontend setup
+Every GPU consumer of the project unloads Ollama models itself under the GPU lease (section 8, "GPU arbitration"). Live tests
+that need the pinned model carry the `ollama` marker (section 11).
+
+## 6. Knowledge and index
+
+The knowledge registry (`knowledge/`, git-tracked and part of the release freeze), the corpus and the RAG index are built by
+curator tools and CLIs only. The app opens the **active** index read-only; a missing or incompatible index is reported as
+`index_unavailable` or `index_incompatible` and the doctor's `index.active` and `knowledge.registry` checks name it. The
+index is built with `wsi_ai.knowledge.cli index build` and published with `index activate`; the build embeds with `bge-m3:567m`
+through Ollama (section 5) and can hold the GPU lease (`--gpu-lease`). The real corpus and index directories are
+`data/knowledge/` and `data/indexes/rag/` (git-ignored). Tests use temporary directories; only the opt-in live tests read the
+real ones, read-only.
+
+### Knowledge base, corpus and RAG index (Phase 11)
+
+Curator/CI tools only: **fetch and index build never run at app start or at
+request time.** Every command prints one JSON object on stdout (logs on
+stderr); directory flags may be relative and resolve against the repository
+root, never the CWD; `WSI_*` directory values must be absolute. Exit codes
+(D-06): 0 ok · 2 usage/validation/refusal · 3 integrity/build/verify failure ·
+4 runtime unavailable or busy (`fetch_failed`, `llm_unavailable`,
+`embedder_*`, `gpu_busy`, `lock_busy`, `rag_build_extra_missing`) · 5 internal
+error. Scripts must match on `error_code: "gpu_busy"`, never on the number
+(the knowledge/retrieval family exits 4 where the Phase 5 family exits 5).
 
 ```bash
-cd src/frontend && npm install     # postinstall copies OSD nav images
+PY=src/backend/.venv/bin/python
+$PY -m wsi_ai.knowledge.sources validate [--knowledge-dir DIR] [--allow-fixtures]  # registry, lock, reviews, glossary, guards, KG schema
+$PY -m wsi_ai.knowledge.sources list [--status S]
+$PY -m wsi_ai.knowledge.sources fetch --source-id X | --all-auto                    # http/efetch/api only, into staging (network)
+$PY -m wsi_ai.knowledge.sources pin --source-id X --pinned-by NAME --from-staging <ts> | (--manual --file PATH --acquired-by NAME --retrieved-at YYYY-MM-DD [--acquired-from-url URL]) | --from-repo
+$PY -m wsi_ai.knowledge.sources verify [--source-id X] [--raw-dir DIR]...           # read-only offline re-hash against the lock
+$PY -m wsi_ai.knowledge.sources check [--source-id X | --all] [--write-staging]     # upstream states, never touches raw/registry (network)
+$PY -m wsi_ai.knowledge.sources diff --source-id X [--to staging:<ts> | raw:<version>]
+$PY -m wsi_ai.knowledge.cli normalize (--source-id X | --all-active) [--dry-run]    # --dry-run prints counts + heading tree, writes nothing
+$PY -m wsi_ai.knowledge.cli kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed]
+$PY -m wsi_ai.knowledge.cli kg find-quote --source-id X --text "..."                # count/offsets/section/±80 chars to the terminal only
+$PY -m wsi_ai.knowledge.cli index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]... [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run]
+$PY -m wsi_ai.knowledge.cli index verify --index-id <idx_> [--audits] [--reembed]   # exit 3 on any error; --reembed holds the GPU lease
+$PY -m wsi_ai.knowledge.cli index activate --index-id <idx_> [--note TEXT] [--by NAME]
+$PY -m wsi_ai.knowledge.cli index list | prune [--keep 2] [--protect idx_...]... [--clean-tmp] [--apply]
+$PY -m wsi_ai.knowledge.cli index report --index-id <idx_> --format md --out docs/corpus/corpus_report_<version>.md
+$PY -m wsi_ai.knowledge.cli index search ...                                        # stub forwarding to wsi_ai.retrieval.cli (Phase 12)
 ```
 
-## Running
+(`python -m wsi_ai.knowledge.cli sources …` runs the same implementation as
+`python -m wsi_ai.knowledge.sources …`.)
 
-```bash
-# Terminal 1 — backend (http://localhost:8000); also starts the AI job dispatcher
-cd src/backend && .venv/bin/uvicorn app.main:app --reload
-# Terminal 2 — frontend (http://localhost:5173, proxies /api → :8000)
-cd src/frontend && npm run dev
-```
-
-Workflow in the UI: select slide → Processing: detect tissue → (ROI) → Extract &
-Save → AI Analysis: Extract features → select model → Run prediction. Without a
-registered trained checkpoint the panel shows "Model unavailable —
-training/checkpoint required."
-
-## Configuration (`WSI_` prefix; copy `.env.example` to `src/backend/.env`)
+Remaining Phase 11 env keys (all optional; set by the user, never hard-coded,
+logged or persisted):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WSI_DATA_DIR` | `../../data/raw` | Slide directory |
-| `WSI_PROCESSED_DIR` | `../../data/processed` | Manifests, feature caches, inference results |
-| `WSI_MODELS_DIR` | `../../data/models/checkpoints` | Trusted MIL checkpoint registry |
-| `WSI_ENCODER_WEIGHTS_DIR` | `../../data/models/encoders` | Installed encoder weights |
-| `WSI_JOBS_DIR` | `../../data/jobs` | SQLite job store + worker logs |
-| `WSI_AI_DEVICE` | `auto` | `auto` / `cpu` / `cuda` (explicit `cuda` never falls back silently) |
-| `WSI_AI_PRECISION` | `auto` | `auto` (fp16 autocast on CUDA, fp32 on CPU) / `fp32` / `fp16` / `bf16` |
-| `WSI_AI_BATCH_SIZE` | `32` | Encoder batch size |
-| `WSI_AI_NUM_WORKERS` | `2` | DataLoader workers per job |
-| `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent worker processes |
-| `WSI_AI_WORKER_ENABLED` | `true` | Start the dispatcher with the app |
-| `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
-| `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
-| `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
-| `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
-| `WSI_ASSISTANT_ENABLED` | `true` | Phase 14: serve insight, follow-up, conversation and evidence routes (`false` → 503 `assistant_disabled`) |
-| `WSI_ASSISTANT_DIR` | `<data>/assistant` | Phase 14: `assistant.sqlite3` home (absolute only; R-42) |
-| `WSI_AUDIT_DB` | `<assistant>/audit.sqlite3` | Phase 14: append-only generation audit (absolute only; R-42) |
-| `WSI_AUDIT_STORE_RAW` | `true` | Phase 13 name: keep raw LLM text in the gated audit row |
-| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11/13 name: git-tracked registry, glossary, query templates (absolute only; R-42) |
-| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 14: RAG index directory (absolute only; R-42) |
-| `WSI_RAG_INDEX_ID` | unset | Phase 12 name: pin overriding `active.json` |
-| `WSI_RETRIEVER` | `graphrag` | Phase 14: `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
-| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Phase 11/12 name: test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec (R-32/R-46) |
-| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | Phase 14: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
-| `WSI_LLM_PROVIDER` | `ollama` | Phase 13 name: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
-| `WSI_LLM_FAKE_SCENARIO` | `normal` | Phase 13 name: `FakeProvider` scenario |
-| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Phase 13 name: must be a key of `LLM_SPECS` (digest pinned in code) |
-| `WSI_LLM_NUM_CTX` | `8192` | Phase 13 name |
-| `WSI_LLM_NUM_THREAD` | unset | Phase 13 name |
-| `WSI_LLM_KEEP_ALIVE` | `10m` | Phase 13 name |
-| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Phase 13 name (validator: ≤ 2) |
-| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Phase 13 name (validator: ≤ 1) |
-| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Phase 13 name |
-| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Phase 13 name |
-| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Phase 13 name |
-| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Phase 13 name |
-| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Phase 13 name |
-| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Phase 13 name: loopback only, server-side |
-| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Phase 13 name, shared with the Phase 14 status probe |
-| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Phase 14: status snapshot cache TTL (seconds) |
-| `WSI_GPU_LEASE_WAIT_S` | `1800` | Phase 14: GPU lease wait for worker jobs (seconds) |
-| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
-| `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
-| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
-| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Phase 15: Q&A pairs per report (an agent deny rule blocks `.env.example`, so the user adds these four lines by hand) |
-| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Phase 15: overview long edge (JPEG q85) |
-| `WSI_REPORT_TOP_K` | `8` | Phase 15: top-attended patches per report (256 px tiles) |
-| `WSI_REPORT_RENDERER` | `weasyprint` | Phase 15: only `weasyprint` is implemented (anything else fails closed at startup) |
-| `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` enables synthetic/fixture corpora, fake embedders and synthetic activation outside a non-production `indexes_dir` |
+| `WSI_NCBI_TOOL` / `WSI_NCBI_EMAIL` / `WSI_NCBI_API_KEY` | unset | E-utilities `tool`/`email`/`api_key` for PMC efetch and the NCI glossary API |
+| `WSI_KB_EMBED_TIMEOUT_S` / `WSI_KB_HTTP_TIMEOUT_S` | `120` / `30` | Ollama embed and fetch HTTP timeouts |
+| any other `WSI_KB_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
 
-Relative paths resolve against the backend working directory (`src/backend`).
+Manual acquisition (student, browser): save CDC/StatPearls/NHS pages exactly as
+the plan's hand-off describes, then the executor runs the `pin --manual`
+commands on instruction; a manual pin requires `--acquired-by` and
+`--retrieved-at`, and manual/OGL/ND/VN sources need the supervisor's second
+approval in `knowledge/reviews/approvals/supervisor_<date>.md` before they can
+go `active`. BYT 4825/QĐ-BYT stays `pending_acquisition` until the supervisor
+accepts the Art. 15(2) basis (Q-D); the v1 build is EN-only. Licensed text and
+anything derived from ND sources (chunks, index) stays local and is never
+published. Procedure and per-source commands: 11-CONTEXT.md "User Actions &
+Approvals" and `knowledge/README.md`; decisions:
+ADR-49..53.
 
-### Paths and environment
-
-`wsi_ai` (workers, experiments, CLIs) resolves every directory through
-`wsi_ai.runtime.paths`. Each variable below is optional; when it is unset the
-default is rooted at the repository, never at the current working directory.
-
-| Variable | Default (repository-rooted) | Meaning |
-|----------|-----------------------------|---------|
-| `WSI_REPO_ROOT` | the checkout containing `src/ai/wsi_ai` and `experiments/` | Repository root override (rarely needed) |
-| `WSI_DATA_DIR` | `<repo>/data/raw` | Raw slide directory (the backend's name for it) |
-| `WSI_PROCESSED_DIR` | `<repo>/data/processed` | Manifests, feature caches, inference results |
-| `WSI_MODELS_DIR` | `<repo>/data/models/checkpoints` | Trusted checkpoint registry |
-| `WSI_ENCODER_WEIGHTS_DIR` | `<repo>/data/models/encoders` | Installed encoder weights |
-| `WSI_JOBS_DIR` | `<repo>/data/jobs` | Job store, worker logs and `gpu.lock` |
-| `WSI_EVAL_LOCKS_DIR` | `<repo>/data/eval_locks` | Held-out test locks |
-| `WSI_SPLITS_DIR` | `<repo>/data/splits` | `cv_split.json` files and cohort registries |
-| `WSI_EXPERIMENTS_RUNS_DIR` | `<repo>/experiments/runs` | Run directories (every run dir must sit directly inside it) |
-| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server the GPU lease unloads models from (loopback only) |
-| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11 knowledge registry (git): `sources.yaml`, lock, reviews, glossary, KG |
-| `WSI_KNOWLEDGE_DATA_DIR` | `<repo>/data/knowledge` | Phase 11 knowledge data root: `raw/`, `staging/`, `normalized/` (git-ignored) |
-| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 11 RAG index root: `idx_*/`, `.tmp-*`, `.lock-*`, `active.json` (git-ignored) |
-| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Phase 11 pinned index id (beats `active.json`; never a fallback to another index) |
-
-- **Absolute only.** After `~` expansion every `WSI_*` directory value read by
-  `wsi_ai` must be absolute. A relative value raises `PathConfigError`; a CLI
-  prints the message and exits 2. Nothing is ever resolved against the working
-  directory. CLI arguments (not environment values) may be relative and resolve
-  against the repository root.
-- **Backend launch directory.** The backend keeps its working-directory-relative
-  defaults, so start it from `src/backend` or export an absolute `WSI_JOBS_DIR`.
-  Otherwise the worker refuses the job with the error code `path_config`
-  (it would create a second `gpu.lock`).
-- **Probe.** `python -m wsi_ai.runtime.paths --json` prints every resolved path
-  (and the lock path), or exits 2 with the configuration error.
+`rag-build` install (approved 2026-10-17; adds `beautifulsoup4`, `lxml>=6.1.3`,
+`pypdf` for the HTML/JATS/PDF normalisers):
 
 ```bash
-src/backend/.venv/bin/python -m wsi_ai.runtime.paths --json
+cd src/backend && .venv/bin/pip install -e "../ai[ml,dev,rag-build]"
 ```
+
+User-space Ollama for the real build and live tests (approved per-run; no
+sudo, no system-wide changes; loopback only; only `bge-m3:567m` pulled):
+
+```bash
+export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=$HOME/.local/ollama/models
+nohup $HOME/.local/ollama/bin/ollama serve > $HOME/.local/ollama/ollama.log 2>&1 &
+curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'  # digest must equal the ADR-30 pin 7907646426070047…; never re-pin without a new ADR
+```
+
+Knowledge live tests carry the same `ollama` marker (deselected by default;
+needs the pinned model and a free GPU/CPU slot):
+
+```bash
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_knowledge_live_ollama.py
+```
+
+### GraphRAG retrieval (Phase 12)
+
+Workers/CLI only: **retrieval never runs at app start or at request time.**
+The FastAPI process never imports `wsi_ai.retrieval` (import-guard tested); Phase 14 holds the GPU
+lease centrally, so `GraphRAGRetriever` never acquires it. Exit codes follow the knowledge/retrieval
+family table above (0 ok incl. `insufficient_evidence` unless `--fail-on-insufficient`, which exits 6;
+2 usage/refusal; 3 index unavailable/incompatible; 4 `llm_unavailable`/`gpu_busy`/`gpu_lease_unavailable`;
+5 internal). Scripts must match on `error_code`, never on the number.
+
+```bash
+PY=src/backend/.venv/bin/python
+$PY -m wsi_ai.retrieval.cli formulate --label LUAD --intent next_steps [--confidence X --calibrated]   # QueryPlan only: no vectors, no Ollama, no gate
+$PY -m wsi_ai.retrieval.cli link --question "..."                                                       # linked entities only
+$PY -m wsi_ai.retrieval.cli check-templates                                                             # templates vs KG schema + forbidden terms
+$PY -m wsi_ai.retrieval.cli open [--index-id idx_...]                                                  # D-20 open + template check; prints index status JSON
+$PY -m wsi_ai.retrieval.cli search --label LUAD --intent next_steps [--intent summary] [--question Q --intent follow_up] [--lang en|vi]
+    [--task-id tcga_nsclc_luad_lusc] [--confidence X --calibrated | --result PATH | --slide-id S --inference-id inf_... --processed-dir DIR]
+    [--index-id idx_...] [--mode hybrid|vector_only|kg_only] [--set key=value]... [--trace] [--out DIR] [--lease-wait-s 600]
+    [--gold-dir DIR --gold-split dev [--qid Q]] [--before-gold-freeze] [--fail-on-insufficient]
+$PY -m wsi_ai.knowledge.cli index search --label LUAD --intent next_steps                               # exact SC-1 command: same implementation, bare flags forwarded
+$PY -m wsi_ai.knowledge.cli index search --label LUAD --question "<VI dev question>" --lang vi          # = --intent follow_up
+$PY -m wsi_ai.evaluation.gold ...                                                                        # gold CLI: find-quote | resolve | validate | split | freeze | stats
+```
+
+Retrieval env keys (all optional; set by the user, never hard-coded, logged or persisted):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Pinned index id (beats `active.json`; never a fallback to another index) |
+| `WSI_RAG_EMBED_TIMEOUT_S` | `60` | Ollama embed timeout for the one batched `/api/embed` call per request |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only, otherwise `ConfigError`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` opens a synthetic/fixture index (tests and evaluation only; no CLI flag duplicates it) |
+| any other `WSI_RAG_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
+
+`WSI_INDEXES_DIR` / `WSI_KNOWLEDGE_DIR` keep their Phase 11 meaning (absolute only); explicit CLI
+directory arguments may be relative and resolve against the repo root, never the CWD, and are printed
+as one `resolved_paths` JSON line on stderr. New `WSI_RAG_*` keys for the retrieval CLI live in
+`.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key
+here when the user adds it).
+
+Freeze gate: non-synthetic `search` exits 2 (`gold_not_frozen`) until
+`knowledge/eval/gold_v1/manifest.json` carries `frozen_at`; `--before-gold-freeze` overrides with a
+warning recorded as `before_gold_freeze: true` in `run.json`. `open`, `formulate`, `link` and
+`check-templates` show no retrieval outputs and skip the gate. `--gold-split test` is always refused
+(the test split belongs to Phase 17); `--result`/`--inference-id` read `(value, calibrated)` only from
+`model_confidence(result)`. Every gold mention cites the manifest `authorship_label`, never a hand-typed
+label. `--out DIR` must resolve inside `experiments/runs_dir()` (git-ignored, so
+licensed chunk text never lands in a tracked path).
+
+Opt-in live tests (deselected by default; need the pinned bge-m3 digest, the frozen gold manifest and a
+non-synthetic active index, read-only; they skip with a reason otherwise):
+
+```bash
+cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_retrieval_live_ollama.py   # pinned-digest open, dev provenance, VI link + pack (3 passed at the 12-11 close)
+```
+
+The full R mechanics run (human-approved Ollama + free GPU; repeats 3× in fresh processes, decision
+dev + mechanics-only configs + SC-1 pair, hashes-only committed record):
+
+```bash
+src/backend/.venv/bin/python experiments/benchmarks/retrieval_real_smoke.py --gold-dir knowledge/eval/gold_v1 --split dev --repeat 3 --out experiments/benchmarks/retrieval_real_smoke.json
+```
+
+Result at the Phase 12 close: 114/114 packs `ok`, 684/684 offline provenance, backed facts true,
+plan+content hashes equal, τ rule silent (τ stays 0.40, no version bump). Record: `D-44`
+(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
+the real index; no quality claim)`). Decisions: ADR-54..56. No retrieval-quality claim belongs here;
+that is Phase 17.
+
+## 7. Cohort
+
+The real data of milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw, resumable
+download, QC, replacements), its operating rules and the acknowledgement text are in
+[`docs/dataset-tcga-nsclc.md`](dataset-tcga-nsclc.md); this guide does not copy them. Two rules to keep in mind: restart the
+backend after downloads and after a prune, and leave `WSI_DATA_DIR` unset or absolute. The doctor's `cohort.labels` and
+`cohort.slides` checks (scope `full`) verify the labels and the slide files.
+
+Slides under `data/raw/` and everything derived from them are local-only (see "Data policy" in section 13). `CMU-1.svs` is the
+only slide file name this guide uses (a public sample slide, never a cohort slide).
+
+## 8. Features, training and registration
+
+The commands for feature preparation, training, cross-validation, refit, registration, the ablation and the held-out evaluation
+are the runbooks of [`experiments/README.md`](../experiments/README.md), one runbook per phase, every command run from the
+repository root with the shared backend venv. This section holds what those runbooks share: the GPU lease, the one exit-code
+table, the held-out test lock and the rule after the unlock. Nothing here is a performance claim; synthetic fixtures verify
+software behaviour only.
 
 ### GPU arbitration
 
@@ -343,156 +505,76 @@ temperature is the checkpoint's and is never fitted on the test, and no threshol
 
 The full procedure, flags and exit codes are in `experiments/README.md`, section "Phase 16 held-out evaluation".
 
-## Knowledge base, corpus and RAG index (Phase 11)
+### Experiments
 
-Curator/CI tools only: **fetch and index build never run at app start or at
-request time.** Every command prints one JSON object on stdout (logs on
-stderr); directory flags may be relative and resolve against the repository
-root, never the CWD; `WSI_*` directory values must be absolute. Exit codes
-(D-06): 0 ok · 2 usage/validation/refusal · 3 integrity/build/verify failure ·
-4 runtime unavailable or busy (`fetch_failed`, `llm_unavailable`,
-`embedder_*`, `gpu_busy`, `lock_busy`, `rag_build_extra_missing`) · 5 internal
-error. Scripts must match on `error_code: "gpu_busy"`, never on the number
-(the knowledge/retrieval family exits 4 where the Phase 5 family exits 5).
+See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
+"TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
+analysis, refit and registration, every command run from the repository root.
 
-```bash
-PY=src/backend/.venv/bin/python
-$PY -m wsi_ai.knowledge.sources validate [--knowledge-dir DIR] [--allow-fixtures]  # registry, lock, reviews, glossary, guards, KG schema
-$PY -m wsi_ai.knowledge.sources list [--status S]
-$PY -m wsi_ai.knowledge.sources fetch --source-id X | --all-auto                    # http/efetch/api only, into staging (network)
-$PY -m wsi_ai.knowledge.sources pin --source-id X --pinned-by NAME --from-staging <ts> | (--manual --file PATH --acquired-by NAME --retrieved-at YYYY-MM-DD [--acquired-from-url URL]) | --from-repo
-$PY -m wsi_ai.knowledge.sources verify [--source-id X] [--raw-dir DIR]...           # read-only offline re-hash against the lock
-$PY -m wsi_ai.knowledge.sources check [--source-id X | --all] [--write-staging]     # upstream states, never touches raw/registry (network)
-$PY -m wsi_ai.knowledge.sources diff --source-id X [--to staging:<ts> | raw:<version>]
-$PY -m wsi_ai.knowledge.cli normalize (--source-id X | --all-active) [--dry-run]    # --dry-run prints counts + heading tree, writes nothing
-$PY -m wsi_ai.knowledge.cli kg validate [--kg PATH] [--resolve] [--v1-size] [--allow-proposed]
-$PY -m wsi_ai.knowledge.cli kg find-quote --source-id X --text "..."                # count/offsets/section/±80 chars to the terminal only
-$PY -m wsi_ai.knowledge.cli index build [--embedder ollama:bge-m3:567m] [--device cpu|gpu] [--batch-size 1] [--gpu-lease on|off] [--raw-dir DIR]... [--normalized-dir DIR] [--indexes-dir DIR] [--knowledge-dir DIR] [--reembed] [--dry-run]
-$PY -m wsi_ai.knowledge.cli index verify --index-id <idx_> [--audits] [--reembed]   # exit 3 on any error; --reembed holds the GPU lease
-$PY -m wsi_ai.knowledge.cli index activate --index-id <idx_> [--note TEXT] [--by NAME]
-$PY -m wsi_ai.knowledge.cli index list | prune [--keep 2] [--protect idx_...]... [--clean-tmp] [--apply]
-$PY -m wsi_ai.knowledge.cli index report --index-id <idx_> --format md --out docs/corpus/corpus_report_<version>.md
-$PY -m wsi_ai.knowledge.cli index search ...                                        # stub forwarding to wsi_ai.retrieval.cli (Phase 12)
-```
+**Held-out evaluation (Phase 16).** The single unlock of the site-disjoint test set is the "Phase 16 held-out evaluation"
+section of `experiments/README.md`: `evaluate_test.py --stage preflight → seed-refits → freeze → run → attention`, then
+`heldout_report.py` and `update_model_card.py`, with the exit table (2 to 8; 5 is `gpu_busy`, 6 is missing or misaligned
+features) and the user approvals. The rules to keep in mind while developing:
 
-(`python -m wsi_ai.knowledge.cli sources …` runs the same implementation as
-`python -m wsi_ai.knowledge.sources …`.)
+- **The test is spent after access 1.** After the unlock there is no re-selection, re-tuning, re-calibration or re-registration
+  from the test. A code fix is a `--rerun --reason` (same access, versioned in `test/rerun_<n>/`); any model change is a new,
+  reasoned, counted access (`--new-test-access --reason`, access #2) in a new run directory. See "Held-out test lock" above for
+  how to read the lock read-only.
+- **Tests never touch the real tree.** Every Phase 16 test builds a synthetic world in a temporary directory, points the
+  `WSI_*` overrides at it and uses `--allow-synthetic-fixture`, which refuses the real `data/` and `experiments/runs/`.
+  `experiments/tests/test_heldout_real_dev_rehearsal.py` is the only real-data test and is skipped unless
+  `HELDOUT_REAL_DEV_REHEARSAL=1` is set (development slides only, no metric printed).
+- **Wording.** Every held-out string (report, card block, UI) is checked by `wsi_ai.evaluation.wording`: the label is rendered from
+  the access count, and "outperform", "no difference", "equivalent", "proves", "state-of-the-art", "clinically proven",
+  "diagnostic accuracy", "evaluated once", "severity" (except in "not severity") and an unqualified "validated" are rejected.
 
-Remaining Phase 11 env keys (all optional; set by the user, never hard-coded,
-logged or persisted):
+## 9. Running
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` enables synthetic/fixture corpora, fake embedders and synthetic activation outside a non-production `indexes_dir` |
-| `WSI_NCBI_TOOL` / `WSI_NCBI_EMAIL` / `WSI_NCBI_API_KEY` | unset | E-utilities `tool`/`email`/`api_key` for PMC efetch and the NCI glossary API |
-| `WSI_KB_EMBED_TIMEOUT_S` / `WSI_KB_HTTP_TIMEOUT_S` | `120` / `30` | Ollama embed and fetch HTTP timeouts |
-| any other `WSI_KB_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
-
-Manual acquisition (student, browser): save CDC/StatPearls/NHS pages exactly as
-the plan's hand-off describes, then the executor runs the `pin --manual`
-commands on instruction; a manual pin requires `--acquired-by` and
-`--retrieved-at`, and manual/OGL/ND/VN sources need the supervisor's second
-approval in `knowledge/reviews/approvals/supervisor_<date>.md` before they can
-go `active`. BYT 4825/QĐ-BYT stays `pending_acquisition` until the supervisor
-accepts the Art. 15(2) basis (Q-D); the v1 build is EN-only. Licensed text and
-anything derived from ND sources (chunks, index) stays local and is never
-published. Procedure and per-source commands: 11-CONTEXT.md "User Actions &
-Approvals" and `knowledge/README.md`; decisions:
-ADR-49..53.
-
-`rag-build` install (approved 2026-10-17; adds `beautifulsoup4`, `lxml>=6.1.3`,
-`pypdf` for the HTML/JATS/PDF normalisers):
+### Development run
 
 ```bash
-cd src/backend && .venv/bin/pip install -e "../ai[ml,dev,rag-build]"
+# Terminal 1: backend (http://localhost:8000); also starts the AI job dispatcher
+cd "$REPO/src/backend" && .venv/bin/uvicorn app.main:app --reload
+# Terminal 2: frontend (http://localhost:5173, proxies /api to :8000)
+cd "$REPO/src/frontend" && npm run dev
 ```
 
-User-space Ollama for the real build and live tests (approved per-run; no
-sudo, no system-wide changes; loopback only; only `bge-m3:567m` pulled):
+Start the backend from `src/backend` (its relative path defaults resolve against the working directory; section 10).
+Workflow in the UI: select slide, Processing: detect tissue, (ROI), Extract & Save, AI Analysis: Extract features, select model,
+Run prediction. Without a registered trained checkpoint the panel shows "Model unavailable: training/checkpoint required."
+
+### Demo run (loopback only)
 
 ```bash
-export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=$HOME/.local/ollama/models
-nohup $HOME/.local/ollama/bin/ollama serve > $HOME/.local/ollama/ollama.log 2>&1 &
-curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'  # digest must equal the ADR-30 pin 7907646426070047…; never re-pin without a new ADR
+cd "$REPO"
+bash scripts/run_demo.sh [--no-build] [--port-ui 4173] [--dry-run]
 ```
 
-Knowledge live tests carry the same `ollama` marker (deselected by default;
-needs the pinned model and a free GPU/CPU slot):
+The launcher (1) gates on `doctor.py --scope runtime` exiting 0, which fails when a test double is enabled; (2) builds the
+frontend when `dist/index.html` is missing or older than `src/` (skip with `--no-build`); (3) checks that both ports are free;
+(4) starts the API (`uvicorn`, no `--reload`) on `127.0.0.1:8000` and the UI (`vite preview` with the `/api` proxy) on
+`127.0.0.1:4173`, nothing else; (5) waits for `/api/health`, prints the UI address and stops both process groups on exit. Logs go to
+`data/logs/demo-<timestamp>-{api,ui}.log`. It downloads nothing (`npx --no-install`), and `--dry-run` prints the plan and the
+environment and starts nothing. The API port is fixed at 8000 because the preview proxy target is fixed in `vite.config.ts`.
+
+**Demo rehearsal.** `src/backend/scripts/demo_smoke.py` selects, prepares and rehearses the demo against the running API:
 
 ```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_knowledge_live_ollama.py
+"$PY" src/backend/scripts/demo_smoke.py select  --predictions <test/predictions.jsonl> --release experiments/configs/release_v1.yaml \
+    [--override ROLE=SLIDE_ID] [--write-release PATH | --verify-release PATH]
+"$PY" src/backend/scripts/demo_smoke.py prepare [--profile demo|repro] [--live-llm] [--base-url http://127.0.0.1:8000]
+"$PY" src/backend/scripts/demo_smoke.py run     --profile demo [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]
 ```
 
-## GraphRAG retrieval (Phase 12)
+`select` applies the D-44 rule to the stored held-out predictions on the terminal (display only: it reads a file and touches no
+test lock) and `--write-release` pins the three roles (`demo_luad`, `demo_lusc`, `demo_mispredicted`) in the `demo` block of
+`release_v1.yaml` as role labels and a `slide_ids_sha256`; slide ids stay on the terminal. `prepare` creates the inference
+results, cached English and Vietnamese insights and one report PDF through the API. `run` writes the committed record
+`experiments/benchmarks/demo_smoke_v1.json` (`demo-smoke/1`, 20 checks, `REAL-VERIFIED (runtime mechanics; not clinical
+quality)`). With `--live-llm` it also asks the two paper questions of the live model; one of them ends in a safety-engine
+fallback on this model, so the committed record comes from a run without it.
 
-Workers/CLI only: **retrieval never runs at app start or at request time.**
-The FastAPI process never imports `wsi_ai.retrieval` (import-guard tested); Phase 14 holds the GPU
-lease centrally, so `GraphRAGRetriever` never acquires it. Exit codes follow the knowledge/retrieval
-family table above (0 ok incl. `insufficient_evidence` unless `--fail-on-insufficient`, which exits 6;
-2 usage/refusal; 3 index unavailable/incompatible; 4 `llm_unavailable`/`gpu_busy`/`gpu_lease_unavailable`;
-5 internal). Scripts must match on `error_code`, never on the number.
-
-```bash
-PY=src/backend/.venv/bin/python
-$PY -m wsi_ai.retrieval.cli formulate --label LUAD --intent next_steps [--confidence X --calibrated]   # QueryPlan only: no vectors, no Ollama, no gate
-$PY -m wsi_ai.retrieval.cli link --question "..."                                                       # linked entities only
-$PY -m wsi_ai.retrieval.cli check-templates                                                             # templates vs KG schema + forbidden terms
-$PY -m wsi_ai.retrieval.cli open [--index-id idx_...]                                                  # D-20 open + template check; prints index status JSON
-$PY -m wsi_ai.retrieval.cli search --label LUAD --intent next_steps [--intent summary] [--question Q --intent follow_up] [--lang en|vi]
-    [--task-id tcga_nsclc_luad_lusc] [--confidence X --calibrated | --result PATH | --slide-id S --inference-id inf_... --processed-dir DIR]
-    [--index-id idx_...] [--mode hybrid|vector_only|kg_only] [--set key=value]... [--trace] [--out DIR] [--lease-wait-s 600]
-    [--gold-dir DIR --gold-split dev [--qid Q]] [--before-gold-freeze] [--fail-on-insufficient]
-$PY -m wsi_ai.knowledge.cli index search --label LUAD --intent next_steps                               # exact SC-1 command: same implementation, bare flags forwarded
-$PY -m wsi_ai.knowledge.cli index search --label LUAD --question "<VI dev question>" --lang vi          # = --intent follow_up
-$PY -m wsi_ai.evaluation.gold ...                                                                        # gold CLI: find-quote | resolve | validate | split | freeze | stats
-```
-
-Retrieval env keys (all optional; set by the user, never hard-coded, logged or persisted):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Pinned index id (beats `active.json`; never a fallback to another index) |
-| `WSI_RAG_EMBED_TIMEOUT_S` | `60` | Ollama embed timeout for the one batched `/api/embed` call per request |
-| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server (loopback only, otherwise `ConfigError`) |
-| `WSI_ALLOW_SYNTHETIC_CORPUS` | unset | Only the value `"1"` opens a synthetic/fixture index (tests and evaluation only; no CLI flag duplicates it) |
-| any other `WSI_RAG_*` | — | Rejected with `ConfigError` (unknown-key fail-closed) |
-
-`WSI_INDEXES_DIR` / `WSI_KNOWLEDGE_DIR` keep their Phase 11 meaning (absolute only); explicit CLI
-directory arguments may be relative and resolve against the repo root, never the CWD, and are printed
-as one `resolved_paths` JSON line on stderr. New `WSI_RAG_*` keys for the retrieval CLI live in
-`.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key
-here when the user adds it).
-
-Freeze gate: non-synthetic `search` exits 2 (`gold_not_frozen`) until
-`knowledge/eval/gold_v1/manifest.json` carries `frozen_at`; `--before-gold-freeze` overrides with a
-warning recorded as `before_gold_freeze: true` in `run.json`. `open`, `formulate`, `link` and
-`check-templates` show no retrieval outputs and skip the gate. `--gold-split test` is always refused
-(the test split belongs to Phase 17); `--result`/`--inference-id` read `(value, calibrated)` only from
-`model_confidence(result)`. Every gold mention cites the manifest `authorship_label`, never a hand-typed
-label. `--out DIR` must resolve inside `experiments/runs_dir()` (git-ignored, so
-licensed chunk text never lands in a tracked path).
-
-Opt-in live tests (deselected by default; need the pinned bge-m3 digest, the frozen gold manifest and a
-non-synthetic active index, read-only; they skip with a reason otherwise):
-
-```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest -m ollama tests/test_retrieval_live_ollama.py   # pinned-digest open, dev provenance, VI link + pack (3 passed at the 12-11 close)
-```
-
-The full R mechanics run (human-approved Ollama + free GPU; repeats 3× in fresh processes, decision
-dev + mechanics-only configs + SC-1 pair, hashes-only committed record):
-
-```bash
-src/backend/.venv/bin/python experiments/benchmarks/retrieval_real_smoke.py --gold-dir knowledge/eval/gold_v1 --split dev --repeat 3 --out experiments/benchmarks/retrieval_real_smoke.json
-```
-
-Result at the Phase 12 close: 114/114 packs `ok`, 684/684 offline provenance, backed facts true,
-plan+content hashes equal, τ rule silent (τ stays 0.40, no version bump). Record: `D-44`
-(`experiments/benchmarks/retrieval_real_smoke.json`, honesty `REAL-VERIFIED (retrieval mechanics on
-the real index; no quality claim)`). Decisions: ADR-54..56. No retrieval-quality claim belongs here;
-that is Phase 17.
-
-## Assistant service integration (Phase 14)
+### Assistant service integration (Phase 14)
 
 Assistant work runs **only in worker jobs**; the FastAPI process stays free of
 torch, timm, qdrant-client, weasyprint, transformers, sentence-transformers,
@@ -553,45 +635,13 @@ write only to tmp assistant, audit and jobs directories (R-40); `$WSI_E2E_REPORT
 must stay under `experiments/` (committed records carry pointers and hashes
 only — never chunk text, question text, paths or PIDs).
 
-## Testing
-
-```bash
-cd src/ai && ../backend/.venv/bin/python -m pytest            # wsi_ai: 5133 passed, 28 skipped (real-data prerequisites absent), 0 failed (the gold-set tests pass on the restored data/knowledge/); run it alone
-cd src/backend && .venv/bin/python -m pytest                  # 859 passed, 23 skipped (real .svs, encoder weights and registered V0/V4 absent), 3 live-deselected (`-m ollama`); real-model/real-SVS tests skip without their prerequisites
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 839 passed, 40 skipped, 1 failed — `test_vi_review_packet.py::test_packet_lists_every_scoped_vi_string` hit ENOSPC (inotify watch limit 65536 exhausted by open editors; passed on this host 2026-10-23), about 82 min
-cd src/frontend && npx vitest run                             # 602 passed (44 files)
-cd src/backend && .venv/bin/python -m pytest tests/test_phase2_real_svs.py -rs   # real-SVS tests; skipped with a named reason without data/raw/*.svs
-cd src/frontend && npx tsc --noEmit && npx vite build         # clean / success
-cd src/frontend && npx playwright test                        # 33 passed 2026-10-23 (uses dist/: build first; ports 8000-8003, 4173-4176 free; needs Node 20+: user-space ~/.local/node20, run in the foreground)
-```
-
-Counts measured 2026-10-25 on the reference host after the origin/dev merge; the real data/ tree was lost that day, so every real-data test skips; they are a snapshot, re-measure rather than copy them. Track-B host re-measure 2026-10-24 after the origin/dev merge: backend 514 passed / 6 skipped; wsi_ai 5030 passed / 12 skipped / 1 failed (timm/safetensors); experiments 857 passed / 2 skipped / 3 spike-constraints drift failures; vitest 602; Playwright 33 (Node 20). The plan's
-`-k "not ollama"` form additionally deselects unmarked tests whose names
-contain "ollama" (49 in `src/ai`, all green individually; 2 in
-`src/backend/tests/test_assistant_settings.py`, both green): the canonical
-non-live suite is the marker filter (`addopts -m 'not ollama'`), which is what
-the counts above use. Run the `src/ai` suite
-alone: the 20 s wall-time budgets in `tests/test_dual_path.py` and
-`tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
-parallel load; if one fails, re-run it alone before treating it as a regression.
-
-- Generation suites: `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_pipeline.py tests/test_generation_injection.py tests/test_generation_versions.py` (41 passed at the 13-08 close: pipeline, T-INJ-01..14, pins). Live Ollama tests carry the `ollama` marker and deselect by default (`addopts -m 'not ollama'`); run them only with a pinned model present: `../backend/.venv/bin/python -m pytest -m ollama tests/test_generation_live_ollama.py` (13-09, human-gated; re-run 13-10 on prompts-1.1.0, human-gated, 5 passed un-skipped with EN insight served clean). The EN repeat-3 smokes write `experiments/benchmarks/generation_live_smoke_en_13_10.json` (insight) and `generation_live_followup_en_13_10.json` (follow-up) via `python -m wsi_ai.generation.cli smoke --kind {insight,followup} --lang en ... --repeat 3` with a scratch `--audit-db` under `/tmp/opencode` (never the real `data/assistant`). No test contacts a real Ollama unless run with `-m ollama`.
-- Generation tests point `assistant_dir` at tmp copies; a session guard fails if the real `data/assistant/*.sqlite3` change during the run (R-40).
-
-- Real-SVS tests run when `data/raw/*.svs` exists; Phase 3 real tests also need
-  the encoder weights and a saved Phase 2 manifest (created by
-  `test_phase2_real_svs.py`).
-- Tests that need encoder weights or CUDA skip with an explicit reason otherwise.
-- All synthetic fixtures (tiny CNN, random-init checkpoints, synthetic feature
-  caches) verify software behavior only — never classification performance.
-
-## Phase 10: explainability, the Screening tab and the browser harness
+### Phase 10: explainability, the Screening tab and the browser harness
 
 Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 10: explainability and the Screening tab"); decisions are
 ADR-43 (heatmap rendering), ADR-44 (safety texts and i18n) and ADR-45 (attention sanity checks and wording). Everything on
 this page is development tooling: the synthetic fixtures verify software behaviour only, never classification performance.
 
-### Settings
+#### Settings
 
 - `WSI_EXPLAIN_CACHE_BYTES` (default `67108864`, 64 MiB): byte budget of the in-memory heatmap, cells, overview and thumbnail
   caches of the API process. A single value larger than the budget is rendered but not stored. It is a backend setting read by
@@ -602,7 +652,7 @@ this page is development tooling: the synthetic fixtures verify software behavio
   harness can point a second preview at a second backend. Add `WSI_API_PROXY_TARGET=http://localhost:8000` to `.env.example`
   by hand if you want it documented there.
 
-### Seeding synthetic data: `seed_e2e_fixture.py`
+#### Seeding synthetic data: `seed_e2e_fixture.py`
 
 ```bash
 src/backend/.venv/bin/python src/backend/scripts/seed_e2e_fixture.py --root /tmp/wsi-seed          # DIR/raw, processed, models, fixture.json
@@ -620,7 +670,7 @@ the working directory. Every model is a synthetic checkpoint, visible only to an
 not fork a second seeder. Phase 15 adds `--only NAME` (seed one slide, used by the llm-offline/index-missing backends)
 and a `processed_dir` field in the fixture JSON (used by `tests/browser/helpers/pdf.ts` to locate a download's `report.json`).
 
-### Browser (Playwright) harness: four backends, four projects
+#### Browser (Playwright) harness: four backends, four projects
 
 `cd src/frontend && npm run build` first (the previews serve `dist/`), then `npx playwright test`. `globalSetup`
 (`tests/browser/global.setup.ts`) starts two isolated FastAPI backends and two `vite preview` servers, every `WSI_*`
@@ -645,7 +695,7 @@ Ports 8000-8003 and 4173-4176 must be free (`--strictPort`). `workers` stays 1. 
 through `openSeeded(page, name, {modelId})` and assert one specific message per state row, using `page.route` fault injection for
 the network-dependent rows.
 
-### Phase 15: the AI Screening Support Report
+#### Phase 15: the AI Screening Support Report
 
 Routes, modules and data flow are in `docs/ARCHITECTURE.md` ("Phase 15 report"); decisions are ADR-59
 (renderer, fonts, fetcher, identity), ADR-60 (text-node rendering, shared texts) and ADR-61 (VI review
@@ -674,7 +724,7 @@ E2E and the VI packet. Notes for developers:
   flips the scoped YAMLs, bumps versions under the Phase 13 pin rule). Without the record UI-05 is
   BLOCKED and Phase 15 stays open.
 
-### i18n rules
+#### i18n rules
 
 - **Typed catalogue.** `src/frontend/src/i18n/en.ts` is the source; its keys are the `MessageKey` type, and `vi.ts` must provide
   every key. No UI string is an inline literal: a component calls `t(key, vars)`. There is no i18n library (ADR-44).
@@ -702,7 +752,7 @@ E2E and the VI packet. Notes for developers:
   follows it. Safety texts are fetched from `/api/assistant/safety-texts?lang=` and shown verbatim; the acknowledgement and
   citation of the About-data section are fetched from `/api/about/data` and are never typed into the frontend or a doc.
 
-### The heatmap-caption rule
+#### The heatmap-caption rule
 
 Every surface that draws or shows an attention heatmap carries the caption "association, not localisation", taken from the
 backend safety texts (`heatmap_caption`, `heatmap_note`, `gallery_note`, `contribution_note`), never typed in a component:
@@ -714,7 +764,7 @@ backend safety texts (`heatmap_caption`, `heatmap_note`, `gallery_note`, `contri
 - a new heatmap surface (the Phase 14 insight, the Phase 15 PDF figure) must carry the same caption and add the same test. A
   heatmap is never described as a tumour region, and no confidence band is shown without thresholds in the model card (ADR-45).
 
-### Attention sanity checks (dev-only CLI)
+#### Attention sanity checks (dev-only CLI)
 
 ```bash
 src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registry id> \
@@ -742,7 +792,7 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
 - A synthetic run is labelled `SYNTHETIC-TESTED`. `build_synthetic_world` in `experiments/tests/test_attention_checks_cli.py` is the
   reusable synthetic setup.
 
-### Real-data checks and the tile-latency gate
+#### Real-data checks and the tile-latency gate
 
 - `src/backend/tests/test_phase10_real_heatmap.py` runs only in the main checkout (the real `data/` is git-ignored and absent from
   a worktree). It reads the registered model and a completed inference of a development-split slide read-only and skips with a
@@ -770,120 +820,261 @@ src/backend/.venv/bin/python experiments/attention_checks.py --model-id <registr
 - `src/backend/tests/test_analysis_api.py::test_api_process_does_not_import_torch` is the torch-free guard for every route; a new
   route extends it instead of adding a second guard.
 
-## Data policy
+## 10. Configuration
 
-`data/` is local-only: slides, derived artifacts, weights, indexes, databases,
-reviews, staging and spike outputs are never committed. The only tracked file
-is `data/raw/README.txt`. `src/backend/tests/test_repo_hygiene.py` proves it
-(`git check-ignore --no-index` plus `git ls-files data/`); API responses carry
-IDs, never filesystem paths (ADR-26).
+Copy `.env.example` to `src/backend/.env` (the example files are user-edited: an agent deny rule blocks them, so adding a key is a
+user action and this table is the source). Every backend setting is an environment variable with the prefix `WSI_`, typed by
+`app.core.config.Settings`; an invalid value fails loudly at startup. Relative paths resolve against the backend working directory (`src/backend`).
 
-## Experiments
+**Placeholders.** Committed documents and JSON write host roots as `$REPO`, `$CLONE`, `$DATA_ROOT`, `$TMP` and `$RUNS`, never
+as the angle-bracket forms `<repo>`, `<clone>` or `<data-root>`, and never as an absolute path.
 
-See `experiments/README.md` (prepare features → train → register) and, for the TCGA-NSCLC V0 baseline, its
-"TCGA-NSCLC V0 runbook (Phase 7)": prepare, freeze the protocol and the split, pilot G, cross-validation,
-analysis, refit and registration, every command run from the repository root.
+**Test doubles.** `WSI_ALLOW_SYNTHETIC_MODELS`, `WSI_ALLOW_FAKE_LLM`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ASSISTANT_QUERY_EMBEDDER=fake`,
+`WSI_LLM_PROVIDER=fake` and `WSI_RETRIEVER=fixture` are for tests only. The doctor's `env.test_doubles_off` check and
+`scripts/run_demo.sh` refuse to run with any of them on.
 
-**Held-out evaluation (Phase 16).** The single unlock of the site-disjoint test set is the "Phase 16 held-out evaluation"
-section of `experiments/README.md`: `evaluate_test.py --stage preflight → seed-refits → freeze → run → attention`, then
-`heldout_report.py` and `update_model_card.py`, with the exit table (2 to 8; 5 is `gpu_busy`, 6 is missing or misaligned
-features) and the user approvals. The rules to keep in mind while developing:
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WSI_DATA_DIR` | `../../data/raw` | Slide directory |
+| `WSI_PROCESSED_DIR` | `../../data/processed` | Manifests, feature caches, inference results |
+| `WSI_MODELS_DIR` | `../../data/models/checkpoints` | Trusted MIL checkpoint registry |
+| `WSI_ENCODER_WEIGHTS_DIR` | `../../data/models/encoders` | Installed encoder weights |
+| `WSI_JOBS_DIR` | `../../data/jobs` | SQLite job store + worker logs |
+| `WSI_AI_DEVICE` | `auto` | `auto` / `cpu` / `cuda` (explicit `cuda` never falls back silently) |
+| `WSI_AI_PRECISION` | `auto` | `auto` (fp16 autocast on CUDA, fp32 on CPU) / `fp32` / `fp16` / `bf16` |
+| `WSI_AI_BATCH_SIZE` | `32` | Encoder batch size |
+| `WSI_AI_NUM_WORKERS` | `2` | DataLoader workers per job |
+| `WSI_AI_MAX_CONCURRENT_JOBS` | `1` | Concurrent worker processes |
+| `WSI_AI_WORKER_ENABLED` | `true` | Start the dispatcher with the app |
+| `WSI_ALLOW_SYNTHETIC_MODELS` | `false` | Tests only |
+| `WSI_EXPLAIN_CACHE_BYTES` | `67108864` | Phase 10: byte budget of the in-memory explainability render caches (64 MiB); add it to `.env.example` by hand |
+| `WSI_API_PROXY_TARGET` | `http://localhost:8000` | Phase 10: Vite `/api` proxy target for `npm run dev` and `vite preview` (read by `vite.config.ts`, not by the backend) |
+| `WSI_ALLOW_FAKE_LLM` | `false` | Phase 13 generation tests only: admits `FakeProvider`/`FixtureRetriever` (and implies fixture evidence). A pipeline parameter `allow_fixture_evidence` (no env key, no CLI flag) admits fixture evidence only; production never sets it (R-45). New `WSI_LLM_*`/`WSI_OLLAMA_*` keys for the generation CLI live in `.env.example` — agents cannot edit that file, so adding a key is a user action (record the exact key here when the user adds it) |
+| `WSI_ASSISTANT_ENABLED` | `true` | Phase 14: serve insight, follow-up, conversation and evidence routes (`false` → 503 `assistant_disabled`) |
+| `WSI_ASSISTANT_DIR` | `<data>/assistant` | Phase 14: `assistant.sqlite3` home (absolute only; R-42) |
+| `WSI_AUDIT_DB` | `<assistant>/audit.sqlite3` | Phase 14: append-only generation audit (absolute only; R-42) |
+| `WSI_AUDIT_STORE_RAW` | `true` | Phase 13 name: keep raw LLM text in the gated audit row |
+| `WSI_KNOWLEDGE_DIR` | `<repo>/knowledge` | Phase 11/13 name: git-tracked registry, glossary, query templates (absolute only; R-42) |
+| `WSI_INDEXES_DIR` | `<repo>/data/indexes/rag` | Phase 14: RAG index directory (absolute only; R-42) |
+| `WSI_RAG_INDEX_ID` | unset | Phase 12 name: pin overriding `active.json` |
+| `WSI_RETRIEVER` | `graphrag` | Phase 14: `graphrag` or `fixture` (`fixture` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_ALLOW_SYNTHETIC_CORPUS` | `false` | Phase 11/12 name: test and evaluation only; only the string `1` is true; requires `WSI_ALLOW_FAKE_LLM`; reaches workers only through the child-process environment, never a job spec (R-32/R-46) |
+| `WSI_ASSISTANT_QUERY_EMBEDDER` | `ollama` | Phase 14: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM` and `WSI_ALLOW_SYNTHETIC_CORPUS`) |
+| `WSI_LLM_PROVIDER` | `ollama` | Phase 13 name: `ollama` or `fake` (`fake` needs `WSI_ALLOW_FAKE_LLM`) |
+| `WSI_LLM_FAKE_SCENARIO` | `normal` | Phase 13 name: `FakeProvider` scenario |
+| `WSI_LLM_MODEL` | `qwen2.5:7b-instruct-q4_K_M` | Phase 13 name: must be a key of `LLM_SPECS` (digest pinned in code) |
+| `WSI_LLM_NUM_CTX` | `8192` | Phase 13 name |
+| `WSI_LLM_NUM_THREAD` | unset | Phase 13 name |
+| `WSI_LLM_KEEP_ALIVE` | `10m` | Phase 13 name |
+| `WSI_LLM_MAX_REPAIRS_REPORT` | `2` | Phase 13 name (validator: ≤ 2) |
+| `WSI_LLM_MAX_REPAIRS_FOLLOWUP` | `1` | Phase 13 name (validator: ≤ 1) |
+| `WSI_LLM_NUM_PREDICT_REPORT` | `700` | Phase 13 name |
+| `WSI_LLM_NUM_PREDICT_FOLLOWUP` | `400` | Phase 13 name |
+| `WSI_LLM_FIRST_CHUNK_TIMEOUT_S` | `180` | Phase 13 name |
+| `WSI_LLM_IDLE_TIMEOUT_S` | `60` | Phase 13 name |
+| `WSI_LLM_TOTAL_TIMEOUT_S` | `300` | Phase 13 name |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Phase 13 name: loopback only, server-side |
+| `WSI_OLLAMA_PROBE_TIMEOUT_S` | `1.0` | Phase 13 name, shared with the Phase 14 status probe |
+| `WSI_ASSISTANT_STATUS_TTL_S` | `5` | Phase 14: status snapshot cache TTL (seconds) |
+| `WSI_GPU_LEASE_WAIT_S` | `1800` | Phase 14: GPU lease wait for worker jobs (seconds) |
+| `WSI_AI_MAX_CONCURRENT_CPU_JOBS` | `1` | Phase 14: concurrent cpu-lane workers |
+| `WSI_QA_MAX_TURNS` | `30` | Phase 14: Q&A turns per conversation |
+| `WSI_QA_MAX_QUESTION_CHARS` | `500` | Phase 14: Q&A question cap (NFC code points) |
+| `WSI_REPORT_MAX_QA_PAIRS` | `30` | Phase 15: Q&A pairs per report (an agent deny rule blocks `.env.example`, so the user adds these four lines by hand) |
+| `WSI_REPORT_OVERVIEW_MAX_PX` | `1600` | Phase 15: overview long edge (JPEG q85) |
+| `WSI_REPORT_TOP_K` | `8` | Phase 15: top-attended patches per report (256 px tiles) |
+| `WSI_REPORT_RENDERER` | `weasyprint` | Phase 15: only `weasyprint` is implemented (anything else fails closed at startup) |
+| `WSI_TILE_SIZE`, `WSI_JPEG_QUALITY`, `WSI_MAX_OPEN_SLIDES`, `WSI_CORS_ORIGINS` | see `.env.example` | Phase 1 |
 
-- **The test is spent after access 1.** After the unlock there is no re-selection, re-tuning, re-calibration or re-registration
-  from the test. A code fix is a `--rerun --reason` (same access, versioned in `test/rerun_<n>/`); any model change is a new,
-  reasoned, counted access (`--new-test-access --reason`, access #2) in a new run directory. See "Held-out test lock" above for
-  how to read the lock read-only.
-- **Tests never touch the real tree.** Every Phase 16 test builds a synthetic world in a temporary directory, points the
-  `WSI_*` overrides at it and uses `--allow-synthetic-fixture`, which refuses the real `data/` and `experiments/runs/`.
-  `experiments/tests/test_heldout_real_dev_rehearsal.py` is the only real-data test and is skipped unless
-  `HELDOUT_REAL_DEV_REHEARSAL=1` is set (development slides only, no metric printed).
-- **Wording.** Every held-out string (report, card block, UI) is checked by `wsi_ai.evaluation.wording`: the label is rendered from
-  the access count, and "outperform", "no difference", "equivalent", "proves", "state-of-the-art", "clinically proven",
-  "diagnostic accuracy", "evaluated once", "severity" (except in "not severity") and an unqualified "validated" are rejected.
+### Paths and environment
 
-Real data for milestone v1.0 is the TCGA-NSCLC cohort (LUAD vs LUSC). Acquiring it (freeze, header probe, draw,
-resumable download, QC, replacements), its operating rules (restart the backend after downloads and after prune,
-`WSI_DATA_DIR` unset or absolute) and the acknowledgement text are in
-[`docs/dataset-tcga-nsclc.md`](dataset-tcga-nsclc.md).
+`wsi_ai` (workers, experiments, CLIs) resolves every directory through
+`wsi_ai.runtime.paths`. Each variable below is optional; when it is unset the
+default is rooted at the repository, never at the current working directory.
 
-## Feasibility spikes
+| Variable | Default (repository-rooted) | Meaning |
+|----------|-----------------------------|---------|
+| `WSI_REPO_ROOT` | the checkout containing `src/ai/wsi_ai` and `experiments/` | Repository root override (rarely needed) |
+| `WSI_DATA_DIR` | `$REPO/data/raw` | Raw slide directory (the backend's name for it) |
+| `WSI_PROCESSED_DIR` | `$REPO/data/processed` | Manifests, feature caches, inference results |
+| `WSI_MODELS_DIR` | `$REPO/data/models/checkpoints` | Trusted checkpoint registry |
+| `WSI_ENCODER_WEIGHTS_DIR` | `$REPO/data/models/encoders` | Installed encoder weights |
+| `WSI_JOBS_DIR` | `$REPO/data/jobs` | Job store, worker logs and `gpu.lock` |
+| `WSI_EVAL_LOCKS_DIR` | `$REPO/data/eval_locks` | Held-out test locks |
+| `WSI_SPLITS_DIR` | `$REPO/data/splits` | `cv_split.json` files and cohort registries |
+| `WSI_EXPERIMENTS_RUNS_DIR` | `$REPO/experiments/runs` | Run directories (every run dir must sit directly inside it) |
+| `WSI_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server the GPU lease unloads models from (loopback only) |
+| `WSI_KNOWLEDGE_DIR` | `$REPO/knowledge` | Phase 11 knowledge registry (git): `sources.yaml`, lock, reviews, glossary, KG |
+| `WSI_KNOWLEDGE_DATA_DIR` | `$REPO/data/knowledge` | Phase 11 knowledge data root: `raw/`, `staging/`, `normalized/` (git-ignored) |
+| `WSI_INDEXES_DIR` | `$REPO/data/indexes/rag` | Phase 11 RAG index root: `idx_*/`, `.tmp-*`, `.lock-*`, `active.json` (git-ignored) |
+| `WSI_RAG_INDEX_ID` | unset (`^idx_[0-9a-f]{16}$`) | Phase 11 pinned index id (beats `active.json`; never a fallback to another index) |
 
-Phase 4 measurement scripts live in `experiments/spikes/` (see its `README.md`).
-They are not product code; results are `spike-result/1.0` JSON in
-`experiments/benchmarks/`, guarded by `experiments/tests/test_benchmark_json_hygiene.py`.
+- **Absolute only.** After `~` expansion every `WSI_*` directory value read by
+  `wsi_ai` must be absolute. A relative value raises `PathConfigError`; a CLI
+  prints the message and exits 2. Nothing is ever resolved against the working
+  directory. CLI arguments (not environment values) may be relative and resolve
+  against the repository root.
+- **Backend launch directory.** The backend keeps its working-directory-relative
+  defaults, so start it from `src/backend` or export an absolute `WSI_JOBS_DIR`.
+  Otherwise the worker refuses the job with the error code `path_config`
+  (it would create a second `gpu.lock`).
+- **Probe.** `python -m wsi_ai.runtime.paths --json` prints every resolved path
+  (and the lock path), or exits 2 with the configuration error.
 
 ```bash
-# Install sequence (after review; the user approves installs): dry-run with constraints first
-cd src/backend && .venv/bin/pip install --dry-run \
-  -r ../../experiments/spikes/requirements-spikes.txt -c ../../experiments/spikes/constraints-spikes.txt
-# review: torch 2.14.0+cu130, torchvision 0.29.0+cu130, numpy 2.5.3, pydantic 2.13.5 must not change; then rerun without --dry-run
-# Run (from any CWD, always the shared venv)
-src/backend/.venv/bin/python experiments/spikes/<script>.py --out experiments/benchmarks/<name>.json
+src/backend/.venv/bin/python -m wsi_ai.runtime.paths --json
 ```
 
-- Measurement hygiene (D-20): serialized sessions, no test suite / build / pip /
-  download during a window; GPU spikes refuse below 3.5 GiB MemAvailable.
-- Outputs: committed JSON only inside `experiments/benchmarks/`; local artifacts
-  (selections, downloads, PDFs) only under `data/spikes/` or a `WSI_*` directory.
+## 11. Testing
 
-## Local LLM runtime (Ollama)
+Run each suite alone, from its own directory, with the venv interpreter by an **absolute** path (`"$PY"` below). Do not use a
+relative interpreter path such as `../src/backend/.venv/bin/python`: `sys.executable` then keeps the `..` segment and
+`experiments/tests/test_eval_rag_generation_cli.py::test_nli_runtime_missing_exit_4_cli` fails for that reason alone.
 
-The local LLM and the query embedder run in Ollama, an external system service
-(ADR-28). Tested server version: **0.32.4** (`curl -s http://127.0.0.1:11434/api/version`).
-The model store stays at Ollama's default location, outside `data/`;
-`OLLAMA_MODELS` is not touched.
-
-**The app and the spikes never pull.** `experiments/spikes/ollamalib.py` has no
-pull method and refuses `/api/pull`; downloading a model is always a user
-action:
+**Disk-backed `TMPDIR`.** The full backend and experiments suites write several GB of temporary files (about 5 GB measured).
+When `/tmp` is a small tmpfs, point `TMPDIR` at a disk-backed directory first; the commands below assume it:
 
 ```bash
-ollama pull qwen2.5:7b-instruct-q4_K_M   # about 4.68 GB, digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e
-ollama pull bge-m3:567m                  # about 1.2 GB,  digest 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab
-curl -s http://127.0.0.1:11434/api/tags | jq '.models[] | {name, digest}'   # compare with the digests above
+mkdir -p "$HOME/.cache/wsi-pytest-tmp"
+TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest      # prefix every pytest run like this (inline, no export needed)
 ```
 
-A missing model or a digest that differs from the pin is reported as BLOCKED by
-the spikes, never measured silently. Unload a model (frees its RAM and VRAM):
+### Default suites
 
 ```bash
-curl -s http://127.0.0.1:11434/api/generate -d '{"model": "<tag>", "keep_alive": 0}'
-curl -s http://127.0.0.1:11434/api/ps   # {"models":[]} once nothing is loaded
+cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai; run it alone
+cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend
+cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments (long: over an hour)
+cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build         # frontend unit tests, types, build
+cd "$REPO/src/frontend" && npx playwright test                                         # browser harness (see section 9)
 ```
 
-Spike commands (from the repository root, always the shared venv; the measured
-results and the ADR-29/ADR-30 drafts are in `experiments/benchmarks/` and
-`docs/DECISIONS.md`):
+`src/ai` must run alone: the wall-time budgets in `tests/test_dual_path.py` and in
+`tests/test_gdc_test_doubles.py::test_data_requests_are_recorded_with_range_and_accept_encoding` are load-sensitive and fail under
+parallel load; re-run a failure alone before treating it as a regression. The Playwright suite uses `dist/` (build first), needs
+Node 20 or newer, ports 8000 to 8003 and 4173 to 4176 free, and runs in the foreground.
+
+**Counts.** Never copy counts into prose: they are a snapshot of one host and drift. `AGENTS.md` ("Development commands") holds
+the latest measured numbers. `src/backend/scripts/collect_test_counts.py` runs the suites with machine-readable reporters and
+writes the record `docs/test-counts.json` (schema `test-counts/1`; `--check PATH` re-runs a record and reports drift per
+suite); a count in a document comes from that record, not from console text. Real-data tests skip, with a named reason, when the
+real `data/` tree, the encoder weights or the registered models are absent.
+
+### Markers and optional suites
+
+The `ollama` marker deselects live tests by default (`addopts = "-ra -q -m 'not ollama'"`; `-k "not ollama"` would also drop
+unmarked tests whose names contain "ollama", so use the marker). Optional suites and what each needs:
+
+| Suite | Command | Needs |
+|-------|---------|-------|
+| live Ollama (`src/ai`) | `cd "$REPO/src/ai" && "$PY" -m pytest -m ollama` | a running Ollama with the pinned models, a free GPU or CPU slot |
+| live Ollama (`src/backend`) | `cd "$REPO/src/backend" && "$PY" -m pytest -m ollama` | the same, plus the activated real index |
+| real SVS | `cd "$REPO/src/backend" && "$PY" -m pytest tests/test_phase2_real_svs.py -rs` | `data/raw/*.svs`; skipped with a named reason otherwise |
+| NLI scorer | `"$EPY" -m pytest src/ai/tests/test_eval_nli_mdeberta.py` | the evaluation environment below; skips in the backend venv |
+| held-out rehearsal | `HELDOUT_REAL_DEV_REHEARSAL=1` with `experiments/tests/test_heldout_real_dev_rehearsal.py` | development slides only, no metric printed |
+| all of the above | `"$PY" src/backend/scripts/collect_test_counts.py --with-live` | every prerequisite above |
+
+### Lint
+
+The D-17 lint gate is the command in `collect_test_counts.RUFF_GATE_ARGV`, run from `$REPO` with the backend venv's `python`:
 
 ```bash
-src/backend/.venv/bin/python experiments/spikes/spike_llm_runtime.py \
-  --model qwen2.5:7b-instruct-q4_K_M \
-  --expect-digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e \
-  --overflow-test --out experiments/benchmarks/llm_runtime.json
-src/backend/.venv/bin/python experiments/spikes/spike_embedder_runtime.py \
-  --model bge-m3:567m --expect-digest-prefix 790764642607 \
-  --llm-model qwen2.5:7b-instruct-q4_K_M --out experiments/benchmarks/embedder_runtime.json
-src/backend/.venv/bin/python experiments/spikes/spike_qdrant_memory.py \
-  --points 2000 --dim 1024 --queries 200 --seed 0 --out experiments/benchmarks/qdrant_memory.json
+python -m ruff check --isolated --select F,B --ignore B008 \
+    --per-file-ignores src/ai/wsi_ai/generation/safety/engine.py:F401 \
+    --per-file-ignores src/ai/wsi_ai/generation/safety/engine.py:F841 \
+    src/ai/wsi_ai src/backend/app src/backend/scripts experiments
 ```
 
-Measurement window rules (D-20):
+Ruff 0.16.8 refuses several codes joined in one value (`engine.py:F401,F841` exits 2, "Expected <FilePattern>:<RuleCode>
+pattern"), so there is one `--per-file-ignores` flag per rule code. The exemption is user decision 1 (2026-10-21): `engine.py`
+holds one unused import (F401) and one unused exception name (F841); the file is hash-pinned through `RULESET_SHA256` and
+`tests/fixtures/generation/version_pins.json`, so removing them would change the ruleset hash and the identities derived from it.
+The exemption makes no semantic change, needs no U-7 version bump and keeps the Phase 17 freeze closed.
 
-- Run the three scripts one after another, never concurrently, and run no test
-  suite, build, `pip` command or download while the LLM or embedder script
-  measures (the qdrant script is CPU-only; run it with nothing else executing).
-- Close GPU- and RAM-heavy applications first. The GPU scripts refuse to run
-  (exit 3, nothing written) when non-Ollama GPU use exceeds 1024 MiB or
-  MemAvailable is below 3.5 GiB, and warn below 4.5 GiB; free resources and
-  re-run, never lower the thresholds. The LLM script unloads models that are
-  already loaded and names them in the JSON notes.
-- After the window, unload everything and confirm `/api/ps` is empty, then run
-  the offline suite and `test_benchmark_json_hygiene.py`.
-- Re-run SPK-01 and SPK-02 when the server version, a tag or a digest changes.
-  Spike numbers are runtime measurements on synthetic fixtures, not product or
-  evaluation claims.
+**The command is non-gating in v1.** The lint clean-up plans (18-17, 18-18, 18-19, 18-33) were deferred on 2026-10-28, so the
+command is documented but is not expected to exit 0, and no step requires it to; the record that plan 18-30 writes lists
+`ruff_gate` as non-gating. Quoted counts are added with markers by that plan.
 
-## Benchmarks
+### Evaluation environment (Phase 17): the one exception to the one-venv rule
+
+The generation evaluation scores NLI with a pinned mDeBERTa model, which needs `torch` and `transformers`. The backend venv must
+not gain them (a test proves `import transformers` fails there), so the NLI scorer runs in a second, isolated, hash-locked CPU
+environment, `experiments/.venv-eval/` (git-ignored, Python 3.12, about 1.5 GB). It is the only exception to the one-venv rule of section 2;
+every other Phase 17 command, including the benchmark scripts, runs in the shared backend venv. Decision: ADR-66.
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"
+# Create it only after approving the exact pins in experiments/requirements-eval.in (package-legitimacy gate; the lock holds
+# 52 packages with one sha256 each, wsi-ai excluded; torch 2.14.0+cpu, transformers 5.16.1)
+"$PY312" -m venv experiments/.venv-eval          # PY312: a real Python 3.12 interpreter (section 1)
+experiments/.venv-eval/bin/python -m pip install --require-hashes \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r experiments/requirements-eval.lock
+experiments/.venv-eval/bin/python -m pip install --no-deps -e src/ai
+experiments/.venv-eval/bin/python -m pip check                  # expected: No broken requirements found
+```
+
+The weights are installed explicitly, never by the scorer. The CLI is torch-free, so either interpreter can run it:
+
+```bash
+EPY="$REPO/experiments/.venv-eval/bin/python"
+"$EPY" -m wsi_ai.evaluation.evaluator_weights install --evaluator nli_mdeberta_v3_xnli    # 7 files, every sha256 verified
+"$EPY" -m wsi_ai.evaluation.evaluator_weights status                                       # missing | installed | verified | mismatch
+```
+
+`install` writes `data/models/evaluators/nli_mdeberta_v3_xnli/` (revision `b5113eb38ab63efdd7f280f8c144ea8b13f978ce`, 552 MB,
+git-ignored); `status` prints one JSON object per evaluator and never a path. The Selene judge is an Ollama model, reported as
+`external` with its pinned digest; `ollama pull` installs it. Exit codes: 0 ok, 1 download failed, 2 usage, 3 sha256 mismatch.
+
+Run the NLI scorer's tests and the `nli` command with the eval interpreter; in the backend venv those tests skip with a reason:
+
+```bash
+"$EPY" -m pytest src/ai/tests/test_eval_nli_mdeberta.py          # 7 passed in the eval env; 7 skipped in the backend venv
+"$EPY" experiments/eval_rag.py nli --run <run> --split dev        # CPU only; exit 4 nli_runtime_missing without transformers
+```
+
+### Test conventions
+
+- Generation suites: `cd src/ai && ../backend/.venv/bin/python -m pytest tests/test_generation_pipeline.py tests/test_generation_injection.py tests/test_generation_versions.py` (41 passed at the 13-08 close: pipeline, T-INJ-01..14, pins). Live Ollama tests carry the `ollama` marker and deselect by default (`addopts -m 'not ollama'`); run them only with a pinned model present: `../backend/.venv/bin/python -m pytest -m ollama tests/test_generation_live_ollama.py` (13-09, human-gated; re-run 13-10 on prompts-1.1.0, human-gated, 5 passed un-skipped with EN insight served clean). The EN repeat-3 smokes write `experiments/benchmarks/generation_live_smoke_en_13_10.json` (insight) and `generation_live_followup_en_13_10.json` (follow-up) via `python -m wsi_ai.generation.cli smoke --kind {insight,followup} --lang en ... --repeat 3` with a scratch `--audit-db` under `/tmp/opencode` (never the real `data/assistant`). No test contacts a real Ollama unless run with `-m ollama`.
+- Generation tests point `assistant_dir` at tmp copies; a session guard fails if the real `data/assistant/*.sqlite3` change during the run (R-40).
+
+- Real-SVS tests run when `data/raw/*.svs` exists; Phase 3 real tests also need
+  the encoder weights and a saved Phase 2 manifest (created by
+  `test_phase2_real_svs.py`).
+- Tests that need encoder weights or CUDA skip with an explicit reason otherwise.
+- All synthetic fixtures (tiny CNN, random-init checkpoints, synthetic feature
+  caches) verify software behavior only — never classification performance.
+
+## 12. Benchmarks and profiling
+
+Phase 18 adds three measurement scripts and the release freeze check. **The real profiling runs are
+deferred** (plans 18-22 and 18-23, 2026-10-28): none of `bottlenecks_v1.json`, `api_latency_v1.json` or `inference_e2e_v1.json`
+is committed, and no v1 number describes them. The commands are listed so that a later run is reproducible.
+
+```bash
+cd "$REPO"
+"$PY" src/backend/scripts/perf_triage.py [--out OUT] [--repo-root REPO_ROOT]        # budget aggregator over earlier measurements
+"$PY" src/backend/scripts/profile_api.py [--repeats 30] [--cprofile] [--out OUT] [--synthetic DIR]   # in-process API latency; DIR makes it SYNTHETIC-TESTED
+"$PY" experiments/benchmarks/benchmark_inference_e2e.py --model-id <registered model> [--slides 3] [--runs 3] [--dry-run] [--out OUT]
+```
+
+Run each alone on an otherwise idle machine, never during a test suite or another benchmark, and read the script's `--help` for
+its exact flags.
+
+### Release check and freeze
+
+```bash
+"$PY" -m wsi_ai.release check --release experiments/configs/release_v1.yaml   # exit 0 ok, 1 issues
+"$PY" -m wsi_ai.release freeze --release experiments/configs/release_v1.yaml --reason "<why the frozen files changed>"
+```
+
+`check` runs three checks: (1) the frozen-tree hash of the tracked files that match the manifest patterns; (2) the recomputed
+`rcfg_` and `gcfg_` fingerprints; (3) the identities (inference pipeline version, active index, and per model the registry,
+the evaluated and the release values). Check 2 recomputes the fingerprints through
+`rag_run.live_fingerprints()` and therefore needs a reachable Ollama; when Ollama is down it reports
+`unavailable (owner 17-05/17-08)` instead of guessing. Editing any file that matches a frozen pattern needs a
+`freeze --reason` entry (a non-semantic byte edit) or a U-7 approval (a semantic one). `docs/DEV_GUIDE.md`,
+`experiments/README.md` and `release_v1.yaml` itself are not frozen-pattern files.
 
 ### Phase 8 multi-encoder benchmark (CMU-1 and TCGA 40x)
 
@@ -999,6 +1190,85 @@ cd src/backend
   --weights-dir ../../data/models/encoders
 ```
 
+### Feasibility spikes
+
+Phase 4 measurement scripts live in `experiments/spikes/` (see its `README.md`).
+They are not product code; results are `spike-result/1.0` JSON in
+`experiments/benchmarks/`, guarded by `experiments/tests/test_benchmark_json_hygiene.py`.
+
+```bash
+# Install sequence (after review; the user approves installs): dry-run with constraints first
+cd src/backend && .venv/bin/pip install --dry-run \
+  -r ../../experiments/spikes/requirements-spikes.txt -c ../../experiments/spikes/constraints-spikes.txt
+# review: torch 2.14.0+cu130, torchvision 0.29.0+cu130, numpy 2.5.3, pydantic 2.13.5 must not change; then rerun without --dry-run
+# Run (from any CWD, always the shared venv)
+src/backend/.venv/bin/python experiments/spikes/<script>.py --out experiments/benchmarks/<name>.json
+```
+
+- Measurement hygiene (D-20): serialized sessions, no test suite / build / pip /
+  download during a window; GPU spikes refuse below 3.5 GiB MemAvailable.
+- Outputs: committed JSON only inside `experiments/benchmarks/`; local artifacts
+  (selections, downloads, PDFs) only under `data/spikes/` or a `WSI_*` directory.
+
+Spike commands (from the repository root, always the shared venv; the measured
+results and the ADR-29/ADR-30 drafts are in `experiments/benchmarks/` and
+`docs/DECISIONS.md`):
+
+```bash
+src/backend/.venv/bin/python experiments/spikes/spike_llm_runtime.py \
+  --model qwen2.5:7b-instruct-q4_K_M \
+  --expect-digest 845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e \
+  --overflow-test --out experiments/benchmarks/llm_runtime.json
+src/backend/.venv/bin/python experiments/spikes/spike_embedder_runtime.py \
+  --model bge-m3:567m --expect-digest-prefix 790764642607 \
+  --llm-model qwen2.5:7b-instruct-q4_K_M --out experiments/benchmarks/embedder_runtime.json
+src/backend/.venv/bin/python experiments/spikes/spike_qdrant_memory.py \
+  --points 2000 --dim 1024 --queries 200 --seed 0 --out experiments/benchmarks/qdrant_memory.json
+```
+
+Measurement window rules (D-20):
+
+- Run the three scripts one after another, never concurrently, and run no test
+  suite, build, `pip` command or download while the LLM or embedder script
+  measures (the qdrant script is CPU-only; run it with nothing else executing).
+- Close GPU- and RAM-heavy applications first. The GPU scripts refuse to run
+  (exit 3, nothing written) when non-Ollama GPU use exceeds 1024 MiB or
+  MemAvailable is below 3.5 GiB, and warn below 4.5 GiB; free resources and
+  re-run, never lower the thresholds. The LLM script unloads models that are
+  already loaded and names them in the JSON notes.
+- After the window, unload everything and confirm `/api/ps` is empty, then run
+  the offline suite and `test_benchmark_json_hygiene.py`.
+- Re-run SPK-01 and SPK-02 when the server version, a tag or a digest changes.
+  Spike numbers are runtime measurements on synthetic fixtures, not product or
+  evaluation claims.
+
+## 13. Maintenance
+
+```bash
+"$PY" -m wsi_ai.maintenance du [--data-root DATA_ROOT] [--json PATH]                  # bytes per data class under the data root
+"$PY" -m wsi_ai.maintenance prune-tmp [--data-root DATA_ROOT] [--min-age-hours 24]   # dry run: lists stale .tmp-* leftovers
+"$PY" -m wsi_ai.maintenance prune-tmp --apply                                        # removes the stale, unlocked candidates
+```
+
+`prune-tmp` is a dry run by default, never follows symlinks and never touches names that do not match. It will not remove the
+leaked synthetic manifest directory under `data/processed/` that phase3-report section 13 item 6 describes (U-8): agents never
+delete user data directories; whether to delete that one is the user's decision. Knowledge index housekeeping
+(`index list | prune [--keep 2] [--clean-tmp] [--apply]`) is in section 6, and the ignored per-run outputs are under
+`experiments/runs/` and `data/logs/`.
+
+### Data policy
+
+`data/` is local-only: slides, derived artifacts, weights, indexes, databases,
+reviews, staging and spike outputs are never committed. The only tracked file
+is `data/raw/README.txt`. `src/backend/tests/test_repo_hygiene.py` proves it
+(`git check-ignore --no-index` plus `git ls-files data/`); API responses carry
+IDs, never filesystem paths (ADR-26).
+
+### Notes
+
+- CPU feature extraction works but is slow (measured ~19 patches/s vs ~500 on the RTX 3050); a 5k-patch slide takes minutes on CPU.
+- Production deployment, multi-user operation, and very large slides under sustained load are not verified.
+
 ## 14. Clean setup (manual)
 
 A short, manual path from a fresh checkout to a running demo on a Linux machine of the reference class (Python 3.12,
@@ -1041,7 +1311,9 @@ What this section does not claim. The scripted clean-checkout reproduction (`rep
 duration or download size is measured here. A clean-venv install from the constraints file has not been proven on this host:
 the file was frozen from the working main venv, and the optional evidence run belongs to plan 18-01.
 
-## Troubleshooting
+## 15. Troubleshooting
+
+Common symptoms and fixes.
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
@@ -1068,9 +1340,3 @@ the file was frozen from the working main venv, and the optional evidence run be
 | `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package |
 | Playwright: no tiles | OSD renders to canvas | Test asserts network requests (see `global.css` notes) |
 
-## Notes
-
-- CPU feature extraction works but is slow (measured ~19 patches/s vs ~500 on
-  the RTX 3050); a 5k-patch slide takes minutes on CPU.
-- Production deployment, multi-user operation, and very large slides under
-  sustained load are not verified.
