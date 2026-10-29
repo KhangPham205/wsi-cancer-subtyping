@@ -264,3 +264,4 @@ experiments/.venv-eval/
 perf_results/
 *.perf.json
 
+.vscode/
