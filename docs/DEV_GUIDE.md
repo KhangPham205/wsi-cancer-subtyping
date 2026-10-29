@@ -964,7 +964,7 @@ TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest      # prefix every pytest 
 ### Default suites
 
 ```bash
-cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai: <!-- count:wsi_ai -->5514<!-- /count --> passed; run it alone
+cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai: <!-- count:wsi_ai -->5515<!-- /count --> passed; run it alone
 cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend: <!-- count:backend -->901<!-- /count --> passed
 cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments: <!-- count:experiments -->1117<!-- /count --> passed, two tests fail on this host (below); long: about 82 min
 cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build         # vitest: <!-- count:vitest -->602<!-- /count --> passed; tsc clean; build ok

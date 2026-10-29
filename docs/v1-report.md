@@ -324,11 +324,11 @@ Mục này hợp nhất các giới hạn trung thực của đánh giá (EVALUA
 
 ## 15. Kiểm thử và các lệnh đã thực sự chạy
 
-Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `docs/test-counts.json` (schema `test-counts/1`), được `src/backend/scripts/collect_test_counts.py` ghi từ các tệp reporter của từng suite chạy thật trên máy này, mỗi lần một suite, bằng interpreter của venv chính theo đường dẫn tuyệt đối và với `TMPDIR` đặt trên đĩa (`docs/DEV_GUIDE.md` mục 11). Bản ghi là tệp đã commit, nên nó là một nguồn ở Phụ lục A mà không cần ảnh chụp. Nhãn mức trung thực của từng suite là nhãn của chính bản ghi; nó mô tả việc chạy suite, **không phải hiệu năng của mô hình**. Bản ghi mang `commit` 0f8f885 và `dirty` là true: nó được sinh khi cây làm việc còn các thay đổi chưa commit, nên nó là bản ghi của lần chạy đó chứ không phải của một commit sạch.
+Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `docs/test-counts.json` (schema `test-counts/1`), được `src/backend/scripts/collect_test_counts.py` ghi từ các tệp reporter của từng suite chạy thật trên máy này, mỗi lần một suite, bằng interpreter của venv chính theo đường dẫn tuyệt đối và với `TMPDIR` đặt trên đĩa (`docs/DEV_GUIDE.md` mục 11). Bản ghi là tệp đã commit, nên nó là một nguồn ở Phụ lục A mà không cần ảnh chụp. Nhãn mức trung thực của từng suite là nhãn của chính bản ghi; nó mô tả việc chạy suite, **không phải hiệu năng của mô hình**. Bản ghi mang `commit` dda1cc4 và `dirty` là false, nhưng các trường này chỉ mô tả lần chạy lại gần nhất, và lần đó chỉ đo lại suite `wsi_ai` (kế hoạch 18-02, sau khi 18-32 thêm một kiểm thử); tám mục còn lại được đo ở lần chạy trước tại 0f8f885 khi cây làm việc còn thay đổi chưa commit (`dirty` true), nên bản ghi không phải là kết quả của một lần chạy trọn vẹn trên một commit sạch. Việc chạy lại toàn bộ bằng `collect_test_counts.py --check` trên commit cuối được ghi trong bản tóm tắt 18-02.
 
 | Suite | Đạt (passed) | Thất bại (failed) | Bỏ qua (skipped) | Chặn (gating) |
 |-------|--------------|-------------------|------------------|---------------|
-| `wsi_ai` (`src/ai`) | 5514 [S173] | 0 [S174] | 14 [S175] | có |
+| `wsi_ai` (`src/ai`) | 5515 [S173] | 0 [S174] | 14 [S175] | có |
 | `backend` (`src/backend`) | 901 [S176] | 0 [S177] | 13 [S178] | có |
 | `experiments` | 1117 [S179] | **2** [S180] | 2 [S181] | có |
 | `vitest` (`src/frontend`) | 602 [S182] | 0 [S183] | 0 [S184] | có |
@@ -614,7 +614,7 @@ Mỗi hàng: `| Sxx | giá trị | đơn vị | artefact (đường dẫn tươn
 | S170 | 14 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/18/duration_ms | REAL-VERIFIED | thời gian phản hồi API của câu hỏi khẩn cấp (khối khẩn cấp đầu tiên, không gọi provider) |
 | S171 | 44 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/19/duration_ms | REAL-VERIFIED | thời gian phản hồi API của việc tải PDF |
 | S172 | 13 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/13/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra Screening cho vai trò demo_mispredicted |
-| S173 | 5514 | tests | docs/test-counts.json | /suites/0/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số đạt |
+| S173 | 5515 | tests | docs/test-counts.json | /suites/0/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số đạt |
 | S174 | 0 | tests | docs/test-counts.json | /suites/0/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số thất bại |
 | S175 | 14 | tests | docs/test-counts.json | /suites/0/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số bỏ qua |
 | S176 | 901 | tests | docs/test-counts.json | /suites/1/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số đạt |

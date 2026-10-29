@@ -1,8 +1,8 @@
 {
   "schema": "test-counts/1",
-  "generated_at": "2026-10-29T08:38:24Z",
-  "commit": "0f8f8859903a030e6beddd6ccac935b04ed65654",
-  "dirty": true,
+  "generated_at": "2026-10-29T09:29:53Z",
+  "commit": "dda1cc443a2fc35d3655cddce6847d973936a4bb",
+  "dirty": false,
   "machine": {
     "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
     "ram_gib": 14.5,
@@ -15,8 +15,8 @@
       "id": "wsi_ai",
       "command": "python -m pytest --junitxml=$TMP/wsi_ai.xml",
       "cwd": "src/ai",
-      "collected": 5528,
-      "passed": 5514,
+      "collected": 5529,
+      "passed": 5515,
       "failed": 0,
       "skipped": 14,
       "errors": 0,
@@ -27,7 +27,7 @@
         "mDeBERTa NLI evaluator unavailable: needs transformers and torch (eval env experiments/.venv-eval, built in 17-17) and the verified pinned weights in [path] (py": 7,
         "review blocked: no native Vietnamese medical reviewer arranged yet": 1
       },
-      "duration_s": 416.269,
+      "duration_s": 416.311,
       "conditions": "run alone: load-sensitive timing tests",
       "gating": true,
       "honesty_level": "SYNTHETIC-TESTED"

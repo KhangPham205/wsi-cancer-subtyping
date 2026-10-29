@@ -39,7 +39,7 @@ applied to the Phase 14 and Phase 15 levels above: those phases' verification wa
 ### Suites (recorded 2026-10-29, plan 18-30)
 
 Passed counts from `docs/test-counts.json` (written by `src/backend/scripts/collect_test_counts.py` in the main checkout's venv, one suite at a
-time; `test_quoted_test_counts_match_record` keeps them equal to the record): wsi_ai <!-- count:wsi_ai -->5514<!-- /count --> ·
+time; `test_quoted_test_counts_match_record` keeps them equal to the record): wsi_ai <!-- count:wsi_ai -->5515<!-- /count --> ·
 backend <!-- count:backend -->901<!-- /count --> · experiments <!-- count:experiments -->1117<!-- /count --> · vitest <!-- count:vitest -->602<!-- /count --> ·
 Playwright <!-- count:playwright -->33<!-- /count --> · `tsc --noEmit` clean · `vite build` ok. Skips, failures and the two lint entries
 (`ruff_gate` and the backend rule set, both non-gating) are in the record only. **Two experiments tests fail on this host** (below), so the

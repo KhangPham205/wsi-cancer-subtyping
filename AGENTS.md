@@ -299,7 +299,7 @@ REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"
 cd "$REPO/src/backend" && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 "$PY" -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest "$REPO/data/models/encoders"
 cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:backend -->901<!-- /count --> passed, 0 failed; the skips need real .svs or encoder weights; the `-m ollama` live tests deselect by default
-cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:wsi_ai -->5514<!-- /count --> passed, 0 failed; run it alone (load-sensitive timing tests)
+cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:wsi_ai -->5515<!-- /count --> passed, 0 failed; run it alone (load-sensitive timing tests)
 cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # <!-- count:experiments -->1117<!-- /count --> passed, two tests FAIL on this host (see below); about 82 min
 cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build   # <!-- count:vitest -->602<!-- /count --> passed, tsc clean, build ok
 cd "$REPO/src/frontend" && npx playwright test                    # <!-- count:playwright -->33<!-- /count --> passed (clean + seeded + llm-offline + index-missing; Node 24) - needs Node 20+; build first: the previews serve dist/; run in the foreground
