@@ -140,7 +140,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (closed dev-only 2026-10-29: 40/48 plans; Waves 1-13 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); verification pending)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (executed: 29/38 plans; Waves 1-16 done 2026-10-22/23/29; 9 deferred 2026-10-28; verification gaps_found 2026-10-29, gap plans 18-35..18-38 done 2026-10-29/30, re-verification next)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (executed: 29/38 plans; Waves 1-16 done 2026-10-22/23/29; 9 deferred 2026-10-28; verification gaps_found 2026-10-29, gap plans 18-35..18-38 done 2026-10-29/30; re-verified human_needed 6/6, 18-UAT pending)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -1218,4 +1218,4 @@ Gap closure (18-VERIFICATION.md gaps_found 2026-10-29: DOC-04 experiments split-
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
-| 18. Hardening, packaging & final docs | v1.0 | 29/38 | Gap closure done (Waves 4-16 done; gap plans 18-35..18-38 done 2026-10-29/30; re-verification next; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
+| 18. Hardening, packaging & final docs | v1.0 | 29/38 | Human verification pending (gap plans 18-35..18-38 done; re-verified human_needed 6/6 2026-10-30; 18-UAT: U-9, demo rehearsal; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |

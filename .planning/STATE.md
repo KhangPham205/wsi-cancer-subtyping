@@ -4,10 +4,10 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 18
 current_phase_name: Hardening, packaging & final documentation
-current_plan: "29 of 38 (29/38 complete; 9 deferred; gap closure 18-35..18-38 done 2026-10-30; next: re-verification)"
+current_plan: "29 of 38 (29/38 complete; 9 deferred; gap closure done; re-verified human_needed 6/6 2026-10-30; next: 18-UAT)"
 status: executing
-stopped_at: "Phase 18 gap closure complete (18-35..18-38); next: regression gate, code review, re-verification"
-last_updated: "2026-10-30T01:45:00+07:00"
+stopped_at: "Phase 18 re-verified human_needed (6/6, no code gaps); 2 human items in 18-UAT.md (U-9 report sign-off, demo rehearsal); next: /gsd-verify-work 18"
+last_updated: "2026-10-30T02:00:00+07:00"
 last_activity: 2026-10-29
 last_activity_desc: Phase 18 code review 8bab3a5 (1 critical CR-01, 8 warnings) and verification 7b87f26 gaps_found 5/6; phase stays open pending the split-pin decision and CR-01
 state_head: d11da4d
@@ -47,7 +47,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 328/345 plans (95%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28); in progress: 18 (29/38, gap closure 18-35..18-38 done, re-verification next; Waves 4-16 (18-14, 18-20, 18-21, 18-24, 18-27, 18-25, 18-26, 18-28, 18-29, 18-34, 18-30, 18-01, 18-32, 18-02) complete 2026-10-29; Waves 1-3 complete: 18-03 on 2026-10-22, 18-04..18-07, 18-10..18-12, 18-08, 18-09 and 18-13 on 2026-10-23; 9 plans deferred 2026-10-28)
+Progress: [██████████████████░░] 328/345 plans (95%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28); in progress: 18 (29/38, gap closure done, re-verified human_needed 6/6, 18-UAT pending; Waves 4-16 (18-14, 18-20, 18-21, 18-24, 18-27, 18-25, 18-26, 18-28, 18-29, 18-34, 18-30, 18-01, 18-32, 18-02) complete 2026-10-29; Waves 1-3 complete: 18-03 on 2026-10-22, 18-04..18-07, 18-10..18-12, 18-08, 18-09 and 18-13 on 2026-10-23; 9 plans deferred 2026-10-28)
 
 **Integration (2026-10-24):** `dev` is the integration branch (user confirmed). `origin/dev` @ `5f40ea7` merged into track B (`75c87ca`, teammate side preferred on conflicts). Measured on the track-B host after the merge: backend 514 passed / 6 skipped / 3 live-deselected; src/ai 5030 passed / 12 skipped / 1 failed (timm/safetensors not installed); experiments 857 passed / 2 skipped / 3 failed (spike-constraints version drift, pin file unchanged by the merge — open for later); vitest 602, tsc clean, build ok; Playwright 33/33 (Node 20). This host lacks the TCGA cohort and trained V0/V4 models, so those real tests skip here.
 
@@ -914,6 +914,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - 17-14 consumes the committed protocol/config and approved promotion route; no dev campaign has run. 17-25 retains the approved student-authored suite mode; any AI drafting must be recorded truthfully.
   - 17-45 consumes audit, kg-sample and score-kg. score-kg defaults to test for rag and dev for ragdev; test scoring needs existing joint freeze/access. Real audits, KG labels/precision and agreement remain unmeasured; this wave verified synthetic test mechanics only.
   - Combined regression gate: src/ai 5423 passed / 15 skipped / 0 failed; experiments regression subset 247 passed / 0 skipped / 0 failed. The project venv still references missing /usr/bin/python3.12; /tmp/wsi-wave7-checks/bin/python supplied the temporary cached-runtime environment. Logs and gate.json are retained under ignored experiments/runs/_phase17_wave7_checks/. Schema/UI gates pass; codebase mapping advisory unchanged.
+- [Phase 18] Re-verification hand-off (2026-10-30):
+  - Regression gate: satisfied by the 18-38 `--check` (all nine full suites on 5e786ea, no drift; only .planning changed since). Code review re-run on the 8 gap-closure files (42a9142): 0 critical, 5 warnings (WR-01 guard passes a status without `test_mode`, latent; WR-02 stub may outlive an interrupted pytest; WR-03 ablation proof test not tied to the loaded split files; WR-04 refusal test points at the real data path; WR-05 launcher tests skip on a busy port 8000), 3 info; advisory, not fixed (awaiting user). First-review WR-01..08/IN-01..06 carried over, out of scope.
+  - gsd-verifier (2b59a0a): human_needed, 6/6, both gaps closed, no regressions. DOC-01 I, DOC-02 I, DOC-03 I (U-9 pending), DOC-04 I,S. Human items persisted in 18-UAT.md (8e63c80): U-9 report review, end-of-phase demo rehearsal. REQUIREMENTS.md DOC-01..04 still Pending (update when the phase closes; DOC-03 waits on U-9).
 - [Phase 18] Gap Wave 4 hand-off (2026-10-30):
   - 18-38 complete (61d772e; requirements-completed [DOC-04]). `collect_test_counts.py --check docs/test-counts.json` on clean commit 5e786ea: stdout `{"checked": 9, "drifted": []}`, nine `running <suite>` lines, ~95 min, no tracked file changed. Same commit: release check ok (8cfad94a…), report checker issues [], record gating suites 0 failed/0 errors, docs tests 21 passed. DOC-04 at I,S (--check compares collected/passed only; zero failures rest on the record).
 - [Phase 18] Gap Wave 3 hand-off (2026-10-30):
