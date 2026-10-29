@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -930,3 +931,150 @@ def test_honesty_level_labels() -> None:
     assert demo.honesty_level([ok, failed]).startswith("BLOCKED")
     assert demo.honesty_level([skipped]).startswith("BLOCKED")  # nothing was verified
     assert demo.honesty_level([]).startswith("BLOCKED")
+
+
+# ----------------------------------------------------------------------------- guard: the launcher's live test-mode check (CR-01)
+GUARD_URL = "http://127.0.0.1:8000"
+#: The one rule for a name in ``error.active``: a status path or an environment switch name, never a value.
+ACTIVE_NAME = re.compile(r"^(status|env)\.[A-Za-z0-9_.]+$")
+
+
+def run_guard(
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi | None,
+    *extra: str,
+    environ: dict[str, str] | None = None,
+    url: str = GUARD_URL,
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[int, str, str]:
+    """``demo_smoke.py guard`` with an injected transport, environment and clock: ``(exit code, stdout, stderr)``."""
+    fake_clock = FakeClock()
+    capsys.readouterr()
+    code = demo.main(
+        ["guard", "--base-url", url, *extra],
+        transport=transport if transport is not None else httpx.MockTransport(api),
+        environ=environ if environ is not None else {},
+        clock=fake_clock.clock,
+        sleep=fake_clock.sleep,
+    )
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+@pytest.mark.parametrize(
+    ("status_patch", "environ", "active"),
+    [
+        ({"test_mode": {"fake_provider": True, "fixture_retriever": False, "synthetic_models_allowed": False}}, {}, "status.test_mode.fake_provider"),
+        ({"test_mode": {"fake_provider": False, "fixture_retriever": True, "synthetic_models_allowed": False}}, {}, "status.test_mode.fixture_retriever"),
+        ({"test_mode": {"fake_provider": False, "fixture_retriever": False, "synthetic_models_allowed": True}}, {}, "status.test_mode.synthetic_models_allowed"),
+        ({"index": {"state": "ready", "reason_code": "synthetic_corpus_refused"}}, {}, "status.index.synthetic_corpus"),
+        ({"index": {"state": "ready", "reason_code": "fixture"}}, {}, "status.index.synthetic_corpus"),
+        ({"llm": {"provider": "fake", "state": "ready_warm"}}, {}, "status.llm.provider"),
+        ({}, {"WSI_ALLOW_FAKE_LLM": "1"}, "env.WSI_ALLOW_FAKE_LLM"),
+        ({}, {"WSI_RETRIEVER": "fixture"}, "env.WSI_RETRIEVER"),
+    ],
+)
+def test_guard_refuses_each_test_double(
+    capsys: pytest.CaptureFixture[str], status_patch: dict, environ: dict, active: str
+) -> None:
+    api = FakeApi()
+    api.status.update(status_patch)
+    code, stdout, stderr = run_guard(capsys, api, environ=environ)
+    assert code == 1 and stdout == ""
+    assert len(stderr.strip().splitlines()) == 1  # one JSON line on stderr
+    error = json.loads(stderr)["error"]
+    assert error["code"] == "test_double_active" and error["active"] == [active]
+    assert all(ACTIVE_NAME.match(name) for name in error["active"])
+    # only the health route and the status route were requested
+    assert {path for _, path in api.requests} == {"/api/health", "/api/assistant/status"}
+
+
+def test_guard_with_a_clean_status_exits_0_and_writes_no_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    api = FakeApi()
+    code, stdout, stderr = run_guard(capsys, api)
+    assert code == 0 and stderr == ""
+    summary = json.loads(stdout)
+    assert summary["ok"] is True and summary["command"] == "guard"
+    assert {path for _, path in api.requests} == {"/api/health", "/api/assistant/status"}
+    assert list(tmp_path.iterdir()) == []  # a guard writes no record
+
+
+@pytest.mark.parametrize("options", [{"status_code": 404}, {"status_code": 503}])
+def test_guard_fails_closed_when_the_status_route_does_not_answer(capsys: pytest.CaptureFixture[str], options: dict) -> None:
+    code, stdout, stderr = run_guard(capsys, FakeApi(**options))
+    assert code == 1 and stdout == ""
+    assert json.loads(stderr)["error"]["code"] == "status_unavailable"
+
+
+def test_guard_fails_closed_on_a_payload_that_is_not_assistant_status_1(capsys: pytest.CaptureFixture[str]) -> None:
+    api = FakeApi()
+    api.status["schema_version"] = "assistant-status/2"
+    code, stdout, stderr = run_guard(capsys, api)
+    assert code == 1 and stdout == ""
+    assert json.loads(stderr)["error"]["code"] == "status_unavailable"
+
+
+def test_guard_fails_closed_on_an_unreachable_api(capsys: pytest.CaptureFixture[str]) -> None:
+    def down(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    code, stdout, stderr = run_guard(capsys, None, transport=httpx.MockTransport(down))
+    assert code == 1 and stdout == ""
+    assert json.loads(stderr)["error"]["code"] == "api_unreachable"
+
+
+@pytest.mark.parametrize(
+    "url", ["http://192.0.2.1:8000", "http://example.com", "http://0.0.0.0:8000", "https://127.0.0.1:8000", "http://127.0.0.1@192.0.2.1"]
+)
+def test_guard_refuses_a_non_loopback_base_url_before_any_request(capsys: pytest.CaptureFixture[str], url: str) -> None:
+    def never(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a request was made")
+
+    code, stdout, stderr = run_guard(capsys, None, url=url, transport=httpx.MockTransport(never))
+    assert code == 2 and stdout == ""
+    assert json.loads(stderr)["error"]["code"] in ("base_url_not_loopback", "base_url_invalid")
+
+
+def test_guard_takes_no_selection_or_release_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    for extra in (("--predictions", str(FIXTURE)), ("--release", "release_v1.yaml"), ("--out", "x.json")):
+        code, stdout, stderr = run_guard(capsys, FakeApi(), *extra)
+        assert code == 2 and stdout == ""
+        assert json.loads(stderr)["error"]["code"] == "usage"
+
+
+def test_guard_dispatches_before_the_repo_root_the_selection_and_the_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard reads no file: it works with the repository root unavailable and every file reader trapped."""
+
+    def unavailable(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the guard must not touch the repository root, the selection or the release")
+
+    monkeypatch.setattr(demo.runtime_paths, "repo_root", unavailable)
+    monkeypatch.setattr(demo, "_demo_slides", unavailable)
+    monkeypatch.setattr(demo, "_derive", unavailable)
+    monkeypatch.setattr(demo, "load_release", unavailable)
+    monkeypatch.setattr(demo, "load_prediction_rows", unavailable)
+    monkeypatch.chdir(tmp_path)
+    code, stdout, stderr = run_guard(capsys, FakeApi())
+    assert code == 0 and stderr == "" and json.loads(stdout)["command"] == "guard"
+    refused = FakeApi()
+    refused.status["test_mode"]["fake_provider"] = True
+    code, stdout, stderr = run_guard(capsys, refused)
+    assert code == 1 and json.loads(stderr)["error"]["code"] == "test_double_active"
+
+
+def test_guard_names_switches_only_never_values(capsys: pytest.CaptureFixture[str]) -> None:
+    api = FakeApi()
+    api.status["test_mode"]["fake_provider"] = True
+    environ = {"WSI_RETRIEVER": " FiXtUrE ", "WSI_ALLOW_FAKE_LLM": "TrUe", "WSI_PROBE_VALUE": "value-that-must-not-print"}
+    code, stdout, stderr = run_guard(capsys, api, environ=environ)
+    assert code == 1 and stdout == ""
+    active = json.loads(stderr)["error"]["active"]
+    assert active == ["status.test_mode.fake_provider", "env.WSI_ALLOW_FAKE_LLM", "env.WSI_RETRIEVER"]
+    assert all(ACTIVE_NAME.match(name) for name in active)
+    for value in ("FiXtUrE", "TrUe", "value-that-must-not-print"):
+        assert value not in stderr and value not in stdout

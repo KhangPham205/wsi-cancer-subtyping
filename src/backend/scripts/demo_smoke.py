@@ -13,6 +13,10 @@
   (T-18-13-01).
 * ``prepare`` makes sure inference results exist for the demo slides, generates and caches the EN and VI insights
   through the API, renders one report PDF and waits on the jobs.
+* ``guard [--base-url URL]`` is the launcher's live test-mode check (``scripts/run_demo.sh``, review CR-01): it waits for
+  ``/api/health``, reads ``/api/assistant/status`` (``assistant-status/1``) and refuses (exit 1) when a test double or a
+  synthetic corpus is reported, when the status cannot be read or when the API is unreachable, so the demo fails closed.
+  It reads no release, prediction or data file and writes no record; the error line on stderr names switches only.
 * ``run`` rehearses the demo through the API only (status, model card, screening, heatmap summary, cached insights,
   a dosage question answered by a router template without a provider call, an emergency question with the urgent
   block first, with ``--live-llm`` the two paper questions, and the PDF download) and writes ``demo-smoke/1``.
@@ -34,8 +38,8 @@ only as "runtime mechanics; not clinical quality"; a failed check turns the labe
 Loopback only: a ``--base-url`` whose host is not a loopback address is refused before any client is built (exit 2,
 T-18-13-04); the client ignores proxy environment variables.  The committed record names the target as ``loopback``.
 
-Exit codes: ``0`` ok; ``1`` a check or the selection failed, a refusal (doubles, drift, no status) or a failed
-verification; ``2`` usage error, unreadable input or a refused committed payload.  Error lines on stderr are one JSON
+Exit codes: ``0`` ok (for ``guard``: nothing is active); ``1`` a check or the selection failed, a refusal (doubles, drift,
+no status, an unreachable API) or a failed verification; ``2`` usage error, unreadable input or a refused committed payload.  Error lines on stderr are one JSON
 object and never echo a path, a URL or a response body.
 
 Contract assumptions (confirm once Phases 14 and 15 are merged; each is one :class:`ApiPaths` line or one constant):
@@ -1017,6 +1021,8 @@ def _build_parser() -> argparse.ArgumentParser:
     prep = sub.add_parser("prepare", help="ensure inference, cached EN/VI insights and one report PDF through the API")
     _add_selection_arguments(prep, required=False)
     _add_api_arguments(prep)
+    guard = sub.add_parser("guard", help="refuse (exit 1) when the running API reports a test double or no status; reads no file")
+    guard.add_argument("--base-url", default=DEFAULT_BASE_URL, help="loopback API base URL (default %(default)s)")
     run = sub.add_parser("run", help="API-level rehearsal; writes demo-smoke/1")
     _add_selection_arguments(run, required=False)
     _add_api_arguments(run)
@@ -1175,6 +1181,22 @@ def _summary(command: str, args: argparse.Namespace, checks: Sequence[CheckResul
     }
 
 
+def _cmd_guard(
+    base_url: str,
+    *,
+    transport: httpx.BaseTransport | None,
+    environ: Mapping[str, str],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> int:
+    """The launcher's live check: no selection, release or prediction file is read and no record is written (CR-01)."""
+    with _client(base_url, transport) as client:
+        ctx = _Ctx(client=client, paths=ApiPaths(), deployed_model_id="", clock=clock, sleep=sleep)
+        _guard_real_app(ctx, environ)
+    _emit({"ok": True, "command": "guard", "active": [], "status": "assistant-status/1 served"})
+    return EXIT_OK
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1189,7 +1211,15 @@ def main(
     try:
         args = _build_parser().parse_args(argv)
         command = args.command
-        base_url = validate_base_url(args.base_url) if command in ("prepare", "run") else None
+        base_url = validate_base_url(args.base_url) if command in ("prepare", "run", "guard") else None
+        if command == "guard":  # dispatched first: the guard reads no file, so no repository root is needed
+            return _cmd_guard(
+                str(base_url),
+                transport=transport,
+                environ=os.environ if environ is None else environ,
+                clock=clock,
+                sleep=sleep,
+            )
         try:
             root = runtime_paths.repo_root()
         except runtime_paths.PathConfigError as exc:
