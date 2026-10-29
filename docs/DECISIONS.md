@@ -3224,8 +3224,71 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
-## Not yet decided
+## Previously undecided: resolved or deferred
 
-- Pathology foundation-model encoder (license/access) — after Phase 3 review.
-- Evaluation protocol and ground truth annotation — Phase 4 prerequisite.
-- Deployment target (container, bare metal, cloud) — Phase 5.
+The three open items of the early log, resolved or deferred at Phase 18 (18-26):
+
+- **Pathology foundation-model encoder (license/access): deferred to v2 (V2-01).** v1 ships the two ImageNet-22k encoders of ADR-39 (licences and acceptance recorded there, weights per ADR-31); a pathology foundation encoder needs the user's licence acceptance and a new evaluation, which the release freeze (ADR-72) makes a v2 re-evaluation.
+- **Evaluation protocol and ground-truth annotation: resolved.** The model-selection and held-out protocol is the site-preserved 5x3 CV of ADR-33 and ADR-36 with the single held-out unlock of ADR-57 (R-10). The retrieval and generation evaluation is the in-house harness of ADR-65 with its evaluators (ADR-66); its development labels are AI/script-made (ADR-64) and its held-out campaigns are deferred, which Phase 17 reports.
+- **Deployment target: resolved by ADR-71** (local single-user Linux workstation, one Python 3.12 venv, loopback only, no authentication; no container, service manager or cloud).
+
+---
+
+## R-xx to ADR traceability (R-01..R-52)
+
+One row per cross-area decision R-01..R-52 of the milestone research summary (user decision 5 of 2026-10-21 widened the original R-01..R-40 range). The ADR column names the ADR numbers that record the decision, or "SUMMARY only" with the reason in the Note column: the decision is a cross-phase rule enforced by tests or by plan conventions and has no ADR of its own. The R-ids are defined in `.planning/research/SUMMARY.md`.
+
+| R-id | Decision (short) | ADR | Note |
+|------|------------------|-----|------|
+| R-01 | Heavy work runs outside the API process; Q&A is a job plus polling, no unvalidated streaming | ADR-17, ADR-25, ADR-68 | ADR-25 holds the worker-job design; ADR-68 records that v1 has no SSE streaming |
+| R-02 | GPU arbitration by a kernel-flock lease; two scheduler lanes | ADR-25, ADR-34 | lease and unload order in ADR-34, lanes in ADR-25 |
+| R-03 | Torch-free package layout; reviewed content in the top-level `knowledge/` directory | ADR-17, ADR-49 | ADR-49 governs the registry, lock file and guards of `knowledge/` |
+| R-04 | `data/*` ignored apart from README files, with a test over `git ls-files data/` | ADR-26 | |
+| R-05 | Two ImageNet-22k encoders from pinned safetensors with explicit licence acceptance | ADR-31, ADR-39 | |
+| R-06 | One 256 px / 0.5 mpp manifest for every encoder; GPU resize to 224; regression pins | ADR-32, ADR-39 | |
+| R-07 | Fusion model `dual_path_abmil` and checkpoint format 1.1 | ADR-32, ADR-41 | |
+| R-08 | Composite `inference_id`; one pipeline-version bump, in Phase 9 | ADR-40 | |
+| R-09 | TCGA-NSCLC cohort: GDC metadata labels, institution sites, balanced draw, site-disjoint test | ADR-35 | |
+| R-10 | Site-preserved 5x3 CV for selection; one held-out unlock after the freeze | ADR-33, ADR-36, ADR-57 | |
+| R-11 | Training configuration and its paper mapping | ADR-36, ADR-38 | ADR-36 records the pilot learning rate; ADR-38 the refit rule that replaced the refit early stopping |
+| R-12 | v1 corpus allowlist, registry `sources/1.0`, dosage dropped at three layers | ADR-49, ADR-50 | |
+| R-13 | Hydrated in-memory Qdrant, bge-m3 through Ollama, two-level index identity, chunker | ADR-30, ADR-51, ADR-53, ADR-55 | |
+| R-14 | Hand-curated KG with a verbatim quote on every edge | ADR-52 | |
+| R-15 | Pinned Qwen through Ollama, schema-constrained cite enum, code-written fixed blocks | ADR-28, ADR-29, ADR-47 | |
+| R-16 | Structured answer contract; the UI renders text nodes and cite chips only | ADR-47, ADR-60 | |
+| R-17 | Identifier prefixes and their derivations (`vec_`, `idx_`, `ins_`, `ans_`, `rep_`) | ADR-48, ADR-53, ADR-54, ADR-59 | each ADR fixes the derivation of the identifier it introduces |
+| R-18 | Assistant and audit SQLite stores; raw LLM output never served | ADR-48 | ADR-48 covers the audit store and raw output; the assistant store layout is in ARCHITECTURE |
+| R-19 | Server-rendered 1 px/cell heatmap PNG and keyed overlays | ADR-43 | |
+| R-20 | WeasyPrint PDF in a torch-free cpu-lane worker | ADR-31, ADR-59 | |
+| R-21 | In-house typed i18n; safety texts served by the backend; Vietnamese unverified until reviewed | ADR-44, ADR-60, ADR-61 | |
+| R-22 | In-house evaluation harness; pinned NLI model; Selene as secondary judge | ADR-65, ADR-66 | |
+| R-23 | Honesty levels mandatory on every requirement and reported number | SUMMARY only | a project-wide labelling rule, applied inside ADR-35, ADR-42 and ADR-64 rather than decided once |
+| R-24 | Paper deviations documented, not hidden | ADR-41, ADR-42 | |
+| R-25 | Paths resolve from `WSI_*` or the repository root, never from the working directory | ADR-34 | |
+| R-26 | Order for every GPU consumer: lease, unload Ollama, check headroom, then CUDA | ADR-25, ADR-34 | |
+| R-27 | Pseudonymous patient key in every output | ADR-35, ADR-58 | |
+| R-28 | One public-payload leak scanner | ADR-26, ADR-35, ADR-58 | ADR-35 records the two-scanner gap; ADR-58 uses the scanner on the held-out outputs |
+| R-29 | The tested checkpoint is the registered checkpoint | ADR-36, ADR-37, ADR-38, ADR-42, ADR-57, ADR-58, ADR-72 | ADR-72 check 3 compares the registry and evaluated weights hashes at release |
+| R-30 | Model-confidence contract and `model_confidence()` helper | ADR-37, ADR-40 | |
+| R-31 | One text normaliser; alias collisions fail the KG build | ADR-50, ADR-52 | |
+| R-32 | Fixture and synthetic source prefixes and refusals | ADR-49, ADR-69 | |
+| R-33 | Live-LLM tests behind the `ollama` pytest marker | SUMMARY only | a test-configuration convention (marker and `addopts`), not an architectural choice |
+| R-34 | Answer render order | ADR-47, ADR-60 | |
+| R-35 | The sanitised question travels with the generation request | ADR-46 | ADR-46 records the sanitiser; carrying it on the request and persisting it is not an ADR of its own |
+| R-36 | One implementation of the paired statistics, delegated to by later phases | ADR-36, ADR-42 | |
+| R-37 | GSD waves are per plan; every plan states `depends_on` | SUMMARY only | a planning-process rule, not a product decision |
+| R-38 | The gold-set authorship label must be truthful | ADR-56, ADR-64 | ADR-64 extends the same honesty rule to label provenance |
+| R-39 | One source for the dataset acknowledgement text | ADR-35 | |
+| R-40 | Test isolation: every test Settings builder points at temporary directories | SUMMARY only | a test-suite rule enforced by fixtures and an autouse guard |
+| R-41 | The Phase 5 training and evaluation contracts are authoritative; the test lock is content-keyed | ADR-33, ADR-36, ADR-57 | |
+| R-42 | One path module and one environment policy | ADR-31, ADR-34 | |
+| R-43 | Committed artefacts carry no internal identifiers | ADR-26, ADR-31, ADR-35 | |
+| R-44 | One confidence display formatter | ADR-37, ADR-60 | |
+| R-45 | A separate gate for fixture evidence | ADR-69 | |
+| R-46 | RAG index verification ownership: public verifier and opener | ADR-53 | |
+| R-47 | Refuse to persist results of a stale inference pipeline version | ADR-40 | |
+| R-48 | No exceptions to the alias-collision rule | ADR-52 | |
+| R-49 | One path to held-out attention | ADR-45, ADR-57 | |
+| R-50 | One implementation of evidence I/O | ADR-47, ADR-54 | |
+| R-51 | Offline reproduction of the corpus in a clean clone | SUMMARY only | the Phase 18 reproduction plans (18-15, 18-16, 18-31) are deferred (2026-10-28), so no reproduction is claimed; the registry commands it would call belong to ADR-49 |
+| R-52 | Small contract details settled during reconciliation | SUMMARY only | a list of details, each owned by the ADR of its area (for example ADR-34 and ADR-53), not one decision |
