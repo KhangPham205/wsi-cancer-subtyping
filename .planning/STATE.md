@@ -4,10 +4,10 @@ milestone: v1.0
 milestone_name: ClinicGraphRAG-WSI
 current_phase: 18
 current_phase_name: Hardening, packaging & final documentation
-current_plan: "27 of 38 (26/38 complete; 9 deferred; gap closure 18-35 done 2026-10-29; next: 18-36)"
+current_plan: "28 of 38 (27/38 complete; 9 deferred; gap closure 18-35, 18-36 done 2026-10-29; next: 18-37)"
 status: executing
-stopped_at: "Phase 18 gap Wave 1 (18-35) complete; next: 18-36 (CR-01 live test_mode guard)"
-last_updated: "2026-10-29T21:30:00+07:00"
+stopped_at: "Phase 18 gap Wave 2 (18-36) complete; next: 18-37 (re-measure experiments and backend, docs counts)"
+last_updated: "2026-10-29T22:30:00+07:00"
 last_activity: 2026-10-29
 last_activity_desc: Phase 18 code review 8bab3a5 (1 critical CR-01, 8 warnings) and verification 7b87f26 gaps_found 5/6; phase stays open pending the split-pin decision and CR-01
 state_head: d11da4d
@@ -15,7 +15,7 @@ progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 345
-  completed_plans: 325
+  completed_plans: 326
   percent: 91
 ---
 
@@ -47,7 +47,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [██████████████████░░] 325/345 plans (94%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28); in progress: 18 (26/38, gap closure 18-35 done, 18-36..18-38 next; Waves 4-16 (18-14, 18-20, 18-21, 18-24, 18-27, 18-25, 18-26, 18-28, 18-29, 18-34, 18-30, 18-01, 18-32, 18-02) complete 2026-10-29; Waves 1-3 complete: 18-03 on 2026-10-22, 18-04..18-07, 18-10..18-12, 18-08, 18-09 and 18-13 on 2026-10-23; 9 plans deferred 2026-10-28)
+Progress: [██████████████████░░] 326/345 plans (94%) — 7/15 v1.0 phases complete and verified (04–09, 16); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28); in progress: 18 (27/38, gap closure 18-35 and 18-36 done, 18-37..18-38 next; Waves 4-16 (18-14, 18-20, 18-21, 18-24, 18-27, 18-25, 18-26, 18-28, 18-29, 18-34, 18-30, 18-01, 18-32, 18-02) complete 2026-10-29; Waves 1-3 complete: 18-03 on 2026-10-22, 18-04..18-07, 18-10..18-12, 18-08, 18-09 and 18-13 on 2026-10-23; 9 plans deferred 2026-10-28)
 
 **Integration (2026-10-24):** `dev` is the integration branch (user confirmed). `origin/dev` @ `5f40ea7` merged into track B (`75c87ca`, teammate side preferred on conflicts). Measured on the track-B host after the merge: backend 514 passed / 6 skipped / 3 live-deselected; src/ai 5030 passed / 12 skipped / 1 failed (timm/safetensors not installed); experiments 857 passed / 2 skipped / 3 failed (spike-constraints version drift, pin file unchanged by the merge — open for later); vitest 602, tsc clean, build ok; Playwright 33/33 (Node 20). This host lacks the TCGA cohort and trained V0/V4 models, so those real tests skip here.
 
@@ -914,6 +914,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
   - 17-14 consumes the committed protocol/config and approved promotion route; no dev campaign has run. 17-25 retains the approved student-authored suite mode; any AI drafting must be recorded truthfully.
   - 17-45 consumes audit, kg-sample and score-kg. score-kg defaults to test for rag and dev for ragdev; test scoring needs existing joint freeze/access. Real audits, KG labels/precision and agreement remain unmeasured; this wave verified synthetic test mechanics only.
   - Combined regression gate: src/ai 5423 passed / 15 skipped / 0 failed; experiments regression subset 247 passed / 0 skipped / 0 failed. The project venv still references missing /usr/bin/python3.12; /tmp/wsi-wave7-checks/bin/python supplied the temporary cached-runtime environment. Logs and gate.json are retained under ignored experiments/runs/_phase17_wave7_checks/. Schema/UI gates pass; codebase mapping advisory unchanged.
+- [Phase 18] Gap Wave 2 hand-off (2026-10-29):
+  - 18-36 complete (0be15c0, 087c480, 21224ab, 0ddd694; requirements-completed [DOC-02]). Review CR-01 closed: `demo_smoke.py guard` (dispatched before repo_root, reads no file) and a `run_demo.sh` live test-mode step after /api/health that fails closed, stops both groups and names switches only; 21 guard tests + 5 end-to-end launcher tests on a loopback stub API. DEV_GUIDE sections 3/9/10/15 and ADR-71 describe both layers and name the 3 switches the live status cannot see. Orchestrator re-ran the 3 targeted files green (147) and the dry-run. For 18-37: backend collects 940 (was 914, N36 = 26).
 - [Phase 18] Gap Wave 1 hand-off (2026-10-29):
   - 18-35 complete (84e6e61, 75ee63f, fee8bf2, b6810e6; requirements-completed []). The held-out plan pin and the ablation config pins resolve the re-derived splits only through `cv_common.rederived_original_split_sha`; 7 negative/staging tests plus 1 proof test (the only new skip, record absent). ADR-73. No frozen, Phase 16 or data/ file changed; release check ok (8cfad94a…). Orchestrator re-ran 85 targeted tests green. experiments now collects 1129 (was 1121) for the 18-37 re-record; `test_evaluate_test.py` alone takes ~58 min.
 - [Phase 18] Wave 16 hand-off (2026-10-29):
