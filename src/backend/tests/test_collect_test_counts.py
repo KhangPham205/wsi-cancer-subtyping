@@ -236,7 +236,12 @@ def test_status_and_ruff_suites_are_read_from_exit_status_and_findings(tmp_path:
     findings = run("ruff_gate", collector.RunOutput(returncode=1, stdout=json.dumps([{"code": "F401"}] * 2).encode()))
     assert (findings["passed"], findings["failed"], findings["errors"]) == (0, 1, 0)
     assert "findings=2" in findings["conditions"]
-    assert collector.gating_failed(findings)
+    # 2026-10-28 de-scope deviation: the lint clean-up plans are deferred, so findings in the gate are recorded
+    # (failed 1, the findings count) but no longer make the run fail; the conditions text names the deviation
+    assert findings["gating"] is False
+    assert not collector.gating_failed(findings)
+    assert "deviation" in findings["conditions"] and "2026-10-28" in findings["conditions"]
+    assert "user decision 1" in findings["conditions"]
 
     # ruff failing to run, unparsable output or an exit status that contradicts the findings is an error
     for output in (
@@ -287,7 +292,8 @@ def test_ruff_gate_argv_matches_d17_with_exemption() -> None:
     reason = collector.RUFF_GATE_EXEMPTION_REASON
     assert "RULESET_SHA256" in reason and "version_pins.json" in reason
     gate = suite_by_id("ruff_gate")
-    assert gate.argv[: len(argv)] == argv and gate.gating and gate.cwd == "."
+    assert gate.argv[: len(argv)] == argv and gate.cwd == "."
+    assert not gate.gating  # recorded non-gating since the 2026-10-28 de-scope (the argv itself is unchanged)
     assert "exemption" in gate.conditions
 
 
@@ -421,7 +427,7 @@ def test_suite_ids_unique_and_order_fixed(tmp_path: Path) -> None:
     assert tuple(suite.id for suite in collector.selected_suites(False)) == EXPECTED_ORDER[:9]
     assert tuple(suite.id for suite in collector.selected_suites(True)) == EXPECTED_ORDER
     assert {suite.id for suite in collector.SUITES if suite.live} == {"wsi_ai_ollama", "backend_ollama", "eval_env"}
-    assert [suite.id for suite in collector.SUITES if not suite.gating] == ["ruff_backend_ruleset"]
+    assert [suite.id for suite in collector.SUITES if not suite.gating] == ["ruff_gate", "ruff_backend_ruleset"]
 
     skips = b"".join(
         b'<testcase name="t%d"><skipped message="%s"/></testcase>' % (index, reason)
