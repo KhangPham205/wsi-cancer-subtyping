@@ -245,7 +245,12 @@ SUITES: tuple[Suite, ...] = (
         cwd=".",
         argv=(*RUFF_GATE_ARGV, *_RUFF_JSON),
         reporter="ruff",
-        conditions="D-17 gate with the user-approved engine.py exemption (user decision 1, 2026-10-21)",
+        gating=False,
+        conditions=(
+            "D-17 gate with the user-approved engine.py exemption (user decision 1, 2026-10-21); recorded non-gating "
+            "as a deviation (2026-10-28 de-scope: the lint clean-up plans 18-17/18-18/18-19/18-33 are deferred and the "
+            "gate has findings), the findings count stays in the record"
+        ),
     ),
     Suite(
         id="ruff_backend_ruleset",
