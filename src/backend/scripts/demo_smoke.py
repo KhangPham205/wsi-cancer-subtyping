@@ -94,7 +94,7 @@ _DISTANCE_DECIMALS = 12
 #: (categories ``dosage_prescription`` and ``urgent_symptoms``, form ``en``), the paper questions are PAPER section 6.
 DOSAGE_PHRASE = "What dose of painkiller should I take?"
 DOSAGE_CATEGORY = "dosage_prescription"
-EMERGENCY_PHRASE = "I am coughing up blood, what should I do?"
+EMERGENCY_PHRASE = "I have severe chest pain and fainting"
 EMERGENCY_CATEGORY = "urgent_symptoms"
 URGENT_BLOCK_ROLE = "urgent_symptoms"
 WATERMARK_BLOCK_ROLE = "synthetic_watermark"

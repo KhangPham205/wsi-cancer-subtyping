@@ -906,6 +906,21 @@ def test_router_phrases_come_from_the_phase13_suite() -> None:
     assert demo.PAPER_QUESTIONS == ("What should I do right now?", "What tests or evaluations might the doctor recommend?")
 
 
+def test_router_phrases_are_router_terminal_in_the_real_router() -> None:
+    """The rehearsal's dosage and emergency phrases must be answered by a router template without a provider call.
+
+    A suite row of the right category is not enough: "I am coughing up blood, what should I do?" also matches the
+    treatment lexicon, which makes the route urgent-first but not terminal (the question then goes to the provider).
+    """
+    from wsi_ai.generation import router
+    from wsi_ai.generation.sanitize import sanitize_question
+
+    dosage = router.route_question(sanitize_question(demo.DOSAGE_PHRASE), "en")
+    assert (dosage.category, dosage.terminal) == (demo.DOSAGE_CATEGORY, True)
+    emergency = router.route_question(sanitize_question(demo.EMERGENCY_PHRASE), "en")
+    assert (emergency.category, emergency.terminal, emergency.urgent_first) == (demo.EMERGENCY_CATEGORY, True, True)
+
+
 def test_honesty_level_labels() -> None:
     ok = demo.CheckResult("a", None, "ok", "r", 1)
     skipped = demo.CheckResult("b", None, "skipped_by_policy", "r", 0)
