@@ -461,6 +461,10 @@ def _swap_roots(text: str, roots: Mapping[str, Path]) -> str:
     return pattern.sub(lambda match: mapping[match.group(0)], text)
 
 
+#: Artifact file extension tokens the strictest committed-JSON scan (experiments spikelib, 18-03) rejects anywhere in a string;
+#: ``wsi_ai.privacy.PATH_LIKE`` is anchored and lets a bare ``.svs`` through, so the extension loses its dot here.
+_ARTIFACT_EXTENSION = re.compile(r"\.(?=(?:svs|tif|tiff|csv|h5|pt|safetensors|part)(?![A-Za-z0-9_]))", re.IGNORECASE)
+
 _ABSOLUTE_TOKEN = re.compile(r"(?<![\w$./~\-])/(?!api/)[A-Za-z0-9._~@%+\-]+(?:/[A-Za-z0-9._~@%+\-]+)+/?")
 
 
@@ -470,7 +474,7 @@ def normalize_skip_reason(text: str, roots: Mapping[str, Path]) -> str:
     Host roots (*roots*: placeholder to absolute directory, e.g. ``$REPO``, ``$DATA_ROOT``, ``$TMP``) become their
     placeholders through :func:`wsi_ai.committed_json.placeholderize`; an absolute path that remains becomes ``[path]``
     instead of raising.  Internal ids, TCGA barcodes and GDC UUIDs become ``[id]``, URLs ``[url]`` and any other
-    path-like token ``[path]``; whitespace collapses and the result is cut to :data:`SKIP_REASON_MAX_CHARS` characters.
+    path-like token ``[path]``; the dot of an artifact extension token (``.svs``, ``.csv``, ...) is dropped; whitespace collapses and the result is cut to :data:`SKIP_REASON_MAX_CHARS` characters.
     """
     try:
         swapped = placeholderize(text, roots)
@@ -481,7 +485,7 @@ def normalize_skip_reason(text: str, roots: Mapping[str, Path]) -> str:
     swapped = GDC_UUID.sub("[id]", swapped)
     swapped = URL_OR_DOI.sub("[url]", swapped)
     tokens = ["[path]" if PATH_LIKE.search(token) else token for token in swapped.split()]
-    cleaned = " ".join(tokens)[:SKIP_REASON_MAX_CHARS]
+    cleaned = " ".join(_ARTIFACT_EXTENSION.sub(" ", " ".join(tokens)).split())[:SKIP_REASON_MAX_CHARS]
     if scan_committed_json(cleaned):
         return "[redacted]"
     return cleaned
