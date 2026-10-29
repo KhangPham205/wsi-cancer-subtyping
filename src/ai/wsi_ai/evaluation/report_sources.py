@@ -453,12 +453,41 @@ def _is_dash(text: str) -> bool:
     return text.strip() in _DASHES
 
 
-def _artefact_level(doc: object) -> tuple[str | None, str | None]:
-    """``(level, error code)`` of an artefact document's top-level ``honesty_level``."""
-    if not isinstance(doc, Mapping) or not isinstance(doc.get("honesty_level"), str):
+def _artefact_level(doc: object, pointer: str | None = None) -> tuple[str | None, str | None]:
+    """``(level, error code)`` of an artefact document's top-level ``honesty_level``.
+
+    With a *pointer*, a document that has no top-level label falls back to the nearest enclosing object on the
+    pointer's path that has one (a record such as ``docs/test-counts.json`` labels each suite, 18-32); a top-level
+    label always wins, and a path with no label anywhere is still ``artefact_honesty_missing``.
+    """
+    label = doc.get("honesty_level") if isinstance(doc, Mapping) else None
+    if not isinstance(label, str) and pointer:
+        label = _nearest_label(doc, pointer)
+    if not isinstance(label, str):
         return None, "artefact_honesty_missing"
-    level = _level_of(doc["honesty_level"])
+    level = _level_of(label)
     return (level, None) if level is not None else (None, "artefact_honesty_invalid")
+
+
+def _nearest_label(doc: object, pointer: str) -> str | None:
+    """The ``honesty_level`` of the deepest object on *pointer*'s path (the value itself excluded), else ``None``."""
+    label: str | None = None
+    current = doc
+    if not pointer.startswith("/"):
+        return None
+    for raw in pointer[1:].split("/"):  # the pointer already resolved, so its tokens are well-formed
+        token = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, Mapping):
+            if isinstance(current.get("honesty_level"), str):
+                label = current["honesty_level"]
+            if token not in current:
+                return label
+            current = current[token]
+        elif isinstance(current, list) and token.isdigit() and int(token) < len(current):
+            current = current[int(token)]
+        else:
+            return label
+    return label
 
 
 def check_sources(
@@ -554,7 +583,7 @@ def check_sources(
         else:
             if row.origin is not None:
                 add("origin_requires_snapshot", row.sid, line=row.line)
-            artefact_level, error = _artefact_level(doc)
+            artefact_level, error = _artefact_level(doc, row.pointer)
             if error:
                 add(error, row.sid, line=row.line)
 

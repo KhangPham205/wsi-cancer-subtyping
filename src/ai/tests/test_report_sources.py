@@ -498,6 +498,36 @@ def test_blocked_rows_and_honesty_labels(tmp_path: Path) -> None:
     assert sources([broken], body="0,8 [S01].", section3="") == [("artefact_unreadable", "S01")]
 
 
+def test_per_entry_honesty_level_of_a_record_without_a_top_level_label(tmp_path: Path) -> None:
+    """A record such as docs/test-counts.json labels each suite; the row's level is the enclosing entry's (18-32)."""
+    record = {
+        "schema": "x/1",
+        "suites": [
+            {"id": "a", "passed": 7, "honesty_level": "SYNTHETIC-TESTED"},
+            {"id": "b", "passed": 9, "honesty_level": "REAL-VERIFIED"},
+            {"id": "c", "passed": 4},
+        ],
+    }
+    _write_json(tmp_path, "a/record.json", record)
+
+    def sources(row: str, body: str) -> list[tuple[str, str | None]]:
+        return _sources(_inline([row], body=body, section3=""), tmp_path)
+
+    ok = _row("S01", "7", "tests", "a/record.json", "/suites/0/passed", "SYNTHETIC-TESTED", "x")
+    assert sources(ok, "7 [S01].") == []
+    # the nearest enclosing label decides: a row cannot claim more than its own entry says
+    assert sources(ok.replace("SYNTHETIC-TESTED", "REAL-VERIFIED"), "7 [S01].") == [("honesty_mismatch", "S01")]
+    other = _row("S01", "9", "tests", "a/record.json", "/suites/1/passed", "SYNTHETIC-TESTED", "x")
+    assert sources(other, "9 [S01].") == [("honesty_mismatch", "S01")]
+    # an entry without a label, and no label above it, stays an error
+    unlabelled = _row("S01", "4", "tests", "a/record.json", "/suites/2/passed", "SYNTHETIC-TESTED", "x")
+    assert sources(unlabelled, "4 [S01].") == [("artefact_honesty_missing", "S01")]
+    # a top-level label still wins over a deeper one
+    _write_json(tmp_path, "a/top.json", {"honesty_level": "IMPLEMENTED", "e": {"honesty_level": "REAL-VERIFIED", "n": 3}})
+    top = _row("S01", "3", "tests", "a/top.json", "/e/n", "IMPLEMENTED", "x")
+    assert sources(top, "3 [S01].") == []
+
+
 def test_yaml_artefacts_and_string_values(tmp_path: Path) -> None:
     (tmp_path / "cfg").mkdir()
     (tmp_path / "cfg" / "paper.yaml").write_text("honesty_level: REAL-VERIFIED\nname: AGDPF-Net\nacc: 98.46\n", encoding="utf-8")
