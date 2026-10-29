@@ -96,6 +96,7 @@ Queued for the end-of-phase human check. I did not run the app and did not rehea
 **2. [Rule 2 - honesty gap] The ruff findings count has no [Sxx]**
 - **Issue:** the findings count (100) exists only inside the record's `conditions` string and the baseline (80) in `18-BASELINE.json`, which has no honesty label; neither can back a checker row (`_cell_matches` compares a number to a numeric value).
 - **Fix:** section 15 states both numbers and says explicitly that they have no [Sxx] and Appendix A does not prove them; every other number in sections 12 and 15 carries one. The checker passes. If the user prefers, drop the two numbers from the prose.
+- **Orchestrator follow-up (2026-10-29):** the two numbers were dropped from the prose to keep the report rule "every number carries an [Sxx]"; section 15 now points the reader to the record's `conditions` field and 18-BASELINE.json instead. Checker re-run: exit 0; docs tests 21 passed.
 
 **3. [Rule 1 - privacy scan] `data/` tripped PATH_LIKE**
 - Two lines said "`data/`"; the forbidden-content scan flags that. Reworded to "cây `data`" before the Task 1 commit.
