@@ -30,11 +30,16 @@ licence appears in the README), ``test_relative_links_resolve`` (every relative 
 
 18-29 adds the report-structure test: ``test_v1_report_has_required_sections`` (``docs/v1-report.md`` has the 22 required D-40
 headings, verbatim, in order, each once and no other level-2 heading), with ``test_v1_report_heading_check_is_not_blind``.
+
+18-30 adds the count-quote test: ``test_quoted_test_counts_match_record`` (every ``<!-- count:<suite_id> -->N<!-- /count -->``
+marker in ``AGENTS.md``, ``docs/DEV_GUIDE.md`` and ``docs/TODO.md`` equals ``suites[id].passed`` of ``docs/test-counts.json``, and
+the default suites are quoted in ``AGENTS.md``), with ``test_count_marker_check_is_not_blind``.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shlex
 import sys
@@ -817,3 +822,62 @@ def test_v1_report_has_required_sections() -> None:
     assert V1_REPORT.is_file(), "docs/v1-report.md does not exist"
     problems = v1_report_heading_problems(v1_report_headings(V1_REPORT.read_text(encoding="utf-8")))
     assert not problems, "docs/v1-report.md headings differ from the D-40 list:\n  " + "\n  ".join(problems)
+
+
+# --------------------------------------------------------------------------- quoted test counts (18-30, D-48)
+TEST_COUNTS = DOCS / "test-counts.json"
+TODO = DOCS / "TODO.md"
+
+#: ``<!-- count:<suite_id> -->N<!-- /count -->``: the one way a document may quote the passed count of a suite.
+_COUNT_MARKER = re.compile(r"<!-- count:([a-z][a-z0-9_]*) -->(\d+)<!-- /count -->")
+_COUNT_OPENER = re.compile(r"<!-- count:")
+
+#: The suites whose passed count AGENTS.md must quote (the default suites with a test count).
+QUOTED_DEFAULT_SUITES = ("wsi_ai", "backend", "experiments", "vitest", "playwright")
+
+
+def count_markers(text: str) -> list[tuple[str, int]]:
+    """``(suite id, N)`` of every count marker of *text*, in document order (fenced code is not excluded: the dev commands sit in it)."""
+    return [(match.group(1), int(match.group(2))) for match in _COUNT_MARKER.finditer(text)]
+
+
+def count_marker_problems(text: str, passed: dict[str, int], name: str, required: tuple[str, ...] = ()) -> list[str]:
+    """What is wrong with the markers of *text* against the recorded *passed* counts: malformed, unknown id, different N, not quoted."""
+    problems: list[str] = []
+    found = count_markers(text)
+    if len(_COUNT_OPENER.findall(text)) != len(found):
+        problems.append(f"{name}: a '<!-- count:' marker is malformed (expected '<!-- count:<id> -->N<!-- /count -->')")
+    for suite_id, quoted in found:
+        if suite_id not in passed:
+            problems.append(f"{name}: marker for unknown suite {suite_id!r}")
+        elif quoted != passed[suite_id]:
+            problems.append(f"{name}: {suite_id} quotes {quoted} but docs/test-counts.json records {passed[suite_id]} passed")
+    quoted_ids = {suite_id for suite_id, _ in found}
+    problems += [f"{name}: the passed count of {suite_id!r} is not quoted with a marker" for suite_id in required if suite_id not in quoted_ids]
+    return problems
+
+
+def test_count_marker_check_is_not_blind() -> None:
+    passed = {"backend": 10, "vitest": 4}
+    text = "ten <!-- count:backend -->10<!-- /count --> and <!-- count:vitest -->4<!-- /count -->"
+    assert count_markers(text) == [("backend", 10), ("vitest", 4)]
+    assert count_marker_problems(text, passed, "doc", ("backend", "vitest")) == []
+    assert count_marker_problems("<!-- count:backend -->11<!-- /count -->", passed, "doc") == [
+        "doc: backend quotes 11 but docs/test-counts.json records 10 passed"
+    ]
+    assert count_marker_problems("<!-- count:ghost -->1<!-- /count -->", passed, "doc") == ["doc: marker for unknown suite 'ghost'"]
+    assert len(count_marker_problems("<!-- count:backend -->ten<!-- /count -->", passed, "doc")) == 1
+    assert count_marker_problems("no markers", passed, "doc", ("vitest",)) == ["doc: the passed count of 'vitest' is not quoted with a marker"]
+
+
+def test_quoted_test_counts_match_record() -> None:
+    """Every marked count of AGENTS.md, DEV_GUIDE and TODO equals ``suites[id].passed`` of the committed record (D-48, F-10)."""
+    assert TEST_COUNTS.is_file(), "docs/test-counts.json does not exist; run src/backend/scripts/collect_test_counts.py"
+    record = json.loads(TEST_COUNTS.read_text(encoding="utf-8"))
+    assert record.get("schema") == "test-counts/1"
+    passed = {suite["id"]: int(suite["passed"]) for suite in record["suites"]}
+    problems: list[str] = []
+    for path in (AGENTS, DEV_GUIDE, TODO):
+        required = QUOTED_DEFAULT_SUITES if path == AGENTS else ()
+        problems += count_marker_problems(path.read_text(encoding="utf-8"), passed, path.relative_to(REPO).as_posix(), required)
+    assert not problems, "quoted test counts differ from docs/test-counts.json:\n  " + "\n  ".join(problems)
