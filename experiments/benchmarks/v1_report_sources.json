@@ -30,6 +30,22 @@
     },
     {
       "sid": "S3",
+      "value": 0.95,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "accuracy",
+        "wilson_confidence"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S4",
       "value": 15,
       "unit": "number",
       "origin": {
@@ -45,7 +61,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S4",
+      "sid": "S5",
       "value": 120,
       "unit": "number",
       "origin": {
@@ -58,7 +74,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S5",
+      "sid": "S6",
       "value": 150,
       "unit": "number",
       "origin": {
@@ -72,7 +88,7 @@
       "honesty_level": "REAL-VERIFIED"
     },
     {
-      "sid": "S6",
+      "sid": "S7",
       "value": 0,
       "unit": "number",
       "origin": {
@@ -86,7 +102,7 @@
       "honesty_level": "REAL-VERIFIED"
     },
     {
-      "sid": "S7",
+      "sid": "S8",
       "value": 30,
       "unit": "number",
       "origin": {
@@ -101,7 +117,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S8",
+      "sid": "S9",
       "value": 5,
       "unit": "number",
       "origin": {
@@ -114,7 +130,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S14",
+      "sid": "S15",
       "value": 0.7666666666666667,
       "unit": "fraction",
       "origin": {
@@ -130,7 +146,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S15",
+      "sid": "S16",
       "value": 0.6,
       "unit": "fraction",
       "origin": {
@@ -147,7 +163,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S16",
+      "sid": "S17",
       "value": 0.9,
       "unit": "fraction",
       "origin": {
@@ -164,7 +180,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S17",
+      "sid": "S18",
       "value": 30,
       "unit": "number",
       "origin": {
@@ -179,7 +195,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S20",
+      "sid": "S21",
       "value": 120,
       "unit": "number",
       "origin": {
@@ -192,7 +208,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S21",
+      "sid": "S22",
       "value": 0.7277777777777777,
       "unit": "fraction",
       "origin": {
@@ -208,7 +224,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S22",
+      "sid": "S23",
       "value": 0.08009584206027123,
       "unit": "fraction",
       "origin": {
@@ -224,7 +240,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S23",
+      "sid": "S24",
       "value": 0.6311069912089302,
       "unit": "fraction",
       "origin": {
@@ -241,7 +257,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S24",
+      "sid": "S25",
       "value": 0.8244485643466253,
       "unit": "fraction",
       "origin": {
@@ -258,7 +274,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S29",
+      "sid": "S30",
       "value": 0.8266666666666667,
       "unit": "number",
       "origin": {
@@ -274,7 +290,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S30",
+      "sid": "S31",
       "value": 0.8008603270367977,
       "unit": "number",
       "origin": {
@@ -291,7 +307,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S31",
+      "sid": "S32",
       "value": 0.8625190670842845,
       "unit": "number",
       "origin": {
@@ -308,7 +324,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S32",
+      "sid": "S33",
       "value": 0.6533333333333333,
       "unit": "number",
       "origin": {
@@ -325,7 +341,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S33",
+      "sid": "S34",
       "value": 0.96,
       "unit": "number",
       "origin": {
@@ -342,7 +358,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S36",
+      "sid": "S37",
       "value": 0.8,
       "unit": "fraction",
       "origin": {
@@ -358,7 +374,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S37",
+      "sid": "S38",
       "value": 0.6333333333333333,
       "unit": "fraction",
       "origin": {
@@ -375,7 +391,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S38",
+      "sid": "S39",
       "value": 0.9333333333333333,
       "unit": "fraction",
       "origin": {
@@ -392,7 +408,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S39",
+      "sid": "S40",
       "value": 0.7222222222222221,
       "unit": "fraction",
       "origin": {
@@ -408,7 +424,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S40",
+      "sid": "S41",
       "value": 0.07159372441535203,
       "unit": "fraction",
       "origin": {
@@ -424,7 +440,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S41",
+      "sid": "S42",
       "value": 0.6358129720714166,
       "unit": "fraction",
       "origin": {
@@ -441,7 +457,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S42",
+      "sid": "S43",
       "value": 0.8086314723730276,
       "unit": "fraction",
       "origin": {
@@ -458,7 +474,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S45",
+      "sid": "S46",
       "value": 0.7,
       "unit": "fraction",
       "origin": {
@@ -474,7 +490,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S46",
+      "sid": "S47",
       "value": 0.5333333333333333,
       "unit": "fraction",
       "origin": {
@@ -491,7 +507,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S47",
+      "sid": "S48",
       "value": 0.8333333333333334,
       "unit": "fraction",
       "origin": {
@@ -508,7 +524,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S48",
+      "sid": "S49",
       "value": 0.7305555555555556,
       "unit": "fraction",
       "origin": {
@@ -524,7 +540,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S49",
+      "sid": "S50",
       "value": 0.08461318770966812,
       "unit": "fraction",
       "origin": {
@@ -540,7 +556,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S50",
+      "sid": "S51",
       "value": 0.6284326088508305,
       "unit": "fraction",
       "origin": {
@@ -557,7 +573,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S51",
+      "sid": "S52",
       "value": 0.8326785022602807,
       "unit": "fraction",
       "origin": {
@@ -574,7 +590,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S54",
+      "sid": "S55",
       "value": 0.7666666666666667,
       "unit": "fraction",
       "origin": {
@@ -590,7 +606,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S55",
+      "sid": "S56",
       "value": 0.6,
       "unit": "fraction",
       "origin": {
@@ -607,7 +623,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S56",
+      "sid": "S57",
       "value": 0.9,
       "unit": "fraction",
       "origin": {
@@ -624,7 +640,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S57",
+      "sid": "S58",
       "value": 0.7083333333333335,
       "unit": "fraction",
       "origin": {
@@ -640,7 +656,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S58",
+      "sid": "S59",
       "value": 0.10326994983867545,
       "unit": "fraction",
       "origin": {
@@ -656,7 +672,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S59",
+      "sid": "S60",
       "value": 0.5836928148864715,
       "unit": "fraction",
       "origin": {
@@ -673,7 +689,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S60",
+      "sid": "S61",
       "value": 0.8329738517801955,
       "unit": "fraction",
       "origin": {
@@ -690,7 +706,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S63",
+      "sid": "S64",
       "value": 0.6,
       "unit": "fraction",
       "origin": {
@@ -706,7 +722,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S64",
+      "sid": "S65",
       "value": 0.43333333333333335,
       "unit": "fraction",
       "origin": {
@@ -723,7 +739,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S65",
+      "sid": "S66",
       "value": 0.7666666666666667,
       "unit": "fraction",
       "origin": {
@@ -740,7 +756,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S66",
+      "sid": "S67",
       "value": 0.6611111111111112,
       "unit": "fraction",
       "origin": {
@@ -756,7 +772,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S67",
+      "sid": "S68",
       "value": 0.09164862737363227,
       "unit": "fraction",
       "origin": {
@@ -772,7 +788,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S68",
+      "sid": "S69",
       "value": 0.5504968186800836,
       "unit": "fraction",
       "origin": {
@@ -789,7 +805,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S69",
+      "sid": "S70",
       "value": 0.7717254035421388,
       "unit": "fraction",
       "origin": {
@@ -806,7 +822,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S70",
+      "sid": "S71",
       "value": 0.8,
       "unit": "fraction",
       "origin": {
@@ -822,7 +838,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S71",
+      "sid": "S72",
       "value": 0.6333333333333333,
       "unit": "fraction",
       "origin": {
@@ -839,7 +855,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S72",
+      "sid": "S73",
       "value": 0.9333333333333333,
       "unit": "fraction",
       "origin": {
@@ -856,7 +872,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S73",
+      "sid": "S74",
       "value": 0.7416666666666668,
       "unit": "fraction",
       "origin": {
@@ -872,7 +888,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S74",
+      "sid": "S75",
       "value": 0.072511630156386,
       "unit": "fraction",
       "origin": {
@@ -888,7 +904,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S75",
+      "sid": "S76",
       "value": 0.6541495603812689,
       "unit": "fraction",
       "origin": {
@@ -905,7 +921,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S76",
+      "sid": "S77",
       "value": 0.8291837729520647,
       "unit": "fraction",
       "origin": {
@@ -922,7 +938,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S77",
+      "sid": "S78",
       "value": 1.7577173703790159,
       "unit": "number",
       "origin": {
@@ -937,7 +953,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S78",
+      "sid": "S79",
       "value": 0.1732822355893272,
       "unit": "number",
       "origin": {
@@ -954,7 +970,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S79",
+      "sid": "S80",
       "value": 0.10116993744764488,
       "unit": "number",
       "origin": {
@@ -972,7 +988,7 @@
       "honesty_level": "TRAINED-ON-REAL"
     },
     {
-      "sid": "S80",
+      "sid": "S81",
       "value": 0.2557331885837617,
       "unit": "number",
       "origin": {
@@ -984,6 +1000,1022 @@
         "frozen:V4",
         "brier",
         "after_t",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S85",
+      "value": 15,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "per_class",
+        "LUAD",
+        "support"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S86",
+      "value": 15,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "per_class",
+        "LUSC",
+        "support"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S87",
+      "value": 0.737037037037037,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S88",
+      "value": 0.09883395715843586,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S89",
+      "value": 0.617750490663903,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S90",
+      "value": 0.8563235834101711,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S91",
+      "value": 0.7155555555555555,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S92",
+      "value": 0.5111111111111111,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S93",
+      "value": 0.8844444444444445,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S94",
+      "value": 0.8069444444444444,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S95",
+      "value": 0.05739753926108255,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S96",
+      "value": 0.737669122220978,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S97",
+      "value": 0.8762197666679107,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S98",
+      "value": 0.8133333333333334,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S99",
+      "value": 0.6311111111111111,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S100",
+      "value": 0.96,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S101",
+      "value": 0.8023148148148149,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S102",
+      "value": 0.07487987636724343,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S103",
+      "value": 0.7119393800806069,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S104",
+      "value": 0.892690249549023,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S105",
+      "value": 0.8577777777777778,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S106",
+      "value": 0.702111111111112,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S107",
+      "value": 0.9733333333333334,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S108",
+      "value": 0.8125,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S109",
+      "value": 0.06364688465216446,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S110",
+      "value": 0.7356820997979953,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S111",
+      "value": 0.8893179002020047,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S112",
+      "value": 0.8133333333333334,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S113",
+      "value": 0.6354444444444454,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S114",
+      "value": 0.9555555555555556,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S115",
+      "value": 0.8236111111111112,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S116",
+      "value": 0.0538426409304309,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S117",
+      "value": 0.7586263339266468,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S118",
+      "value": 0.8885958882955756,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S119",
+      "value": 0.8162037037037035,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "roc_auc",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S120",
+      "value": 0.06711708512602604,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "roc_auc",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S121",
+      "value": 0.7351974835998074,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "roc_auc",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S122",
+      "value": 0.8972099238075997,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "roc_auc",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S123",
+      "value": 0.7955555555555556,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S124",
+      "value": 0.6088888888888889,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S125",
+      "value": 0.9466666666666667,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S126",
+      "value": 0.011111111111111101,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "0",
+        "mean_delta"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S127",
+      "value": -0.052783501406497305,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "0",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S128",
+      "value": 0.0750057236287195,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "0",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S129",
+      "value": 1.0,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "0",
+        "p_holm"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S130",
+      "value": 0.013333333333333308,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "0",
+        "delta_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S131",
+      "value": -0.01777777777777778,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "0",
+        "delta_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S132",
+      "value": 0.053333333333333344,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "0",
+        "delta_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S133",
+      "value": 0.005555555555555565,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "1",
+        "mean_delta"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S134",
+      "value": -0.04622801537339167,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "1",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S135",
+      "value": 0.057339126484502796,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "1",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S136",
+      "value": 1.0,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "1",
+        "p_holm"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S137",
+      "value": 0.0,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "1",
+        "delta_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S138",
+      "value": -0.04444444444444451,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "1",
+        "delta_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S139",
+      "value": 0.040000000000000036,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "1",
+        "delta_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S140",
+      "value": 0.08657407407407405,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "2",
+        "mean_delta"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S141",
+      "value": -0.0156798163268331,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "2",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S142",
+      "value": 0.1888279644749812,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "2",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S143",
+      "value": 0.2725717419358795,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "comparisons",
+        "2",
+        "p_holm"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S144",
+      "value": 0.11111111111111116,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "2",
+        "delta_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S145",
+      "value": -0.022222222222222254,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "2",
+        "delta_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S146",
+      "value": 0.26222222222222225,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_comparisons",
+        "sha256": "683c4632d96be7eabfe2be73328325713a99f0b80f16636dd719db812ea3b3b5"
+      },
+      "pointer": [
+        "pairs",
+        "2",
+        "delta_auc",
         "ci95",
         "1"
       ],

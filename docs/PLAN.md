@@ -17,8 +17,8 @@
 > **2026-10-29: v1.0 summary.** The v1.0 goal is an end-to-end course-project demo with honest documentation (Phase 18 was
 > de-scoped to it on 2026-10-28). The table below gives each phase's status and the honesty levels it reached; the
 > per-requirement levels, open items and deferred plans are in [`docs/TODO.md`](TODO.md) ("v1.0 status"), the progress table is in
-> [`.planning/ROADMAP.md`](../.planning/ROADMAP.md), and the final report is `docs/v1-report.md` (written by plan 18-34; it does
-> not exist yet).
+> [`.planning/ROADMAP.md`](../.planning/ROADMAP.md), and the final report is [`docs/v1-report.md`](v1-report.md) (Vietnamese; the first part was written by plan 18-29 and the
+> rest follows in 18-32 and 18-34).
 
 ### v1.0 summary (phase, status, honesty level)
 

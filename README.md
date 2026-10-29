@@ -83,7 +83,7 @@ the Screening tab (heatmap, patches, insight, Q&A, report). If a model is missin
 - Reports: [baseline MIL](docs/phase7-report.md), [dual-path features](docs/phase8-report.md),
   [knowledge base](docs/phase11-report.md) and [corpus](docs/corpus/corpus_report_2026.10.0.md),
   [held-out vision evaluation](docs/vision-heldout-report.md), [Phase 17 dev summary](docs/phase17-dev-summary.md)
-- The final project report is `docs/v1-report.md` (written by plan 18-34; it does not exist yet)
+- The final project report is [`docs/v1-report.md`](docs/v1-report.md) (Vietnamese; the first part was written by plan 18-29, sections 12 and 15 are completed by 18-32 and the rest by 18-34)
 - Agent entry point: [`AGENTS.md`](AGENTS.md)
 
 ## Acknowledgements & data
