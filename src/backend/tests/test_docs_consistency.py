@@ -22,6 +22,10 @@ code) and ``test_dev_guide_lint_command_matches_ruff_gate_argv`` (the section 11
 are unique and contiguous from 1, and a gap names the missing number and the plan that owns it) and
 ``test_adr_references_resolve`` (every ``ADR-<number>`` mentioned in ``docs/*.md``, ``README.md``, ``AGENTS.md`` and
 ``experiments/README.md`` has a heading).
+
+18-28 adds the general docs tests: ``test_readme_required_notices`` (screening-support notice, non-commercial notice and
+the five-level honesty legend) and ``test_readme_lists_registered_licences`` (every registered encoder, LLM and active corpus
+licence appears in the README); the link and identifier tests follow in the same plan.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 DOCS = REPO / "docs"
@@ -509,3 +514,128 @@ def test_adr_references_resolve() -> None:
         if unknown:
             dangling[path.relative_to(REPO).as_posix()] = unknown
     assert not dangling, f"ADR numbers cited without a heading in docs/DECISIONS.md: {dangling}"
+
+
+# --------------------------------------------------------------------------- README, links, identifiers (18-28)
+README = REPO / "README.md"
+AGENTS = REPO / "AGENTS.md"
+EXPERIMENTS_README = REPO / "experiments" / "README.md"
+SOURCES_YAML = REPO / "knowledge" / "sources.yaml"
+
+#: The five honesty levels of the README legend (D-30); a status row may only use these names.
+HONESTY_LEVELS = ("IMPLEMENTED", "SYNTHETIC-TESTED", "REAL-VERIFIED", "TRAINED-ON-REAL", "BLOCKED")
+
+
+def doc_files() -> list[Path]:
+    """Every documentation file the general docs tests cover: ``docs/*.md``, README, AGENTS and the experiments README."""
+    files = sorted(DOCS.glob("*.md")) + [README, AGENTS, EXPERIMENTS_README]
+    for path in files:
+        assert path.is_file(), f"documentation file is missing: {path.relative_to(REPO).as_posix()}"
+    assert len(files) >= 8, "documentation file list is unexpectedly short"
+    return files
+
+
+def readme_text() -> str:
+    return README.read_text(encoding="utf-8")
+
+
+def _section(text: str, heading: str) -> str:
+    """The body of the ``## <heading>`` section of a markdown document (to the next ``## `` heading)."""
+    match = re.search(rf"^## {re.escape(heading)}\s*$", text, re.MULTILINE)
+    assert match is not None, f"no '## {heading}' section found"
+    following = _ANY_H2.search(text, match.end())
+    return text[match.end() : following.start() if following else len(text)]
+
+
+def test_readme_required_notices() -> None:
+    """The README states the screening-support scope, the non-commercial restriction and the honesty legend (D-30, D-27).
+
+    The TCGA acknowledgement and the GDC citation are not checked here: they are single-sourced in
+    ``wsi_ai.datasets.tcga_nsclc`` and guarded by ``src/ai/tests/test_datasets_docs.py`` (R-39).
+    """
+    text = readme_text()
+    lowered = " ".join(text.lower().split())
+
+    # screening support, never diagnosis, and no clinical-validity claim
+    assert "screening support" in lowered, "README must say the system is screening support"
+    assert "not a diagnos" in lowered or "does not diagnose" in lowered, "README must say it is not a diagnostic tool"
+    assert "clinic" in lowered and ("not been clinically validated" in lowered or "not clinically validated" in lowered), (
+        "README must say the system has not been clinically validated"
+    )
+
+    # non-commercial notice: the ConvNeXt V2-T weights licence propagates to the checkpoints trained on its features
+    assert "cc-by-nc-4.0" in lowered, "README must name the CC-BY-NC-4.0 licence of the ConvNeXt V2-T weights"
+    assert "non-commercial" in lowered, "README must carry a non-commercial notice"
+    assert "propagates" in lowered, "README must say the non-commercial restriction propagates to derived checkpoints"
+
+    # the legend defines each of the five levels as a table row of the honesty section
+    legend = _section(text, "Honesty levels")
+    rows = {strip_code(row[0]).strip("*"): row for row in parse_md_tables(legend)[0].rows}
+    assert set(rows) == set(HONESTY_LEVELS), f"honesty legend rows {sorted(rows)} differ from {sorted(HONESTY_LEVELS)}"
+    for level, row in rows.items():
+        assert len(row) == 2 and row[1].strip(), f"legend row of {level} has no meaning"
+
+    # every level a status row uses belongs to the legend (the table is the first one of the status section)
+    status = _section(text, "v1.0 status")
+    table = parse_md_tables(status)[0]
+    assert table.header[0] == "Capability" and len(table.rows) >= 8, table.header
+    for row in table.rows:
+        used = set(re.findall(r"[A-Z]+(?:-[A-Z]+)*", row[1]))
+        unknown = used - set(HONESTY_LEVELS)
+        assert used and not unknown, f"status row {row[0]!r} uses levels outside the legend: {sorted(unknown)}"
+
+
+#: README token that states each licence id found in the active sources of ``knowledge/sources.yaml``.
+CORPUS_LICENCE_TOKENS = {
+    "CC-BY-4.0": "CC-BY-4.0",
+    "CC-BY-NC-4.0": "CC-BY-NC-4.0",
+    "CC-BY-NC-ND-4.0": "CC-BY-NC-ND-4.0",
+    "MIT": "MIT",
+    "LicenseRef-NCI-free-of-copyright": "National Cancer Institute",
+    "LicenseRef-CDC-public-domain": "CDC",
+    "OGL-UK-3.0": "Open Government Licence v3.0",
+}
+
+
+def _licence_token(licence: str) -> str:
+    """The SPDX-style leading token of a registered licence string (``BSD-3-Clause (torchvision ...)`` -> ``BSD-3-Clause``)."""
+    return licence.split(" (")[0].strip()
+
+
+def test_readme_lists_registered_licences() -> None:
+    """Every licence registered in code or in the corpus registry appears in the README (D-30, R-39).
+
+    The licences are enumerated from ``EncoderSpec.license``, ``LLM_SPECS`` and the active sources of
+    ``knowledge/sources.yaml``, never retyped, so a new encoder, model or source cannot ship without a README line.
+    """
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+    from wsi_ai.generation.llm_specs import LLM_SPECS
+
+    text = readme_text()
+    lowered = text.lower()
+    assert ENCODER_SPECS and LLM_SPECS, "the registries are empty: this test would pass vacuously"
+
+    missing: list[str] = []
+    for spec in ENCODER_SPECS.values():
+        token = _licence_token(spec.license)
+        if token not in text or spec.encoder_id not in text:
+            missing.append(f"encoder {spec.encoder_id}: {token}")
+    for spec in LLM_SPECS.values():
+        if spec.licence not in text:
+            missing.append(f"model {spec.tag}: {spec.licence}")
+
+    # the corpus: every licence of an active source maps to a README token, and the token is present
+    registry = yaml.safe_load(SOURCES_YAML.read_text(encoding="utf-8"))
+    active = [source for source in registry["sources"] if source.get("status") == "active"]
+    assert len(active) >= 15, f"only {len(active)} active sources found: the registry reader is blind"
+    unmapped = sorted({s["licence"]["id"] for s in active} - set(CORPUS_LICENCE_TOKENS))
+    assert not unmapped, f"active corpus licences with no README token (extend CORPUS_LICENCE_TOKENS and the README): {unmapped}"
+    for licence_id in sorted({s["licence"]["id"] for s in active}):
+        if CORPUS_LICENCE_TOKENS[licence_id].lower() not in lowered:
+            missing.append(f"corpus licence {licence_id}")
+
+    # fixed licences the README states beside the registries (code, fonts, evaluator, tooling)
+    for token in ("MIT", "OFL-1.1", "bge-m3", "Noto Sans", "mDeBERTa", "knowledge/sources.yaml"):
+        if token not in text:
+            missing.append(f"fixed notice: {token}")
+    assert not missing, "README is missing licence statements:\n  " + "\n  ".join(missing)

@@ -3,70 +3,88 @@
 Đồ án nghiên cứu phân loại ung thư phổi không tế bào nhỏ từ ảnh mô bệnh học
 toàn tiêu bản (**Whole-Slide Image — WSI**), với hai phân nhóm: **LUAD**
 (ung thư biểu mô tuyến) và **LUSC** (ung thư biểu mô tế bào vảy).
+Phiên bản v1.0 "ClinicGraphRAG-WSI" kết hợp **Multiple Instance Learning (MIL)** trên ảnh WSI với
+nhánh **GraphRAG + LLM** cho phần giải thích có trích dẫn tài liệu y khoa, báo cáo PDF và đánh giá.
+Hệ thống **hỗ trợ sàng lọc cho học thuật và nghiên cứu, không phải công cụ chẩn đoán**, và chưa
+được thẩm định cho sử dụng lâm sàng.
 
-Dự án ứng dụng **Multiple Instance Learning (MIL)** cho ảnh WSI, đồng thời phát triển
-nhánh **GraphRAG + LLM** để cung cấp giải thích có trích dẫn tài liệu y khoa.
-Phục vụ **học thuật, nghiên cứu**; chưa được thẩm định cho sử dụng chẩn đoán lâm sàng.
+## What this is
 
-## Chức năng
+A research and course project (SE374) that reads whole-slide images of non-small cell lung cancer
+(**LUAD** adenocarcinoma, **LUSC** squamous cell carcinoma), shows a slide-level prediction with an
+attention heatmap and the most attended patches, and adds a knowledge-grounded assistant (an insight,
+follow-up Q&A and a PDF report) built on a curated corpus, a knowledge graph and a local LLM.
+It re-implements the ClinicGraphRAG idea of the reference paper (see "Reference paper" below) on WSI data.
 
-- Xem, phóng to và di chuyển trên ảnh `.svs`, `.tif`, `.tiff` bằng OpenSeadragon.
-- Phát hiện vùng mô, chọn vùng quan tâm (ROI), cắt patch theo độ phân giải của slide.
-- Trích đặc trưng bằng ResNet-50, ConvNeXtV2-T và Swin-T; phân loại bằng ABMIL hoặc MIL hợp nhất hai nhánh.
-- Hiển thị xác suất dự đoán, thông tin mô hình, heatmap attention và các patch được chú ý nhiều nhất.
+**This is screening support for research and teaching. It is not a diagnostic tool, it does not diagnose,
+and it has not been clinically validated.** The heatmap is the model's attention, an association and not
+a localisation of tumour; model confidence is not severity or stage; the assistant never gives treatment or
+dosage advice. Every Vietnamese string is an UNVERIFIED draft until a medical translator signs it off.
 
-Cohort nghiên cứu gồm **150 slide TCGA-LUAD/LUSC**; các mô hình được huấn luyện
-trên tập phát triển, tách biệt với tập kiểm thử.
-Heatmap biểu diễn attention của mô hình, không xác nhận vị trí khối u.
-Tích hợp trợ lý hỏi đáp, báo cáo PDF và đánh giá toàn hệ thống đang tiếp tục được hoàn thiện;
-xem [roadmap](.planning/ROADMAP.md) và [tiến độ](docs/TODO.md).
+## v1.0 status
 
-**Công nghệ:** FastAPI · OpenSlide · PyTorch · React · TypeScript · OpenSeadragon.
+Levels are the ones reached, taken from the owning phase evidence in [`docs/TODO.md`](docs/TODO.md)
+(section "v1.0 status", one row per requirement group); nothing is rounded up. The legend is the next section.
 
-## Cài đặt và chạy
+| Capability | Levels reached | Notes |
+|------------|----------------|-------|
+| Slide viewer (DeepZoom tiles, level-0 coordinates) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 1; tile latency was measured on synthetic tiles, behaviour of very large real slides under sustained load is unverified |
+| Tissue detection, ROI selection, patch extraction | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 2; no tissue-detection accuracy claim (no annotated ground truth) |
+| Frozen image encoders (ResNet-50, ConvNeXt V2-T, Swin-T) and feature caches for the 150-slide cohort | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phases 3 and 8; ImageNet encoders, none is a pathology foundation model |
+| MIL classifiers: ABMIL baseline V0 and dual-path V1-V5 (V4 deployed by pre-registration) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED, TRAINED-ON-REAL | Phases 7 and 9; cross-validation values are model-selection estimates on the 120-slide development set |
+| Held-out vision evaluation | TRAINED-ON-REAL | Phase 16; the site-disjoint test (30 patients, 5 institutions) was accessed once; V4 ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), descriptive only, it cannot rank the variants |
+| Attention heatmap, top-k patch gallery, Screening tab (EN and VI) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 10; real-slide checks are alignment and plumbing, not model performance; the tile-latency criterion XAI-03 is NOT met (deferred) |
+| Knowledge base, corpus and knowledge graph (21 active sources, KG v1, real index) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 11; English-only corpus in v1; the VI wording is student-reviewed, not clinician-validated |
+| GraphRAG retrieval | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 12; mechanics verified on the real index; the gold set is AI-assisted and "not clinician-validated" |
+| Grounded generation and safety engine (local Qwen2.5-7B, EN and VI) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 13; REAL-VERIFIED only for the English live-generation mechanics; the safety rules are tested on fixtures; one demo question ends in the safety fallback |
+| Assistant service, AI Insight, follow-up Q&A and PDF report | IMPLEMENTED, SYNTHETIC-TESTED | Phases 14 and 15; the live checks of the service requirements stay open; the 18-27 demo rehearsal exercised the real app (mechanics only) |
+| Vietnamese medical review of UI and report texts | BLOCKED | UI-05: no native medical reviewer; all Vietnamese strings stay UNVERIFIED |
+| RAG, safety and systems evaluation | IMPLEMENTED | Phase 17, development split only; relevance and safety labels are AI/script-made, not human; held-out campaigns deferred; EVR-01..EVR-06 stay open |
+| Release freeze, packaging and demo rehearsal | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 18; frozen tree in `experiments/configs/release_v1.yaml` (ADR-72); the demo rehearsal record is mechanics only |
 
-Yêu cầu: **Python 3.11–3.14**, **Node.js 18+** và thư viện hệ thống **OpenSlide**.
-GPU NVIDIA là tùy chọn cho pipeline thị giác. Hướng dẫn hệ điều hành và cấu hình:
-[Developer Guide](docs/DEV_GUIDE.md).
+The documentation requirements DOC-01, DOC-03 and DOC-04 are pending, and DOC-02 (this README, `AGENTS.md`,
+`docs/PLAN.md` and `docs/TODO.md`) is finalised with them by plan 18-32 (see [`docs/TODO.md`](docs/TODO.md)). The clean-venv install from the constraints file has not been proven on a
+clean machine, and the scripted clean-checkout reproduction is deferred. Phases 19 (core model) and 20 (dataset)
+are future work that is not planned yet.
 
-Các lệnh dưới đây dành cho Linux/macOS, bắt đầu từ thư mục gốc repo:
+## Honesty levels
+
+| Level | Meaning |
+|-------|---------|
+| **IMPLEMENTED** | The code exists and its unit tests pass; nothing is claimed about real data |
+| **SYNTHETIC-TESTED** | Exercised end to end on synthetic fixtures only; it verifies software behaviour, never performance |
+| **REAL-VERIFIED** | Run against real data or real hardware (a real slide, the real index, a local LLM); it verifies mechanics, not clinical quality |
+| **TRAINED-ON-REAL** | Trained or evaluated on the real labelled cohort; a number is reported with its interval and its protocol |
+| **BLOCKED** | Cannot be established until something outside the code happens (a reviewer, a human label set, an approval) |
+
+## Quick start
+
+Linux with Python 3.12, Node 18 or newer, libopenslide, an NVIDIA GPU and a local Ollama (details and the
+other platforms: [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md)). From the repository root:
 
 ```bash
-python3 -m venv src/backend/.venv
-src/backend/.venv/bin/python -m pip install \
-  -e "./src/ai[ml,dev,rag,rag-build]" -e "./src/backend[dev]"
-npm --prefix src/frontend ci
+bash scripts/bootstrap.sh --python <path to python3.12> --with-frontend   # venv, editable installs under the constraints file, npm ci
+src/backend/.venv/bin/python src/backend/scripts/doctor.py --scope runtime # checks the runtime; the launcher refuses to start unless it exits 0
+bash scripts/run_demo.sh                                                   # API on 127.0.0.1:8000, UI on 127.0.0.1:4173
 ```
 
-Mở hai terminal, mỗi terminal bắt đầu tại thư mục gốc:
+The scripts install packages only. Data, encoder weights, the two Ollama models, the knowledge index and the registered
+model are user actions, listed with their checks in [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md) section 14; nothing is
+downloaded automatically. Open **http://127.0.0.1:4173**; the API documentation is at **http://127.0.0.1:8000/docs**.
+Flow: choose a slide, detect tissue or select an ROI, extract patches and features, choose a model and predict, then read
+the Screening tab (heatmap, patches, insight, Q&A, report). If a model is missing the app says so instead of predicting.
 
-```bash
-# Terminal 1 — backend
-cd src/backend
-.venv/bin/uvicorn app.main:app --reload
-```
+## Documentation
 
-```bash
-# Terminal 2 — frontend
-cd src/frontend
-npm run dev
-```
-
-Truy cập **http://localhost:5173**; tài liệu API tại **http://localhost:8000/docs**.
-Đặt slide trong `data/raw/`, hoặc cấu hình `WSI_DATA_DIR` bằng đường dẫn tuyệt đối.
-
-**Quy trình:** chọn slide → phát hiện mô/chọn ROI → cắt và lưu patch → trích đặc trưng
-→ chọn mô hình và dự đoán → xem kết quả và heatmap trong tab Screening.
-
-Dữ liệu, encoder weights và checkpoint không đi kèm repo. Để chạy phân loại, cần cài
-weights và đăng ký checkpoint tương thích theo [hướng dẫn thực nghiệm](experiments/README.md).
-Nếu thiếu mô hình, ứng dụng hiển thị trạng thái chưa khả dụng.
-
-## Tài liệu
-
-- [Cài đặt, cấu hình và kiểm thử](docs/DEV_GUIDE.md)
-- [Chuẩn bị dữ liệu, huấn luyện và đăng ký mô hình](experiments/README.md)
-- [Kiến trúc hệ thống](docs/ARCHITECTURE.md) · [Quyết định kỹ thuật](docs/DECISIONS.md)
+- [Developer Guide](docs/DEV_GUIDE.md): setup, configuration, testing, benchmarks, troubleshooting
+- [Architecture](docs/ARCHITECTURE.md) and [Decisions (ADRs)](docs/DECISIONS.md)
+- [Experiments and training runbook](experiments/README.md)
+- [Roadmap](docs/PLAN.md), [status and open items](docs/TODO.md) and the milestone plan in [`.planning/ROADMAP.md`](.planning/ROADMAP.md)
+- Reports: [baseline MIL](docs/phase7-report.md), [dual-path features](docs/phase8-report.md),
+  [knowledge base](docs/phase11-report.md) and [corpus](docs/corpus/corpus_report_2026.10.0.md),
+  [held-out vision evaluation](docs/vision-heldout-report.md), [Phase 17 dev summary](docs/phase17-dev-summary.md)
+- The final project report is `docs/v1-report.md` (written by plan 18-34; it does not exist yet)
+- Agent entry point: [`AGENTS.md`](AGENTS.md)
 
 ## Acknowledgements & data
 
@@ -79,19 +97,44 @@ Quy trình thu thập và kiểm tra chất lượng: [TCGA-NSCLC runbook](docs/
 
 > Slides: TCGA-LUAD and TCGA-LUSC diagnostic slides, NCI Genomic Data Commons, Data Release 46.0 (dbGaP phs000178).
 
-## Giấy phép
-
-Mã nguồn: [MIT](LICENSE). Dữ liệu và weights tuân theo giấy phép của từng nguồn.
-Weights ConvNeXtV2-T mang giấy phép **CC-BY-NC-4.0**; giới hạn phi thương mại áp dụng
-cho các checkpoint được huấn luyện từ đặc trưng của encoder này.
-
 These texts live in one place, `wsi_ai.datasets.tcga_nsclc`
 (`TCGA_ACKNOWLEDGEMENT`, `GDC_CITATION`, `attribution_text`), and
 `src/ai/tests/test_datasets_docs.py` fails if this README or the runbook drifts
 from them. How to acquire, check and maintain the cohort:
 [`docs/dataset-tcga-nsclc.md`](docs/dataset-tcga-nsclc.md).
 
-### Model weights and licences
+### Reference paper
+
+The project re-implements the ideas of Melon et al., *ClinicGraphRAG knowledge graph and LLM retrieval-augmented
+generation for reliable clinical decision support summaries*, Discover Artificial Intelligence 2026, 6:833,
+doi:10.1007/s44163-026-01492-w, licensed CC BY-NC-ND 4.0. A verbatim copy of the paper is tracked as
+[`docs/s44163-026-01492-w.pdf`](docs/s44163-026-01492-w.pdf): that licence allows verbatim, non-commercial
+redistribution with attribution, which is why the copy stays in the repository (decision U-4, 2026-10-29). The copy
+is unmodified and is not part of the MIT-licensed code; for any other use, follow the licence of the paper.
+
+## Licences
+
+Source code: [MIT](LICENSE). Data, weights and models keep the licence of their source.
+**Non-commercial notice:** the ConvNeXt V2-T weights are CC-BY-NC-4.0, and the restriction propagates to every checkpoint
+trained on that encoder's features, so those checkpoints and anything derived from them are for non-commercial research
+and course use only. Several corpus sources are also non-commercial (CC-BY-NC-4.0, CC-BY-NC-ND-4.0).
+
+| Component | Licence |
+|-----------|---------|
+| Project code | MIT |
+| ResNet-50 weights (torchvision) | BSD-3-Clause |
+| ConvNeXt V2-T weights (Meta, via timm) | **CC-BY-NC-4.0, non-commercial use only** |
+| Swin-T weights (Microsoft, via timm) | MIT |
+| Qwen2.5-7B-Instruct (local LLM through Ollama) | Apache-2.0 |
+| bge-m3 (embedding model) | MIT |
+| Noto Sans fonts (vendored for the PDF report) | OFL-1.1 |
+| WeasyPrint (PDF renderer, `wsi-ai[report]` extra) | BSD-3-Clause |
+| `axe-core` and `@axe-core/playwright` (dev-only accessibility tests) | MPL-2.0 |
+| Evaluation only: mDeBERTa NLI scorer | MIT |
+| Evaluation only: Selene-1-Mini judge | licence ambiguous (model card Apache-2.0, base Llama 3.1); used for evaluation only |
+| Reference paper copy | CC BY-NC-ND 4.0 |
+
+### Model weights
 
 Model weights are never committed to this repository; they are installed
 explicitly with `python -m wsi_ai.features.weights` (see
@@ -106,10 +149,22 @@ automatically. The three registered image encoders carry these licences:
 
 The ConvNeXt V2-T weights are installed only with `--accept-license cc-by-nc-4.0`
 (or `weights accept`), which records the acceptance bound to the file digest.
-The non-commercial restriction **propagates to every checkpoint trained on its
-features** (every dual-path model that uses this encoder), so such checkpoints
-and anything derived from them are for non-commercial research and course use
-only. The ResNet-50 baseline path does not carry this restriction.
+The ResNet-50 baseline path does not carry the non-commercial restriction; every
+dual-path model that uses ConvNeXt V2-T does.
+
+### Knowledge corpus
+
+The retrieval corpus is the registry in [`knowledge/sources.yaml`](knowledge/sources.yaml); each source keeps its own
+licence and attribution record. In v1 the active sources are:
+
+- **National Cancer Institute** material (PDQ, staging, biomarker and glossary pages): free of copyright, credited to
+  the National Cancer Institute; translations carry the notice that NCI does not endorse the translation.
+- **CDC** lung cancer pages: public domain, credited "Source: CDC"; their use does not imply endorsement by CDC, ATSDR, HHS
+  or the United States Government.
+- **NHS** pages: Open Government Licence v3.0 ("Contains public sector information licensed under the Open Government
+  Licence v3.0"), used for grounding only.
+- Open-access articles under **CC-BY-4.0**, **CC-BY-NC-4.0** and **CC-BY-NC-ND-4.0**, adapted or translated only where the
+  licence allows it, with the change noted; and two first-party **MIT** explainer texts of this project.
 
 ### Report and test-tool licences
 
@@ -118,8 +173,3 @@ The AI Screening Support Report (Phase 15) embeds the Noto Sans families
 renders through WeasyPrint 70 (BSD-3-Clause, installed via the `wsi-ai[report]`
 extra with user approval). The accessibility gates use `axe-core` plus
 `@axe-core/playwright` 4.13.0 (MPL-2.0, dev-only test dependencies).
-
-Báo cáo AI Screening Support Report (Phase 15) nhúng font Noto Sans (OFL-1.1, đặt trong
-`src/ai/wsi_ai/reporting/fonts/` kèm `OFL.txt`) và render bằng WeasyPrint 70 (BSD-3-Clause,
-cài qua extra `wsi-ai[report]`). Kiểm thử accessibility dùng `axe-core` và
-`@axe-core/playwright` 4.13.0 (MPL-2.0, chỉ dùng khi phát triển).
