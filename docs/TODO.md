@@ -30,11 +30,19 @@ Legend: **I** IMPLEMENTED · **S** SYNTHETIC-TESTED · **R** REAL-VERIFIED (mech
 | UI and report (Phase 15) | UI-01..03 I,S · UI-04 I,S · **UI-05 BLOCKED** (no Vietnamese medical reviewer) · RPT-01 I,S · RPT-02 I,S · RPT-03 I,S (R rows BLOCKED at the Phase 15 close) | "Phase 15" below |
 | Vision held-out (Phase 16) | EVV-01 L · EVV-02 L · EVV-03 L (test accessed once; descriptive only) | "Phase 16" below; `docs/vision-heldout-report.md` |
 | RAG, safety, systems evaluation (Phase 17) | EVR-01..EVR-04 open at I (dev level, AI/script labels) · EVR-05, EVR-06 open at I,S (tooling only) | "Phase 17" below; `docs/phase17-dev-summary.md` |
-| Documentation (Phase 18) | DOC-01 open (targets I in 18-01) · DOC-02 in progress (README, AGENTS, PLAN, TODO by 18-28; finalised in 18-32) · DOC-03 in progress (demo rehearsal R, mechanics only, 18-27; report 18-34) · DOC-04 in progress (constraints 18-20, release freeze 18-21, ADR-71 and ADR-72) | `.planning/phases/18-hardening-packaging-final-documentation/` |
+| Documentation (Phase 18) | DOC-01 open (targets I in 18-01) · DOC-02 in progress (README, AGENTS, PLAN, TODO by 18-28; finalised in 18-32) · DOC-03 in progress (demo rehearsal R, mechanics only, 18-27; report 18-34) · DOC-04 **partly met** (constraints 18-20, release freeze 18-21, ADR-71 and ADR-72, counts recorded in 18-30; two experiments tests fail on this host, see below) | `.planning/phases/18-hardening-packaging-final-documentation/` |
 
 The DOC-01, DOC-03 and DOC-04 rows are finalised by plan 18-32 (DOC-01 at I; the reproduction is deferred). The 18-27 demo rehearsal
 exercised the real app, but it is not applied to the Phase 14 and Phase 15 levels above: those phases' verification was not re-run.
-Suite counts are not repeated here; the latest measured numbers are in `AGENTS.md` ("Development commands").
+
+### Suites (recorded 2026-10-29, plan 18-30)
+
+Passed counts from `docs/test-counts.json` (written by `src/backend/scripts/collect_test_counts.py` in the main checkout's venv, one suite at a
+time; `test_quoted_test_counts_match_record` keeps them equal to the record): wsi_ai <!-- count:wsi_ai -->5514<!-- /count --> ·
+backend <!-- count:backend -->901<!-- /count --> · experiments <!-- count:experiments -->1117<!-- /count --> · vitest <!-- count:vitest -->602<!-- /count --> ·
+Playwright <!-- count:playwright -->33<!-- /count --> · `tsc --noEmit` clean · `vite build` ok. Skips, failures and the two lint entries
+(`ruff_gate` and the backend rule set, both non-gating) are in the record only. **Two experiments tests fail on this host** (below), so the
+DOC-04 aim "all suites green, counts recorded" is **not fully met**: the counts are recorded, one suite is not green.
 
 ### Known limitations and caveats
 
@@ -52,8 +60,14 @@ Suite counts are not repeated here; the latest measured numbers are in `AGENTS.m
       `test_evaluate_test.py::test_real_heldout_plan_is_pinned`), and the `feat_4f087f39734f8c14` real-cache pin test skips. Verify the
       pinned sha256 of an artefact before relying on it.
 - [x] The API's mirrored retriever version (`_MIRRORED_RETRIEVER_VERSION`) was stale; fixed in `eb24e05` (details in the Phase 17 section).
-- [ ] **Experiments suite, 2026-10-29: 4 failures, none a code defect.** The two sha pins above, `test_heatmap_overhead` (pacing under
-      load; it passes alone) and the relative-interpreter NLI test (it passes with an absolute interpreter, `docs/DEV_GUIDE.md` section 11).
+- [ ] **DOC-04 not fully met: two experiments tests fail on this host (2026-10-29), recorded and left unchanged.** The two sha pins above
+      (`test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and `test_evaluate_test.py::test_real_heldout_plan_is_pinned`).
+      The CV split files were re-derived after the restore (`c5cb694`: the same slides, folds and test set, a different file sha; the commit
+      holds the equivalence proof), but these two tests still compare against the original pins. They are not skipped, not deselected and
+      `experiments` is not made non-gating, so `docs/test-counts.json` shows the failures and `collect_test_counts.py` exits 1. The relative-interpreter
+      NLI test and `test_heatmap_overhead` did not fail in the recorded run (absolute interpreter, one suite at a time; `docs/DEV_GUIDE.md` section 11).
+- [ ] **Lint gate recorded non-gating (deviation, 2026-10-28).** `ruff_gate` has findings and the lint clean-up plans are deferred, so the record
+      lists it with `gating: false`; the findings count is in its `conditions`.
 - [ ] **Release.** The release freeze is ADR-72 (`experiments/configs/release_v1.yaml`); `python -m wsi_ai.release check` needs a reachable
       Ollama for its live-identity check. A frozen-file change needs `release freeze --reason` and the user's approval (U-7).
 - [ ] **Vietnamese strings are UNVERIFIED drafts** everywhere (UI, safety texts, report), and the v1 corpus is English-only.

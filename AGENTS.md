@@ -298,20 +298,27 @@ interpreter such as `../src/backend/.venv/bin/python`, `sys.executable` keeps th
 REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"
 cd "$REPO/src/backend" && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 "$PY" -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest "$REPO/data/models/encoders"
-cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # 890 passed, 13 skipped, 3 deselected (`-m ollama`), 0 failed (18-26, 2026-10-29); the 13 skips need real .svs or encoder weights
-cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # 5526 tests, 0 failed, 14 skipped (18-21, 2026-10-29); run it alone (load-sensitive timing tests)
-cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # 1121 tests: 1115 passed, 2 skipped, 4 failed (2026-10-29, see below); over an hour
-cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed, tsc clean, build ok (17-04)
-cd "$REPO/src/frontend" && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; 17-04, Node 24) - needs Node 20+; build first: the previews serve dist/; run in the foreground
+cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:backend -->901<!-- /count --> passed, 0 failed; the skips need real .svs or encoder weights; the `-m ollama` live tests deselect by default
+cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:wsi_ai -->5514<!-- /count --> passed, 0 failed; run it alone (load-sensitive timing tests)
+cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # <!-- count:experiments -->1117<!-- /count --> passed, two tests FAIL on this host (see below); about 82 min
+cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build   # <!-- count:vitest -->602<!-- /count --> passed, tsc clean, build ok
+cd "$REPO/src/frontend" && npx playwright test                    # <!-- count:playwright -->33<!-- /count --> passed (clean + seeded + llm-offline + index-missing; Node 24) - needs Node 20+; build first: the previews serve dist/; run in the foreground
 cd "$REPO/src/frontend" && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
 cd "$REPO/src/backend" && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
 
-The four experiments failures are host or load reasons, not code defects: two real-config sha pins that differ after the `data/` tree
-was restored (`test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
-`test_evaluate_test.py::test_real_heldout_plan_is_pinned`), `test_heatmap_overhead` (pacing under load; it passes alone), and the
-relative-interpreter NLI test above (it passes with `$PY`). The scripted run of the counts is
-`src/backend/scripts/collect_test_counts.py`; plan 18-30 adds the machine-readable record and the markers that keep these numbers honest.
+Counts: every number of passed tests quoted in this file, in `docs/DEV_GUIDE.md` and in `docs/TODO.md` sits in a `count:<suite id>` marker
+(an HTML comment before the number), and `test_quoted_test_counts_match_record` (`src/backend/tests/test_docs_consistency.py`) compares each
+with `docs/test-counts.json`, the record written by `src/backend/scripts/collect_test_counts.py` from the suites' own reporter files. Skip,
+failure and lint counts are in the record only; never type a suite count without a marker.
+
+**Two experiments tests fail on this host, and the record says so.** After the `data/` tree was restored, the CV split files were
+re-derived (commit `c5cb694`: the same slides, folds and test set, but a different file sha). `test_ablation.py::test_real_ablation_config_is_pinned_and_materialises`
+and `test_evaluate_test.py::test_real_heldout_plan_is_pinned` still compare against the original pins, so they fail; this is a host
+reason, not a code defect, and the tests were left unchanged on purpose (not skipped, not deselected). `docs/test-counts.json` therefore records
+`experiments` with those failures and `collect_test_counts.py` exits 1, so the DOC-04 aim "all suites green" is **not fully met** (`docs/TODO.md`).
+The recorded run has exactly those two failures; the two tests that depend on how the suite is run did not fail in it: `test_heatmap_overhead`
+(pacing; run the suites one at a time) and the NLI test above (needs the absolute `$PY`).
 
 Demo: `bash scripts/bootstrap.sh --python <python3.12> --with-frontend`, then
 `"$PY" src/backend/scripts/doctor.py --scope runtime`, then `bash scripts/run_demo.sh` (loopback only; `docs/DEV_GUIDE.md` section 14).

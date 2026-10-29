@@ -964,11 +964,11 @@ TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest      # prefix every pytest 
 ### Default suites
 
 ```bash
-cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai; run it alone
-cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend
-cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments (long: over an hour)
-cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build         # frontend unit tests, types, build
-cd "$REPO/src/frontend" && npx playwright test                                         # browser harness (see section 9)
+cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai: <!-- count:wsi_ai -->5514<!-- /count --> passed; run it alone
+cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend: <!-- count:backend -->901<!-- /count --> passed
+cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments: <!-- count:experiments -->1117<!-- /count --> passed, two tests fail on this host (below); long: about 82 min
+cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build         # vitest: <!-- count:vitest -->602<!-- /count --> passed; tsc clean; build ok
+cd "$REPO/src/frontend" && npx playwright test                                         # browser harness (see section 9): <!-- count:playwright -->33<!-- /count --> passed
 ```
 
 `src/ai` must run alone: the wall-time budgets in `tests/test_dual_path.py` and in
@@ -976,11 +976,21 @@ cd "$REPO/src/frontend" && npx playwright test                                  
 parallel load; re-run a failure alone before treating it as a regression. The Playwright suite uses `dist/` (build first), needs
 Node 20 or newer, ports 8000 to 8003 and 4173 to 4176 free, and runs in the foreground.
 
-**Counts.** Never copy counts into prose: they are a snapshot of one host and drift. `AGENTS.md` ("Development commands") holds
-the latest measured numbers. `src/backend/scripts/collect_test_counts.py` runs the suites with machine-readable reporters and
-writes the record `docs/test-counts.json` (schema `test-counts/1`; `--check PATH` re-runs a record and reports drift per
-suite); a count in a document comes from that record, not from console text. Real-data tests skip, with a named reason, when the
-real `data/` tree, the encoder weights or the registered models are absent.
+**Counts.** A count in a document comes from the record, never from console text or memory. `src/backend/scripts/collect_test_counts.py`
+runs the suites one after the other with machine-readable reporters and writes the record `docs/test-counts.json` (schema
+`test-counts/1`; `--check PATH` re-runs a record and reports drift per suite). The passed count of a default suite may be quoted in
+`AGENTS.md`, this guide and `docs/TODO.md` only inside a marker, an HTML comment `count:<suite id>` before the number (as in the
+block above), and `test_quoted_test_counts_match_record` fails when a quoted number differs from `suites[id].passed` of the record. Skip, failure
+and lint counts are not quoted; read them in the record. Real-data tests skip, with a named reason, when the real `data/` tree, the
+encoder weights or the registered models are absent.
+
+**Recorded state (plan 18-30, 2026-10-29, the main checkout's venv after the `[rag-build]` install).** Every default suite ran to
+completion. Two experiments tests fail on this host and the record shows them: after the `data/` tree was restored the CV split
+files were re-derived (commit `c5cb694`: the same slides, folds and test set, a different file sha), and
+`experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
+`experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned` still compare against the original pins. They are left as they
+are (not skipped, not deselected, `experiments` not made non-gating), so `collect_test_counts.py` exits 1 and the DOC-04 aim "all suites
+green" is not fully met while those two pins differ from the re-derived files. The optional suites below are not part of the default record.
 
 ### Markers and optional suites
 
@@ -1014,8 +1024,10 @@ holds one unused import (F401) and one unused exception name (F841); the file is
 The exemption makes no semantic change, needs no U-7 version bump and keeps the Phase 17 freeze closed.
 
 **The command is non-gating in v1.** The lint clean-up plans (18-17, 18-18, 18-19, 18-33) were deferred on 2026-10-28, so the
-command is documented but is not expected to exit 0, and no step requires it to; the record that plan 18-30 writes lists
-`ruff_gate` as non-gating. Quoted counts are added with markers by that plan.
+command is documented but is not expected to exit 0, and no step requires it to; the record that plan 18-30 wrote lists
+`ruff_gate` as non-gating (`gating: false`, deviation of 2026-10-28; its conditions text names the deviation and the exemption above) and
+keeps the findings count in its `conditions`; `RUFF_GATE_ARGV` is unchanged and `test_dev_guide_lint_command_matches_ruff_gate_argv` still pins
+this command to it.
 
 ### Evaluation environment (Phase 17): the one exception to the one-venv rule
 
