@@ -3,7 +3,7 @@ phase: 18-hardening-packaging-final-documentation
 plan: 01
 subsystem: closure
 tags: [closure, doc-01, exit-checklist, xr-06, r-46, invariants, closure-18-01, descope-2026-10-28]
-status: in-progress
+status: complete
 
 requires:
   - phase: 18-05
@@ -15,12 +15,12 @@ requires:
   - phase: 18-30
     provides: docs/test-counts.json (the closure runs on the final docs tree)
 provides:
-  - "DOC-01 kept exit checklist recorded at level I (Task 1 complete; Tasks 2 and 3 pending)"
+  - "DOC-01 kept exit checklist recorded at level I (optional fresh-venv bootstrap skipped by the user)"
 affects: [18-32, 18-02, DOC-01]
 
 actuals:
   tokens: 6500
-  tasks: 1
+  tasks: 3
   commits: 1
 
 key-files:
@@ -30,13 +30,16 @@ key-files:
 
 key-decisions:
   - "DOC-01 closes at I (scripts plus doctor), not R; R is recorded as not reached"
+  - "Task 2 (2026-10-29): the user chose skip; no fresh-venv bootstrap was run"
 
-completed: pending (Task 2/3 outstanding)
+requirements-completed: [DOC-01]  # at level I only; R not reached (scripted reproduction and profiling deferred 2026-10-28)
+
+completed: 2026-10-29
 ---
 
 # Phase 18 Plan 01: DOC-01 exit checklist at level I Summary
 
-**Every kept DOC-01 exit item is green on the committed tree (release check ok, 268 backend, 178 src/ai (1 skipped) and 10 experiments tests passed, invariants hold); DOC-01 is recorded at I and R is recorded as not reached. Tasks 2 and 3 (optional fresh-venv bootstrap) are still pending.**
+**Every kept DOC-01 exit item is green on the committed tree (release check ok, 268 backend, 178 src/ai (1 skipped) and 10 experiments tests passed, invariants hold); DOC-01 is recorded at I and R is recorded as not reached. The optional fresh-venv bootstrap was skipped by the user.**
 
 ## Scope
 
@@ -102,6 +105,6 @@ None (no code written).
 
 ## Task 2 / Task 3: optional fresh-venv bootstrap
 
-fresh-venv bootstrap: pending
+fresh-venv bootstrap: skipped
 
-(The orchestrator asks the user "run" or "skip" and completes this section. On "run" this section records the interpreter, exit codes, doctor statuses and duration, labelled as supporting evidence for DOC-01 at I, not an R reproduction. On "skip" it records "fresh-venv bootstrap: skipped".)
+Task 2 reply (user, 2026-10-29): "Skip" (the plan default). Task 3 did not run: no scratch venv was created, nothing was installed, and src/backend/.venv is untouched. DOC-01 at I rests on the setup scripts, their tests (test_setup_scripts.py 18 passed) and the main-venv doctor (test_doctor.py 21 passed). A clean-venv install remains unproven on this host (no system python3.12; the venv runtime is another app's cached CPython 3.12.14).
