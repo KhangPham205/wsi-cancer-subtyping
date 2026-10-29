@@ -367,6 +367,10 @@ def _assistant_state_snapshot() -> dict[str, tuple[int, int]]:
     root = REPO_ROOT / "data" / "assistant"
     if root.is_dir():
         for path in root.rglob("*"):
+            # SQLite sidecars of a WAL-mode DB come and go with any read-only open (the 14-01 guard's own, a leaked
+            # connection closing late); the owning DB file's size and mtime still show a real write (18-30, as 1ee4d4e)
+            if path.name.endswith(_REAL_JOBS_STATE_SQLITE_SIDECARS):
+                continue
             if path.is_file() or path.is_symlink():
                 stat = path.lstat()
                 snapshot[path.relative_to(REPO_ROOT).as_posix()] = (stat.st_size, stat.st_mtime_ns)
