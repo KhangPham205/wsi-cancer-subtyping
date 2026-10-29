@@ -11,12 +11,16 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import queue
 import shlex
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 from pathlib import Path
 from types import ModuleType
@@ -525,6 +529,246 @@ def test_run_demo_refuses_when_doctor_fails_or_a_port_is_busy(tmp_path: Path) ->
         )
     assert busy.returncode == 1 and "already in use" in busy.stderr
     assert not marker.exists()
+
+
+# --------------------------------------------------------------------------- run_demo.sh: the live test-mode guard (CR-01)
+#: The loopback stub API of the end-to-end launcher tests: a stdlib HTTP server that is a test double, never the
+#: application.  argv: pid file, status JSON file, HTTP code of the status route.
+_STUB_API = """\
+import http.server, json, os, sys
+
+pid_file, status_file, status_code = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/api/health":
+            self._send(200, {"status": "ok"})
+        elif self.path == "/api/assistant/status":
+            with open(status_file, encoding="utf-8") as handle:
+                self._send(status_code, json.load(handle))
+        else:
+            self._send(404, {"detail": "unknown route"})
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+with open(pid_file, "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+server.serve_forever()
+"""
+
+_STATUS_CLEAN: dict = {
+    "schema_version": "assistant-status/1",
+    "enabled": True,
+    "llm": {"provider": "ollama", "model": "m", "state": "ready_warm"},
+    "index": {"state": "ready", "reason_code": None},
+    "test_mode": {"fake_provider": False, "fixture_retriever": False, "synthetic_models_allowed": False},
+    "can_generate": True,
+    "reasons": [],
+}
+
+
+def _status_with(**test_mode: bool) -> dict:
+    return {**_STATUS_CLEAN, "test_mode": {**_STATUS_CLEAN["test_mode"], **test_mode}}
+
+
+def _loopback_accepts(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.settimeout(0.5)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _process_gone(pid: int) -> bool:
+    """True when *pid* no longer runs (a zombie that nothing reaped yet counts as gone)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return True
+    return fields[0] == "Z"
+
+
+def _wait_until(condition, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return condition()
+
+
+def _stub_demo_repo(root: Path, *, status: dict, status_code: int = 200) -> tuple[Path, dict[str, str], Path, Path]:
+    """A tmp repository (its name holds a space) that runs the real ``run_demo.sh`` and the real ``demo_smoke.py guard``.
+
+    The stub venv python exits 0 for the doctor, runs the stdlib stub API for the uvicorn call and forwards everything
+    else (the health probe, the guard) to this interpreter.  The stub ``npx`` records its pid and sleeps.  Returns
+    ``(script, env, api pid file, ui pid file)``.
+    """
+    repo = root / "guard repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy2(RUN_DEMO, repo / "scripts" / "run_demo.sh")
+    scripts = repo / "src" / "backend" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy2(SCRIPTS / "demo_smoke.py", scripts / "demo_smoke.py")
+    work = root / "work"
+    work.mkdir()
+    stub = work / "stub_api.py"
+    stub.write_text(_STUB_API, encoding="utf-8")
+    status_file = work / "status.json"
+    status_file.write_text(json.dumps(status), encoding="utf-8")
+    api_pid, ui_pid = work / "api.pid", work / "ui.pid"
+    python = repo / "src" / "backend" / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "${1:-}" in */doctor.py) exit 0 ;; esac\n'
+        'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "uvicorn" ]; then\n'
+        f"  exec {shlex.quote(sys.executable)} {shlex.quote(str(stub))} {shlex.quote(str(api_pid))} "
+        f"{shlex.quote(str(status_file))} {status_code}\n"
+        "fi\n"
+        f'exec {shlex.quote(sys.executable)} "$@"\n',
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    (repo / "src" / "frontend" / "dist").mkdir(parents=True)
+    (repo / "src" / "frontend" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "node").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (bin_dir / "npx").write_text(
+        f"#!/usr/bin/env bash\necho $$ > {shlex.quote(str(ui_pid))}\nexec sleep 300\n", encoding="utf-8"
+    )
+    for tool in ("node", "npx"):
+        (bin_dir / tool).chmod(0o755)
+    env = _clean_env(root)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    return repo / "scripts" / "run_demo.sh", env, api_pid, ui_pid
+
+
+def _require_free_api_port() -> None:
+    if _loopback_accepts(8000):
+        pytest.skip("host condition: 127.0.0.1:8000 already accepts a connection; stop it before the launcher tests")
+
+
+def _kill_stub_processes(*pid_files: Path) -> None:
+    """Safety net for a failing run: SIGKILL whatever a pid file still names, so no stub outlives the test."""
+    for pid_file in pid_files:
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+        if not _process_gone(pid):
+            for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+                try:
+                    kill()
+                    break
+                except OSError:
+                    continue
+
+
+def _assert_stub_processes_gone(api_pid: Path, ui_pid: Path) -> None:
+    assert api_pid.exists() and ui_pid.exists()  # the launcher really started both servers
+    for pid_file in (api_pid, ui_pid):
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        assert _wait_until(lambda pid=pid: _process_gone(pid)), f"{pid_file.name} process {pid} is still alive"
+    assert _wait_until(lambda: not _loopback_accepts(8000)), "127.0.0.1:8000 is still in use"
+
+
+@pytest.mark.parametrize(
+    ("status", "status_code", "guard_code"),
+    [
+        (_status_with(fake_provider=True), 200, "status.test_mode.fake_provider"),
+        (_status_with(fixture_retriever=True), 200, "status.test_mode.fixture_retriever"),
+        (_STATUS_CLEAN, 503, "status_unavailable"),
+    ],
+)
+def test_run_demo_refuses_when_the_running_api_reports_a_test_double_or_no_status(
+    tmp_path: Path, status: dict, status_code: int, guard_code: str
+) -> None:
+    _require_free_api_port()
+    script, env, api_pid, ui_pid = _stub_demo_repo(tmp_path, status=status, status_code=status_code)
+    proc = subprocess.Popen(
+        ["bash", str(script), "--no-build"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp_path, env=env, start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=60)
+    except subprocess.TimeoutExpired:  # a launcher that does not refuse would wait here for ever
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        _kill_stub_processes(api_pid, ui_pid)
+        pytest.fail("the launcher did not refuse within 60 s")
+    try:
+        assert proc.returncode == 1, stderr
+        assert "ready:" not in stdout  # the ready phase never started
+        assert "the demo is refused" in stderr  # the launcher's own line
+        assert guard_code in stderr  # the guard's one line names the switch (or the unreadable status)
+        assert "both servers are stopped" in stderr
+        _assert_stub_processes_gone(api_pid, ui_pid)
+    finally:
+        _kill_stub_processes(api_pid, ui_pid)
+
+
+def test_run_demo_reaches_the_ready_line_after_the_guard_when_the_status_is_clean(tmp_path: Path) -> None:
+    _require_free_api_port()
+    script, env, api_pid, ui_pid = _stub_demo_repo(tmp_path, status=_STATUS_CLEAN)
+    proc = subprocess.Popen(
+        ["bash", str(script), "--no-build"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path, env=env, start_new_session=True,
+    )
+    lines: queue.Queue[str] = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()  # type: ignore[union-attr]
+    seen: list[str] = []
+    deadline = time.monotonic() + 90
+    try:
+        while time.monotonic() < deadline and not any("ready:" in line for line in seen):
+            try:
+                seen.append(lines.get(timeout=1))
+            except queue.Empty:
+                assert proc.poll() is None, "".join(seen)
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)  # the user's Ctrl-C
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+    text = "".join(seen)
+    try:
+        ready = next(index for index, line in enumerate(seen) if "ready:" in line)
+        guard = next(index for index, line in enumerate(seen) if "live test-mode check" in line)
+        health = next(index for index, line in enumerate(seen) if "waiting for" in line)
+        assert health < guard < ready, text
+        _assert_stub_processes_gone(api_pid, ui_pid)
+    finally:
+        _kill_stub_processes(api_pid, ui_pid)
+
+
+def test_run_demo_dry_run_lists_the_guard_after_the_api_start(tmp_path: Path) -> None:
+    result = _bash(RUN_DEMO, "--dry-run", "--no-build", cwd=tmp_path, home=tmp_path)
+    assert result.returncode == 0, result.stderr
+    plan = [line for line in result.stdout.splitlines() if line.startswith("+ ")]
+    guard = next(index for index, line in enumerate(plan) if "demo_smoke.py guard --base-url http://127.0.0.1:8000" in line)
+    assert guard > next(index for index, line in enumerate(plan) if "uvicorn" in line)
+    assert guard > next(index for index, line in enumerate(plan) if "vite" in line)
+    argv = shlex.split(plan[guard][2:])
+    assert argv[-3:] == ["guard", "--base-url", "http://127.0.0.1:8000"]
+    assert "--host" not in argv  # the guard call opens no server
 
 
 # --------------------------------------------------------------------------- CWD independence (D-05a, R-25, R-42)

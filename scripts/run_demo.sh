@@ -7,12 +7,16 @@ set -euo pipefail
 # Run it with bash.  The repository is located from this file, never from the working directory, and every path is
 # quoted because the checkout path may contain spaces.
 #
-# 1. "doctor.py --scope runtime" must exit 0 (it fails when a test double is enabled, so a demo can never show fakes
-#    as real).  2. The frontend is built when dist/index.html is missing or older than src/ (skip with --no-build).
-# 3. The API (uvicorn, no --reload) and the UI (vite preview with the /api proxy) start on 127.0.0.1 only, after both
-#    ports are checked free.  4. Logs go to data/logs/demo-<ts>-{api,ui}.log.  5. The script waits for /api/health,
-#    prints the UI address and stops both process groups on exit.  The API port is fixed at 8000 because the vite
-#    preview proxy target is fixed in vite.config.ts.
+# 1. "doctor.py --scope runtime" must exit 0.  It checks the shell environment only (it never opens src/backend/.env), so
+#    a test double set only in that file is not seen at this step.  2. The frontend is built when dist/index.html is
+#    missing or older than src/ (skip with --no-build).  3. The API (uvicorn, no --reload) and the UI (vite preview with
+#    the /api proxy) start on 127.0.0.1 only, after both ports are checked free.  4. Logs go to
+#    data/logs/demo-<ts>-{api,ui}.log.  5. The script waits for /api/health, then runs the live test-mode check:
+#    "demo_smoke.py guard" reads what the running API reports (assistant-status/1) and refuses the demo, stopping both
+#    process groups and naming switches only, when a test double is reported or the status cannot be read.  6. It prints
+#    the UI address and stops both process groups on exit.  The API port is fixed at 8000 because the vite preview proxy
+#    target is fixed in vite.config.ts.  A switch that leaves no mark in the status (see docs/DEV_GUIDE.md section 9) is
+#    seen by neither layer.
 #
 # It downloads nothing (no weights, models or data; vite is run with npx --no-install).  --dry-run prints the plan and
 # the environment and starts nothing.
@@ -23,6 +27,7 @@ BACKEND="$REPO/src/backend"
 FRONTEND="$REPO/src/frontend"
 VENV_PY="$BACKEND/.venv/bin/python"
 DOCTOR="$BACKEND/scripts/doctor.py"
+DEMO_SMOKE="$BACKEND/scripts/demo_smoke.py"
 LOG_DIR="$REPO/data/logs"
 
 HOST="127.0.0.1"
@@ -111,7 +116,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   printf '+ cd %q && env WSI_API_PROXY_TARGET=%q' "$FRONTEND" "$API_URL"
   printf ' %q' npx --no-install vite preview --host "$HOST" --port "$UI_PORT" --strictPort
   printf ' > %q\n' "$UI_LOG"
-  printf '[5] wait for %s/api/health, then print http://localhost:%s\n' "$API_URL" "$UI_PORT"
+  printf '[5] wait for %s/api/health, then check what the running API reports (a test double or an unreadable status refuses the demo and stops both servers)\n' "$API_URL"
+  plan "$VENV_PY" "$DEMO_SMOKE" guard --base-url "$API_URL"
+  printf '[6] print http://localhost:%s\n' "$UI_PORT"
   exit 0
 fi
 
@@ -202,7 +209,13 @@ except Exception:
 done
 [[ "$healthy" -eq 1 ]] || die "the API did not become healthy within 120 s; see $API_LOG"
 
-printf '[5] ready: http://localhost:%s  (API %s; Ctrl-C stops both)\n' "$UI_PORT" "$API_URL"
+printf '[5] live test-mode check (what the running API reports)\n'
+if ! "$VENV_PY" "$DEMO_SMOKE" guard --base-url "$API_URL" >/dev/null; then
+  die "the running API reports a test double or its status cannot be read (the switch names are in the line above); the demo is refused and both servers are stopped"
+fi
+printf '    no test double reported\n'
+
+printf '[6] ready: http://localhost:%s  (API %s; Ctrl-C stops both)\n' "$UI_PORT" "$API_URL"
 while kill -0 "$API_PID" 2>/dev/null && kill -0 "$UI_PID" 2>/dev/null; do
   sleep 1
 done
