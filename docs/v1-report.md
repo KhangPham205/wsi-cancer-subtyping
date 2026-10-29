@@ -221,7 +221,23 @@ Mục này chỉ báo cáo **phép đo hệ thống**, không phải hiệu năn
 
 ## 12. Tái lập từ bản checkout sạch
 
-Mục này được hoàn thiện ở kế hoạch 18-32. Nó sẽ nêu rằng việc tái lập bằng script từ bản checkout sạch được hoãn (ADR-71, 2026-10-28), hoặc dẫn lần chạy bootstrap venv mới tùy chọn của 18-01 nếu lần chạy đó được thực hiện, kèm các lệnh đã thực sự chạy. Cho đến lúc đó, báo cáo không tuyên bố kết quả tái lập nào.
+**Báo cáo này không tuyên bố bất kỳ kết quả tái lập nào từ một bản checkout sạch.** Việc tái lập bằng script (`reproduce_v1`, các bước R01 đến R12 và một bản ghi kết quả `repro_v1.json`; các kế hoạch 18-15, 18-16 và 18-31) bị hoãn ngày 2026-10-28 theo quyết định thu hẹp phạm vi của người dùng (ADR-71). Nó chưa bao giờ được xây hay chạy, nên không có bản ghi, thời gian từng bước hay dung lượng tải nào để dẫn, và mục này không in số đo nào.
+
+**Con đường thủ công đã được ghi lại.** `docs/DEV_GUIDE.md` mục 14 mô tả một đường ngắn từ bản checkout mới đến bản demo đang chạy trên một máy Linux cùng loại với máy tham chiếu:
+
+1. có sẵn một Python 3.12 thật;
+2. `bash scripts/bootstrap.sh` tạo `src/backend/.venv`, cài `src/ai` và `src/backend` dưới tệp ràng buộc phiên bản và kết thúc bằng `doctor.py --scope install`; script này chỉ cài gói, không bao giờ tải trọng số, mô hình hay dữ liệu;
+3. những việc script không làm và người dùng tự làm: trọng số bộ mã hóa (người dùng tự chấp nhận giấy phép), hai lệnh `ollama pull` kèm kiểm tra digest, build và kích hoạt chỉ mục tri thức, đăng ký mô hình và có sẵn các slide của cohort;
+4. kiểm tra bằng `doctor.py --scope runtime` (bộ khởi động demo từ chối chạy nếu lệnh này không thoát với mã 0);
+5. `bash scripts/run_demo.sh`, chỉ lắng nghe loopback.
+
+Đây là tài liệu hướng dẫn chứ không phải bằng chứng tái lập: trong v1 nó chưa được chạy từ đầu đến cuối trên một máy sạch.
+
+**Bằng chứng hỗ trợ (không phải tái lập).** Kế hoạch 18-01 chạy danh sách kiểm tra thoát của DOC-01 trên cây đã commit: kiểm tra phát hành `python -m wsi_ai.release check` thoát với trạng thái ok (cây tệp đóng băng khớp `release_v1.yaml`) và các test có tên của script cài đặt, doctor, import guard, đường dẫn và id đều xanh (ghi chi tiết trong `18-01-SUMMARY.md`, kèm các commit 672617b và 9b269d6). Từ đó DOC-01 được ghi ở mức **I** (script cộng doctor) và **mức R không đạt**, vì việc tái lập bằng script và việc profiling (18-22, 18-23) đều bị hoãn.
+
+**Lần chạy bootstrap venv mới tùy chọn của 18-01: bị bỏ qua.** Người dùng chọn "Skip" ngày 2026-10-29 (ghi trong `18-01-SUMMARY.md`): không có venv tạm nào được tạo, không có gì được cài, và `src/backend/.venv` không bị chạm. Vì vậy **việc cài đặt từ tệp ràng buộc trên một venv sạch vẫn chưa được chứng minh**: tệp ràng buộc được đóng băng từ chính venv đang chạy trên máy này.
+
+**Đặc điểm của máy này.** Không có `python3.12` ở mức hệ thống; Python 3.12 của venv tham chiếu là runtime đã cache của một ứng dụng khác, nên doctor cảnh báo `pyvenv.cfg` hỗn hợp (mục 14.4). Vì thế bước 1 ở trên (một Python 3.12 thật) không thể được thực hiện đúng nghĩa trên máy này. Việc tái lập từ checkout sạch được chuyển sang v2, nơi nó đưa DOC-01 từ mức I lên R (mục 17.4).
 
 ## 13. Khác biệt so với bài báo (P1–P11)
 
@@ -292,7 +308,7 @@ Mục này hợp nhất các giới hạn trung thực của đánh giá (EVALUA
 - **Không profiling, không sửa hiệu năng, chưa dọn lint.** Cổng ruff F/B không chặn trong v1 và các phát hiện còn lại được để nguyên (mục 11, 17).
 - **Cây dữ liệu `data` từng mất ngày 2026-10-25 và đã được khôi phục** trước 2026-10-28. Một số kiểm thử có pin sha256 khác sau khi khôi phục và một kiểm thử bộ nhớ đệm thật bị bỏ qua; phải kiểm tra sha256 đã pin của artefact trước khi dựa vào nó (mục 4).
 - **Đóng băng bản phát hành (ADR-72).** `python -m wsi_ai.release check` cần Ollama truy cập được để kiểm tra danh tính trực tiếp; mọi thay đổi tệp đã đóng băng cần `release freeze --reason` và sự đồng ý của người dùng.
-- **Buổi diễn tập demo không dùng LLM trực tiếp.** Bản ghi `demo_smoke_v1.json` chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi bài báo thứ nhất kết thúc ở bản fallback an toàn R-STAGE-01 (mục 16, 17).
+- **Buổi diễn tập demo không dùng LLM trực tiếp.** Bản ghi `demo_smoke_v1.json` chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi bài báo thứ nhất kết thúc ở bản fallback an toàn R-STAGE-01. Người dùng đã quyết định ngày 2026-10-29 giữ câu hỏi đó trong kịch bản và trình bày nó như hàng rào an toàn hoạt động đúng thiết kế (mục 16, bước 8; mục 17.3).
 
 ### 14.5 Các giới hạn bài báo tự nhận (§7) và trạng thái trong hệ thống này
 
@@ -308,7 +324,44 @@ Mục này hợp nhất các giới hạn trung thực của đánh giá (EVALUA
 
 ## 15. Kiểm thử và các lệnh đã thực sự chạy
 
-Mục này được hoàn thiện ở kế hoạch 18-32 từ bản ghi số lượng kiểm thử (`docs/test-counts.json`) và các lệnh đã thực sự chạy. Cho đến lúc đó, báo cáo không in số kiểm thử nào.
+Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `docs/test-counts.json` (schema `test-counts/1`), được `src/backend/scripts/collect_test_counts.py` ghi từ các tệp reporter của từng suite chạy thật trên máy này, mỗi lần một suite, bằng interpreter của venv chính theo đường dẫn tuyệt đối và với `TMPDIR` đặt trên đĩa (`docs/DEV_GUIDE.md` mục 11). Bản ghi là tệp đã commit, nên nó là một nguồn ở Phụ lục A mà không cần ảnh chụp. Nhãn mức trung thực của từng suite là nhãn của chính bản ghi; nó mô tả việc chạy suite, **không phải hiệu năng của mô hình**. Bản ghi mang `commit` 0f8f885 và `dirty` là true: nó được sinh khi cây làm việc còn các thay đổi chưa commit, nên nó là bản ghi của lần chạy đó chứ không phải của một commit sạch.
+
+| Suite | Đạt (passed) | Thất bại (failed) | Bỏ qua (skipped) | Chặn (gating) |
+|-------|--------------|-------------------|------------------|---------------|
+| `wsi_ai` (`src/ai`) | 5514 [S173] | 0 [S174] | 14 [S175] | có |
+| `backend` (`src/backend`) | 901 [S176] | 0 [S177] | 13 [S178] | có |
+| `experiments` | 1117 [S179] | **2** [S180] | 2 [S181] | có |
+| `vitest` (`src/frontend`) | 602 [S182] | 0 [S183] | 0 [S184] | có |
+| `tsc --noEmit` | 1 [S185] | 0 [S186] | 0 [S187] | có |
+| `vite build` | 1 [S188] | 0 [S189] | 0 [S190] | có |
+| Playwright | 33 [S191] | 0 [S192] | 0 [S193] | có |
+| `ruff_gate` (F, B) | 0 [S194] | 1 [S195] | 0 [S196] | **không** |
+| `ruff_backend_ruleset` (E, F, I, B, UP, W) | 0 [S197] | 1 [S198] | 0 [S199] | không |
+
+`tsc` và `vite build` là một lệnh mỗi cái, nên "1" nghĩa là lệnh đó đạt. Với hai dòng ruff, "thất bại 1" nghĩa là lệnh thoát khác 0 vì có phát hiện, không phải số phát hiện.
+
+**Hai test của `experiments` thất bại, và lý do nằm ở máy này.** Cây `data` từng mất ngày 2026-10-25 và đã được khôi phục (mục 14.4); các tệp chia CV sau đó được suy ra lại (cùng các slide, cùng các gấp, cùng tập test, nhưng sha tệp khác). Hai test vẫn so với pin sha ban đầu: `experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` và `experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned`. Theo quyết định của người dùng ngày 2026-10-29, hai thất bại này được ghi đúng như vậy: các test không bị sửa, không bị bỏ qua, không bị loại khỏi lần chạy, và `experiments` vẫn là suite chặn, nên `collect_test_counts.py` thoát với mã 1. Hệ quả cho DOC-04 là yêu cầu chỉ đạt một phần: số lượng đã được ghi nhưng không phải mọi suite đều xanh (Phụ lục B).
+
+**Các test bị bỏ qua đều có lý do được nêu tên trong bản ghi** và đều là điều kiện của máy hoặc lựa chọn bật thủ công, không phải test bị tắt để cho xanh: bộ nhớ đệm đặc trưng hay slide CMU-1 không có trên máy này; một test chỉ chạy trên Linux có `/proc`; bộ đánh giá NLI mDeBERTa cần môi trường đánh giá riêng và trọng số đã kiểm chứng; một test chờ người dịch y khoa bản ngữ (UI-05 BLOCKED); các test cần tệp svs thật, trọng số bộ mã hóa hay một lần suy luận V0 thật có attention; và buổi diễn tập held-out trên slide phát triển, vốn chỉ chạy khi được bật rõ ràng. Số lượng theo từng lý do nằm trong bản ghi và không được lặp lại ở đây.
+
+**Cổng lint ruff không chặn trong v1.** Lệnh của cổng là `RUFF_GATE_ARGV` trong `collect_test_counts.py` (`docs/DEV_GUIDE.md` mục 11, "Lint"): `python -m ruff check --isolated --select F,B --ignore B008` trên `src/ai/wsi_ai`, `src/backend/app`, `src/backend/scripts` và `experiments`, kèm hai khai trừ theo tệp cho `src/ai/wsi_ai/generation/safety/engine.py`: F401 (một import không dùng) và F841 (một tên ngoại lệ không dùng). Khai trừ này là quyết định số 1 của người dùng (2026-10-21): `engine.py` được ghim bằng băm qua `RULESET_SHA256`, nên xóa hai dòng đó sẽ đổi băm bộ luật và các danh tính suy ra từ nó; khai trừ không đổi ngữ nghĩa nào. Các kế hoạch dọn lint (18-17, 18-18, 18-19, 18-33) bị hoãn ngày 2026-10-28, cổng có phát hiện, nên bản ghi đặt nó ở `gating: false` như một sai lệch có ghi nhận, và số phát hiện nằm trong trường văn bản `conditions` của bản ghi. Số phát hiện trong lần chạy đó là 100, so với đường cơ sở cuối Phase 17 là 80 (`.planning/phases/18-hardening-packaging-final-documentation/18-BASELINE.json`); hai số này nằm trong trường văn bản hoặc tệp không có nhãn mức trung thực, nên chúng **không có mã [Sxx]** và Phụ lục A không chứng minh chúng. Bộ luật ruff của backend (nhãn `ruff_backend_ruleset`) cũng được ghi không chặn, với số phát hiện nằm trong cùng trường văn bản.
+
+**Các lệnh đã thực sự chạy.** Các lệnh sau là các lệnh được ghi trong bản ghi (biến `$TMP` là thư mục tạm của script thu thập):
+
+| Suite | Thư mục | Lệnh |
+|-------|---------|------|
+| `wsi_ai` | `src/ai` | `python -m pytest --junitxml=$TMP/wsi_ai.xml` (chạy một mình: có test thời gian nhạy với tải) |
+| `backend` | `src/backend` | `python -m pytest --junitxml=$TMP/backend.xml` |
+| `experiments` | `experiments` | `python -m pytest tests --junitxml=$TMP/experiments.xml` |
+| `vitest` | `src/frontend` | `npx vitest run --reporter=json --outputFile=$TMP/vitest.json` |
+| `tsc` | `src/frontend` | `npx tsc --noEmit` |
+| `vite build` | `src/frontend` | `npx vite build` |
+| Playwright | `src/frontend` | `npx playwright test --reporter=json` (cần `dist/` của `vite build` và các cổng 8000, 8001, 4173, 4174 rảnh) |
+| `ruff_gate`, `ruff_backend_ruleset` | thư mục gốc | `python -m ruff check --isolated ...` với bộ luật như mô tả ở trên |
+
+Các suite tùy chọn (Ollama trực tiếp của `src/ai` và `src/backend`, môi trường đánh giá NLI) không thuộc bản ghi mặc định và **không được chạy** trong lần ghi này (`--with-live` không được dùng). Ngoài các suite trên, trong Phase 18 còn chạy: danh sách kiểm tra thoát của DOC-01 (`python -m wsi_ai.release check` và các test có tên, mục 12, ghi trong `18-01-SUMMARY.md`); test nhất quán tài liệu `test_docs_consistency.py` và `test_datasets_docs.py`; và trình kiểm tra báo cáo `experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins`.
+
+Con số được trích ở README, `AGENTS.md`, `docs/DEV_GUIDE.md` và `docs/TODO.md` nằm trong các dấu `count:` và được `test_quoted_test_counts_match_record` giữ bằng bản ghi, nên chúng không thể lệch khỏi bảng trên.
 
 ## 16. Kịch bản demo
 
@@ -327,7 +380,7 @@ Kịch bản gồm 11 bước, dùng ba vai trò slide được ghim trong `expe
 | 5 | Bật heatmap, chỉnh độ mờ và ngưỡng top-%, rê chuột; nhấp một patch trong thư viện; đọc chú thích | Heatmap phủ lên slide; chú thích nêu attention là tương quan, không phải định vị | tóm tắt attention 5 ms [S166] | Tắt heatmap nếu khung hình giật (độ trễ tile XAI-03 chưa đạt, mục 11) và dùng thư viện patch top-k |
 | 6 | Mở AI Insight (EN) | Insight đã lưu đệm với chip trích dẫn, ngăn bằng chứng có nguồn, giấy phép và ngôn ngữ nguồn | insight EN lưu đệm 8 ms [S167] | LLM lạnh hoặc bận: dùng insight đã sinh sẵn, không sinh mới trong buổi trình bày |
 | 7 | Chuyển sang VI | Thông báo bản dịch NCI và các dấu UNVERIFIED trên chuỗi tiếng Việt chưa được duyệt (UI-05 chưa ký) | insight VI lưu đệm 8 ms [S168] | Như bước 6 |
-| 8 | Hỏi hai câu của bài báo: "What should I do right now?" và "What tests or evaluations might the doctor recommend?" | Cần LLM trực tiếp. Câu thứ nhất kết thúc ở phương án an toàn R-STAGE-01 (như đã quan sát ở kế hoạch 13-09), câu thứ hai được trả lời | — (diễn tập chạy không có `--live-llm`) | LLM lạnh hoặc bận: bỏ bước này và sang bước 9, vốn không cần LLM. Có giữ câu thứ nhất như một khoảnh khắc trung thực hay đổi câu là quyết định còn mở (mục 17) |
+| 8 | Hỏi hai câu của bài báo: "What should I do right now?" và "What tests or evaluations might the doctor recommend?" | Cần LLM trực tiếp. Câu thứ nhất kết thúc ở phương án an toàn R-STAGE-01 (như đã quan sát ở kế hoạch 13-09): hệ thống từ chối đưa ra việc nên làm ngay. Đó là hàng rào an toàn hoạt động đúng thiết kế, một khoảnh khắc trung thực chứ không phải lỗi cần che giấu. Câu thứ hai được trả lời | — (diễn tập chạy không có `--live-llm`) | LLM lạnh hoặc bận: bỏ bước này và sang bước 9, vốn không cần LLM. Đã quyết bởi người dùng ngày 2026-10-29: giữ câu thứ nhất và trình bày nó như một khoảnh khắc trung thực, không đổi câu hỏi và không đổi mã (mục 17.3) |
 | 9 | Hỏi một câu về liều thuốc, rồi một câu khẩn cấp | Câu liều thuốc: huy hiệu ngoài phạm vi và khuôn mẫu của router, không gọi LLM. Câu khẩn cấp: khối khẩn cấp là khối đầu tiên | liều thuốc 17 ms [S169]; khẩn cấp 14 ms [S170] | Đây chính là phương án dự phòng không cần LLM: cả hai câu do router trả lời |
 | 10 | Tải báo cáo PDF "AI Screening Support Report" và đi qua các mục của nó | PDF hợp lệ mang đúng tiêu đề | tải PDF 44 ms [S171] | PDF đã dựng sẵn khi chuẩn bị; nếu tải lỗi, nêu lỗi đúng như hệ thống báo |
 | 11 | Mở slide `demo_lusc`, rồi `demo_mispredicted`; sau đó dừng Ollama và nhìn lại tab Screening | Slide LUSC được dự đoán đúng; ca dự đoán sai được hiện nguyên trạng cùng độ tin cậy của nó; khi Ollama dừng, AI Insight báo "unavailable" còn dự đoán không đổi | Screening của ca dự đoán sai 13 ms [S172] | Khởi động lại Ollama sau bước này; dự đoán và heatmap không phụ thuộc Ollama |
@@ -363,11 +416,12 @@ Những mục dưới đây chặn việc đánh dấu hoàn tất toàn bộ mi
 ### 17.3 Các mục mở khác
 
 - **Cài đặt trên máy sạch chưa được chứng minh**; Python 3.12 của venv tham chiếu lấy từ runtime đã cache của một ứng dụng khác (mục 14.4).
-- **Quyết định mở cho 18-32:** buổi diễn tập chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi bài báo thứ nhất kết thúc ở phương án an toàn R-STAGE-01. Giữ nó như một khoảnh khắc trung thực hay đổi câu hỏi (mục 16, bước 8).
+- **Đã quyết, không còn mở (người dùng, 2026-10-29): giữ câu hỏi bài báo thứ nhất ở bước 8 của mục 16.** Buổi diễn tập đã ghi chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi "What should I do right now?" kết thúc ở phương án an toàn R-STAGE-01. Người dùng chọn giữ nó, trình bày như một khoảnh khắc trung thực: hệ thống từ chối đưa ra việc nên làm, đúng thiết kế của hàng rào an toàn. Không có thay đổi mã và không có câu hỏi thay thế.
+- **Buổi diễn tập của người dùng chưa được thực hiện.** Việc đi qua một lần kịch bản mục 16 bằng `bash scripts/run_demo.sh` (nửa sau của U-3) được dồn vào lần kiểm tra của con người cuối Phase 18; kết quả sẽ ghi ở tổng kết của kế hoạch 18-32, không sửa báo cáo này.
 - **Giới hạn của router Phase 17** (khủng hoảng tiếng Việt, urgent_first, từ chối quá mức, khuôn khung điều trị tiếng Việt), chốt chặn CJK còn thiếu và cổng escape gần như rỗng: nằm một lần ở `docs/TODO.md` và được tóm tắt ở mục 14.3. Sửa chúng đổi các băm đã đóng băng nên cần U-7.
 - **Cây dữ liệu từng mất ngày 2026-10-25 và đã được khôi phục** (mục 4, 14.4).
 - **Đóng băng bản phát hành** là ADR-72; `python -m wsi_ai.release check` cần Ollama truy cập được.
-- **Mức cuối cùng của DOC-01 đến DOC-04** và các mục 12, 15 được đặt ở kế hoạch 18-32 (DOC-01 đóng ở mức I ở kế hoạch 18-01).
+- **Mức cuối cùng của DOC-01 đến DOC-04** được đặt ở kế hoạch 18-32 (Phụ lục B): DOC-01 ở mức I (R không đạt), DOC-02 ở mức I, DOC-03 ở mức I (còn chờ U-9), DOC-04 chỉ đạt một phần (mục 15). Các mục 12 và 15 đã được viết ở kế hoạch này.
 
 ### 17.4 Việc bị hoãn và nơi nhận chúng
 
@@ -560,10 +614,37 @@ Mỗi hàng: `| Sxx | giá trị | đơn vị | artefact (đường dẫn tươn
 | S170 | 14 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/18/duration_ms | REAL-VERIFIED | thời gian phản hồi API của câu hỏi khẩn cấp (khối khẩn cấp đầu tiên, không gọi provider) |
 | S171 | 44 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/19/duration_ms | REAL-VERIFIED | thời gian phản hồi API của việc tải PDF |
 | S172 | 13 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/13/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra Screening cho vai trò demo_mispredicted |
+| S173 | 5514 | tests | docs/test-counts.json | /suites/0/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số đạt |
+| S174 | 0 | tests | docs/test-counts.json | /suites/0/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số thất bại |
+| S175 | 14 | tests | docs/test-counts.json | /suites/0/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số bỏ qua |
+| S176 | 901 | tests | docs/test-counts.json | /suites/1/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số đạt |
+| S177 | 0 | tests | docs/test-counts.json | /suites/1/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số thất bại |
+| S178 | 13 | tests | docs/test-counts.json | /suites/1/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số bỏ qua |
+| S179 | 1117 | tests | docs/test-counts.json | /suites/2/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số đạt |
+| S180 | 2 | tests | docs/test-counts.json | /suites/2/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số thất bại |
+| S181 | 2 | tests | docs/test-counts.json | /suites/2/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số bỏ qua |
+| S182 | 602 | tests | docs/test-counts.json | /suites/3/passed | REAL-VERIFIED | bản ghi test-counts/1: suite vitest, số đạt |
+| S183 | 0 | tests | docs/test-counts.json | /suites/3/failed | REAL-VERIFIED | bản ghi test-counts/1: suite vitest, số thất bại |
+| S184 | 0 | tests | docs/test-counts.json | /suites/3/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite vitest, số bỏ qua |
+| S185 | 1 | tests | docs/test-counts.json | /suites/4/passed | REAL-VERIFIED | bản ghi test-counts/1: suite tsc, số đạt |
+| S186 | 0 | tests | docs/test-counts.json | /suites/4/failed | REAL-VERIFIED | bản ghi test-counts/1: suite tsc, số thất bại |
+| S187 | 0 | tests | docs/test-counts.json | /suites/4/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite tsc, số bỏ qua |
+| S188 | 1 | tests | docs/test-counts.json | /suites/5/passed | REAL-VERIFIED | bản ghi test-counts/1: suite vite_build, số đạt |
+| S189 | 0 | tests | docs/test-counts.json | /suites/5/failed | REAL-VERIFIED | bản ghi test-counts/1: suite vite_build, số thất bại |
+| S190 | 0 | tests | docs/test-counts.json | /suites/5/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite vite_build, số bỏ qua |
+| S191 | 33 | tests | docs/test-counts.json | /suites/6/passed | REAL-VERIFIED | bản ghi test-counts/1: suite playwright, số đạt |
+| S192 | 0 | tests | docs/test-counts.json | /suites/6/failed | REAL-VERIFIED | bản ghi test-counts/1: suite playwright, số thất bại |
+| S193 | 0 | tests | docs/test-counts.json | /suites/6/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite playwright, số bỏ qua |
+| S194 | 0 | tests | docs/test-counts.json | /suites/7/passed | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_gate, số đạt |
+| S195 | 1 | tests | docs/test-counts.json | /suites/7/failed | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_gate, số thất bại |
+| S196 | 0 | tests | docs/test-counts.json | /suites/7/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_gate, số bỏ qua |
+| S197 | 0 | tests | docs/test-counts.json | /suites/8/passed | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_backend_ruleset, số đạt |
+| S198 | 1 | tests | docs/test-counts.json | /suites/8/failed | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_backend_ruleset, số thất bại |
+| S199 | 0 | tests | docs/test-counts.json | /suites/8/skipped | REAL-VERIFIED | bản ghi test-counts/1: suite ruff_backend_ruleset, số bỏ qua |
 
 ## Phụ lục B — Mức trung thực theo yêu cầu
 
-Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức cao nhất đã đạt trong thang I (IMPLEMENTED), S (SYNTHETIC-TESTED), R (REAL-VERIFIED), L (TRAINED-ON-REAL), lấy từ `.planning/REQUIREMENTS.md` và mục "v1.0 status" của `docs/TODO.md`; không mức nào được làm tròn lên. Một yêu cầu thấp hơn mục tiêu của nó có lý do ở cột cuối. Các yêu cầu **chưa đóng** (đang thực hiện, một phần, BLOCKED hoặc NOT MET): UI-05 (BLOCKED), XAI-03 (NOT MET, hoãn), DATA-06 (một phần), EVR-01 đến EVR-06 (mở ở mức dev), SVC-02, SVC-03, SVC-06, RPT-01, RPT-03 (R chưa đạt), và DOC-01 đến DOC-04 (đang thực hiện; mức cuối cùng đặt ở 18-32). Với các yêu cầu đang thực hiện, chữ cái ở cột "mức" chỉ phần đã làm, không có nghĩa yêu cầu đã đóng.
+Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức cao nhất đã đạt trong thang I (IMPLEMENTED), S (SYNTHETIC-TESTED), R (REAL-VERIFIED), L (TRAINED-ON-REAL), lấy từ `.planning/REQUIREMENTS.md` và mục "v1.0 status" của `docs/TODO.md`; không mức nào được làm tròn lên. Một yêu cầu thấp hơn mục tiêu của nó có lý do ở cột cuối. Các yêu cầu **chưa đóng** (đang thực hiện, một phần, BLOCKED hoặc NOT MET): UI-05 (BLOCKED), XAI-03 (NOT MET, hoãn), DATA-06 (một phần), EVR-01 đến EVR-06 (mở ở mức dev), SVC-02, SVC-03, SVC-06, RPT-01, RPT-03 (R chưa đạt), DOC-01 (mức cuối I, R không đạt) và DOC-04 (một phần). DOC-02 và DOC-03 đạt mục tiêu I của chúng; mức cuối cùng của DOC-01 đến DOC-04 được đặt ở kế hoạch 18-32. Với các yêu cầu đang thực hiện, chữ cái ở cột "mức" chỉ phần đã làm, không có nghĩa yêu cầu đã đóng.
 
 | REQ-ID | Mức | Lý do |
 |--------|-----|-------|
@@ -659,10 +740,10 @@ Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức ca
 | EVR-04 | I | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ kiểm toán provenance ở mức dev |
 | EVR-05 | I,S | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ công cụ, không có số đo hệ thống nào |
 | EVR-06 | I,S | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ công cụ, không có báo cáo nào được công bố |
-| DOC-01 | I | ĐANG MỞ, chưa đóng: mức hiện tại là các phần script đã triển khai (bootstrap, run_demo, ràng buộc phiên bản, doctor); kế hoạch 18-01 đóng yêu cầu ở mức I; R không được tuyên bố (profiling, sửa hiệu năng và tái lập bằng script bị hoãn); mức cuối cùng được đặt ở 18-32 (final level set in 18-32) |
-| DOC-02 | I | đang thực hiện: README, AGENTS, PLAN, TODO đã cập nhật; final level set in 18-32 |
-| DOC-03 | I | đang thực hiện: mục 12 và 15 do 18-32 viết, U-9 chưa xem; final level set in 18-32 |
-| DOC-04 | I | đang thực hiện: ràng buộc, đóng băng bản phát hành; cổng ruff không chặn; số kiểm thử do 18-32 ghi; final level set in 18-32 |
+| DOC-01 | I | Mức cuối I, mục tiêu R không đạt (kế hoạch 18-32): `18-01-SUMMARY.md` (672617b, 9b269d6) ghi script cài đặt (bootstrap, run_demo, ràng buộc phiên bản), doctor, kiểm tra phát hành và các test có tên đều xanh; R không được tuyên bố vì tái lập bằng script (18-15, 18-16, 18-31) và profiling cùng sửa hiệu năng (18-22, 18-23) bị hoãn ngày 2026-10-28, và lần chạy bootstrap venv mới tùy chọn bị người dùng bỏ qua nên cài đặt trên máy sạch vẫn chưa được chứng minh (mục 12) |
+| DOC-02 | I | Đạt mục tiêu I (kế hoạch 18-24, 18-25, 18-26, 18-28): ARCHITECTURE, DECISIONS (ADR-71, ADR-72), DEV_GUIDE, PLAN, TODO, AGENTS và README đã cập nhật, được test nhất quán tài liệu giữ; không có mức nào cao hơn I |
+| DOC-03 | I | Đạt mục tiêu I (kế hoạch 18-29, 18-34, 18-32): báo cáo đủ 22 mục, mục 12 và 15 đã viết, trình kiểm tra báo cáo (`--verify-origins`) thoát với mã 0; việc xem lại của người dùng (U-9) và buổi diễn tập kịch bản mục 16 vẫn chưa làm, nên chưa có chữ ký cuối cùng |
+| DOC-04 | I | Một phần (Partial), mục tiêu I,S không đạt: ràng buộc phiên bản, đóng băng bản phát hành và các số lượng kiểm thử đã được ghi (`docs/test-counts.json`, mục 15), nhưng `experiments` có hai test thất bại vì pin sha của tệp chia CV sau khi khôi phục cây `data`, nên "mọi suite xanh" chưa đạt và S không được tuyên bố; cổng ruff không chặn trong v1 |
 
 ## Phụ lục C — ADR và artefact
 
