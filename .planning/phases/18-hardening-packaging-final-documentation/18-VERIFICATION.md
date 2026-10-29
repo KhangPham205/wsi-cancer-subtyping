@@ -1,66 +1,51 @@
 ---
 phase: 18-hardening-packaging-final-documentation
-verified: 2026-10-29T18:30:00Z
-status: gaps_found
-score: 5/6 must-haves verified
+verified: 2026-10-30T01:45:00Z
+status: human_needed
+score: 6/6 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
-re_verification: null
-gaps:
-  - truth: "SC2: every suite is green (DOC-04 at I,S: all test suites green, counts recorded)"
-    status: failed
-    reason: "docs/test-counts.json records 2 failing tests in the gating `experiments` suite (1121 collected, 1117 passed, 2 failed, 2 skipped). They are test_ablation.py::test_real_ablation_config_is_pinned_and_materialises and test_evaluate_test.py::test_real_heldout_plan_is_pinned. The CV split files were re-derived after the data/ restore (c5cb694), so their sha256 no longer equals the pins in the committed plan and config. The user chose on 2026-10-29 to record this honestly and not to skip, xfail or deselect. The two non-gating ruff entries also record failed=1 each (de-scoped, recorded non-gating)."
-    artifacts:
-      - path: "docs/test-counts.json"
-        issue: "experiments suite: failed=2, gating=true"
-      - path: "experiments/tests/test_ablation.py"
-        issue: "test_real_ablation_config_is_pinned_and_materialises fails on this host (pin vs re-derived split sha)"
-      - path: "experiments/tests/test_evaluate_test.py"
-        issue: "test_real_heldout_plan_is_pinned fails on this host (plan cv_split_sha256 vs re-derived split file)"
-    missing:
-      - "A user decision (recorded in 18-02-SUMMARY as an open follow-up): either re-pin the plan and ablation config to the re-derived split files under a recorded ADR, or restore the original split files. Until then DOC-04 cannot reach all-green."
-      - "Alternatively accept the deviation with an `overrides:` entry (see the suggestion below). No override has been applied; the user has recorded the failure but has not accepted it as a deviation."
-  - truth: "SC2: DEV_GUIDE and ADR-71 match the code on the R-32 claim 'a demo can never show a fake as real' (code review CR-01)"
-    status: partial
-    reason: "docs/DEV_GUIDE.md section 3 and ADR-71 say the runtime doctor makes `run_demo.sh` unable to start with test doubles on. The doctor builds Settings(_env_file=None) and reads the shell environment only (src/backend/scripts/doctor.py:429-435, 971-988). The API that run_demo.sh starts reads src/backend/.env (src/backend/app/core/config.py:31). A double set only in that file passes env.test_doubles_off and env.unknown_wsi_keys (the latter only emits an ok with a hint that the file exists), and run_demo.sh never checks the live assistant-status test_mode. Derived from the code paths, not reproduced, because .env files must not be read. The documentation overclaims; the demo-smoke record (20 checks ok) is a separate manual step."
-    artifacts:
-      - path: "scripts/run_demo.sh"
-        issue: "gates only on doctor --scope runtime; no live test_mode check after the API is up"
-      - path: "src/backend/scripts/doctor.py"
-        issue: "env.test_doubles_off cannot see src/backend/.env"
-      - path: "docs/DEV_GUIDE.md"
-        issue: "line 124 'so a demo can never show a fake as real' is stronger than the implementation"
-    missing:
-      - "Either add a live check to run_demo.sh (GET /api/assistant/status test_mode after /api/health is up, stop both groups when a double is reported) or soften the wording in DEV_GUIDE section 3 and ADR-71 to 'when set in the shell environment'."
+re_verification:
+  previous_status: gaps_found
+  previous_score: 5/6
+  previous_commit: 7b87f26
+  gaps_closed:
+    - "SC2: every suite is green (DOC-04 at I,S: all test suites green, counts recorded). Closed by 18-35 (ADR-73 re-pin through the recomputed proof), 18-37 (re-measured record, 0 failed), 18-38 (final --check equals the record on clean 5e786ea)."
+    - "SC2: DEV_GUIDE and ADR-71 match the code on the R-32 claim (code review CR-01). Closed by 18-36 (live test-mode step in run_demo.sh plus truthful two-layer wording)."
+  gaps_remaining: []
+  regressions: []
 human_verification:
   - test: "U-9: review docs/v1-report.md (Vietnamese) for content accuracy and any supervisor format requirement"
     expected: "The user replies approved, changes: ..., or later. The report checker and the docs tests are re-run after any change."
-    why_human: "Blocks the final sign-off of DOC-03 (the I level does not need it). The user answered 'later' on 2026-10-29."
-  - test: "End-of-phase demo rehearsal (report section 16, bash scripts/run_demo.sh), including the paper-question-1 step 8 where the R-STAGE-01 safety fallback is shown as the guardrail working as designed"
-    expected: "The demo runs start to finish on this machine; the outcome is recorded in a SUMMARY (report section 17.3), not in the report."
-    why_human: "Needs a human at the app, the GPU and the local Ollama. The user answered 'later' on 2026-10-29 and will rehearse before the presentation. The automated demo_smoke_v1.json record (20 of 20 checks ok, runtime mechanics only) exists and is not a substitute."
+    why_human: "Content accuracy and supervisor format cannot be checked programmatically. It is the final sign-off of DOC-03 (the I level does not need it). The user answered 'later' on 2026-10-29."
+  - test: "End-of-phase demo rehearsal (report section 16, bash scripts/run_demo.sh), including paper question 1 step 8 where the R-STAGE-01 safety fallback is shown as the guardrail working as designed"
+    expected: "The demo runs start to finish on this machine; the launcher prints 'no test double reported' at step [5]; the outcome is recorded in a SUMMARY (report section 17.3), not in the report."
+    why_human: "Needs a human at the live app, the GPU and the local Ollama. The user answered 'later' on 2026-10-29. The automated demo_smoke_v1.json record (20 of 20 checks ok, runtime mechanics only) and the new launcher guard tests (stub API) are not a substitute. The three switches that leave no mark in the status (see TODO) can only be ruled out by a person looking at the running app."
 ---
 
-# Phase 18: Hardening, packaging & final documentation Verification Report
+# Phase 18: Hardening, packaging & final documentation Verification Report (re-verification)
 
-**Phase Goal:** The application can be reproduced from a clean checkout on this class of machine. Its measured bottlenecks are addressed, its documentation matches the code, and a Vietnamese final report presents what was achieved against the paper with honest levels and limitations. As narrowed by the user-approved de-scope of 2026-10-28: criterion 1 is met as a documented manual clean setup at I; scripted reproduction (R), profiling and performance fixes and the lint clean-up are DEFERRED; the ruff gate is non-gating; DOC-01 closes at I.
-**Verified:** 2026-10-29
-**Status:** gaps_found
-**Re-verification:** No, initial verification
+**Phase Goal:** The application can be reproduced from a clean checkout on this class of machine. Its measured bottlenecks are addressed, its documentation matches the code, and a Vietnamese final report presents what was achieved against the paper with honest levels and limitations. As narrowed by the user-approved de-scope of 2026-10-28: criterion 1 is met as a documented manual clean setup at I; the scripted reproduction (R), profiling and performance fixes and the lint clean-up are DEFERRED; the ruff gate is non-gating; DOC-01 closes at I.
+**Verified:** 2026-10-30
+**Status:** human_needed
+**Re-verification:** Yes, after gap closure (previous status gaps_found, 5/6, commit 7b87f26)
 
 ## Summary
 
-The documentation, packaging and report goals are achieved at the levels the user set. One must-have is FAILED: SC2 requires "every suite is green", and the gating `experiments` suite records 2 failures on this host. The user knows this, decided to record it honestly, and left the follow-up decision open. It is the only blocking gap. Two items wait on human actions the user deferred (U-9 sign-off, demo rehearsal) and are listed as human verification, not as gaps. CR-01 of the code review is real as a documentation overclaim and is recorded as a partial gap with warning weight.
+Both gaps of the first verification are closed in the code and the records, and I found no new blocker. Status is `human_needed`, not `passed`, for one reason only: two human items that the user deferred ("later", 2026-10-29) are still open, and the decision tree makes any open human item decisive. No code gap remains.
 
-Levels reached (stated plainly, nothing rounded up):
+- **Gap 1 (DOC-04, suites not green): closed.** The record `docs/test-counts.json` now holds 0 failed and 0 errors for all seven gating suites. The two experiments split-pin tests pass through `cv_common.rederived_original_split_sha`, which recomputes the original split sha from the re-derived file; the pins were not loosened to a bare sha and nothing was skipped or deselected to get the green. ADR-73 records the user decision.
+- **Gap 2 (CR-01, R-32 overclaim): closed.** `scripts/run_demo.sh` now has a live step [5] (`demo_smoke.py guard`) after `/api/health`; the documents describe two layers and name the switches the live status cannot see.
+
+Levels reached (nothing rounded up):
 
 | Requirement | Target | Reached | Basis |
 |-------------|--------|---------|-------|
-| DOC-01 | I (de-scoped from R) | **I** | scripts, constraints file, doctor, manual clean setup (DEV_GUIDE section 14); release check ok. **R not reached.** A clean-venv install from the constraints file is unproven on this host (optional bootstrap skipped by the user). |
-| DOC-02 | I | **I** | 21 docs-consistency tests pass; documents checked directly |
+| DOC-01 | I (de-scoped from R) | **I** | scripts, constraints file, doctor, documented manual clean setup (DEV_GUIDE section 14), release check ok. **R not reached.** A clean-venv install from the constraints file is unproven (the optional 18-01 fresh-venv bootstrap was skipped by the user; ADR-71 says so). |
+| DOC-02 | I | **I** | 21 docs-consistency tests pass; R-32 wording now matches the code |
 | DOC-03 | I | **I**; final sign-off pending U-9 | checker with `--verify-origins` exit 0; demo smoke record 20/20 ok |
-| DOC-04 | I,S | **I, partly met** | counts recorded and `--check` equal to the record, but the record holds 2 experiments failures; ruff gate non-gating |
-| UI-05 (Phase 15, not a Phase 18 requirement) | R | **BLOCKED (U-6)** | no native Vietnamese medical reviewer; the report, README and Appendix B say so |
+| DOC-04 | I,S | **I,S** | all gating suites 0 failed in the record; `--check` reproduced the record on a clean commit; ruff gate non-gating per the de-scope |
+| UI-05 (Phase 15, not a Phase 18 requirement) | R | **BLOCKED (U-6)** | no native Vietnamese medical reviewer; stated in the report |
 
 ## Goal Achievement
 
@@ -68,32 +53,33 @@ Levels reached (stated plainly, nothing rounded up):
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | SC1 (at I, per de-scope): a documented manual clean setup reaches a working app with the registered model, the active index and a digest-verified LLM. Every step is scripted or documented. | VERIFIED (at I) | `docs/DEV_GUIDE.md` section 14 "Clean setup (manual)" lists Python 3.12, `bootstrap.sh` (with `--dry-run`, `--with-frontend`), the user actions (weights, two Ollama pulls with digests, index build and activate, registration), `doctor.py --scope runtime`, `run_demo.sh`. `scripts/bootstrap.sh`, `scripts/run_demo.sh`, `src/backend/scripts/doctor.py`, `src/backend/scripts/freeze_constraints.py` and `requirements/constraints-linux-py312.txt` (116 lines) exist. ADR-71 and DEV_GUIDE state that no clean-checkout reproduction exists and that the constraints-file install is unproven. |
-| 2 | SC2a: ARCHITECTURE, DECISIONS (ADR-25+), DEV_GUIDE, TODO, AGENTS and README match the code. | VERIFIED, with warning (see gap 2 and CR-01) | `test_docs_consistency.py`: 21 passed, 0 skipped (run by this verifier). ARCHITECTURE has 10 sections and the v1.0 title; DEV_GUIDE has 15 sections (14 "Clean setup (manual)", 15 "Troubleshooting"); DECISIONS has ADR-71 (packaging, deployment target), ADR-72 (release freeze), the R-01..R-52 traceability table and the "Previously undecided" list resolved; README has the status table, the honesty legend, acknowledgements and licences; TODO has Phase 19/20 pointers and the U-3/U-4 decisions. One DEV_GUIDE/ADR-71 sentence overclaims the R-32 guard (gap 2). |
-| 3 | SC2b: test counts are updated. | VERIFIED | `docs/test-counts.json` (schema `test-counts/1`, 9 suites). `count:` markers in AGENTS.md, DEV_GUIDE and TODO (5515, 901, 1117, 602, 33) equal the record (`test_quoted_test_counts_match_record` is inside the 21 passing tests). The log `18-02-check.out` ends `{"checked": 9, "drifted": []}` (not re-run, as instructed). |
-| 4 | SC2c: every suite is green. | FAILED (BLOCKER) | `experiments`: failed=2 (gating). wsi_ai, backend, vitest, tsc, vite_build and Playwright record 0 failures. ruff_gate and ruff_backend_ruleset record failed=1 each and are non-gating by the de-scope. The `--check` exit 0 does not prove green: it compares collected and passed only. |
-| 5 | SC3: `docs/v1-report.md` (Vietnamese) holds the paper-vs-ours table, honesty levels, deviations P1-P11, limitations and the demo script. | VERIFIED | `experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins` returned exit 0, `ok: true`, checks sources / requirements / forbidden / acknowledgement / verify_origins, `issues: []` (run by this verifier). Headings seen: 3 paper-vs-ours, 13 P1-P11, 14 Giới hạn, 16 Kịch bản demo, plus 12 (reproduction deferred), 15 (tests, including the 2 failures), 17 (blockers), Appendices A-C and the acknowledgement block. The status table lists BLOCKED items. Section 12 says no reproduction result is claimed. |
-| 6 | DOC-01 exit items kept after the de-scope hold: release check, frozen tree, identities, invariants. | VERIFIED | `python -m wsi_ai.release check --release experiments/configs/release_v1.yaml` returned exit 0, `ok: true`, `issues: []`, `frozen_tree_sha256` 8cfad94a... (run by this verifier; Ollama probe only). `release_v1.yaml` records `inference_pipeline_version: 1.1.0` (matches `INFERENCE_PIPELINE_VERSION = "1.1.0"` in `src/ai/wsi_ai/inference/results.py`), `index_id: idx_8cf237528cb333ff`, `test_access_count: 1`. Both pyproject files are at 1.0.0. The 18-01 test counts (268 backend, 178 src/ai, 10 experiments passed) are the SUMMARY's claim; this verifier did not re-run them. The deferred outputs (bottlenecks_v1.json, phase18_perf_v1.json, api_latency_v1.json, inference_e2e_v1.json, repro_v1.json) are absent from `experiments/benchmarks/`, consistent with the de-scope. |
+| 1 | SC1 (at I, per de-scope): a documented manual clean setup reaches a working app with the registered model, the active index and a digest-verified LLM; every step is scripted or documented. | VERIFIED (at I) | Unchanged from the first verification (regression check: `scripts/bootstrap.sh`, `scripts/run_demo.sh`, `doctor.py`, `freeze_constraints.py`, constraints file, DEV_GUIDE section 14 present; no file of these changed except `run_demo.sh`, which only gained step [5]). `bash scripts/run_demo.sh --dry-run --no-build` ran by this verifier: exit 0, prints steps [1] doctor, [2] build skipped, [3] ports, [4] start, [5] guard, [6] ready. R is not claimed; clean-venv install unproven and documented as such. |
+| 2 | SC2a: ARCHITECTURE, DECISIONS (ADR-25+), DEV_GUIDE, TODO, AGENTS and README match the code. | VERIFIED | `tests/test_docs_consistency.py`: 21 passed, 0 skipped (run by this verifier, `-rs`, no SKIP line). ADR-71 and DEV_GUIDE sections 3, 9, 10, 15 were checked against code: DEV_GUIDE section 3 says the doctor "never opens `src/backend/.env`" and that run_demo.sh adds a live layer (matches `doctor.py` and `run_demo.sh:211-216`); the overclaim phrase "can never show a fake as real" no longer occurs in `docs/`, `README.md` or `AGENTS.md` (grep). The six switch names in the doc match `committed_json.active_test_doubles`. ADR-73 present (line 3227), after ADR-72 and before the undecided list. |
+| 3 | SC2b: test counts are updated. | VERIFIED | `docs/test-counts.json` (9 suites): wsi_ai 5529/5515, backend 940/927, experiments 1129/1127, vitest 602/602, tsc 1/1, vite_build 1/1, playwright 33/33, plus two ruff entries. The `count:` markers equal the record (`test_quoted_test_counts_match_record` is inside the 21 passing tests). |
+| 4 | SC2c: every suite is green. | VERIFIED (at I,S) | Record: every gating suite `failed: 0, errors: 0` (read by this verifier from the JSON). `experiments` went from 1121/1117 with 2 failed to 1129/1127 with 0 failed. The ruff entries (`ruff_gate`, `ruff_backend_ruleset`, `failed: 1` each) are non-gating by the 2026-10-28 de-scope and recorded as such. `/home/khangpt4/.cache/gsd-pytest-tmp/18-38/check.out` holds `{"checked": 9, "drifted": []}` and `check.err` the nine `running <suite>` lines; the run was on clean commit 5e786ea, and `git diff 5e786ea HEAD` touches only four `.planning` files (ROADMAP, STATE, 18-38-SUMMARY, 18-REVIEW), so the code and docs verified are the ones `--check` ran on. Not re-run by this verifier (full suites, about 95 min, forbidden). Limits stated in 18-38: `--check` compares collected and passed only; zero failures rests on the committed record plus that equality. |
+| 5 | SC3: `docs/v1-report.md` (Vietnamese) holds the paper-vs-ours table, honesty levels, deviations P1-P11, limitations and the demo script. | VERIFIED | `experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins` run by this verifier: exit 0, `"ok": true`, checks sources, requirements, forbidden, acknowledgement, verify_origins, `"issues": []`. The report was edited in 18-37 (section 15 now states the measured state); the checker passes on the edited file. Content accuracy is the U-9 human item. |
+| 6 | DOC-01 exit items kept after the de-scope hold: release check, frozen tree, identities. | VERIFIED | `python -m wsi_ai.release check --release experiments/configs/release_v1.yaml` run by this verifier: exit 0, `"ok": true`, `"issues": []`, `frozen_tree_sha256` 8cfad94afd9c875569a164a24564191e426cb0cec4254aa513e72a823e87bfec. No frozen-pattern file changed in the gap plans (ADR-73 states it and the frozen sha is unchanged). |
 
-**Score:** 5/6 truths verified (0 present, behavior-unverified)
+**Score:** 6/6 truths verified (0 present, behavior-unverified)
 
-### Overrides
+### Gap closure, checked against the code (not the summaries)
 
-No override is applied. For gap 1 the failure is recorded honestly, but no one has accepted it as a deviation. If the user wants to accept it, add to this file's frontmatter:
+**Gap 1.**
+- `experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned` still asserts `plan["cv_split_sha256"] == resolved == frozen["cv_split_sha256"]`. `resolved` comes from `split_rederivation_staging.resolve_split_pin`: the pin itself when the on-disk sha equals it, otherwise `cv_common.rederived_original_split_sha`. That function (read at `experiments/cv_common.py:806-856`) returns None without a record, raises `CliError` (exit 3) when the record fails the proof, and accepts only if putting the original provenance values back reproduces `original_split_sha256` byte for byte. A split with different membership therefore cannot pass. The plan pin and the frozen set were not edited.
+- `test_ablation.py` keeps the config-literal pins (now the re-derived shas) and adds `test_real_ablation_split_pins_are_proven_rederivations`, which proves both mappings, that the original cv sha equals `eval_protocol.yaml` `amendments[0].cv_split_sha256`, and that `"0" * 64` resolves to None. It skips (explicit reason) only when the git-ignored record is absent.
+- The staging helper only reads `data/splits/<task>` and refuses a destination inside `data/` before copying.
+- Honest note: `rederived_original_split_sha` and its proof existed since c5cb694; the two tests were the last consumers still comparing raw shas. This is a user-decided re-pin (ADR-73), not a weakened assertion.
+- Not re-run by this verifier: the two experiments tests read the git-ignored `data/splits` tree (read-only staging). Their pass rests on the 18-37 experiments run (1127 passed, 0 failed) and the 18-38 `--check` (collected and passed equal).
 
-```yaml
-overrides:
-  - must_have: "SC2: every suite is green (DOC-04)"
-    reason: "Two experiments pin tests compare to the original CV split sha; the split files were re-derived after the data/ restore (c5cb694). Recorded honestly in report section 15 and DEV_GUIDE section 11; DOC-04 stays I, partly met."
-    accepted_by: "<user>"
-    accepted_at: "<ISO timestamp>"
-```
-
-This looks like a recorded, deliberate state rather than an oversight, but it is not an alternative implementation that meets the intent, so this verifier does not apply it.
+**Gap 2.**
+- `scripts/run_demo.sh:211-216`: after the `/api/health` loop, `if ! "$VENV_PY" "$DEMO_SMOKE" guard --base-url "$API_URL" >/dev/null; then die ...`. `if !` catches every non-zero status; `die` exits and the `EXIT` trap runs `cleanup`, which stops both process groups (UI then API, TERM then KILL). Stdout is discarded, stderr carries names only.
+- `demo_smoke.py guard` (`_cmd_guard`, `_guard_real_app`, `active_doubles`): waits for health, reads `assistant-status/1`, raises `status_unavailable` when the status cannot be read, raises `test_double_active` with switch names (never values) when `test_mode` flags, a synthetic index, a `fake` LLM provider or a client-environment switch are active. The guard is dispatched before the repository root is resolved and writes no record.
+- Tests: `tests/test_demo_smoke.py -k guard` run by this verifier: 21 passed. The five end-to-end launcher tests (`test_setup_scripts.py`) were not re-run (they start a stub server; not on the cheap-check list); the 18-36 record is 126 passed across both files.
+- The dry run prints the new step [5] (checked).
 
 ### Deferred Items
 
-The nine `status: superseded` plans (18-15, 18-16, 18-17, 18-18, 18-19, 18-22, 18-23, 18-31, 18-33) are deferred by the 2026-10-28 user de-scope and are not counted as missing work. Their outputs are not present, which matches the de-scope, and the documents say so (ADR-71, ADR-72, DEV_GUIDE section 14, report sections 11, 12 and 17.4). They are not "addressed in a later milestone phase" in the sense of Step 9b: the roadmap names no later phase that owns them. They are recorded as v2 items in the documents.
+The nine `status: superseded` plans (18-15, 18-16, 18-17, 18-18, 18-19, 18-22, 18-23, 18-31, 18-33) are the user's de-scope of 2026-10-28 and are not counted as missing. They are recorded as v2 items in the documents.
 
 | # | Item | Where recorded | Effect |
 |---|------|----------------|--------|
@@ -105,101 +91,102 @@ The nine `status: superseded` plans (18-15, 18-16, 18-17, 18-18, 18-19, 18-22, 1
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
-| `scripts/bootstrap.sh` | venv + constrained install + doctor, `--dry-run` | VERIFIED | exists, usage and `--dry-run`/`--recreate` present; WR-01 hazard (see warnings) |
-| `scripts/run_demo.sh` | doctor-gated launcher, loopback | VERIFIED, with CR-01 and WR-03 | gates on `doctor --scope runtime`; starts uvicorn and `vite preview` |
-| `src/backend/scripts/doctor.py` | read-only install/runtime/full check | VERIFIED | 59 KB; 21 backend tests pass per 18-01 (not re-run) |
-| `src/backend/scripts/freeze_constraints.py`, `requirements/constraints-linux-py312.txt` | constraints file | VERIFIED | exist; 105 pins per ADR-71 |
-| `experiments/configs/release_v1.yaml` | frozen release manifest | VERIFIED | release check exit 0 |
-| `docs/ARCHITECTURE.md`, `DEV_GUIDE.md`, `DECISIONS.md`, `PLAN.md`, `TODO.md`, `AGENTS.md`, `README.md` | updated docs | VERIFIED | docs tests 21 passed; section counts checked |
+| `scripts/run_demo.sh` | doctor-gated launcher plus live guard step | VERIFIED | step [5] present, fail closed, wired to `demo_smoke.py guard` |
+| `src/backend/scripts/demo_smoke.py` | `guard` subcommand | VERIFIED | substantive (`_cmd_guard`, `_guard_real_app`), wired (parser, dispatch, launcher), 21 guard tests pass |
+| `experiments/tests/split_rederivation_staging.py` | pin resolution and read-only staging helper | VERIFIED | imported by `test_evaluate_test.py` and `test_ablation.py`; not collected as a test module |
+| `docs/test-counts.json` | measured record | VERIFIED | 9 suites, 0 failed in every gating suite |
+| `docs/DECISIONS.md` ADR-71, ADR-73 | updated and new decision | VERIFIED | ADR-71 describes both layers; ADR-73 present |
+| `docs/DEV_GUIDE.md` sections 3, 9, 10, 15 | two-layer description | VERIFIED | wording matches the code |
 | `docs/v1-report.md` | Vietnamese report | VERIFIED | checker exit 0 |
-| `docs/test-counts.json` | count record | VERIFIED as a record; shows failures | 9 suites; experiments failed=2 |
-| `experiments/benchmarks/demo_smoke_v1.json` | demo smoke record | VERIFIED | 20 checks, statuses `ok` |
-| `experiments/benchmarks/{bottlenecks,phase18_perf,api_latency,inference_e2e,repro}_v1.json` | original DOC-01 R outputs | ABSENT by de-scope | not a gap |
+| `experiments/configs/release_v1.yaml` | frozen release manifest | VERIFIED | release check exit 0 |
+| Original DOC-01 R outputs (`bottlenecks_v1.json`, `phase18_perf_v1.json`, `api_latency_v1.json`, `inference_e2e_v1.json`, `repro_v1.json`) | n/a | ABSENT by de-scope | not a gap |
 
 ### Key Link Verification
 
 | From | To | Via | Status | Details |
 |------|----|-----|--------|---------|
-| `run_demo.sh` | `doctor.py --scope runtime` | line 123 call, `die` on non-zero | WIRED | gate present; weaker than documented for `.env` (CR-01) |
-| `bootstrap.sh` | `doctor.py --scope install` | final step | WIRED | per script header and ADR-71 |
+| `run_demo.sh` | `doctor.py --scope runtime` | step [1], `die` on non-zero | WIRED | shell-environment layer |
+| `run_demo.sh` | `demo_smoke.py guard` | step [5] after `/api/health` | WIRED | live layer, fail closed, both groups stopped by the EXIT trap |
+| `demo_smoke.py guard` | `GET /api/assistant/status` | `fetch_assistant_status`, schema `assistant-status/1` | WIRED | server always emits `test_mode` (`assistant_status.py:244`, schema default `schemas/assistant.py:364`) |
+| `test_evaluate_test.py`, `test_ablation.py` | `cv_common.rederived_original_split_sha` | `resolve_split_pin`, direct calls | WIRED | proof recomputed, no record gives None |
 | `docs/*` count markers | `docs/test-counts.json` | `test_quoted_test_counts_match_record` | WIRED | passes |
 | `docs/v1-report.md` `[Sxx]` | tracked artefacts / snapshot origins | `check_report_sources.py --verify-origins` | WIRED | exit 0 |
 | `release_v1.yaml` | code identities | `wsi_ai.release check` | WIRED | exit 0 |
-| `/api/health` `app_version` | package version | `slides.py:_app_version` | WIRED | WR-02: `create_app()` does not use the tolerant helper |
+
+### Data-Flow Trace (Level 4)
+
+Not applicable: scripts, a test helper, documentation and records. The one dynamic value, the live `test_mode` the guard reads, flows from `Settings` through `assistant_status.py:244` into the served payload; the guard does not read it from a file.
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Report checker with origin verification | `src/backend/.venv/bin/python experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins` | exit 0, `ok: true`, no issues | PASS |
-| Docs consistency tests | `cd src/backend && TMPDIR=/home/khangpt4/.cache/gsd-pytest-tmp .venv/bin/python -m pytest -q -rs tests/test_docs_consistency.py` | 21 passed, 0 skipped | PASS |
-| Release check | `src/backend/.venv/bin/python -m wsi_ai.release check --release experiments/configs/release_v1.yaml` | exit 0, `ok: true`, `issues: []` | PASS |
-| Full-suite counts | `collect_test_counts.py --check docs/test-counts.json` | NOT re-run (1.5 to 2.5 h; instructed). Log read: `{"checked": 9, "drifted": []}` | SKIP (log evidence only) |
-| The two failing experiments tests | not run (they hash split files under data/, which this verifier must not touch) | The record and the report state they fail; the test source compares the plan's `cv_split_sha256` to the live split file | SKIP; failure taken from the record, which `--check` proved equal on 4f6c767 |
+| Report checker with origin verification | `src/backend/.venv/bin/python experiments/check_report_sources.py check docs/v1-report.md --requirements .planning/REQUIREMENTS.md --verify-origins` | exit 0, `ok: true`, `issues: []` | PASS |
+| Release check | `src/backend/.venv/bin/python -m wsi_ai.release check --release experiments/configs/release_v1.yaml` | exit 0, `ok: true`, `issues: []`, frozen sha 8cfad94a... | PASS |
+| Docs consistency | `cd src/backend && TMPDIR=/home/khangpt4/.cache/gsd-pytest-tmp .venv/bin/python -m pytest -rs -p no:warnings tests/test_docs_consistency.py` | 21 passed | PASS |
+| Guard unit tests | same, `tests/test_demo_smoke.py -k guard` | 21 passed, 82 deselected | PASS |
+| Launcher dry run | `bash scripts/run_demo.sh --dry-run --no-build` | exit 0, step [5] guard printed | PASS |
+| Record green | read `docs/test-counts.json` | gating suites 0 failed, 0 errors | PASS |
+| Full-suite `--check` | not re-run (about 95 min, forbidden here) | log `{"checked": 9, "drifted": []}` on clean 5e786ea | SKIP (log evidence only) |
+| Two split-pin experiments tests | not run (read the git-ignored data tree) | carried by the 18-37 run and 18-38 `--check` | SKIP |
 
-### Data-Flow Trace (Level 4)
-
-Not applicable: the phase's artifacts are scripts, a library, documentation and records, not rendered dynamic UI. The one dynamic claim, `/api/health` `app_version` and `data_dir_ok`, flows from package metadata and the registry (`slides.py:18-33`).
+The working tree was clean after these checks (`git status --porcelain` empty); the dry run wrote nothing.
 
 ### Probe Execution
 
-SKIPPED: the phase defines no conventional `scripts/*/tests/probe-*.sh`, and the deferred reproduction (the probe-like step) does not exist by de-scope.
+SKIPPED: the phase defines no conventional `scripts/*/tests/probe-*.sh`; the deferred reproduction (the probe-like step) does not exist by de-scope.
 
 ### Requirements Coverage
 
-All IDs in the plan frontmatter are DOC-01..DOC-04 and all four appear in `.planning/REQUIREMENTS.md`; none is orphaned.
+All IDs in the plan frontmatter are DOC-01..DOC-04 and all four appear in `.planning/REQUIREMENTS.md`; none is orphaned. The gap plans declare `requirements-completed`: 18-36 DOC-02, 18-38 DOC-04, 18-35 and 18-37 none.
 
-| Requirement | Source plans | Description | Status | Evidence |
-|-------------|--------------|-------------|--------|----------|
-| DOC-01 | 18-01, 18-03..10, 18-14, 18-20, 18-21, 18-32 (superseded: 18-15..19, 18-22, 18-23, 18-31, 18-33) | Profiled and fixed bottlenecks; reproducible clean-venv setup (R). De-scoped to I. | SATISFIED AT I; R NOT REACHED | Truths 1 and 6. Profiling, fixes and reproduction are deferred. Stated plainly in report section 12, DEV_GUIDE section 14 and ADR-71. |
-| DOC-02 | 18-24, 18-25, 18-26, 18-28, 18-32, 18-02 | Docs updated (I) | SATISFIED AT I | Truth 2; 21 docs tests. Warning: R-32 wording (gap 2). |
-| DOC-03 | 18-11, 18-13, 18-27, 18-29, 18-34, 18-32, 18-02 | Vietnamese report with paper-vs-ours table, P1-P11, limitations, demo script (I) | SATISFIED AT I; sign-off pending U-9 | Truth 5; checker exit 0; demo smoke 20/20. |
-| DOC-04 | 18-03, 18-12, 18-20, 18-30, 18-02 | All suites green, counts recorded (I,S) | PARTLY MET | Counts recorded and verified equal (truth 3); suites not all green (truth 4, gap 1). |
+| Requirement | Source plans | Status | Evidence |
+|-------------|--------------|--------|----------|
+| DOC-01 | 18-01, 18-03..10, 18-14, 18-20, 18-21, 18-32 (superseded: 18-15..19, 18-22, 18-23, 18-31, 18-33) | SATISFIED AT I; R NOT REACHED | Truths 1 and 6. Profiling, fixes and reproduction deferred; clean-venv install unproven. |
+| DOC-02 | 18-24, 18-25, 18-26, 18-28, 18-32, 18-36, 18-02 | SATISFIED AT I | Truth 2; 21 docs tests; CR-01 closed. |
+| DOC-03 | 18-11, 18-13, 18-27, 18-29, 18-34, 18-32, 18-37, 18-02 | SATISFIED AT I; sign-off pending U-9 | Truth 5. |
+| DOC-04 | 18-03, 18-12, 18-20, 18-30, 18-35, 18-37, 18-38, 18-02 | SATISFIED AT I,S | Truths 3 and 4. |
 
-REQUIREMENTS.md still shows DOC-01..04 as `[ ]` / Pending with the de-scope note. Updating that table is the orchestrator's job; DOC-04 must not be marked complete, and DOC-03 should wait for U-9 per 18-02-SUMMARY.
+`.planning/REQUIREMENTS.md` still shows DOC-01..04 as `[ ]` / Pending (line 671 with the de-scope note). Updating the table is the orchestrator's job. Per the memory note on requirement status, DOC-04 and DOC-02 can be marked verified at I and I,S; DOC-03 should wait for U-9 and DOC-01 closes at I only.
 
 ### Anti-Patterns Found
 
-Debt-marker scan (TBD, FIXME, XXX) over the review's Phase 18 files (scripts, `release.py`, `maintenance.py`, `committed_json.py`, `report_sources.py`, the backend scripts, `main.py`, `slides.py`) and the main docs returned no match. No TODO, HACK or PLACEHOLDER in `scripts/*.sh`, `release.py`, `maintenance.py` or `doctor.py`.
-
-Code-review findings (18-REVIEW.md, advisory), weighed against the goal:
+No TBD, FIXME or XXX markers were introduced by the gap plans' files (`run_demo.sh`, `demo_smoke.py`, the staging helper, the two test files); the re-review (`18-REVIEW.md`) lists none. Re-review result: 0 critical, 5 warnings, 3 info. None blocks a truth; all are outside the fix scope the user set (CR-01 only), and the carried-over WR/IN findings of the first review stay out of scope by the user's choice.
 
 | File | Finding | Severity | Impact on a must-have |
 |------|---------|----------|----------------------|
-| `scripts/run_demo.sh:123`, `doctor.py:429-435` | CR-01: the R-32 test-doubles gate ignores `src/backend/.env`, which the API reads | Warning here (critical in the review) | Confirmed from the code paths. It makes the DEV_GUIDE/ADR-71 claim "a demo can never show a fake as real" an overclaim (gap 2). It does not block a goal truth: the phase goal and SC1 do not depend on that guarantee, and `demo_smoke.py` checks the live `test_mode` separately. |
-| `scripts/bootstrap.sh:79-112` | WR-01: `--recreate` deletes the venv that holds the interpreter | Warning | The documented DEV_GUIDE section 14 path does not use `--recreate`; U-5 (keep) was chosen, so it is not hit. |
-| `app/main.py:159` | WR-02: `create_app()` raises when `wsi-backend` metadata is missing | Warning | Editable install is the documented path; no must-have affected. |
-| `scripts/run_demo.sh:79-82` | WR-03: staleness rule narrower than the doctor's | Warning | A stale `dist` may be served after editing `vite.config.ts` or `index.html`. |
-| `doctor.py:499-506` | WR-04: required checks that skip exit 0 | Warning | Latent while `release_v1.yaml` exists (it does). |
-| `perf_triage.py`, `benchmark_inference_e2e.py`, `collect_test_counts.py`, WR-05..08 | tooling robustness | Warning | Profiling is deferred; `collect_test_counts.py` has no timeout (WR-08). None affects a verified truth. |
-| IN-01..IN-06 | info | Info | none |
+| `demo_smoke.py:476-491` | WR-01: the guard treats an absent or non-bool `test_mode` as "no double" (fail-open on contract drift). The server always emits `test_mode` today (verified), so the path is latent. | Warning | None now. Hardening is worth doing before the demo is presented. |
+| `test_setup_scripts.py` | WR-02 and WR-05: a stub can outlive a killed run; the end-to-end launcher tests skip when port 8000 is busy | Warning | The CR-01 regression tests may not run on a busy machine. |
+| `test_ablation.py` | WR-03: the proof test does not tie the proven shas to the split files the pipeline loads; skips without the git-ignored record | Warning | The ablation pin check rests on config literals plus the proof, on this host. |
+| `test_split_rederivation.py` | WR-04: the staging-refusal test targets the real `data/` tree | Warning | Test-hygiene only. |
+| IN-01..IN-03 | Linux-only `_process_gone`; only guard exit 1 tested through the launcher; SIGINT ignored in a background pytest | Info | None. |
+| first-review WR-01..WR-08, IN-01..IN-06 | carried over (bootstrap `--recreate`, `create_app()` metadata, staleness rule, doctor skip exit, tooling) | Warning/Info | Out of scope by the user's choice; none affects a verified truth. |
 
-None of the review items is a blocker for the de-scoped goal. CR-01 and WR-01..WR-04 are worth fixing or softening before the demo is presented.
+Advisory, not flagged as coincidental reliance: the green state of the two experiments tests depends on the git-ignored `data/splits/.../split_rederivations.json` record being present. That precondition is declared (ADR-73, the TODO data-tree caveat, the explicit skip reason), so it does not qualify.
 
 ### Human Verification Required
 
 #### 1. U-9: review `docs/v1-report.md`
 
-**Test:** Read the Vietnamese report for content accuracy and any supervisor format requirement. Look at the paper-vs-ours table (section 3), P1-P11 (section 13), the limitations (14), the test section (15, which states the 2 failing experiments tests), the demo script (16) and the blockers and v2 list (17).
+**Test:** Read the Vietnamese report for content accuracy and any supervisor format requirement. Look at the paper-vs-ours table (section 3), P1-P11 (section 13), the limitations (14), the test section (15, now the measured state with 0 failed), the demo script (16) and the blockers and v2 list (17).
 **Expected:** "approved", "changes: ..." (docs-only edits, then re-run the checker and the docs tests) or "later".
 **Why human:** Content accuracy and supervisor format cannot be checked programmatically. The user answered "later" (2026-10-29). DOC-03 stays at I until this is recorded.
 
 #### 2. End-of-phase demo rehearsal
 
-**Test:** Follow report section 16 and run `bash scripts/run_demo.sh` end to end, including demo step 8 (the R-STAGE-01 safety fallback shown as the guardrail working as designed, paper question 1 kept as an honest moment).
+**Test:** Follow report section 16 and run `bash scripts/run_demo.sh` end to end, including demo step 8 (R-STAGE-01 safety fallback shown as the guardrail working as designed, paper question 1 kept as an honest moment). Confirm step [5] prints "no test double reported".
 **Expected:** The demo completes on this machine; the outcome is recorded in a SUMMARY.
-**Why human:** It needs the live app, GPU and Ollama and a person watching. The user answered "later" (2026-10-29). Before it, consider the CR-01 point: confirm in the running app that no test-double banner or `test_mode` is active, since the launcher does not check this.
+**Why human:** It needs the live app, GPU and Ollama and a person watching. The user answered "later" (2026-10-29). The launcher guard is only tested against a stub API; three switches leave no mark in `assistant-status/1` (named in TODO), so a person must confirm the running app shows no test-double banner.
 
 ### Gaps Summary
 
-1. **BLOCKER, DOC-04 / SC2 "every suite is green":** the gating `experiments` suite has 2 recorded failures (`test_real_ablation_config_is_pinned_and_materialises`, `test_real_heldout_plan_is_pinned`), both pin-versus-re-derived-split-sha mismatches after the data/ restore. The record is honest (report section 15, DEV_GUIDE section 11, AGENTS.md, TODO), the counts are right, and `--check` is equal to the record. The suite is still not green, so DOC-04 is I, partly met, and SC2 is not fully true. Closing it needs the user's choice: re-pin under an ADR, restore the original split files, or accept the deviation with an override. Root cause is single and shared by both tests.
-2. **WARNING, documentation overclaim (CR-01):** the R-32 "cannot show fakes as real" statement in DEV_GUIDE section 3 and ADR-71 is stronger than the code, because the doctor does not read `src/backend/.env`. Fix the launcher (live `test_mode` check) or soften the wording.
+No gaps. The two gaps of the first verification are closed and verified against the code: the experiments split-pin tests resolve through the recomputed proof (ADR-73) and the committed record shows every gating suite at 0 failed; `run_demo.sh` checks what the running API reports and refuses the demo fail-closed, and the documents describe exactly that.
 
-Not gaps (recorded for completeness): DOC-01 R not reached, profiling, performance fixes and lint (all de-scoped by the user); UI-05 BLOCKED (U-6, Phase 15's requirement, stated in the report); U-9 and the demo rehearsal (human verification above); the optional fresh-venv bootstrap skipped by the user (clean-venv install stays unproven and is documented as such); U-5 keep and U-2, U-3, U-4 decided.
+Status is `human_needed` because the user-deferred U-9 report sign-off and the end-of-phase demo rehearsal are still open. They gate the final sign-off of DOC-03 and the demo claim of the goal (a person at the app), not any code. Everything the code and the documents can prove is proven at the levels the user set (DOC-01 I, DOC-02 I, DOC-03 I, DOC-04 I,S).
 
-Note on the milestone: per 18-CONTEXT U-6, the milestone cannot be marked complete while UI-05 is BLOCKED. Phase 18 itself can close at its own levels once gap 1 is resolved or overridden.
+Not gaps (recorded for completeness): DOC-01 R not reached, profiling, performance fixes and lint (de-scoped); the clean-venv install from the constraints file is unproven (18-01 bootstrap skipped by the user; U-5 keep the venv); UI-05 BLOCKED (U-6, Phase 15's requirement). Per 18-CONTEXT U-6 the milestone cannot be marked complete while UI-05 is BLOCKED. If the user wants to close Phase 18 now, accept the two human items as deferred; they can be recorded as `later` in the UAT file.
 
 ---
 
-_Verified: 2026-10-29T18:30:00Z_
+_Verified: 2026-10-30T01:45:00Z_
 _Verifier: Claude (gsd-verifier)_
