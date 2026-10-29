@@ -121,7 +121,10 @@ check that is not `required` reports `warn` where a required one would `fail`, a
 
 `env.test_doubles_off` fails when any of the six test-double switches of `wsi_ai.committed_json.TEST_DOUBLE_SWITCHES` is on
 (`WSI_ALLOW_FAKE_LLM`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ALLOW_SYNTHETIC_MODELS`, a `fake` `WSI_ASSISTANT_QUERY_EMBEDDER`, a
-`fake` `WSI_LLM_PROVIDER`, a `fixture` `WSI_RETRIEVER`), so a demo can never show a fake as real. It lists switch names only.
+`fake` `WSI_LLM_PROVIDER`, a `fixture` `WSI_RETRIEVER`). It lists switch names only. The doctor sees the switches set in the shell
+environment it runs in and never opens `src/backend/.env` (it only reports that the file exists), so a switch set only in that
+file is not seen at this step. `scripts/run_demo.sh` adds a second, live layer that checks what the running API reports
+(section 9).
 
 ## 4. Weights
 
@@ -550,12 +553,21 @@ cd "$REPO"
 bash scripts/run_demo.sh [--no-build] [--port-ui 4173] [--dry-run]
 ```
 
-The launcher (1) gates on `doctor.py --scope runtime` exiting 0, which fails when a test double is enabled; (2) builds the
+The launcher (1) gates on `doctor.py --scope runtime` exiting 0, which fails when a test double is set in the shell environment
+(the doctor never opens `src/backend/.env`); (2) builds the
 frontend when `dist/index.html` is missing or older than `src/` (skip with `--no-build`); (3) checks that both ports are free;
 (4) starts the API (`uvicorn`, no `--reload`) on `127.0.0.1:8000` and the UI (`vite preview` with the `/api` proxy) on
-`127.0.0.1:4173`, nothing else; (5) waits for `/api/health`, prints the UI address and stops both process groups on exit. Logs go to
-`data/logs/demo-<timestamp>-{api,ui}.log`. It downloads nothing (`npx --no-install`), and `--dry-run` prints the plan and the
-environment and starts nothing. The API port is fixed at 8000 because the preview proxy target is fixed in `vite.config.ts`.
+`127.0.0.1:4173`, nothing else; (5) waits for `/api/health`, then runs the live test-mode check
+(`demo_smoke.py guard --base-url http://127.0.0.1:8000`) against the running API; (6) prints the UI address and stops both process
+groups on exit. The live check reads `assistant-status/1` (`GET /api/assistant/status`) and, when the status reports a test double
+or cannot be read, the launcher refuses the demo, stops both process groups it started and exits 1; the error line names switches
+only, never values. The status shows the fake LLM provider (`test_mode.fake_provider`), the fixture retriever
+(`test_mode.fixture_retriever`), allowed synthetic models (`test_mode.synthetic_models_allowed`) and an index refused as synthetic;
+it leaves no mark for `WSI_ALLOW_FAKE_LLM` on its own, for `WSI_ALLOW_SYNTHETIC_CORPUS` with an allowed synthetic index, or for a
+`fake` `WSI_ASSISTANT_QUERY_EMBEDDER` with a real provider, so neither layer sees those three when they are set only in
+`src/backend/.env`. Logs go to `data/logs/demo-<timestamp>-{api,ui}.log`. It downloads nothing (`npx --no-install`), and `--dry-run`
+prints the plan and the environment and starts nothing. The API port is fixed at 8000 because the preview proxy target is fixed in
+`vite.config.ts`.
 
 **Demo rehearsal.** `src/backend/scripts/demo_smoke.py` selects, prepares and rehearses the demo against the running API:
 
@@ -564,6 +576,7 @@ environment and starts nothing. The API port is fixed at 8000 because the previe
     [--override ROLE=SLIDE_ID] [--write-release PATH | --verify-release PATH]
 "$PY" src/backend/scripts/demo_smoke.py prepare [--profile demo|repro] [--live-llm] [--base-url http://127.0.0.1:8000]
 "$PY" src/backend/scripts/demo_smoke.py run     --profile demo [--live-llm] [--out experiments/benchmarks/demo_smoke_v1.json]
+"$PY" src/backend/scripts/demo_smoke.py guard   [--base-url http://127.0.0.1:8000]
 ```
 
 `select` applies the D-44 rule to the stored held-out predictions on the terminal (display only: it reads a file and touches no
@@ -572,7 +585,8 @@ test lock) and `--write-release` pins the three roles (`demo_luad`, `demo_lusc`,
 results, cached English and Vietnamese insights and one report PDF through the API. `run` writes the committed record
 `experiments/benchmarks/demo_smoke_v1.json` (`demo-smoke/1`, 20 checks, `REAL-VERIFIED (runtime mechanics; not clinical
 quality)`). With `--live-llm` it also asks the two paper questions of the live model; one of them ends in a safety-engine
-fallback on this model, so the committed record comes from a run without it.
+fallback on this model, so the committed record comes from a run without it. `guard` is the launcher's live check on its own: it
+waits for health, reads the status, reads no file and writes no record, and exits 0 when nothing is active and 1 on a refusal.
 
 ### Assistant service integration (Phase 14)
 
@@ -832,8 +846,9 @@ in this guide that no code reads. Relative paths resolve against the backend wor
 as the angle-bracket forms `<repo>`, `<clone>` or `<data-root>`, and never as an absolute path.
 
 **Test doubles.** `WSI_ALLOW_SYNTHETIC_MODELS`, `WSI_ALLOW_FAKE_LLM`, `WSI_ALLOW_SYNTHETIC_CORPUS`, `WSI_ASSISTANT_QUERY_EMBEDDER=fake`,
-`WSI_LLM_PROVIDER=fake` and `WSI_RETRIEVER=fixture` are for tests only. The doctor's `env.test_doubles_off` check and
-`scripts/run_demo.sh` refuse to run with any of them on.
+`WSI_LLM_PROVIDER=fake` and `WSI_RETRIEVER=fixture` are for tests only. The doctor's `env.test_doubles_off` check refuses them
+when they are set in the shell, and `scripts/run_demo.sh` refuses those the running API reports (section 3). Keep every
+test-double switch out of `src/backend/.env`, which the doctor never opens.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -1447,6 +1462,7 @@ Other symptoms:
 | `python.venv_config` warning from the doctor | The venv's `pyvenv.cfg` records another Python minor than the interpreter | Rebuild with a real 3.12 (`bash scripts/bootstrap.sh --recreate --python <python3.12>`), or ignore: it does not block the demo |
 | `release check` reports `unavailable (owner 17-05/17-08)` | Ollama is not reachable, so check 2 cannot recompute the fingerprints | Start Ollama and rerun |
 | `run_demo.sh` refuses to start | `doctor.py --scope runtime` failed (a required check, or a test double on) | Read the report named in the message and fix the failing check |
+| `run_demo.sh` stops after the API is up: "the running API reports a test double or its status cannot be read" | The `demo_smoke.py guard` step found a test double in the running API's status (often set in `src/backend/.env`), or could not read the status | Remove the switch the error line names (it names switches only), then start the launcher again |
 | `ModuleNotFoundError: openslide` | libopenslide missing | Install the system package (section 1) |
 | Playwright: no tiles | OpenSeadragon renders to canvas | The test asserts network requests (see `global.css` notes) |
 | Worker details | | `data/jobs/logs/<job_id>.log` |
