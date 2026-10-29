@@ -114,20 +114,10 @@ def _hybrid_config(tuned_params: dict[str, Any]) -> Any:
 
 def _rcfg_block(manifest: Any, config: Any) -> tuple[str, dict[str, Any]]:
     """``(rcfg fingerprint, rcfg payload)`` of one configuration over a published index (the identity of D-01, F-20)."""
-    from wsi_ai.evaluation.rag_run import rcfg_payload
+    from wsi_ai.evaluation.rag_run import rcfg_identity, rcfg_payload
     from wsi_ai.evaluation.records import config_fingerprint
-    from wsi_ai.retrieval import RETRIEVER_VERSION, SUPPORTED_QF_VERSIONS
 
-    payload = rcfg_payload(
-        index_id=manifest.index_id,
-        vectors_id=manifest.vectors_id,
-        corpus_version=manifest.corpus_version,
-        kg_version=manifest.kg_version,
-        embedder={"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]},
-        qf_version=SUPPORTED_QF_VERSIONS[0],
-        retriever_version=RETRIEVER_VERSION,
-        retriever_config=config,
-    )
+    payload = rcfg_payload(**rcfg_identity(manifest, config))
     rcfg = config_fingerprint("rcfg_", payload)
     if rcfg != _rv()._rcfg(manifest, config):  # the test commands compute it through retrieval._rcfg: the two must agree
         raise _fail("internal", "the freeze rcfg and the retrieval rcfg of the same configuration differ")

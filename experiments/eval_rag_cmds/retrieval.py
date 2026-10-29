@@ -383,41 +383,20 @@ def _base_config(frozen: Any | None) -> Any:
 
     Without a freeze file (development before ``freeze --stage retrieval``) the code defaults are the shipped configuration;
     after the freeze, the recorded values are, on both splits, so a dev rerun and the held-out run use one configuration.
+    The derivation is ``rag_run.tuned_retriever_config``, which ``rag_run.live_fingerprints`` (the release probe) shares.
     """
-    from wsi_ai.retrieval.config import RetrieverConfig
+    from wsi_ai.evaluation.rag_run import tuned_retriever_config
 
-    config = RetrieverConfig()
     tuned = frozen.retrieval.tuned_params if frozen is not None and frozen.retrieval is not None else {}
-    changes: dict[str, Any] = {}
-    if "tau" in tuned:
-        changes["similarity_floor"] = float(tuned["tau"])
-    if "w_kg" in tuned:
-        changes["w_kg"] = float(tuned["w_kg"])
-    if "k_vec" in tuned:
-        changes["k_vec"] = int(tuned["k_vec"])
-    return dataclasses.replace(config, **changes) if changes else config
+    return tuned_retriever_config(tuned)
 
 
 def _rcfg(manifest: Any, config: Any) -> str:
     """The ``rcfg`` fingerprint of one retriever configuration over a published index (D-01, F-20)."""
-    from wsi_ai.evaluation.rag_run import rcfg_payload
+    from wsi_ai.evaluation.rag_run import rcfg_identity, rcfg_payload
     from wsi_ai.evaluation.records import config_fingerprint
-    from wsi_ai.retrieval import RETRIEVER_VERSION, SUPPORTED_QF_VERSIONS
 
-    embedder = {"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]}
-    return config_fingerprint(
-        "rcfg_",
-        rcfg_payload(
-            index_id=manifest.index_id,
-            vectors_id=manifest.vectors_id,
-            corpus_version=manifest.corpus_version,
-            kg_version=manifest.kg_version,
-            embedder=embedder,
-            qf_version=SUPPORTED_QF_VERSIONS[0],
-            retriever_version=RETRIEVER_VERSION,
-            retriever_config=config,
-        ),
-    )
+    return config_fingerprint("rcfg_", rcfg_payload(**rcfg_identity(manifest, config)))
 
 
 def _b0_fingerprint(manifest: Any) -> str:

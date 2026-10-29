@@ -11,11 +11,14 @@ import dataclasses
 from pathlib import Path
 
 import pytest
-
 from wsi_ai import release as rel
 from wsi_ai.evaluation import rag_run
 from wsi_ai.evaluation.rag_config import FROZEN_FILENAME, EvalError
-from wsi_ai.evaluation.testing.rag_world import RagWorld, build_rag_world, write_synthetic_joint_freeze
+from wsi_ai.evaluation.testing.rag_world import (
+    RagWorld,
+    build_rag_world,
+    write_synthetic_joint_freeze,
+)
 from wsi_ai.generation.errors import LLMUnavailableError
 from wsi_ai.knowledge.index_files import read_index_manifest
 from wsi_ai.retrieval.config import RetrieverConfig

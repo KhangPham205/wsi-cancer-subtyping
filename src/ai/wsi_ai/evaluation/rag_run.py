@@ -522,9 +522,9 @@ def compute_fingerprints(
     *rcfg_identity* is the keyword set of :func:`rcfg_payload`, *generation* the keyword set of :func:`gcfg_payload` without
     ``rcfg`` (see :func:`live_generation_identity`); ``scfg`` is present only when *suite_sha256* is given.
 
-    The name is deliberately not ``live_fingerprints``: Phase 18's lazy release probe calls a no-argument
-    ``rag_run.live_fingerprints()`` when one exists, and a function that needs arguments there would raise ``TypeError``
-    instead of letting the probe report "unavailable". 18-21 decides whether to add a no-argument wrapper.
+    The name is deliberately not ``live_fingerprints``: Phase 18's lazy release probe calls the no-argument
+    :func:`live_fingerprints` wrapper below (18-21), and a function that needs arguments there would raise ``TypeError``
+    instead of letting the probe report "unavailable".
     """
     rcfg = config_fingerprint("rcfg_", rcfg_payload(**rcfg_identity))
     gcfg = config_fingerprint("gcfg_", gcfg_payload(rcfg, **generation))
@@ -532,6 +532,90 @@ def compute_fingerprints(
     if suite_sha256 is not None:
         out["scfg"] = config_fingerprint("scfg_", scfg_payload(gcfg, suite_sha256=suite_sha256))
     return out
+
+
+def rcfg_identity(manifest: Any, config: object) -> dict[str, Any]:
+    """The :func:`rcfg_payload` keyword set of one retriever configuration over a published index manifest (D-01, F-20).
+
+    The one derivation the freeze (``eval_rag_cmds.freeze``), the retrieval/generation preflights
+    (``eval_rag_cmds.retrieval._rcfg``) and :func:`live_fingerprints` share: the index, vectors, corpus, KG and embedder
+    identity come from *manifest*, the query-formulation and retriever versions from the code, the whole *config* from the caller.
+    """
+    from wsi_ai.retrieval import RETRIEVER_VERSION, SUPPORTED_QF_VERSIONS
+
+    return {
+        "index_id": manifest.index_id,
+        "vectors_id": manifest.vectors_id,
+        "corpus_version": manifest.corpus_version,
+        "kg_version": manifest.kg_version,
+        "embedder": {"model": manifest.embedder["model"], "digest": manifest.embedder["digest"]},
+        "qf_version": SUPPORTED_QF_VERSIONS[0],
+        "retriever_version": RETRIEVER_VERSION,
+        "retriever_config": config,
+    }
+
+
+def tuned_retriever_config(tuned_params: Mapping[str, Any] | None) -> Any:
+    """The shipped ``RetrieverConfig`` with the frozen ``tau`` (``similarity_floor``), ``w_kg`` and ``k_vec`` applied (D-20, F-20).
+
+    Shared by ``eval_rag_cmds.retrieval._base_config`` and :func:`live_fingerprints`; an empty or ``None`` mapping is the code defaults.
+    """
+    from wsi_ai.retrieval.config import RetrieverConfig
+
+    tuned = tuned_params or {}
+    changes: dict[str, Any] = {}
+    if "tau" in tuned:
+        changes["similarity_floor"] = float(tuned["tau"])
+    if "w_kg" in tuned:
+        changes["w_kg"] = float(tuned["w_kg"])
+    if "k_vec" in tuned:
+        changes["k_vec"] = int(tuned["k_vec"])
+    config = RetrieverConfig()
+    return dataclasses.replace(config, **changes) if changes else config
+
+
+def live_ollama_version(settings: Any = None) -> str:
+    """The version of the Ollama server the configured provider verifies (one ``GET /api/version`` plus the tag listing).
+
+    The same ``make_provider(settings).verify_model()`` the generation preflight uses; an unreachable server, a version below the
+    floor, a missing tag or a digest mismatch raises the provider's own error. There is no default version.
+    """
+    from wsi_ai.generation.config import GenerationSettings
+    from wsi_ai.generation.ollama_provider import OllamaProvider
+    from wsi_ai.generation.provider import make_provider
+
+    resolved = settings if settings is not None else GenerationSettings.from_env()
+    provider = make_provider(resolved)
+    if not isinstance(provider, OllamaProvider):
+        raise EvalError("llm_unavailable", "the live generation identity needs the ollama provider (WSI_GEN_PROVIDER must not select a test double)")
+    return str(provider.verify_model().server_version)
+
+
+def live_fingerprints() -> dict[str, str]:
+    """``{"rcfg", "gcfg"}`` of the configuration this checkout would ship, read from the live artefacts (18-21; D-01).
+
+    No argument, because Phase 18's release probe calls it bare. Inputs: the active index manifest under
+    ``rt_paths.rag_indexes_dir()``; the committed freeze file's ``retrieval.tuned_params`` (the preflight builds the hybrid
+    retriever the same way, :func:`tuned_retriever_config`); ``GenerationSettings.from_env()`` and the Ollama version of
+    :func:`live_ollama_version`. A missing index, freeze file or retrieval block, or an unreachable Ollama, raises: nothing here
+    defaults, so the release check reports the fact as unavailable instead of passing on a guess.
+    """
+    from wsi_ai.evaluation.rag_config import FROZEN_FILENAME, load_rag_frozen
+    from wsi_ai.generation.config import GenerationSettings
+    from wsi_ai.knowledge.index_files import read_active_index, read_index_manifest
+
+    indexes_dir = rt_paths.rag_indexes_dir()
+    active = read_active_index(indexes_dir)
+    if active is None:
+        raise EvalError("index_unavailable", "no index is activated (active.json is absent)")
+    manifest = read_index_manifest(indexes_dir, active)
+    frozen = load_rag_frozen(rt_paths.experiments_configs_dir() / FROZEN_FILENAME).frozen
+    if frozen.retrieval is None:
+        raise EvalError("protocol_not_frozen", "the freeze file has no retrieval block")
+    config = dataclasses.replace(tuned_retriever_config(frozen.retrieval.tuned_params), mode="hybrid")
+    settings = dataclasses.replace(GenerationSettings.from_env(), allow_synthetic=False, allow_fake_llm=False)
+    generation = live_generation_identity(settings, ollama_version=live_ollama_version(settings))
+    return compute_fingerprints(rcfg_identity=rcfg_identity(manifest, config), generation=generation)
 
 
 def check_drift(recorded: Mapping[str, str], live: Mapping[str, str]) -> None:

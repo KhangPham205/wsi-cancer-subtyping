@@ -615,8 +615,9 @@ class ReleaseProbes:
 
 #: The Phase 17 entry point the default fingerprint probe calls: a no-argument function of
 #: ``wsi_ai.evaluation.rag_run`` returning ``{"rcfg": ..., "gcfg": ...}`` (or ``rcfg_id``/``gcfg_id``) computed
-#: with ``records.config_fingerprint`` over the current configuration.  17-08 has not shipped it on this branch;
-#: 18-21 confirms the name against 17-08-SUMMARY before the real freeze.  Absent, the probe reports "unavailable".
+#: with ``records.config_fingerprint`` over the current configuration.  17-08 shipped only ``compute_fingerprints``;
+#: 18-21 added the no-argument ``live_fingerprints`` (it returns ``rcfg``/``gcfg``, which the probe accepts).  Absent or
+#: failing, the probe reports "unavailable"; it never defaults.
 RAG_RUN_LIVE_FINGERPRINTS = "live_fingerprints"
 
 _FINGERPRINT_OWNER = "17-05/17-08"
@@ -671,7 +672,13 @@ def default_probes(
         live = getattr(rag_run, RAG_RUN_LIVE_FINGERPRINTS, None)
         if not callable(live):
             raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run exposes no {RAG_RUN_LIVE_FINGERPRINTS}()")
-        result = live()
+        try:
+            result = live()
+        except ProbeUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a missing index/freeze file or an unreachable Ollama: unavailable, never a default
+            code = getattr(exc, "error_code", type(exc).__name__)
+            raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run.{RAG_RUN_LIVE_FINGERPRINTS}() could not be computed ({code})") from None
         if not isinstance(result, Mapping):
             raise ProbeUnavailable(_FINGERPRINT_OWNER, f"rag_run.{RAG_RUN_LIVE_FINGERPRINTS}() returned no mapping")
         rcfg = result.get("rcfg_id", result.get("rcfg"))
