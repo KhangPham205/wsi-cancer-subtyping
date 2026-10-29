@@ -3173,6 +3173,57 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+## ADR-71: v1 packaging and deployment target
+
+**Status:** Accepted (Phase 18, 18-26; D-18..D-21, D-26). It resolves the "Deployment target" line of the former "Not yet decided" list.
+
+**Context:** Every earlier phase assumed one developer machine and never named a deployment. v1 is a course demonstration of a screening-support prototype for one user, with the models, the knowledge index and the WSIs on local disk. A packaging choice that implies several users, a network or a service would need an authentication, tenancy and data-protection design that v1 does not have.
+
+**Decision:**
+
+- **Target.** A local, single-user Linux workstation on bare metal, with one Python 3.12 virtual environment (`src/backend/.venv`) that holds `src/ai` and `src/backend`, both editable. The Phase 17 evaluation environment stays separate (`experiments/.venv-eval`, hash-locked by `experiments/requirements-eval.lock`, ADR-66).
+- **Bootstrap (`scripts/bootstrap.sh`, 18-14).** Run with `bash`. It needs a real Python 3.12: the first `python3.12` on `PATH` or `--python PATH`, and any other minor version is refused unless `--allow-python-minor` is given. It checks `import venv, ensurepip`, creates the venv, runs `pip install -c requirements/constraints-linux-py312.txt` over `src/ai[<extras>]` and `src/backend[dev]`, optionally `npm ci` (`--with-frontend`), and ends with `doctor.py --scope install`. `--dry-run` prints every command and runs none. It installs Python and npm packages only and never downloads weights, models or data.
+- **Constraints (`requirements/constraints-linux-py312.txt`, 18-20).** 105 exact pins, frozen by `freeze_constraints.py` from the main venv that the Phase 18 suites ran in, with no hashes. They pin the versions the project was verified with; they are not a lock proven on a clean machine: installing the file into a fresh venv is unproven (owned by 18-01, not run), and the offline clean-clone reproduction (18-15, 18-16, 18-31) is deferred (2026-10-28), so this ADR claims no clean-clone result.
+- **Runtime (`scripts/run_demo.sh`, 18-14).** It requires `doctor.py --scope runtime` to exit 0 (the doctor fails when a test double is enabled, so a demo cannot show fakes as real), builds the frontend when `dist/index.html` is missing or older than `src/`, then starts the API (uvicorn, no `--reload`) on `127.0.0.1:8000` and the UI (`vite preview`, run with `npx --no-install`, with the `/api` proxy) on `127.0.0.1:4173`. The API port is fixed because the preview proxy target is fixed in `vite.config.ts`. FastAPI gets no static mount. It downloads nothing and stops both process groups on exit. The 18-27 rehearsal (`experiments/benchmarks/demo_smoke_v1.json`, 20 checks, runtime mechanics only) ran against this launcher.
+- **No authentication.** Both servers bind to loopback only and there is no login, session or user model. The product is single-user by construction (ADR-1 keeps filesystem paths out of the API; ADR-17 keeps torch out of the API process).
+- **Ollama.** An external, digest-pinned system runtime whose model store lives outside `data/` and whose digests the doctor verifies; the application never pulls a model. This is ADR-28 and is cited, not restated.
+- **Not in v1.** No container image, no service manager, no cloud deployment, no multi-user or remote access, no second machine class.
+
+**Trade-off:** The setup is as simple and as private as a local venv can be, and the demo runs where the data is. In return v1 is not reproducible from a clean clone in this record, runs only on the Linux workstation it was built on, and cannot be shared with a second user without new work (authentication, per-user data, a deployment recipe).
+
+**Revisit if:** the application needs multi-user or remote access, or a second machine class (another OS, no NVIDIA GPU, a managed server), or the deferred clean-clone reproduction resumes and shows the constraints file does not install.
+
+**Evidence:** `18-14-SUMMARY.md` (scripts); `18-20-SUMMARY.md` (constraints); `18-27-SUMMARY.md` (rehearsal); ADR-28; ADR-34 (paths and GPU lease).
+
+---
+
+## ADR-72: Post-evaluation change policy (release freeze)
+
+**Status:** Accepted (Phase 18, 18-26; D-03, D-04, D-17, user decision 1 of 2026-10-21). Enforced by `wsi_ai.release` and `experiments/configs/release_v1.yaml` since 18-21.
+
+**Caveat:** The vision held-out numbers are the only held-out results of v1 (ADR-57, ADR-58). The Phase 17 retrieval and generation numbers are development-split (dev (used for decisions)) estimates from AI/script-made labels (ADR-64), the held-out campaigns 17-41..17-48 are deferred, and the RAG and safety test locks stay at 0 accesses. The freeze records which configuration was evaluated; it does not turn the Phase 17 development numbers into held-out evidence.
+
+**Context:** The models, the knowledge index and the generation configuration were evaluated, so any later change to what they compute makes the reported numbers describe something other than the shipped system. Phase 18 still has to touch the repository (documentation, packaging, tests, lint), and those edits must not move an evaluated identity silently.
+
+**Decision:**
+
+- **Allowed after the freeze (non-semantic).** I/O, caching, HTTP headers, process lifecycle, frontend rendering, documentation, tests and packaging.
+- **Forbidden without the user's explicit approval (U-7).** Anything that changes an identity or an evaluated behaviour: `feature_id`, `inference_id`, a `model_id` or weights, calibration, `idx_`, `vec_` or `active.json`, `knowledge/**`, prompt, text, rule, router or glossary versions, `LLM_SPECS` or runner options, the retriever configuration (`rcfg_`), `eval_protocol.yaml`, the test split and the lock state.
+- **The manifest.** `experiments/configs/release_v1.yaml` (schema `release/1`, version 1.0.0) records the frozen tree, the deployed and baseline weights, the pipeline version 1.1.0 (ADR-40), the LLM and embedder digests, the active index, the cohort hashes, `rcfg_`/`gcfg_` from the joint freeze of Phase 17 (ADR-67), the vision `test_access_count` and a `demo` block. The frozen tree is 114 files matched by the 47 `DEFAULT_FROZEN_PATTERNS`, hashed as sorted `<relative path>\0<sha256 of bytes>` lines; its sha256 begins `8cfad94a`. Its history holds two entries: the initial freeze after Phase 16 and the dev-only Phase 17 closure, and the D-17 exemption of `generation/safety/engine.py` from two ruff rules (F401, F841), applied by a lint-command flag that leaves the file's bytes and `RULESET_SHA256` unchanged (user decision 1).
+- **`python -m wsi_ai.release check --release PATH`** (exit 0 or 1) runs three checks: (1) the frozen-tree hash; (2) `rcfg_` and `gcfg_` recomputed live by `rag_run.live_fingerprints()` equal the Phase 17 frozen values, which proves that the shipped configuration is the evaluated one and not merely unchanged, and needs a reachable Ollama (an unreachable server is reported as unavailable, never as a pass); (3) the pipeline version, the `index_id` and, for each model, registry weights sha256 equal to the Phase 16 evaluated sha256 equal to the release value (R-29).
+- **`python -m wsi_ai.release freeze --release PATH --reason TEXT`** recomputes the tree and appends a history entry; it rewrites `frozen_tree` only. A byte edit to a frozen file needs a `freeze --reason` entry and a green check 2; U-7 approval is needed only when the edit is semantic or check 2 fails.
+- **Semantic-equivalence evidence (D-04)** for any fix to a runtime path: (a) vision probabilities within 1e-6 and identical argmax on three development slides, attention within 1e-6; (b) identical EvidencePack sha256 for the first 20 development gold queries, EN and VI; (c) byte-identical FakeProvider pipeline output on the Phase 13 fixtures; (d) identical `pdftotext` text on a fixture report. No performance or runtime fix was made in v1, so no equivalence evidence file exists.
+- **The demo selection (18-27).** The `demo` block of the manifest pins the three demo roles (`demo_luad`, `demo_lusc`, `demo_mispredicted`), `slide_ids_sha256` and the languages (en, vi), as role labels and a hash only; no slide id is committed. `demo_smoke.py select --verify-release` re-checks it. The manifest file is not a frozen-pattern file, so writing the block did not change the tree hash.
+- **The gold.py U-7 decision is deferred.** `src/ai/wsi_ai/evaluation/gold.py` has a latent defect in `_default_quote_file` (an undefined `repo_root`: the `NameError` is swallowed by `except Exception`, so the function always returns `None`, and ruff reports F821). Fixing it changes behaviour whenever the drafts quote file exists, so it falls under this policy. Fixing it, or deferring it with a reasoned `noqa: F821`, was the U-7 choice that 18-19 would have put to the user. Plan 18-19 and the lint clean-up plans 18-17, 18-18 and 18-33 were deferred on 2026-10-28; `gold.py` is unchanged in v1, no U-7 choice was made and the defect is a v2 item. The ruff gate is therefore recorded as non-gating in v1 (DEV_GUIDE section 11; 18-30), with the `engine.py` exemption kept.
+
+**Trade-off:** A violated freeze is caught by a hash and by a live recomputation instead of by review. In return the check needs a running Ollama for its strongest part, the freeze says nothing about files outside its 47 patterns (frontend, docs, tests, packaging) by design, and a deliberate change costs a `--reason` entry and, for a semantic change, the user's approval and a new evaluation.
+
+**Revisit if:** v2 re-evaluates the models, the index or the generation configuration (the freeze is then re-cut with a new release file), or the deferred lint clean-up and the `gold.py` U-7 decision resume, or the held-out Phase 17 campaigns run and change what the freeze must record.
+
+**Evidence:** `18-21-SUMMARY.md` (freeze, `live_fingerprints`); `18-27-SUMMARY.md` (demo block); `src/ai/wsi_ai/release.py`; `src/ai/tests/test_release.py`; ADR-57, ADR-64, ADR-67.
+
+---
+
 ## Not yet decided
 
 - Pathology foundation-model encoder (license/access) — after Phase 3 review.

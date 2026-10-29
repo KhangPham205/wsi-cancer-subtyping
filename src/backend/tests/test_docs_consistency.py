@@ -17,6 +17,11 @@ order and only their flags), ``test_every_setting_is_documented`` (one section 1
 default), ``test_documented_wsi_keys_exist`` (every ``WSI_*`` name is defined, with ``WSI_KEY_ALLOWLIST`` giving a reason for
 each key outside ``Settings``), ``test_every_api_error_code_is_documented`` (section 15 lists every ``WsiError`` and worker
 code) and ``test_dev_guide_lint_command_matches_ruff_gate_argv`` (the section 11 lint command is ``RUFF_GATE_ARGV``).
+
+18-26 adds the ADR tests: ``test_adr_numbers_unique_and_contiguous`` (the ``## ADR-N: `` headings of ``docs/DECISIONS.md``
+are unique and contiguous from 1, and a gap names the missing number and the plan that owns it) and
+``test_adr_references_resolve`` (every ``ADR-<number>`` mentioned in ``docs/*.md``, ``README.md``, ``AGENTS.md`` and
+``experiments/README.md`` has a heading).
 """
 
 from __future__ import annotations
@@ -463,3 +468,44 @@ def test_dev_guide_lint_command_matches_ruff_gate_argv() -> None:
     documented = tuple(shlex.split(blocks[0].replace("\\\n", " ")))
     assert documented == tuple(gate), f"section 11 lint command differs from RUFF_GATE_ARGV:\n  doc: {documented}\n  code: {tuple(gate)}"
     assert "non-gating" in section
+
+
+# --------------------------------------------------------------------------- ADR log (18-26)
+DECISIONS = DOCS / "DECISIONS.md"
+_ADR_HEADING = re.compile(r"^## ADR-(\d+): ", re.MULTILINE)
+_ADR_MENTION = re.compile(r"\bADR-(\d+)\b")
+
+#: ADR numbers whose absence points at the plan that was supposed to land them (a gap fails naming it).
+ADR_OWNERS = {25: "Phase 14, plan 14-03"} | {number: "Phase 17, plan 17-04 (dev-only closure)" for number in range(65, 71)}
+
+
+def adr_numbers() -> list[int]:
+    """The ADR numbers of the ``## ADR-N: `` headings of DECISIONS.md, in document order."""
+    return [int(number) for number in _ADR_HEADING.findall(DECISIONS.read_text(encoding="utf-8"))]
+
+
+def test_adr_numbers_unique_and_contiguous() -> None:
+    """The ADR headings are unique and run 1..max without a gap (D-36); a gap names the missing number and its owner."""
+    numbers = adr_numbers()
+    assert len(numbers) >= 70, f"only {len(numbers)} ADR headings found: the heading regex is blind or the log was truncated"
+    duplicates = sorted({number for number in numbers if numbers.count(number) > 1})
+    assert not duplicates, f"ADR numbers used by more than one heading: {duplicates}"
+    missing = sorted(set(range(1, max(numbers) + 1)) - set(numbers))
+    assert not missing, "ADR numbers missing from docs/DECISIONS.md: " + ", ".join(
+        f"ADR-{number} (owner: {ADR_OWNERS.get(number, 'an earlier phase')})" for number in missing
+    )
+
+
+def test_adr_references_resolve() -> None:
+    """Every ``ADR-<number>`` mentioned in the documentation names an existing heading (D-27, D-36)."""
+    known = set(adr_numbers())
+    files = sorted(DOCS.glob("*.md")) + [REPO / "README.md", REPO / "AGENTS.md", REPO / "experiments" / "README.md"]
+    assert len(files) >= 8, "documentation file list is unexpectedly short"
+    dangling: dict[str, list[int]] = {}
+    for path in files:
+        assert path.is_file(), f"documentation file is missing: {path.relative_to(REPO).as_posix()}"
+        cited = {int(number) for number in _ADR_MENTION.findall(path.read_text(encoding="utf-8"))}
+        unknown = sorted(cited - known)
+        if unknown:
+            dangling[path.relative_to(REPO).as_posix()] = unknown
+    assert not dangling, f"ADR numbers cited without a heading in docs/DECISIONS.md: {dangling}"
