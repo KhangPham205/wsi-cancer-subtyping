@@ -2,13 +2,15 @@
 
 Torch-free.  The tests read only ``docs/*.md``, ``README.md``, ``AGENTS.md`` and ``experiments/README.md`` and the
 code they are compared with; never ``.planning/`` and never ``.env*``.  This module holds the shared helpers (the
-repository root, a markdown-table parser and a by-path script loader) and the first tests; later Phase 18 plans
+repository root, a markdown-table parser and a by-path script loader) and the first two tests; later Phase 18 plans
 add their tests to the same file and reuse the helpers.
 
 * ``test_every_api_route_is_documented``: the set of ``(METHOD, path)`` of ``app.openapi()["paths"]`` equals the rows
   of the ARCHITECTURE section 4 API table.  The OpenAPI document is the source, never ``app.routes``: the routers are
   included with the prefix ``/api`` and the route list does not flatten them on this FastAPI version, so a walk over it
   would see almost nothing and still pass (18-PATTERNS discrepancy 1; same reason as ``test_no_path_leaks.py``).
+* ``test_architecture_lists_every_wsi_ai_package``: every ``wsi_ai`` package directory and every top-level module has a
+  row in the ARCHITECTURE section 2 package table (with its torch column), and no row names something that is gone.
 """
 
 from __future__ import annotations
@@ -180,3 +182,42 @@ def test_every_api_route_is_documented(app) -> None:
         f"  rows without a route: {stale}"
     )
 
+
+# --------------------------------------------------------------------------- wsi_ai packages
+PACKAGE_TABLE_HEADER = ("Package or module", "Torch?", "Responsibility")
+
+
+def wsi_ai_names() -> list[str]:
+    """Every package directory (with an ``__init__.py``) and every top-level module of ``src/ai/wsi_ai``."""
+    names: list[str] = []
+    for entry in sorted(WSI_AI.iterdir()):
+        if entry.is_dir() and (entry / "__init__.py").is_file():
+            names.append(entry.name)
+        elif entry.is_file() and entry.suffix == ".py" and entry.name != "__init__.py":
+            names.append(entry.stem)
+    return names
+
+
+def test_wsi_ai_inventory_is_not_blind() -> None:
+    names = wsi_ai_names()
+    assert len(names) >= 20, names
+    for expected in ("retrieval", "reporting", "release", "maintenance", "committed_json"):
+        assert expected in names, expected
+
+
+def test_architecture_lists_every_wsi_ai_package() -> None:
+    section = numbered_section(architecture_text(), 2)
+    table = table_with_header(section, PACKAGE_TABLE_HEADER)
+    listed = {strip_code(row[0]) for row in table.rows if row}
+    missing = [name for name in wsi_ai_names() if f"wsi_ai.{name}" not in listed]
+    stale = sorted(
+        cell for cell in listed if cell.startswith("wsi_ai.") and cell.removeprefix("wsi_ai.") not in wsi_ai_names()
+    )
+    assert not missing and not stale, (
+        "ARCHITECTURE section 2 package table and src/ai/wsi_ai differ:\n"
+        f"  packages or modules without a row: {missing}\n"
+        f"  rows without a package or module: {stale}"
+    )
+    for row in table.rows:
+        assert len(row) == len(PACKAGE_TABLE_HEADER), row
+        assert row[1] in {"no", "yes", "mixed", "lazy"}, f"torch column of {row[0]} must be no, yes, mixed or lazy"
