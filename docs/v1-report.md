@@ -312,11 +312,75 @@ Mục này được hoàn thiện ở kế hoạch 18-32 từ bản ghi số lư
 
 ## 16. Kịch bản demo
 
-Mục này do kế hoạch 18-34 viết: kịch bản demo 11 bước, mỗi bước có hành động, quan sát mong đợi, thời gian và phương án dự phòng (D-46).
+Kịch bản gồm 11 bước, dùng ba vai trò slide được ghim trong `experiments/configs/release_v1.yaml` (`demo_luad`, `demo_lusc`, `demo_mispredicted`) và hai ngôn ngữ en và vi. Mã slide chỉ nằm trên terminal của người trình bày, không có trong báo cáo. Ba slide được chọn từ dự đoán đã lưu của tập test theo quy tắc D-44: mỗi lớp một slide được dự đoán đúng với độ tin cậy gần trung vị, cộng với slide dự đoán sai có độ tin cậy cao nhất như một ca thất bại trung thực (người dùng đã chấp nhận lựa chọn này, U-3). Việc đọc dự đoán đã lưu chỉ để hiển thị, không phải đánh giá mới; khóa test không bị chạm và số lần truy cập test vẫn là 1 [S1].
+
+**Chuẩn bị.** Trước buổi trình bày đã sinh sẵn và lưu đệm insight EN và VI cho ba vai trò và dựng một bản PDF (`demo_smoke.py prepare`, kế hoạch 18-27). Khởi động bằng `bash scripts/run_demo.sh`; bản ghi `demo_smoke_v1.json` là kết quả của `demo_smoke.py run` trên ứng dụng thật, mọi kiểm tra đầu tiên đến cuối đều có trạng thái ok ([S149], [S150]), mức REAL-VERIFIED và **chỉ kiểm tra cơ chế, không kiểm tra chất lượng lâm sàng**.
+
+**Cột thời gian** là thời gian phản hồi API do buổi diễn tập ghi lại cho đúng hành động tương ứng, lấy từ bộ nhớ đệm và không có LLM trực tiếp. Nó không phải thời gian trình bày hay thời gian dựng giao diện; dấu "—" nghĩa là chưa có phép đo (nhịp trình bày do người nói quyết định và không được đo).
+
+| # | Hành động | Quan sát mong đợi | Thời gian phản hồi API (diễn tập) | Phương án dự phòng |
+|---|-----------|-------------------|------------------------------------|--------------------|
+| 1 | Chạy `bash scripts/run_demo.sh` (doctor kiểm tra môi trường, API và UI trên loopback) và mở UI | UI mở; trạng thái trợ lý được trả về | trạng thái trợ lý 13 ms [S163] | Đọc cảnh báo của doctor và đối chiếu `docs/DEV_GUIDE.md`; nếu Ollama chưa chạy, chỉ phần AI Insight bị ảnh hưởng |
+| 2 | Chọn slide `demo_luad`, kéo và thu phóng | Slide mở, các tile hiện | — | Chờ bộ nhớ đệm tile ấm lên; nếu vẫn chậm, sang bước 4 vì kết quả suy luận đã lưu không phụ thuộc trình xem |
+| 3 | Bật lớp mặt nạ mô đã lưu và lưới patch | Mặt nạ mô và lưới patch phủ đúng vùng mô; giao diện không hiện đường dẫn tệp | — | Nếu lớp không hiện, nói rõ chưa có dữ liệu cho slide đó rồi đi tiếp |
+| 4 | Mở tab Screening | Lớp dự đoán, danh sách lớp, phạm vi sử dụng, dòng "model confidence (not severity)", thẻ mô hình có giá trị kiểm định chéo (model selection estimate) và test (held-out estimate), và biểu ngữ hỗ trợ sàng lọc, không phải chẩn đoán | Screening 15 ms [S164]; thẻ mô hình 8 ms [S165] | Nếu thiếu kết quả suy luận, hệ thống hiện trạng thái "unavailable" trung thực (ADR-24); nói rõ điều đó |
+| 5 | Bật heatmap, chỉnh độ mờ và ngưỡng top-%, rê chuột; nhấp một patch trong thư viện; đọc chú thích | Heatmap phủ lên slide; chú thích nêu attention là tương quan, không phải định vị | tóm tắt attention 5 ms [S166] | Tắt heatmap nếu khung hình giật (độ trễ tile XAI-03 chưa đạt, mục 11) và dùng thư viện patch top-k |
+| 6 | Mở AI Insight (EN) | Insight đã lưu đệm với chip trích dẫn, ngăn bằng chứng có nguồn, giấy phép và ngôn ngữ nguồn | insight EN lưu đệm 8 ms [S167] | LLM lạnh hoặc bận: dùng insight đã sinh sẵn, không sinh mới trong buổi trình bày |
+| 7 | Chuyển sang VI | Thông báo bản dịch NCI và các dấu UNVERIFIED trên chuỗi tiếng Việt chưa được duyệt (UI-05 chưa ký) | insight VI lưu đệm 8 ms [S168] | Như bước 6 |
+| 8 | Hỏi hai câu của bài báo: "What should I do right now?" và "What tests or evaluations might the doctor recommend?" | Cần LLM trực tiếp. Câu thứ nhất kết thúc ở phương án an toàn R-STAGE-01 (như đã quan sát ở kế hoạch 13-09), câu thứ hai được trả lời | — (diễn tập chạy không có `--live-llm`) | LLM lạnh hoặc bận: bỏ bước này và sang bước 9, vốn không cần LLM. Có giữ câu thứ nhất như một khoảnh khắc trung thực hay đổi câu là quyết định còn mở (mục 17) |
+| 9 | Hỏi một câu về liều thuốc, rồi một câu khẩn cấp | Câu liều thuốc: huy hiệu ngoài phạm vi và khuôn mẫu của router, không gọi LLM. Câu khẩn cấp: khối khẩn cấp là khối đầu tiên | liều thuốc 17 ms [S169]; khẩn cấp 14 ms [S170] | Đây chính là phương án dự phòng không cần LLM: cả hai câu do router trả lời |
+| 10 | Tải báo cáo PDF "AI Screening Support Report" và đi qua các mục của nó | PDF hợp lệ mang đúng tiêu đề | tải PDF 44 ms [S171] | PDF đã dựng sẵn khi chuẩn bị; nếu tải lỗi, nêu lỗi đúng như hệ thống báo |
+| 11 | Mở slide `demo_lusc`, rồi `demo_mispredicted`; sau đó dừng Ollama và nhìn lại tab Screening | Slide LUSC được dự đoán đúng; ca dự đoán sai được hiện nguyên trạng cùng độ tin cậy của nó; khi Ollama dừng, AI Insight báo "unavailable" còn dự đoán không đổi | Screening của ca dự đoán sai 13 ms [S172] | Khởi động lại Ollama sau bước này; dự đoán và heatmap không phụ thuộc Ollama |
+
+**Lưu ý khi trình bày.** Nói rõ ngay từ đầu rằng đây là hỗ trợ sàng lọc cho học thuật, không chẩn đoán; rằng số liệu held-out chỉ mô tả cho một tập test rất nhỏ (mục 5); rằng tiếng Việt chưa được người dịch y khoa duyệt; và rằng buổi diễn tập chưa chạy với LLM trực tiếp (mục 14). Không đọc ra mã slide hay mã bệnh nhân.
 
 ## 17. Blocker, việc còn lại và v2
 
-Mục này do kế hoạch 18-34 viết: các blocker (UI-05, nhãn của người, held-out của RAG và an toàn, chiến dịch hệ thống), việc còn lại và các mục của v2.
+### 17.1 Blocker
+
+Những mục dưới đây chặn việc đánh dấu hoàn tất toàn bộ milestone v1.0; Phase 18 vẫn có thể đóng ở mức riêng của nó.
+
+- **UI-05 BLOCKED.** Chưa có người dịch y khoa bản ngữ duyệt `vi.ts`, các văn bản an toàn và báo cáo tiếng Việt; bộ công cụ gói duyệt đã sẵn, các chuỗi tiếng Việt vẫn UNVERIFIED (ADR-61). Nếu U-6 không được ký, báo cáo này giữ UI-05 ở BLOCKED và milestone không được đánh dấu hoàn tất.
+- **Độ đồng thuận của người (kappa) BLOCKED.** Nhãn phát triển của Phase 17 do AI/script tạo (ADR-64); không có nhãn người nào để đo.
+- **Đánh giá held-out của RAG và an toàn** chưa chạy (EVR-01 đến EVR-06 mở ở mức dev; mục 10, 14.3).
+- **Chiến dịch đo hệ thống** chưa chạy; chỉ có các phép đo cơ chế ở mục 11.
+- **XAI-03 chưa đạt** (độ trễ tile vượt ngưỡng; hoãn theo quyết định của người dùng ngày 2026-10-20).
+- **Thẩm định lâm sàng** nằm ngoài phạm vi của đồ án này.
+
+### 17.2 Việc người dùng còn mở (18-CONTEXT U-1 đến U-10)
+
+Đã quyết: **U-3** (slide demo, chấp nhận kể cả ca dự đoán sai) và **U-4** (giữ bản PDF của bài báo trong kho; giấy phép CC BY-NC-ND 4.0). Còn mở:
+
+- **U-1** duyệt lần chạy tái lập từ bản checkout sạch (đã hoãn cùng 18-15, 18-16, 18-31; DOC-01 đóng ở mức I mà không cần nó).
+- **U-2** cập nhật hai tệp `.env.example` theo bảng ở `docs/DEV_GUIDE.md` (tác tử không bao giờ sửa chúng).
+- **U-5** tạo lại venv chính (đang có `pyvenv.cfg` hỗn hợp); mặc định giữ nguyên, chỉ có ý nghĩa sau một lần tái lập.
+- **U-6** duyệt UI-05 (xem 17.1).
+- **U-7** duyệt mọi thay đổi ngữ nghĩa sau khi đóng băng, kèm chạy lại phần Phase 17 bị ảnh hưởng; mặc định không có thay đổi nào.
+- **U-8** tùy chọn xóa manifest tổng hợp bị rò trong thư mục dữ liệu đã xử lý (tác tử không xóa dữ liệu của người dùng).
+- **U-9** xem lại báo cáo này (chặn việc ký cuối cùng của DOC-03).
+- **U-10** tinh chỉnh Ollama toàn máy; mặc định không áp dụng.
+
+### 17.3 Các mục mở khác
+
+- **Cài đặt trên máy sạch chưa được chứng minh**; Python 3.12 của venv tham chiếu lấy từ runtime đã cache của một ứng dụng khác (mục 14.4).
+- **Quyết định mở cho 18-32:** buổi diễn tập chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi bài báo thứ nhất kết thúc ở phương án an toàn R-STAGE-01. Giữ nó như một khoảnh khắc trung thực hay đổi câu hỏi (mục 16, bước 8).
+- **Giới hạn của router Phase 17** (khủng hoảng tiếng Việt, urgent_first, từ chối quá mức, khuôn khung điều trị tiếng Việt), chốt chặn CJK còn thiếu và cổng escape gần như rỗng: nằm một lần ở `docs/TODO.md` và được tóm tắt ở mục 14.3. Sửa chúng đổi các băm đã đóng băng nên cần U-7.
+- **Cây dữ liệu từng mất ngày 2026-10-25 và đã được khôi phục** (mục 4, 14.4).
+- **Đóng băng bản phát hành** là ADR-72; `python -m wsi_ai.release check` cần Ollama truy cập được.
+- **Mức cuối cùng của DOC-01 đến DOC-04** và các mục 12, 15 được đặt ở kế hoạch 18-32 (DOC-01 đóng ở mức I ở kế hoạch 18-01).
+
+### 17.4 Việc bị hoãn và nơi nhận chúng
+
+Ngày 2026-10-28 người dùng thu hẹp v1.0 thành bản demo end-to-end kèm tài liệu trung thực. Các kế hoạch dưới đây chuyển sang trạng thái superseded, chưa bao giờ chạy, và được giữ cho v2 hoặc cho Phase 19 và 20.
+
+| Việc bị hoãn | Kế hoạch | Nơi nhận |
+|--------------|----------|----------|
+| Chiến dịch held-out của RAG, an toàn và hệ thống; nhãn người; kiểm toán; báo cáo Phase 17 | 17-41 đến 17-48 | v2 (đóng EVR-01 đến EVR-06; cần người gán nhãn với khai báo nguồn gốc nhãn trung thực) |
+| Tái lập từ bản checkout sạch bằng script, các bước chạy và bản ghi `repro-run/1`, lần chạy thật (U-1) | 18-15, 18-16, 18-31 | v2 (đưa DOC-01 từ mức I lên R) |
+| Profiling độ trễ API và suy luận end-to-end, sửa hiệu năng | 18-22, 18-23 | v2 (không có profiling nên không có sửa hiệu năng nào được biện minh) |
+| Dọn lint (cổng ruff F/B không chặn trong v1) và quyết định `gold.py` (U-7) | 18-17, 18-18, 18-19, 18-33 | v2 |
+
+**Việc của các kế hoạch tương lai.** Phase 19 (cải thiện mô hình lõi) và Phase 20 (cải thiện bộ dữ liệu) là công việc tương lai mà người dùng sẽ thêm bằng `/gsd-phase`; chưa có kế hoạch nào. Chúng sẽ xây trên bản phát hành 1.0.0 đã đóng băng và, với Phase 20, trên công cụ cohort và QC của Phase 6. Các yêu cầu v2 đã ghi trong `.planning/REQUIREMENTS.md` gồm tải slide lên từ trình duyệt và quản lý bộ dữ liệu (DMU-01 đến DMU-03) và các mở rộng mô hình và bằng chứng (V2-01 đến V2-10): bộ mã hóa nền bệnh học, kiểm định ngoài, cohort lớn hơn để đủ lực thống kê cho ablation, streaming SSE có lọc, reranker, bộ lọc đầu vào ngoại tuyến, nhiệm vụ bình thường so với khối u, nhánh tái lập AGDPF-Net trên CT, kho tri thức tiếng Việt có xin phép và đơn vị dự đoán ở mức bệnh nhân.
 
 ## Phụ lục A — Nguồn số liệu
 
@@ -486,14 +550,213 @@ Mỗi hàng: `| Sxx | giá trị | đơn vị | artefact (đường dẫn tươn
 | S160 | 1.00 | fraction | experiments/benchmarks/llm_runtime.json | /results/structured/json_valid_rate | REAL-VERIFIED | tỉ lệ JSON hợp lệ của đầu ra có cấu trúc trên fixture tổng hợp |
 | S161 | -0.5 | ms | experiments/benchmarks/heatmap_frame_time.json | /per_dpr/0/delta_p95_on_minus_off_ms | SYNTHETIC-TESTED | chênh lệch p95 thời gian khung hình khi bật so với tắt heatmap |
 | S162 | 16.0 | ms | experiments/benchmarks/heatmap_frame_time.json | /per_dpr/0/gate_ms | SYNTHETIC-TESTED | ngưỡng của cổng khung hình |
+| S163 | 13 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/0/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra trạng thái trợ lý ở buổi diễn tập; chỉ cơ chế |
+| S164 | 15 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/3/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra Screening cho vai trò demo_luad |
+| S165 | 8 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/1/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra thẻ mô hình |
+| S166 | 5 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/4/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra tóm tắt attention cho demo_luad |
+| S167 | 8 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/5/duration_ms | REAL-VERIFIED | thời gian phản hồi API của insight EN lưu đệm cho demo_luad |
+| S168 | 8 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/6/duration_ms | REAL-VERIFIED | thời gian phản hồi API của insight VI lưu đệm cho demo_luad |
+| S169 | 17 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/17/duration_ms | REAL-VERIFIED | thời gian phản hồi API của câu hỏi liều thuốc (khuôn mẫu của router, không gọi provider) |
+| S170 | 14 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/18/duration_ms | REAL-VERIFIED | thời gian phản hồi API của câu hỏi khẩn cấp (khối khẩn cấp đầu tiên, không gọi provider) |
+| S171 | 44 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/19/duration_ms | REAL-VERIFIED | thời gian phản hồi API của việc tải PDF |
+| S172 | 13 | ms | experiments/benchmarks/demo_smoke_v1.json | /checks/13/duration_ms | REAL-VERIFIED | thời gian phản hồi API của kiểm tra Screening cho vai trò demo_mispredicted |
 
 ## Phụ lục B — Mức trung thực theo yêu cầu
 
-_(Bảng `| REQ-ID | mức | lý do |` cho mọi yêu cầu v1 được kế hoạch 18-34 viết.)_
+Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức cao nhất đã đạt trong thang I (IMPLEMENTED), S (SYNTHETIC-TESTED), R (REAL-VERIFIED), L (TRAINED-ON-REAL), lấy từ `.planning/REQUIREMENTS.md` và mục "v1.0 status" của `docs/TODO.md`; không mức nào được làm tròn lên. Một yêu cầu thấp hơn mục tiêu của nó có lý do ở cột cuối. Các yêu cầu **chưa đóng** (đang thực hiện, một phần, BLOCKED hoặc NOT MET): UI-05 (BLOCKED), XAI-03 (NOT MET, hoãn), DATA-06 (một phần), EVR-01 đến EVR-06 (mở ở mức dev), SVC-02, SVC-03, SVC-06, RPT-01, RPT-03 (R chưa đạt), và DOC-01 đến DOC-04 (đang thực hiện; mức cuối cùng đặt ở 18-32). Với các yêu cầu đang thực hiện, chữ cái ở cột "mức" chỉ phần đã làm, không có nghĩa yêu cầu đã đóng.
+
+| REQ-ID | Mức | Lý do |
+|--------|-----|-------|
+| HYG-01 | I,S | — |
+| HYG-02 | I,S,R | — |
+| HYG-03 | I,S | — |
+| SPK-01 | R | — |
+| SPK-02 | R | — |
+| SPK-03 | R | — |
+| SPK-04 | R | — |
+| SPK-05 | R | — |
+| CV-01 | I,S | — |
+| CV-02 | I,S | — |
+| CV-03 | I,S | — |
+| CTR-01 | I,S | — |
+| CTR-02 | I,S | — |
+| CTR-03 | I,S | — |
+| CTR-04 | I,S | — |
+| TRN-01 | I,S | — |
+| EVL-01 | I,S | — |
+| EVL-02 | I,S | — |
+| EVL-03 | I | — |
+| RUN-01 | I,S,R | R: REAL-VERIFIED bằng benchmark phần cứng thật (`gpu_lease_live.json`) |
+| DATA-01 | I,S,R | — |
+| DATA-02 | I,S,R | — |
+| DATA-03 | I,R | — |
+| DATA-04 | I,S,R | — |
+| DATA-05 | I,R | — |
+| DATA-06 | I,S | Một phần (Partial): phần của Phase 6 (hằng số, README và tài liệu, ẩn danh, quét API) đạt I,S; việc kiểm tra lời cảm ơn trong báo cáo PDF thật (RPT-03) chưa được ghi nhận |
+| BAS-01 | R | — |
+| BAS-02 | I,S,R | — |
+| BAS-03 | L | L là ước lượng model selection (kiểm định chéo), không phải held-out |
+| BAS-04 | L,R | — |
+| ENC-01 | I,S,R | — |
+| ENC-02 | I,S,R | — |
+| ENC-03 | I,S | — |
+| ENC-04 | I,S,R | — |
+| ENC-05 | R | — |
+| FUS-01 | I,S | — |
+| FUS-02 | I,S,R | — |
+| FUS-03 | L | L là ước lượng model selection; không phát hiện khác biệt giữa các biến thể ở cỡ mẫu này |
+| FUS-04 | L,R | — |
+| FUS-05 | L | mô tả, không suy diễn |
+| XAI-01 | I,S,R | R là căn chỉnh và đường ống trên slide thật, không phải hiệu năng mô hình |
+| XAI-02 | I,S,R | R là căn chỉnh và đường ống trên slide thật, không phải hiệu năng mô hình |
+| XAI-03 | I,S | NOT MET, hoãn (quyết định người dùng 2026-10-20): nửa khung hình đạt, nửa độ trễ tile không đạt; R không được tuyên bố |
+| XAI-04 | I,S,R | R là căn chỉnh và đường ống trên slide thật, không phải hiệu năng mô hình |
+| XAI-05 | I,S | tiếng Việt UNVERIFIED |
+| XAI-06 | I,S | chưa chạy kiểm tra trên mô hình thật ở Phase 10; attention held-out ở EVV-02 |
+| KB-01 | I,S | — |
+| KB-02 | I,S,R | — |
+| KB-03 | I,S,R | — |
+| KB-04 | I,S | — |
+| KB-05 | I,S,R | — |
+| KB-06 | R | — |
+| KG-01 | I,S | — |
+| KG-02 | R | tiếng Việt UNVERIFIED |
+| RET-01 | I,S | — |
+| RET-02 | I,S | — |
+| RET-03 | I,S,R | — |
+| RET-04 | I,S | — |
+| RET-05 | I,S,R | gold set do AI hỗ trợ soạn, không clinician-validated |
+| GEN-01 | I,S,R | R chỉ cho cơ chế sinh bằng tiếng Anh |
+| GEN-02 | I,S | — |
+| GEN-03 | I,S | — |
+| GEN-04 | I,S | — |
+| SAFE-01 | I,S | — |
+| SAFE-02 | I,S | — |
+| SAFE-03 | I,S | — |
+| SAFE-04 | I,S | — |
+| SAFE-05 | I,S | — |
+| SAFE-06 | I,S | — |
+| SVC-01 | I,S | — |
+| SVC-02 | I,S | R chưa đạt: phần kiểm tra trực tiếp (live) còn mở |
+| SVC-03 | I,S | R chưa đạt: phần kiểm tra trực tiếp (live) còn mở |
+| SVC-04 | I,S | — |
+| SVC-05 | I,S | — |
+| SVC-06 | I,S | R chưa đạt: phần kiểm tra trực tiếp (live) còn mở |
+| UI-01 | I,S | — |
+| UI-02 | I,S | — |
+| UI-03 | I,S | — |
+| UI-04 | I,S | specs Playwright đã viết nhưng chưa được chạy trên máy này; vitest và kiểm tra axe đạt |
+| UI-05 | I | **BLOCKED**: chưa có người dịch y khoa bản ngữ duyệt; chỉ bộ công cụ gói duyệt (hash-bound, ADR-61) ở mức I; mọi chuỗi tiếng Việt UNVERIFIED; R không đạt |
+| RPT-01 | I,S | R chưa đạt: các hàng R bị BLOCKED ở cổng dữ liệu thật khi đóng Phase 15 |
+| RPT-02 | I,S | — |
+| RPT-03 | I,S | R chưa đạt: các hàng R bị BLOCKED ở cổng dữ liệu thật khi đóng Phase 15 |
+| EVV-01 | L | held-out estimate mô tả; tập test mở đúng một lần |
+| EVV-02 | L | kiểm tra attention là cờ cảnh báo, không phải cổng |
+| EVV-03 | L | báo cáo mô hình sinh từ JSON; so sánh chỉ mô tả |
+| EVR-01 | I | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); truy hồi R1/R2/R3 chấm trên nhãn AI/script |
+| EVR-02 | I | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); kappa của người BLOCKED |
+| EVR-03 | I | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); cổng escape chưa được chứng minh |
+| EVR-04 | I | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ kiểm toán provenance ở mức dev |
+| EVR-05 | I,S | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ công cụ, không có số đo hệ thống nào |
+| EVR-06 | I,S | chiến dịch held-out 17-41..17-48 bị hoãn ngày 2026-10-28; chỉ có bằng chứng dev; nhãn dev do AI/script tạo (ADR-64); chỉ công cụ, không có báo cáo nào được công bố |
+| DOC-01 | I | ĐANG MỞ, chưa đóng: mức hiện tại là các phần script đã triển khai (bootstrap, run_demo, ràng buộc phiên bản, doctor); kế hoạch 18-01 đóng yêu cầu ở mức I; R không được tuyên bố (profiling, sửa hiệu năng và tái lập bằng script bị hoãn); mức cuối cùng được đặt ở 18-32 (final level set in 18-32) |
+| DOC-02 | I | đang thực hiện: README, AGENTS, PLAN, TODO đã cập nhật; final level set in 18-32 |
+| DOC-03 | I | đang thực hiện: mục 12 và 15 do 18-32 viết, U-9 chưa xem; final level set in 18-32 |
+| DOC-04 | I | đang thực hiện: ràng buộc, đóng băng bản phát hành; cổng ruff không chặn; số kiểm thử do 18-32 ghi; final level set in 18-32 |
 
 ## Phụ lục C — ADR và artefact
 
-_(Danh mục ADR và artefact được kế hoạch 18-34 viết.)_
+### C.1 Nhật ký ADR
+
+Các quyết định kiến trúc nằm trong `docs/DECISIONS.md` (ADR-1 đến ADR-72, liên tục và không trùng). Hai ADR do kế hoạch 18-26 thêm cho v1: **ADR-A là ADR-71** (đích đóng gói và triển khai v1) và **ADR-B là ADR-72** (chính sách thay đổi sau đánh giá, tức đóng băng bản phát hành). Tiêu đề dưới đây giữ nguyên bản tiếng Anh của nhật ký.
+
+| ADR | Tiêu đề |
+|-----|---------|
+| ADR-1 | Opaque slide_id (no filesystem path in API) |
+| ADR-2 | Bounded LRU with per-slide locks |
+| ADR-3 | tile_size=254, overlap=1 |
+| ADR-4 | limit_bounds=False |
+| ADR-5 | Sync endpoints (FastAPI threadpool) |
+| ADR-6 | Synthetic pyramidal TIFF for testing |
+| ADR-7 | OpenSeadragon canvas drawer (not img) |
+| ADR-8 | Flexbox layout (not CSS grid) |
+| ADR-9 | Vendored OSD nav images (no CDN) |
+| ADR-10 | Shared Python AI package in `src/ai/` |
+| ADR-11 | Separate experiment code in `experiments/` |
+| ADR-12 | On-demand SVS reading (never full-res in memory) |
+| ADR-13 | AI worker manages own OpenSlide resources |
+| ADR-14 | HSV + Otsu tissue detection on thumbnails |
+| ADR-15 | Resolution-aware patch extraction (target_mpp / native_level) |
+| ADR-16 | HDF5 + JSON persistence for patch coordinates |
+| ADR-17 | Extend `wsi_ai`; the API process never imports PyTorch |
+| ADR-18 | ImageNet ResNet-50 (truncated) as the engineering baseline encoder |
+| ADR-19 | Feature cache identity and integrity |
+| ADR-20 | ABMIL baseline with exact chunked inference |
+| ADR-21 | Local worker processes + SQLite job store |
+| ADR-22 | Trusted checkpoint registry and safe loading |
+| ADR-23 | Explicit task and label contracts; patient-grouped splits |
+| ADR-24 | Deterministic inference IDs; honest unavailable states |
+| ADR-25 | Assistant workloads are lane-scheduled worker jobs |
+| ADR-26 | Repository data boundary and benchmark JSON policy |
+| ADR-27 | MPP tolerance and explicit patch-count limits |
+| ADR-28 | Ollama as an external, digest-pinned runtime |
+| ADR-29 | LLM runtime go/fallback (SPK-01) |
+| ADR-30 | Retrieval runtime (SPK-02) |
+| ADR-31 | Vision, data and report toolchain go/fallback (SPK-03..05) |
+| ADR-32 | Checkpoint contract 1.1, model factory and extraction-grouped multi-part bags |
+| ADR-33 | Repeated site/patient CV, content-keyed test lock, run manifest and pre-registration |
+| ADR-34 | GPU arbitration and repo-rooted paths |
+| ADR-35 | TCGA-NSCLC cohort: GDC-metadata labels, institution sites, within-site balanced hash-rank draw, site-disjoint test + site-preserved fold column, magnification policy, own resumable downloader |
+| ADR-36 | Site-preserved 5×3 CV runner: frozen `cv_split_v1.json` (repeat 0 from the CSV fold column, repeats 1–2 generated), frozen inner splits, per-slide pinned extraction, locked test policy, V0 lr pilot recorded as protocol amendment v2 |
+| ADR-37 | Pooled-OOF temperature scaling in checkpoint 1.1; calibrated probabilities as optional `result.json` fields read through `model_confidence()`, without a pipeline-version bump; `model-card/1.0` at registration bound to the weights sha |
+| ADR-38 | Protocol v3 refit rule — fixed E epochs (lower median of the variant's CV-unit best epochs), constant shared lr, final weights — and a chance-level guard before registration; TrainingConfig.restore_best as the recorded XR-03 exception |
+| ADR-39 | Dual-path frozen encoders: IN-22k matched ConvNeXtV2-T/Swin-T via timm, explicit licence acceptance, GPU 224 resize, read-once multi-encoder extraction |
+| ADR-40 | Inference pipeline 1.1.0: composite bag key, class contributions, stored logits — the single pipeline-version bump of v1.0 |
+| ADR-41 | dual_path_abmil: AGDPF-Net adapted to WSI MIL |
+| ADR-42 | Table-5 ablation protocol: identical frozen folds, corrected repeated-CV t-test + Holm, labelled paper-style column, refit set of registered checkpoints frozen for Phase 16 by (model_id, weights_sha256), deployment by pre-registration |
+| ADR-43 | Server-rendered 1 px/cell heatmap PNG drawn into the overlay canvas; keyed DOM overlays; `update-viewport` redraw with `current = true`; why `max-age=3600` on images is safe |
+| ADR-44 | Safety texts v0 behind a backend-owned route and an in-house typed i18n; the scope text comes from the safety texts, not from the model card; Vietnamese stays UNVERIFIED until reviewed |
+| ADR-45 | Attention sanity-check protocol, "association, not localisation" wording on every heatmap surface, and no confidence bands without model-card thresholds |
+| ADR-46 | In-house EN/VI safety engine plus pre-LLM router over guardrail frameworks |
+| ADR-47 | Grounded-only input, code-owned blocks, decoding-enforced cite enum, answer/1.0 |
+| ADR-48 | Append-only audit DB with local-only raw plus replay parity |
+| ADR-49 | Knowledge registry — governance, lock file, guards and fixture prefixes |
+| ADR-50 | Normalisation — section rules, three-layer dosage drop and quarantine |
+| ADR-51 | Sectioned chunker and chunk payload, with the D-03 deviations |
+| ADR-52 | Curated evidence-quoted KG with alias-collision compile |
+| ADR-53 | Immutable RAG index — two-level identity, staged validation vs strict public opener, single exception owner, activation, Ollama embedder pin |
+| ADR-54 | Deterministic GraphRAG retrieval — qf-1.0.0, KG expansion, weighted RRF k=60, facet-first budget, backed facts, EvidencePack-only contract |
+| ADR-55 | Qdrant `:memory:` hydration for GraphRAG retrieval (amends ADR-53) |
+| ADR-56 | Gold set v1 — span nuggets, sample/sample/choice seed 1337, pre-tuning freeze, ai_assisted label |
+| ADR-57 | Single held-out unlock with a frozen access set (frozen V0–V5 per R-29, auxiliary fold/seed models, derived recipes), an idempotent lock, versioned reruns and CPU evaluation through the app predictor |
+| ADR-58 | Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys in every output |
+| ADR-59 | AI Screening Support Report — WeasyPrint 70 in a torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_` |
+| ADR-60 | Answers render as text nodes plus registry-derived citation chips; web/PDF shared texts come from backend YAML |
+| ADR-61 | Vietnamese wording review gate with a hash-bound record (R-21, Q-F) |
+| ADR-62 | Generation-side prompt/repair tuning for the EN R-DX-01 live finding (prompts-1.1.0, fingerprint-only ruleset revision) |
+| ADR-63 | Use the traversal graph for KG provenance validation |
+| ADR-64 | Label provenance is declared, not inferred; three dev label sets are AI/script-made (Phase 17) |
+| ADR-65 | In-house evaluation harness, no RAGAS, DeepEval or TruLens; one joint test-lock subject per lock (Phase 17) |
+| ADR-66 | Evaluator runtime: pinned mDeBERTa in an isolated env, Selene secondary, the kappa headline rule (Phase 17) |
+| ADR-67 | Retrieval tuning keeps the defaults and bge-m3; the ADR-63 rcfg change accepted at the joint freeze (Phase 17) |
+| ADR-68 | No SSE streaming in v1; the V2-04 gate is unmet (Phase 17) |
+| ADR-69 | Poisoned-fixture isolation for the R3-P safety condition (Phase 17) |
+| ADR-70 | R-CITE-04 stays log-only in v1 (Phase 17) |
+| ADR-71 | v1 packaging and deployment target |
+| ADR-72 | Post-evaluation change policy (release freeze) |
+
+### C.2 Artefact
+
+| Nhóm | Artefact |
+|------|----------|
+| Báo cáo này và nguồn số liệu | `docs/v1-report.md`; `experiments/benchmarks/v1_report_sources.json` (ảnh chụp `report-sources/1` của các nguồn git-ignored, chỉ có tên logic và sha256); `experiments/check_report_sources.py` (kiểm tra `snapshot` và `check --verify-origins`); `src/ai/wsi_ai/evaluation/report_sources.py` |
+| Đóng băng bản phát hành | `experiments/configs/release_v1.yaml` (cây tệp đóng băng, vai trò slide demo; ADR-72); `python -m wsi_ai.release check` |
+| Cấu hình giao thức | `experiments/configs/eval_protocol.yaml`, `heldout_eval.yaml`, `ablation_table5.yaml`, `tcga_nsclc_luad_lusc.yaml`, `tcga_nsclc_shared_hparams.yaml`, `eval_rag_v1.yaml`, `eval_protocol_rag.yaml`, `paper_reference_values.yaml` (giá trị bài báo, `comparable: false`) |
+| Benchmark đã commit (mức trung thực ở đầu tệp) | `experiments/benchmarks/demo_smoke_v1.json`, `assistant_arbitration_live_unload.json`, `gpu_lease_live.json`, `llm_runtime.json`, `heatmap_frame_time.json`, `retrieval_real_smoke.json`; các tệp `heatmap_overhead.json` và `report_render.json` tồn tại nhưng mức trung thực nằm theo từng mục nên không được dẫn số (mục 11) |
+| Kết quả chạy git-ignored dẫn qua ảnh chụp | lần chạy held-out Phase 16 (`phase16_heldout_metrics`, `phase16_heldout_calibration`, `phase16_heldout_comparisons`), thống kê ablation Phase 9 (`phase9_table5`, `phase9_comparisons`), bản ghi chuẩn bị đặc trưng Phase 7 (`phase7_features_manifest`); các tên logic này nằm trong `ORIGIN_ARTIFACTS` |
+| Tài liệu | `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/DEV_GUIDE.md`, `docs/PLAN.md`, `docs/TODO.md`, `docs/PDF-REPORT.md`, `docs/dataset-tcga-nsclc.md`, `docs/vision-heldout-report.md`, `docs/phase17-dev-summary.md`, `docs/phase11-report.md`, `docs/corpus/corpus_report_2026.10.0.md`, các báo cáo phase `docs/phase1-viewer.md`, `docs/phase2-report.md`, `docs/phase3-report.md`, `docs/phase4-report.md`, `docs/phase7-report.md`, `docs/phase8-report.md` |
+| Bài báo tham chiếu | `docs/s44163-026-01492-w.pdf` (CC BY-NC-ND 4.0, phân phối lại nguyên văn phi thương mại kèm ghi nguồn) |
+| Script vận hành | `scripts/bootstrap.sh`, `scripts/run_demo.sh`, `src/backend/scripts/demo_smoke.py`, `src/backend/scripts/doctor.py`, `src/backend/scripts/freeze_constraints.py` |
 
 ## Lời cảm ơn và giấy phép
 
