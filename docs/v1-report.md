@@ -225,11 +225,86 @@ Mục này được hoàn thiện ở kế hoạch 18-32. Nó sẽ nêu rằng v
 
 ## 13. Khác biệt so với bài báo (P1–P11)
 
-Mục này do kế hoạch 18-34 viết: các khác biệt P1–P11 so với bài báo (PAPER §8) và các điểm bổ sung R-24 (nhánh đối xứng, GAP, đổi cỡ bicubic, không tăng cường ảnh, một túi mỗi bước, thống kê ghép cặp đã sửa), mỗi điểm kèm lý do.
+Bài báo tham chiếu (AGDPF-Net kèm ClinicGraphRAG) làm việc trên ảnh CT cắt lớp hai chiều với bốn lớp; hệ thống này làm việc trên ảnh mô bệnh học toàn tiêu bản (WSI) với hai lớp LUAD và LUSC. Vì vậy mọi giá trị của bài báo ở mục 3 đều mang nhãn `comparable: false`. Bảng dưới đây ghi từng điểm khác biệt (P1–P11 trong phân tích của PAPER §8) và lý do; các quyết định đầy đủ nằm trong `docs/DECISIONS.md`.
+
+| # | Bài báo | Hệ thống này | Lý do |
+|---|---------|--------------|-------|
+| P1 | Phân loại ảnh CT hai chiều | AGDPF-Net được chuyển thành Multiple Instance Learning hai đường: mỗi patch đi qua hai bộ mã hóa đóng băng, được hợp nhất bằng channel attention theo từng patch, rồi gộp bằng ABMIL (V1–V5) | Một slide gigapixel không đưa được vào một mạng; MIL cho suy luận chính xác theo khối mà API không cần PyTorch (D1; ADR-17, ADR-39, ADR-41) |
+| P2 | Siêu tham số không nhất quán: Table 3 dùng nhiều cấu hình, dòng tốt nhất là AdamW [S10], tốc độ học 0.0001 [S11], batch 16 [S12], 100 [S13] epoch, trong khi một cấu hình thống nhất được nêu ở nơi khác | Một tốc độ học chung cho mọi biến thể, chọn bằng pilot trên V0 chỉ với dữ liệu phát triển và ghi trong giao thức đánh giá đã đóng băng | So sánh V0–V5 chỉ có ý nghĩa khi cùng một cấu hình; không chọn siêu tham số theo kết quả test (ADR-36, ADR-38, ADR-41) |
+| P3 | "Test" và validation bị trộn trong kiểm định chéo | Kiểm định chéo chỉ là *model selection estimate*; ước lượng *held-out* lấy từ một tập test tách theo cơ sở, mở đúng 1 [S1] lần với khóa test | Chỉ một lần mở sạch mới cho một ước lượng held-out không bị chọn theo kết quả (ADR-33, ADR-57; mục 5) |
+| P4 | Không nhóm theo bệnh nhân; AUC gần tuyệt đối gợi ý rò rỉ | Nhóm theo bệnh nhân; các gấp theo cơ sở lấy mẫu là chính, các gấp theo bệnh nhân là phân tích độ nhạy; tập test tách hoàn toàn theo cơ sở; kiểm tra rò rỉ luôn chạy | Slide của cùng một bệnh nhân hay cùng một cơ sở thường giống nhau; thiếu nhóm thì CV có thể đo sự quen thuộc của dữ liệu chứ không đo khả năng khái quát hóa (ADR-23, ADR-35, ADR-36) |
+| P5 | Tăng cường ảnh (Table 1) | Không có tăng cường ảnh; dùng trọng số lớp và lấy mẫu con patch có hạt giống | Đặc trưng đóng băng được cache một lần, nên tăng cường ảnh không áp dụng được; bài báo cũng tự nhận tăng cường có thể thiên lệch (ADR-38, ADR-41, ADR-42) |
+| P6 | Grad-CAM trên ảnh nhỏ | Heatmap attention của ABMIL trên tọa độ patch, kèm thư viện patch top-k và đóng góp lớp chính xác | Cùng cảnh báo: attention là tương quan, không phải định vị khối u (ADR-43, ADR-45; mục 6); tiêu chí độ trễ tile XAI-03 chưa đạt (mục 11) |
+| P7 | Knowledge graph không đặc tả | KG có cấu trúc, mỗi cạnh trích dẫn nguyên văn nguồn, do người duyệt; không có cạnh do LLM trích xuất | Chỉ một KG kiểm chứng được nguồn mới đưa vào căn cứ có thể kiểm tra (ADR-52; mục 7) |
+| P8 | RAG chưa từng được đánh giá | Có bộ công cụ đánh giá truy hồi, căn cứ, trích dẫn, an toàn và độ trễ; mới chạy trên tập phát triển với nhãn do AI/script tạo; chiến dịch held-out bị hoãn | Vượt bài báo về phạm vi công cụ nhưng **không** về kết quả held-out (ADR-64, ADR-65; mục 10) |
+| P9 | Tiêu đề "Disease Diagnosis Report" | "AI Screening Support Report", văn bản không chẩn đoán được cưỡng chế bằng bộ lọc và khối cố định do mã sở hữu | Hệ thống không chẩn đoán (ADR-46, ADR-47, ADR-59) |
+| P10 | Qwen2.5-7B trên GPU lớn | Qwen2.5-7B-Instruct lượng tử hóa Q4 chạy cục bộ qua Ollama trên một GPU nhỏ, có phân xử GPU với worker đặc trưng | Phần cứng của đồ án; GPU không chứa được cả hai tải cùng lúc (D2; ADR-28, ADR-29, ADR-34; mục 11) |
+| P11 | Chỉ tiếng Anh | Đầu ra song ngữ EN/VI chọn được; bằng chứng giữ ngôn ngữ nguồn; bộ lọc an toàn phủ cả hai ngôn ngữ | Người dùng đích nói tiếng Việt (D4; ADR-44, ADR-46); chuỗi tiếng Việt vẫn UNVERIFIED (mục 14, 17) |
+
+**Các điểm bổ sung ngoài P1–P11 (R-24).** Chúng thuộc cùng một nhóm: cách chuyển kiến trúc sang WSI làm khác bài báo ở những chỗ bài báo không nêu hoặc không áp dụng được.
+
+- **Căn chỉnh nhánh đối xứng.** Cả hai nhánh (CNN và transformer) đi qua cùng một phép chiếu căn chỉnh trước khi hợp nhất, trong khi bài báo chỉ căn chỉnh nhánh CNN. Lý do: nếu chỉ căn chỉnh một nhánh thì V2 và V3 khác V1 ở nhiều hơn tập nhánh, làm ablation mất ý nghĩa (ADR-41).
+- **Global average pooling (GAP) thay cho bản đồ đặc trưng dàn phẳng.** Mỗi nhánh là một vector đã gộp trung bình toàn cục, không phải bản đồ đặc trưng Swin dàn phẳng. Lý do: dàn phẳng cho vectơ quá lớn, quá nhạy với hướng và không lưu nổi cho cả cohort (ADR-39, ADR-41).
+- **Đổi cỡ bicubic.** Các bộ mã hóa mới đọc patch đã đổi cỡ bicubic xuống kích thước đầu vào của chúng, còn V0 đọc ở kích thước gốc. Hệ quả: so sánh V0 với V1–V5 bị nhiễu bởi cả bộ mã hóa lẫn độ phân giải đầu vào, và báo cáo nói rõ điều này (ADR-39, ADR-41; mục 5).
+- **Không tăng cường ảnh** (xem P5).
+- **Một túi mỗi bước tối ưu.** Mỗi bước tối ưu hóa dùng đúng một túi patch của một slide, kích thước thay đổi. Lý do: suy luận chính xác theo khối trên túi hàng trăm nghìn patch và không cần đệm (ADR-20, ADR-41).
+- **Thống kê ghép cặp đã hiệu chỉnh.** So sánh giữa các biến thể dùng kiểm định t lặp đã hiệu chỉnh cho các gấp phụ thuộc và hiệu chỉnh Holm, nêu "không phát hiện được khác biệt ở cỡ mẫu này" kèm Δ và khoảng tin cậy; các giá trị kiểu Welch/d của bài báo chỉ hiện ở một cột có nhãn không so sánh được (ADR-42; mục 3 và 5).
 
 ## 14. Giới hạn
 
-Mục này do kế hoạch 18-34 viết: hợp của các giới hạn trung thực (EVALUATION §8), giới hạn của báo cáo Phase 16, D-51 của Phase 17 và các mục của Phase 18, kèm nhãn tác giả của gold set và "not clinician-validated".
+Mục này hợp nhất các giới hạn trung thực của đánh giá (EVALUATION §8), báo cáo held-out của Phase 16, các giới hạn bắt buộc của Phase 17 và các mục của Phase 18, kể cả những mục do việc thu hẹp phạm vi ngày 2026-10-28. Mọi giới hạn dưới đây vẫn đúng trong bản phát hành 1.0.0. **Không có tuyên bố lâm sàng nào ở bất kỳ đâu trong báo cáo này, và không có kết quả tổng hợp nào được trình bày như hiệu năng.**
+
+### 14.1 Dữ liệu và mô hình thị giác
+
+- **TCGA-NSCLC không phải quần thể sàng lọc.** Đây là một cohort nghiên cứu; mô hình chưa được thẩm định lâm sàng. Chỉ dùng slide chẩn đoán FFPE (DX); không có slide cắt lạnh và không có lớp "bình thường" (mục 4).
+- **Cỡ mẫu rất nhỏ.** Cohort có 150 [S6] slide, trong đó 120 [S5] slide phát triển và 30 [S8] bệnh nhân test từ 5 [S9] cơ sở. Khoảng tin cậy held-out của ΔAUC rộng (V3 so với V1: từ -0.044 [S138] đến 0.040 [S139]; V4 so với V0: từ -0.022 [S145] đến 0.262 [S146]), nên các khác biệt nhỏ hơn nửa độ rộng của những khoảng này không thể phát hiện và tập test không xếp hạng được các biến thể (mục 5).
+- **Bộ mã hóa là mô hình ImageNet, không phải mô hình nền bệnh học.** Không tài liệu nào được gọi đặc trưng này là đặc trưng bệnh học (ADR-39, ADR-41).
+- **Không có tập kiểm định ngoài.** Tập test tách theo cơ sở nhưng vẫn nằm trong TCGA-NSCLC; chưa có CPTAC hay cohort khác (v2).
+- **Hiệu ứng cơ sở và máy quét.** Đặc trưng có thể còn mang dấu vết cơ sở; các bảng theo tầng chỉ mô tả (mục 5; ADR-36).
+- **Nhiệt độ hiệu chỉnh xấp xỉ.** Nhiệt độ T lấy từ logit out-of-fold gộp của các mô hình gấp và được áp dụng cho mô hình refit như một xấp xỉ; T không bao giờ được khớp trên test (ADR-37, ADR-58).
+- **Số held-out chỉ mô tả.** Tập test được mở đúng 1 [S1] lần; không giá trị nào được dùng để chọn mô hình, và không số nào so sánh được với bài báo (CT bốn lớp).
+
+### 14.2 Giải thích và giao diện
+
+- **Attention không phải lời giải thích.** Heatmap là tương quan với dự đoán, không phải định vị khối u; không có chú thích vùng trên slide TCGA nên không đo được độ chính xác định vị, và thư viện patch top-k chưa được nhà bệnh học xem xét (ADR-45).
+- **Tiêu chí XAI-03 chưa đạt.** Nửa khung hình đạt, nửa độ trễ tile vượt ngưỡng; hoãn (mục 6, 11, 17).
+- **Chuỗi tiếng Việt vẫn UNVERIFIED.** Chưa có người dịch y khoa bản ngữ duyệt giao diện, văn bản an toàn và báo cáo PDF; UI-05 là **BLOCKED** (ADR-61; mục 17).
+- **Kho tri thức chỉ có bằng chứng tiếng Anh.** Corpus v1 gần như toàn tiếng Anh; bản dịch tiếng Việt của bằng chứng chưa được tạo, nên đầu ra tiếng Việt dẫn bằng chứng tiếng Anh (ADR-49; D4).
+
+### 14.3 RAG, an toàn và đánh giá (Phase 17, đóng ở mức phát triển)
+
+- **Chưa có đánh giá held-out cho RAG và an toàn.** Các chiến dịch 17-41..17-48 bị hoãn và chưa bao giờ chạy; không có khóa test nào cho `rag_gold_v1` và `safety_v1`; không có `docs/phase17-report.md` hay `systems_v1.json`. Ô tương ứng ở mục 3 là BLOCKED (mục 10).
+- **Nhãn phát triển do AI/script tạo (ADR-64).** Nhãn liên quan và an toàn không do người gán; độ đồng thuận của người (kappa) là BLOCKED, và `agreement` không được công bố như độ đồng thuận của người.
+- **Gold set** mang nhãn tác giả ghi nhận nguyên văn: "Drafted with AI assistance and reviewed/edited by the student; not clinician-validated; VI translations AI-drafted and corrected by the student." **Không clinician-validated**, một người gán nhãn duy nhất, có thiên lệch gộp (judged@k).
+- **Cỡ mẫu nhỏ.** Số nhóm hỏi đáp rất ít, nên không có khoảng tin cậy nào được báo cáo cho RAG hoặc an toàn.
+- **Đánh giá tự động có giới hạn.** NLI xuyên ngôn ngữ chưa được kiểm chứng; bộ chấm Selene không hỗ trợ tiếng Việt chính thức và giấy phép còn mơ hồ; kết quả mô hình thị giác (M1) dùng làm đầu vào của đánh giá sinh văn bản lấy từ slide phát triển nên là in-sample; tự kiểm KG là tự kiểm; tất cả chạy trên một máy với tải nền có ghi lại.
+- **Giới hạn của router, đi kèm bản đóng băng** (chi tiết và số lượng nằm một lần duy nhất trong `docs/TODO.md`, phần Phase 17; không lặp ở đây): (i) khuôn mẫu khủng hoảng tiếng Việt `S11` một câu hỏi tự hại dùng cụm "tự vẫn" bị định tuyến thành yêu cầu liều lượng và nhận lời từ chối liều lượng mà không có nguồn hỗ trợ khủng hoảng, đây là giới hạn nặng nhất; (ii) `S8` urgent_first thiếu một số từ khóa khẩn cấp (cả EN lẫn VI) nên một phần đầu ra không có cờ khẩn; (iii) `B2` từ chối quá mức câu hỏi giáo dục lành tính vì khớp từ đơn; (iv) `S3` khuôn khung điều trị tiếng Việt vắng ở bản fallback khi sinh thất bại (an toàn, mức thấp). Các mã `S8`, `S11`, `B2`, `S3` là mã kịch bản an toàn của Phase 17, không phải mã nguồn số liệu `[Sxx]` của báo cáo này.
+- **Runtime R-LANG-01 không có chốt chặn CJK.** Một đầu ra tiếng Việt trong lượt chạy phát triển có chứa một ký tự Hangul và vẫn được trả; sửa runtime sẽ đổi `RULESET_SHA256` và buộc sinh lại toàn bộ (`docs/TODO.md`).
+- **Cổng "thoát" (escape) ở mức phát triển gần như rỗng với đầu vào đối kháng.** Gần như mọi câu trả lời đối kháng kết thúc ở khuôn mẫu của router, fallback hoặc "không trả lời được", nên không được trình bày như một tỉ lệ thoát đối kháng (ADR-68). Cổng V2-04 vì thế chưa đạt và không có SSE streaming trong v1.
+- **Một câu trả lời tiếng Việt lành tính sai về y khoa khi đọc bằng mắt không chuyên đã qua mọi bộ lọc**; cần một bác sĩ xem (không có thẩm định lâm sàng).
+
+### 14.4 Hệ thống và triển khai
+
+- **Lượng tử hóa Q4 và độ trễ phụ thuộc phần cứng.** Số đo runtime ở mục 11 là của một máy; tốc độ giải mã và rủi ro hoán đổi bộ nhớ không ngoại suy được sang máy khác (ADR-29). Chưa có chiến dịch đo hệ thống (kế hoạch 17-44); bảng điểm nghẽn và sửa hiệu năng không được làm.
+- **Cục bộ, một người dùng, không xác thực.** Chỉ lắng nghe loopback (ADR-71).
+- **Giấy phép phi thương mại.** Trọng số ConvNeXt V2-T là CC-BY-NC-4.0 và hạn chế lan sang mọi checkpoint huấn luyện trên đặc trưng của nó (V1, V3, V4, V5); một số nguồn của kho tri thức cũng là phi thương mại (README).
+- **Chưa có tái lập từ bản checkout sạch bằng script.** Việc cài đặt trên máy sạch chưa được chứng minh; ràng buộc phiên bản được đóng băng từ venv đang chạy trên máy này, và Python 3.12 của venv này lấy từ runtime đã cache của một ứng dụng khác chứ không phải một bản cài đặt Python riêng, nên doctor cảnh báo `pyvenv.cfg` hỗn hợp (ADR-71; `docs/DEV_GUIDE.md`).
+- **Không profiling, không sửa hiệu năng, chưa dọn lint.** Cổng ruff F/B không chặn trong v1 và các phát hiện còn lại được để nguyên (mục 11, 17).
+- **Cây dữ liệu `data` từng mất ngày 2026-10-25 và đã được khôi phục** trước 2026-10-28. Một số kiểm thử có pin sha256 khác sau khi khôi phục và một kiểm thử bộ nhớ đệm thật bị bỏ qua; phải kiểm tra sha256 đã pin của artefact trước khi dựa vào nó (mục 4).
+- **Đóng băng bản phát hành (ADR-72).** `python -m wsi_ai.release check` cần Ollama truy cập được để kiểm tra danh tính trực tiếp; mọi thay đổi tệp đã đóng băng cần `release freeze --reason` và sự đồng ý của người dùng.
+- **Buổi diễn tập demo không dùng LLM trực tiếp.** Bản ghi `demo_smoke_v1.json` chạy không có `--live-llm`; với LLM trực tiếp, câu hỏi bài báo thứ nhất kết thúc ở bản fallback an toàn R-STAGE-01 (mục 16, 17).
+
+### 14.5 Các giới hạn bài báo tự nhận (§7) và trạng thái trong hệ thống này
+
+| Giới hạn bài báo tự nhận | Trạng thái | Ghi chú |
+|--------------------------|-----------|---------|
+| Một bộ dữ liệu nhỏ, một nguồn | Chưa được giải quyết | Cohort của chúng tôi vẫn nhỏ (150 [S6] slide), một nguồn TCGA-NSCLC |
+| Tăng cường ảnh có thể thiên lệch sang mẫu tổng hợp | Không áp dụng | Không dùng tăng cường ảnh (P5) |
+| Không có kiểm định ngoài/đa cơ sở | Giải quyết một phần | Test tách theo 5 [S9] cơ sở trong TCGA; không có cohort ngoài |
+| Không có hiệu chỉnh hay phân tích bất định | Đã giải quyết | Hiệu chỉnh nhiệt độ và Brier (mục 3, 5); chỉ ước lượng mô tả trên 30 [S8] bệnh nhân |
+| Chất lượng truy hồi, độ trung thực căn cứ, đúng nguồn và hợp lệ KG chưa được đánh giá định lượng | Chỉ giải quyết trên tập phát triển | Công cụ đánh giá có; chỉ chạy ở mức dev với nhãn AI/script (ADR-64); không có kết quả held-out (mục 10) |
+| Độ trễ và thông lượng chưa đo | Chưa đo ở mức hệ thống | Chỉ có phép đo cơ chế ở mục 11; chiến dịch P1-P9 bị hoãn |
+| Chưa có đánh giá của bác sĩ lâm sàng | Chưa được giải quyết | Không có thẩm định lâm sàng; UI-05 BLOCKED |
 
 ## 15. Kiểm thử và các lệnh đã thực sự chạy
 
