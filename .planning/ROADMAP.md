@@ -140,7 +140,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (closed dev-only 2026-10-29: 40/48 plans; Waves 1-13 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); verification pending)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (executed: 28/38 plans; Waves 1-16 done 2026-10-22/23/29; 9 deferred 2026-10-28; verification gaps_found 2026-10-29, gap plans 18-35..18-37 done, 18-38 next)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (executed: 29/38 plans; Waves 1-16 done 2026-10-22/23/29; 9 deferred 2026-10-28; verification gaps_found 2026-10-29, gap plans 18-35..18-38 done 2026-10-29/30, re-verification next)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -1099,7 +1099,7 @@ Plans:
   documented manual clean setup (DEV_GUIDE section 14: bootstrap.sh → doctor → run_demo.sh) at I; the scripted
   clean-checkout reproduction (R), the profiling and performance fixes and the lint clean-up are DEFERRED, and the ruff
   gate is recorded non-gating. DOC-01 closes at I.*
-**Plans**: 28/38 plans executed (4 gap-closure plans 18-35..18-38 added 2026-10-29); 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
+**Plans**: 29/38 plans executed (4 gap-closure plans 18-35..18-38 added 2026-10-29); 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
 
 Plans:
 **Wave 1**
@@ -1192,7 +1192,7 @@ Gap closure (18-VERIFICATION.md gaps_found 2026-10-29: DOC-04 experiments split-
 - [x] 18-35-PLAN.md — split-pin tests resolved through the c5cb694 re-derivation proof (no frozen file touched), negative cases, ADR-73 (wave 1)
 - [x] 18-36-PLAN.md — CR-01: run_demo.sh live test_mode guard via demo_smoke.py guard, test-first; DEV_GUIDE and ADR-71 wording (wave 2)
 - [x] 18-37-PLAN.md — re-record experiments and backend counts, markers, README/TODO/AGENTS/DEV_GUIDE and report DOC-04 rows (wave 3)
-- [ ] 18-38-PLAN.md — final collect_test_counts --check on the clean final commit, release check, report checker, docs tests (wave 4)
+- [x] 18-38-PLAN.md — final collect_test_counts --check on the clean final commit, release check, report checker, docs tests (wave 4)
 
 ## Progress
 
@@ -1218,4 +1218,4 @@ Gap closure (18-VERIFICATION.md gaps_found 2026-10-29: DOC-04 experiments split-
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
-| 18. Hardening, packaging & final docs | v1.0 | 28/38 | Gap closure in progress (Waves 4-16 done; verification gaps_found; 18-35..18-37 done 2026-10-29/30, 18-38 next; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
+| 18. Hardening, packaging & final docs | v1.0 | 29/38 | Gap closure done (Waves 4-16 done; gap plans 18-35..18-38 done 2026-10-29/30; re-verification next; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
