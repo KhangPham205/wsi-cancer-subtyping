@@ -1,6 +1,8 @@
 # AGENTS.md — AI Coding Entry Point
 
-> **Reading order:** this file → `docs/TODO.md` → task-specific docs.
+> **Reading order:** this file → `docs/TODO.md` (its "v1.0 status" section first) → task-specific docs.
+> The project-level account of what v1.0 shipped, at which honesty level, is the final report `docs/v1-report.md`
+> (written by plan 18-34; it does not exist yet, so until then read "v1.0 status" in `docs/TODO.md`).
 > For milestone v1.0 work, also read `.planning/STATE.md` → `.planning/ROADMAP.md`, then
 > `.planning/phases/<NN-*>/<NN>-CONTEXT.md` for the phase in hand.
 > Verify code before modifying; docs are navigation aids, not proof.
@@ -45,7 +47,7 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    the dev relevance and safety labels are AI/script-made (ADR-64), not human or clinician-validated, so every number is a dev decision
    metric; retrieval defaults and bge-m3 kept, four router limitations and a CJK guard gap ship (`docs/TODO.md`, "Phase 17"); the NLI
    evaluator runs in the isolated `experiments/.venv-eval` (`docs/DEV_GUIDE.md`); EVR-01..EVR-06 stay open at no level above
-   IMPLEMENTED; the eval-env NLI tests (7) and the `-m ollama` live Selene test (1) pass; no systems number and no `docs/phase17-report.md` exist; dev aggregates in `docs/phase17-dev-summary.md`; ADR-63..70;
+   IMPLEMENTED; the eval-env NLI tests and the `-m ollama` live Selene test pass; no systems number and no `docs/phase17-report.md` exist; dev aggregates in `docs/phase17-dev-summary.md`; ADR-63..70;
    Phase 13 (grounded generation and safety engine): I+S closed through 13-08 on FakeProvider plus fixture packs
    (providers, grounded_input/1, prompts plus cite-enum schema, sanitiser plus router with terminal path, rules_v1
    engine with repair plus fallback, v1 texts, answer/1.0 renderer, identity plus cache seam, audit plus replay,
@@ -60,7 +62,14 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 
    **Plan: `.planning/ROADMAP.md`** (GSD). State: `.planning/STATE.md`. Decisions:
    `.planning/research/SUMMARY.md`. Supersedes the old future Phases 4–5.
+19. Core model improvements and 20. dataset improvements: future work, not planned yet (add them with `/gsd-phase`; pointers in `docs/TODO.md`)
 v2. Data Management & Usability (future: upload, dataset management, history)
+
+**v1.0 status (2026-10-29).** The goal of v1.0 is an end-to-end course-project demo with honest documentation. Phase 18 was
+de-scoped on 2026-10-28 to that goal: the scripted clean-checkout reproduction, the profiling and performance fixes, the lint
+clean-up (the ruff gate is non-gating) and the `gold.py` decision are deferred, and so are the Phase 17 held-out campaigns
+17-41..17-48. Levels per requirement group, the open items and the deferred plans are in `docs/TODO.md` ("v1.0 status",
+"Deferred after the 2026-10-28 de-scope"); the honesty legend is in `README.md`. Nothing synthetic is described as performance.
 
 ## Tech stack (verified 2026-09-23)
 
@@ -68,7 +77,8 @@ v2. Data Management & Usability (future: upload, dataset management, history)
 |-------|-------|
 | Backend | FastAPI + OpenSlide + DeepZoom + Pydantic v2; SQLite job store; worker subprocesses |
 | Frontend | React 18 + TypeScript + Vite 5 + OpenSeadragon 4.1 |
-| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5; `[ml]` extra: PyTorch 2.14 + torchvision; `[rag-build]` extra: beautifulsoup4 + lxml + pypdf (Phase 11 normalisers) |
+| AI | `wsi_ai`: OpenCV/scikit-image/NumPy/HDF5/scipy (statistics); `[ml]` extra: PyTorch 2.14 + torchvision + timm + safetensors (workers only); `[rag]` extra: qdrant-client (`:memory:` hydration, lazy) + networkx (KG runtime, lazy); `httpx` for the Ollama and GDC clients; `[rag-build]` extra: beautifulsoup4 + lxml + pypdf (Phase 11 normalisers); `[report]` extra: WeasyPrint + Jinja2 (PDF report worker) |
+| LLM | Ollama on loopback: `qwen2.5:7b-instruct-q4_K_M` (generation) and `bge-m3:567m` (embeddings), digest-pinned; the app never pulls a model |
 | Tests | pytest (wsi_ai, backend, experiments), vitest, Playwright |
 | Runtime | Python ≥3.11,<3.15 · Node 18+ · libopenslide0 3.4.1 · optional CUDA GPU |
 
@@ -84,7 +94,7 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: --only NAME plus processed_dir in fixture.json)
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
-src/backend/tests/      869 passed, 13 skipped (real .svs and encoder weights absent), 3 live-deselected (`-m ollama`) (measured 2026-10-28/29 by 17-04 on the reference host, one suite at a time; its one failure, the stale `_MIRRORED_RETRIEVER_VERSION`, was fixed afterwards and the assistant tests re-run)
+src/backend/tests/      backend suite (counts: see "Development commands"); test_docs_consistency.py guards the docs, test_import_guard.py the API process imports
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -106,7 +116,7 @@ src/ai/wsi_ai/         Phase 10: visualization/ (heatmap, colormaps; torch-free)
                         sanitize/router, safety engine, texts, contract/render, identity/cache/audit, ADR-46..48)
                         reporting/ (Phase 15: snapshot/references/formatting/parity/paths API-safe; fonts/fetcher/assets/
                         renderer/render_weasy/job worker-only; templates/ plus vendored Noto fonts; pdf_checks CLI)
-src/ai/tests/           5502 passed, 15 skipped (real-data prerequisites absent), 0 failed, 14 live-deselected (`-m ollama`) (measured 2026-10-28/29 by 17-04 on the reference host, one suite at a time)
+src/ai/tests/           wsi_ai suite (counts: see "Development commands"); run it alone
 knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml, reviews/ (+ approvals/), glossary/,
                         firstparty/, kg/, CHANGELOG.md, README.md
                         queries/templates.yaml (Phase 12: query-templates/1.0, qf-1.0.0; sha pinned in
@@ -118,11 +128,10 @@ src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/
                         scripts/export-i18n.ts (VI packet catalogue export)
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
                         heatmap and gallery components), features/wsi-viewer/heatmapLayer.ts, components/Tabs.tsx
-src/frontend/tests/browser/  Playwright: global.setup.ts starts four backends (clean :8000/:4173, seeded :8001/:4174, llm-offline :8002/:4175, index-missing :8003/:4176); projects clean, seeded, llm-offline and index-missing (needs Node 20+: user-space at ~/.local/node20, `export PATH=~/.local/node20/bin:$PATH`; 33 passed on this host 2026-10-29 (Node 24), foreground run ~1.5 min)
-experiments/            prepare_features.py, train_mil.py, register_model.py, configs/, benchmarks/, spikes/, tests/,
-                        datasets/tcga_nsclc/ (cohort CLIs); 1117 passed, 2 skipped, 2 failed (the real-config pins `test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and `test_evaluate_test.py::test_real_heldout_plan_is_pinned`: the data/ tree was replaced, so the pinned split and plan shas differ; host reason, not code)
-                        (spike-constraints version drift: torch 2.14.1 / torchvision 0.29.1 installed vs 2.14.0 / 0.29.0 pinned, plus pydantic;
-                        measured 2026-10-24 on the track-B host after the origin/dev merge, 70 min)
+src/frontend/tests/browser/  Playwright: global.setup.ts starts four backends (clean :8000/:4173, seeded :8001/:4174, llm-offline :8002/:4175, index-missing :8003/:4176); projects clean, seeded, llm-offline and index-missing (needs Node 20+; counts: see "Development commands")
+experiments/            prepare_features.py, train_mil.py, register_model.py, configs/ (release_v1.yaml: the release freeze), benchmarks/,
+                        spikes/, tests/, eval_rag.py + eval_rag_cmds/ (Phase 17 harness), datasets/tcga_nsclc/ (cohort CLIs),
+                        requirements-eval.{in,lock} (the isolated evaluation environment); counts: see "Development commands"
                         Phase 15: benchmarks/benchmark_report_render.py (report_render.json, SYNTHETIC-TESTED rows),
                         i18n/vi_review_scope.yaml plus build_vi_review_packet.py (554-item VI packet)
                         Phase 7: freeze_cv_split.py, run_cv.py (+ --pilot-g, --record-pilot-g, --record-refit-rule),
@@ -134,10 +143,19 @@ experiments/            prepare_features.py, train_mil.py, register_model.py, co
                         human-approved Ollama + free GPU) + benchmarks/retrieval_real_smoke.json (committed
                         REAL-VERIFIED mechanics record, IDs/counts/hashes only)
 src/ai/wsi_ai/models/   dual_path.py (`dual_path_abmil`, V1-V5); evaluation/wording.py (small-n comparison wording)
-docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports
+src/ai/wsi_ai/          Phase 18 modules (all torch-free): release.py (release manifest, frozen-tree hash, `check`/`freeze` CLI, ADR-72),
+                        maintenance.py (`prune-tmp`, `du` over the data root), committed_json.py (the one write path of every committed
+                        JSON: schema key, leak scan before write, atomic publish), evaluation/report_sources.py (number provenance of
+                        the final report); runtime/paths.py is the one source of every data directory
+docs/                   PLAN, TODO, ARCHITECTURE, DECISIONS, DEV_GUIDE, phase reports (v1-report.md: written by 18-34)
                         corpus/corpus_report_2026.10.0.md (Phase 11 REAL-VERIFIED report, metadata and counts only)
-data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py);
-                        Phase 11: data/knowledge/{raw,staging,normalized}/, data/indexes/rag/ (idx_*/, .tmp-*, .lock-*, active.json)
+requirements/           constraints-linux-py312.txt (exact pins of the verified venv, generated by freeze_constraints.py, never hand-edited)
+scripts/                bootstrap.sh (venv + editable installs + doctor, installs packages only), run_demo.sh (runtime doctor, API and UI on loopback)
+src/backend/scripts/    doctor.py, collect_test_counts.py, demo_smoke.py, freeze_constraints.py, profile_api.py, perf_triage.py (plus the Phase 1-15 scripts above)
+experiments/datasets/   tcga_nsclc/ cohort CLIs (build_selection, probe_headers, download, qc_slides)
+data/ (local-only)      everything git-ignored except data/raw/README.txt (test_repo_hygiene.py); layout: raw/, processed/<slide_id>/,
+                        splits/, models/ (registry, encoders, evaluators), jobs/, assistant/ (assistant.sqlite3, audit.sqlite3),
+                        eval_locks/, logs/, knowledge/{raw,staging,normalized}/, indexes/rag/ (idx_*/, .tmp-*, .lock-*, active.json)
 ```
 
 ## Critical conventions
@@ -226,26 +244,77 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
   or committed record carries chunk text, quotes, question text, paths or internal ids — counts, `chunk_id`,
   `source_id`, statuses, reason codes and hashes only. Nothing synthetic is reported as retrieval quality;
   every gold mention cites the manifest `authorship_label`, never a hand-typed label.
-- **Every GPU consumer holds the lease** (`gpu_session`: lease, unload Ollama, headroom,
-  CUDA init); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
+- **Every GPU consumer holds the lease** (`gpu_session`: lease, then unload Ollama, then check headroom, then CUDA init, in
+  that order; R-02, R-26); each CLI family has its own exit table — Phase 5 CLIs exit 5 for
   `gpu_busy`, the knowledge and retrieval CLIs (Phases 11/12) exit 4 for `gpu_busy` /
   `gpu_lease_unavailable` / `llm_unavailable` and 5 for internal errors — so scripts
   must match on `error_code: "gpu_busy"`, never on the number; never a silent CPU
   fallback (user decision 2026-10-17, 11-01 row Q3).
 
+### v1.0 rules (Phase 18; the list is guarded where a test is named)
+
+- **API process imports.** The FastAPI process never imports `FORBIDDEN_MODULES` (`torch`, `torchvision`, `timm`, `qdrant_client`,
+  `weasyprint`, `transformers`, `sentence_transformers`, `safetensors.torch`) nor the worker, retrieval and test-support modules of
+  `ABSENT_MODULES`; both tuples live in `src/backend/tests/test_import_guard.py` and run in clean subprocesses.
+- **`knowledge/` holds no third-party text over 300 characters:** every YAML/JSON string scalar outside `firstparty/` and every
+  Markdown quote paragraph is at most 300 characters, and no source bytes are committed (tree guards G1-G4, ADR-49).
+- **The app never pulls or downloads.** No `ollama pull`, no `/api/pull`, no weight, model or data download at app start or request
+  time; those are user actions or curator CLIs (`docs/DEV_GUIDE.md` section 14). `scripts/bootstrap.sh` installs packages only.
+- **Paths come from `wsi_ai.runtime.paths`, never the CWD** (R-25); an environment path is absolute or it is refused.
+- **Identifiers (R-27, R-28).** Only `patient_key` identifies a patient: no barcode, GDC UUID or slide file name in any output, doc,
+  committed file or log. Every public payload and every committed JSON is leak-checked with `wsi_ai.privacy` (`wsi_ai.committed_json`
+  is the one write path of committed JSON); `test_docs_contain_no_absolute_paths_or_barcodes` covers the docs.
+- **Fixture sources (R-32).** Fixture corpus sources use the prefixes `synthetic_` and `evalfixture_` with `flags.synthetic: true`;
+  the only switch that admits them is `WSI_ALLOW_SYNTHETIC_CORPUS=1`, and production refuses them.
+- **The `ollama` pytest marker (R-33).** Live-model tests carry `-m ollama` and are deselected by default (`addopts`); select them with
+  the marker, never with `-k ollama`.
+- **Every data directory is isolated in tests (R-40).** Tests point `assistant_dir`, the audit and job stores, `processed_dir`,
+  `models_dir` and the index directory at tmp copies; a session guard fails if the real `data/assistant/*.sqlite3` or `data/jobs` change.
+- **The held-out test lock.** The test split is opened only through `wsi_ai.evaluation.test_lock` (`status` prints the count). The vision
+  test was accessed once (Phase 16); the Phase 17 RAG and safety locks were never spent. Never spend or reset a lock unasked.
+- **Raw LLM output is never served.** Raw model text lives only in the gated audit row; the API serves validated `answer/1.0` bodies or
+  router-terminal templates. **The fixed safety blocks (disclaimer, urgent-first, treatment frame) are code-owned** texts, never
+  model-composed and never typed by the frontend.
+- **The release freeze (ADR-72).** `experiments/configs/release_v1.yaml` freezes the files of `wsi_ai.release.DEFAULT_FROZEN_PATTERNS`.
+  A frozen file changes only through `python -m wsi_ai.release freeze --reason "..."` after the user approves the semantic change
+  (U-7) and the affected Phase 17 subset is re-run; `python -m wsi_ai.release check` needs a reachable Ollama for its live-identity check.
+- **`.env.example` is user-edited.** Agents and tests never read or edit `.env*`; a new setting is documented in `docs/DEV_GUIDE.md`
+  section 10 and the user copies it.
+- **ADR numbering.** ADRs in `docs/DECISIONS.md` are numbered contiguously (`test_adr_numbers_unique_and_contiguous`); check the highest
+  number before adding one, and never reuse a number from another branch.
+- **Docs follow the code.** `src/backend/tests/test_docs_consistency.py` compares the API table, package table, settings table, `WSI_*`
+  keys, error codes, ADR references, README notices, relative links and host paths with the code; run it after any docs change.
+- **Counts live in one block.** Suite counts appear only in "Development commands" below, as a measured snapshot of one host; do not
+  copy them elsewhere.
+
 ## Development commands (verified)
 
+Run each suite alone, from its own directory, with the venv interpreter by an **absolute** path (`$PY`): with a relative
+interpreter such as `../src/backend/.venv/bin/python`, `sys.executable` keeps the `..` segment and
+`experiments/tests/test_eval_rag_generation_cli.py::test_nli_runtime_missing_exit_4_cli` fails for that reason alone
+(`docs/DEV_GUIDE.md` section 11). Set `TMPDIR` to a disk-backed directory: the suites write several GB.
+
 ```bash
-cd src/backend && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
-.venv/bin/python -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest ../../data/models/encoders
-cd src/backend && .venv/bin/python -m pytest              # 869 passed, 13 skipped (real .svs and encoder weights absent), 3 live-deselected (`-m ollama`); disk-backed TMPDIR (the suite writes about 5 GB)
-cd src/ai && ../backend/.venv/bin/python -m pytest        # 5502 passed, 15 skipped (real-data prerequisites absent), 0 failed, 14 live-deselected; run it alone (load-sensitive timing tests)
-cd experiments && ../src/backend/.venv/bin/python -m pytest tests   # 1117 passed, 2 skipped, 2 failed (the two real-config pins above, host reason), about 82 min; set TMPDIR to a disk-backed directory (the 34 prepare_features tests need 20 GB, more than the /tmp tmpfs)
-cd src/frontend && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed (44 files), tsc clean, build ok
-cd src/frontend && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; Node 24, 2026-10-29) — needs Node 20+; build first: the previews serve dist/; run in the foreground
-cd src/frontend && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
-cd src/backend && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
+REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"
+cd "$REPO/src/backend" && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
+"$PY" -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest "$REPO/data/models/encoders"
+cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # 890 passed, 13 skipped, 3 deselected (`-m ollama`), 0 failed (18-26, 2026-10-29); the 13 skips need real .svs or encoder weights
+cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # 5526 tests, 0 failed, 14 skipped (18-21, 2026-10-29); run it alone (load-sensitive timing tests)
+cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # 1121 tests: 1115 passed, 2 skipped, 4 failed (2026-10-29, see below); over an hour
+cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build   # 602 passed, tsc clean, build ok (17-04)
+cd "$REPO/src/frontend" && npx playwright test                    # 33 passed (clean + seeded + llm-offline + index-missing; 17-04, Node 24) - needs Node 20+; build first: the previews serve dist/; run in the foreground
+cd "$REPO/src/frontend" && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
+cd "$REPO/src/backend" && .venv/bin/uvicorn app.main:app --reload # + npm run dev in src/frontend
 ```
+
+The four experiments failures are host or load reasons, not code defects: two real-config sha pins that differ after the `data/` tree
+was restored (`test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
+`test_evaluate_test.py::test_real_heldout_plan_is_pinned`), `test_heatmap_overhead` (pacing under load; it passes alone), and the
+relative-interpreter NLI test above (it passes with `$PY`). The scripted run of the counts is
+`src/backend/scripts/collect_test_counts.py`; plan 18-30 adds the machine-readable record and the markers that keep these numbers honest.
+
+Demo: `bash scripts/bootstrap.sh --python <python3.12> --with-frontend`, then
+`"$PY" src/backend/scripts/doctor.py --scope runtime`, then `bash scripts/run_demo.sh` (loopback only; `docs/DEV_GUIDE.md` section 14).
 
 TCGA-NSCLC cohort CLIs (Phase 6; flags, order and operating rules in `docs/dataset-tcga-nsclc.md`, decision ADR-35):
 

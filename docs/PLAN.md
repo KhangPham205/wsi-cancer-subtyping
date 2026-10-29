@@ -1,6 +1,6 @@
 # Development Roadmap
 
-> Single source of truth for the project roadmap. Last verified: 2026-09-23.
+> Single source of truth for the project roadmap. Last verified: 2026-10-29.
 > See `docs/TODO.md` for actionable tasks.
 >
 > **2026-09-28: Milestone v1.0 "ClinicGraphRAG-WSI" (Phases 4–18) is planned in
@@ -13,6 +13,40 @@
 > - old Phase 6 → milestone v2.0.
 >
 > Phases 1–3 below remain the historical record.
+>
+> **2026-10-29: v1.0 summary.** The v1.0 goal is an end-to-end course-project demo with honest documentation (Phase 18 was
+> de-scoped to it on 2026-10-28). The table below gives each phase's status and the honesty levels it reached; the
+> per-requirement levels, open items and deferred plans are in [`docs/TODO.md`](TODO.md) ("v1.0 status"), the progress table is in
+> [`.planning/ROADMAP.md`](../.planning/ROADMAP.md), and the final report is `docs/v1-report.md` (written by plan 18-34; it does
+> not exist yet).
+
+### v1.0 summary (phase, status, honesty level)
+
+Levels: **I** IMPLEMENTED · **S** SYNTHETIC-TESTED · **R** REAL-VERIFIED · **L** TRAINED-ON-REAL · BLOCKED (README legend). Nothing is
+rounded up; a held-out or clinical claim is made nowhere.
+
+| Phase | Name | Status (2026-10-29) | Levels reached |
+|-------|------|---------------------|----------------|
+| 1 | WSI Viewer | Complete | I, S, R |
+| 2 | WSI Image Processing | Complete | I, S, R |
+| 3 | Feature Extraction, MIL and Inference | Complete (engineering); real training moved to Phase 7 | I, S, R |
+| 4 | Feasibility spikes and repo hygiene | Complete | I, S, R |
+| 5 | Training and evaluation contracts | Complete | I, S (RUN-01 R) |
+| 6 | TCGA-NSCLC cohort acquisition and QC | Complete (DATA-06 partial) | I, S, R |
+| 7 | Baseline MIL on real data | Complete | L, R (CV model-selection estimate) |
+| 8 | Dual-path encoders and cohort features | Complete | I, S, R |
+| 9 | Fusion model and Table-5 ablation | Complete | I, S, R, L (CV model-selection estimates) |
+| 10 | Explainability and screening UI | Open on XAI-03 (tile latency NOT met, deferred) | I, S, R |
+| 11 | Knowledge base, corpus and KG | Executed | I, S, R |
+| 12 | GraphRAG retrieval | Executed | I, S, R (mechanics) |
+| 13 | Grounded generation and safety engine | Executed | I, S (GEN-01 R, EN mechanics) |
+| 14 | Assistant service integration | Open: live R parts of SVC-02, SVC-03, SVC-06 | I, S |
+| 15 | AI Insight, Q&A and PDF report UI | Held open: UI-05 BLOCKED (no Vietnamese medical reviewer), R rows open | I, S |
+| 16 | Vision held-out evaluation | Complete (test accessed once, 30 patients) | L (descriptive, cannot rank models) |
+| 17 | RAG, safety and systems evaluation | Closed dev-only (17-41..17-48 deferred); EVR-01..EVR-06 open | I at dev level (AI/script labels) |
+| 18 | Hardening, packaging and final docs | In progress (de-scoped; 9 plans deferred) | I, S, R (DOC-01 targets I) |
+| 19 | Core model improvements | Future, not planned yet | none |
+| 20 | Dataset improvements | Future, not planned yet | none |
 
 ## Phase 1 — WSI Viewer ✅ IMPLEMENTED
 
@@ -156,60 +190,18 @@ baseline (not a pathology foundation model). See ADR-18.
 
 ---
 
-## Phase 4 — Visualization & Evaluation [FUTURE]
+## Phases 4–6 of the old plan — superseded by milestone v1.0
 
-**Scope:**
-- Slide-level cancer subtype predictions.
-- Class probabilities and model information.
-- Attention heatmap overlay on the WSI.
-- Spatial alignment between patch coordinates and viewer coordinates.
-- Visualization of important patches.
-- Classification metrics: Accuracy, Macro-F1, AUROC, confusion matrix, and
-  other appropriate evaluation metrics.
-- Model comparison and experiment result visualization.
+The three FUTURE sections that stood here (old Phase 4 "Visualization & Evaluation", old Phase 5 "Performance Optimization &
+Packaging", old Phase 6 "Data Management & Usability") were replaced on 2026-10-29 by this mapping; their scope lives in the milestone
+plan [`.planning/ROADMAP.md`](../.planning/ROADMAP.md):
 
-**Constraint:** Attention maps must not be described as clinically validated
-diagnostic evidence.
+| Old section | Where its scope went |
+|-------------|----------------------|
+| Phase 4 — visualisation: predictions, attention heatmap, important patches, metrics | v1.0 Phase 10 (explainability and screening UI) and Phase 16 (vision held-out evaluation) |
+| Phase 5 — performance, packaging, final documentation | v1.0 Phase 17 (evaluation) and Phase 18 (hardening, packaging, final docs); profiling and performance fixes are deferred (see [`docs/TODO.md`](TODO.md)) |
+| Phase 6 — data management and usability (upload, dataset management, history) | milestone v2.0, not started |
 
-**Inputs available from Phase 3:** per-slide `result.json` (probabilities,
-model/encoder metadata) and `attention.h5` (attention per patch row with
-level-0 coordinates) under `data/processed/<slide_id>/inference/<inference_id>/`;
-per-slide train/val/test predictions in `experiments/runs/<run>/report.json`.
-Phase 4 needs a real trained checkpoint first.
-
-**Acceptance criteria:** TBD.
-
----
-
-## Phase 5 — Performance Optimization & Packaging [FUTURE]
-
-**Scope:**
-- Reproducible viewer and AI performance benchmarks.
-- Tile latency, throughput, memory usage, and cache hit rate.
-- Patch extraction throughput.
-- Feature extraction time and peak VRAM.
-- End-to-end inference latency.
-- Profiling and optimization of measured bottlenecks.
-- Resource cleanup and deployment packaging.
-- Final documentation and reproducible setup instructions.
-
-**Constraint:** Do not introduce Rust, Go, Redis, distributed systems, or
-additional infrastructure without evidence that the current architecture
-requires them.
-
-**Acceptance criteria:** TBD.
-
----
-
-## Phase 6 — Data Management & Usability [FUTURE, NOT STARTED]
-
-**Scope:**
-- Browser-based SVS upload, including large-file resumable/chunked upload.
-- Slide and dataset management (registration, labels, metadata).
-- Persistent application records and processing/prediction history.
-- Usability improvements for non-developer users.
-
-**Compatibility already in place:** all phases address slides by opaque
-`slide_id` resolved through the slide registry; generated artifacts live
-outside `src/`; APIs never expose filesystem paths. Uploaded slides can reuse
-the Phase 2/3 pipelines once they are registered.
+Constraints that carried over: attention maps are never described as clinically validated evidence, and no new infrastructure
+(Rust, Go, Redis, distributed systems) is introduced without evidence that the current architecture needs it. Phases 19 (core model
+improvements) and 20 (dataset improvements) are future work that is not planned yet.

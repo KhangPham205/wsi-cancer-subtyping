@@ -23,9 +23,10 @@ are unique and contiguous from 1, and a gap names the missing number and the pla
 ``test_adr_references_resolve`` (every ``ADR-<number>`` mentioned in ``docs/*.md``, ``README.md``, ``AGENTS.md`` and
 ``experiments/README.md`` has a heading).
 
-18-28 adds the general docs tests: ``test_readme_required_notices`` (screening-support notice, non-commercial notice and
-the five-level honesty legend) and ``test_readme_lists_registered_licences`` (every registered encoder, LLM and active corpus
-licence appears in the README); the link and identifier tests follow in the same plan.
+18-28 adds the four general docs tests: ``test_readme_required_notices`` (screening-support notice, non-commercial notice and
+the five-level honesty legend), ``test_readme_lists_registered_licences`` (every registered encoder, LLM and active corpus
+licence appears in the README), ``test_relative_links_resolve`` (every relative markdown link of the documentation exists) and
+``test_docs_contain_no_absolute_paths_or_barcodes`` (no host path, TCGA barcode or GDC UUID in any documentation file).
 """
 
 from __future__ import annotations
@@ -639,3 +640,111 @@ def test_readme_lists_registered_licences() -> None:
         if token not in text:
             missing.append(f"fixed notice: {token}")
     assert not missing, "README is missing licence statements:\n  " + "\n  ".join(missing)
+
+
+# --------------------------------------------------------------------------- relative links (D-27)
+_FENCED_BLOCK = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_INLINE_LINK = re.compile(r"!?\[[^\]\n]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
+_REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*<?(\S+?)>?\s*$", re.MULTILINE)
+_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def relative_link_targets(text: str) -> list[str]:
+    """The relative targets of the markdown links of *text*, code blocks and inline code excluded, fragments stripped."""
+    prose = _INLINE_CODE.sub("", _FENCED_BLOCK.sub("", text))
+    targets: list[str] = []
+    for target in _INLINE_LINK.findall(prose) + _REFERENCE_LINK.findall(prose):
+        if _URL_SCHEME.match(target) or target.startswith("#"):
+            continue
+        path = target.split("#", 1)[0].split("?", 1)[0]
+        if path:
+            targets.append(path)
+    return targets
+
+
+def test_relative_link_extraction_is_not_blind() -> None:
+    sample = (
+        "[a](docs/x.md) ![i](img/p.png \"t\") [b](https://example.org/z) [c](#top) [d](../y.md#frag)\n"
+        "`[e](ignored.md)`\n```\n[f](ignored2.md)\n```\n[ref]: other.md\n"
+    )
+    assert relative_link_targets(sample) == ["docs/x.md", "img/p.png", "../y.md", "other.md"]
+
+
+def test_relative_links_resolve() -> None:
+    """Every relative link of ``docs/*.md``, README, AGENTS and ``experiments/README.md`` names an existing file or directory.
+
+    A forward reference to a document a later plan writes (``docs/v1-report.md``, plan 18-34) is written as inline code,
+    never as a link, so no exception to this test is needed and a placeholder file is never created.
+    """
+    broken: dict[str, list[str]] = {}
+    checked = 0
+    for path in doc_files():
+        for target in relative_link_targets(path.read_text(encoding="utf-8")):
+            checked += 1
+            if not (path.parent / target).exists():
+                broken.setdefault(path.relative_to(REPO).as_posix(), []).append(target)
+    assert checked >= 20, f"only {checked} relative links found: the link extractor is blind"
+    assert not broken, f"relative links that do not resolve: {broken}"
+
+
+# --------------------------------------------------------------------------- host paths and identifiers (D-27, R-27, R-28)
+#: Forbidden in every documentation file: host home and mount points, URL file scheme, a Windows drive path.
+_HOST_PATH = re.compile(r"/home/|/media/|/Users/|file://|(?<![A-Za-z0-9])[A-Za-z]:\\")
+
+#: Lines that may match ``_HOST_PATH``, allowlisted by exact content with the reason (never by file or by pattern).
+ABSOLUTE_PATH_ALLOWLIST: dict[tuple[str, str], str] = {
+    ("docs/DECISIONS.md", "| `file:///` URL | flag | clean |"): (
+        "the ADR-33 leak-scanner pattern table lists the URL scheme the scanner flags; it is the scanner's own vocabulary, not a path"
+    ),
+}
+
+
+def host_path_findings(text: str, relative: str, repo_root: str) -> list[str]:
+    """``<file>:<line>`` of every line with a host path or the repository root, allowlisted lines excluded."""
+    findings: list[str] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if (relative, line.strip()) in ABSOLUTE_PATH_ALLOWLIST:
+            continue
+        if _HOST_PATH.search(line) or (repo_root and repo_root in line):
+            findings.append(f"{relative}:{number}")
+    return findings
+
+
+def test_host_path_scan_is_not_blind() -> None:
+    assert host_path_findings("see /home/someone/x", "d.md", "/r") == ["d.md:1"]
+    assert host_path_findings("see /media/disk/x", "d.md", "/r") == ["d.md:1"]
+    assert host_path_findings("see /Users/me/x or file:///x", "d.md", "/r") == ["d.md:1"]
+    assert host_path_findings("at C:\\data", "d.md", "/r") == ["d.md:1"]
+    assert host_path_findings("/srv/repo/data", "d.md", "/srv/repo") == ["d.md:1"]
+    assert host_path_findings("/usr/bin/python3.12 and 1:1 and https://x.org", "d.md", "/r") == []
+    assert host_path_findings("| `file:///` URL | flag | clean |", "docs/DECISIONS.md", "/r") == []
+    assert host_path_findings("| `file:///` URL | flag | clean |", "other.md", "/r") == ["other.md:1"]
+
+
+def test_docs_contain_no_absolute_paths_or_barcodes() -> None:
+    """No documentation file carries a host path, a TCGA barcode or a GDC UUID (D-27, R-27, R-28, T-18-28-01).
+
+    System paths such as ``/usr/bin/python3.12`` are allowed; the one allowlisted line is named in
+    ``ABSOLUTE_PATH_ALLOWLIST`` with its reason, and an allowlist entry that no longer matches a line fails the test.
+    """
+    from wsi_ai import privacy
+
+    repo_root = str(REPO)
+    path_findings: list[str] = []
+    identifier_findings: dict[str, list[str]] = {}
+    seen_allowlisted: set[tuple[str, str]] = set()
+    for path in doc_files():
+        relative = path.relative_to(REPO).as_posix()
+        text = path.read_text(encoding="utf-8")
+        path_findings.extend(host_path_findings(text, relative, repo_root))
+        patterns = (("TCGA_BARCODE", privacy.TCGA_BARCODE), ("GDC_UUID", privacy.GDC_UUID))
+        kinds = [name for name, pattern in patterns if pattern.search(text)]
+        if kinds:
+            identifier_findings[relative] = kinds
+        keys = {(relative, line.strip()) for line in text.splitlines()}
+        seen_allowlisted.update(keys & set(ABSOLUTE_PATH_ALLOWLIST))
+    assert not path_findings, "host paths or the repository root in the documentation:\n  " + "\n  ".join(path_findings)
+    assert not identifier_findings, f"barcodes or GDC UUIDs in the documentation: {identifier_findings}"
+    stale = sorted(set(ABSOLUTE_PATH_ALLOWLIST) - seen_allowlisted)
+    assert not stale, f"allowlisted lines that no longer exist (remove the entry): {stale}"

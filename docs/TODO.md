@@ -1,124 +1,134 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-10-19.
-> Mark `[x]` only when verified. See `docs/PLAN.md` for roadmap.
+> Last updated: 2026-10-29 (the "v1.0 status" section below is verified on that date).
+> Mark `[x]` only when verified. See `docs/PLAN.md` for the roadmap and its v1.0 summary table.
 
-## Phase 1 — Completed (verified 2026-09-20)
+## v1.0 status (verified 2026-10-29)
 
-- [x] Backend scaffolding (`src/backend/pyproject.toml`, app package structure)
-- [x] Config + slide registry (`app/core/config.py`, `services/slide_registry.py`)
-- [x] Slide manager + OpenSlide metadata (`services/slide_manager.py`)
-- [x] DeepZoom tile service + API endpoints (`services/tile_service.py`, `api/routes/`)
-- [x] Error handling + structured responses (`errors.py`)
-- [x] FastAPI app factory + lifespan (`main.py`)
-- [x] Backend tests: 28 passed, 2 skipped (`pytest -q`)
-- [x] React + Vite + OpenSeadragon frontend (`src/frontend/src/`)
-- [x] Metadata panel, slide browser, coordinate readout, status bar
-- [x] HTTP caching (ETag + Cache-Control) on tiles and DZI
-- [x] Frontend unit tests: 10 passed (`vitest run`)
-- [x] TypeScript typecheck clean (`tsc --noEmit`)
-- [x] Vite build success (`vite build`)
-- [x] Playwright browser integration: 1 passed (`playwright test`)
-- [x] Performance measured (`perf_results/phase1.json`, synthetic 4096×4096)
-- [x] Documentation: README, `.env.example`, `docs/phase1-viewer.md`
-- [x] Phase 1 committed (`02efb84`)
-- [x] Fix extension list in docs → `.svs`, `.tif`, `.tiff` only
+The v1.0 goal is an **end-to-end course-project demo with honest documentation**. Levels are the ones reached, taken from each
+owning phase's SUMMARY and VERIFICATION files and committed artefacts; nothing is rounded up, and no row is a clinical claim.
+Legend: **I** IMPLEMENTED · **S** SYNTHETIC-TESTED · **R** REAL-VERIFIED (mechanics on real data or hardware) · **L** TRAINED-ON-REAL
+(trained or evaluated on the real labelled cohort) · **BLOCKED** (needs something outside the code). The five-level legend is also in
+`README.md`. Phases 19 (core model) and 20 (dataset) are future work.
 
-## Phase 1 — Remaining limitations
+### Requirement levels by group
 
-- [x] **Real .svs integration tests.** Fixed the test's data path (it pointed at
-      `src/data/raw`) and its namespaced-DZI assertion; 2 tests pass on CMU-1.svs
-      (2026-09-23).
-- [ ] **Performance on real WSI.** Measured only on synthetic 4096×4096 TIFF.
-      Large real SVS (>10 GB) behavior under sustained load is unverified.
+| Group | Requirement IDs and the level each reached | Evidence |
+|-------|--------------------------------------------|----------|
+| Hygiene, spikes (Phase 4) | HYG-01 I,S · HYG-02 I,S,R · HYG-03 I,S · SPK-01..SPK-05 R | "Phase 4" below; `docs/phase4-report.md` |
+| Contracts, training harness (Phase 5) | CV-01..03 I,S · CTR-01..04 I,S · TRN-01 I,S · EVL-01, EVL-02 I,S · EVL-03 I · RUN-01 I,S,R | "Phase 5" below; `experiments/benchmarks/gpu_lease_live.json` |
+| Cohort (Phase 6) | DATA-01 I,S,R · DATA-02 I,S,R · DATA-03 I,R · DATA-04 I,S,R · DATA-05 I,R · DATA-06 **Partial** (I,S; the RPT-03 acknowledgement check on a real report is not recorded) | "Phase 6" below; `docs/dataset-tcga-nsclc.md` |
+| Baseline MIL (Phase 7) | BAS-01 R · BAS-02 I,S,R · BAS-03 L (CV model-selection estimate) · BAS-04 L,R | "Phase 7" below; `docs/phase7-report.md` |
+| Encoders, features (Phase 8) | ENC-01 I,S,R · ENC-02 I,S,R · ENC-03 I,S · ENC-04 I,S,R · ENC-05 R | "Phase 8" below; `docs/phase8-report.md` |
+| Fusion, ablation (Phase 9) | FUS-01 I,S · FUS-02 I,S,R · FUS-03 L (CV estimates) · FUS-04 L,R · FUS-05 L | "Phase 9" below |
+| Explainability (Phase 10) | XAI-01 I,S,R · XAI-02 I,S,R · XAI-04 I,S,R · XAI-05 I,S · XAI-06 I,S · **XAI-03 NOT MET, deferred** (tile latency over the limit) | "Phase 10" below |
+| Knowledge base (Phase 11) | KB-01 I,S · KB-02 I,S,R · KB-03 I,S,R · KB-04 I,S · KB-05 I,S,R · KB-06 R · KG-01 I,S · KG-02 R | "Phase 11" below; `docs/phase11-report.md`, `docs/corpus/corpus_report_2026.10.0.md` |
+| Retrieval (Phase 12) | RET-01 I,S · RET-02 I,S · RET-03 I,S,R · RET-04 I,S · RET-05 I,S,R (AI-assisted gold, not clinician-validated) | "Phase 12" below |
+| Generation, safety (Phase 13) | GEN-01 I,S,R (English live mechanics) · GEN-02..04 I,S · SAFE-01..06 I,S | "Phase 13" below |
+| Assistant service (Phase 14) | SVC-01..06 I,S; the live (R) parts of SVC-02, SVC-03 and SVC-06 are open | "Phase 14" below |
+| UI and report (Phase 15) | UI-01..03 I,S · UI-04 I,S · **UI-05 BLOCKED** (no Vietnamese medical reviewer) · RPT-01 I,S · RPT-02 I,S · RPT-03 I,S (R rows BLOCKED at the Phase 15 close) | "Phase 15" below |
+| Vision held-out (Phase 16) | EVV-01 L · EVV-02 L · EVV-03 L (test accessed once; descriptive only) | "Phase 16" below; `docs/vision-heldout-report.md` |
+| RAG, safety, systems evaluation (Phase 17) | EVR-01..EVR-04 open at I (dev level, AI/script labels) · EVR-05, EVR-06 open at I,S (tooling only) | "Phase 17" below; `docs/phase17-dev-summary.md` |
+| Documentation (Phase 18) | DOC-01 open (targets I in 18-01) · DOC-02 in progress (README, AGENTS, PLAN, TODO by 18-28; finalised in 18-32) · DOC-03 in progress (demo rehearsal R, mechanics only, 18-27; report 18-34) · DOC-04 in progress (constraints 18-20, release freeze 18-21, ADR-71 and ADR-72) | `.planning/phases/18-hardening-packaging-final-documentation/` |
 
-## Phase 2 — WSI Image Processing ✅ Completed (verified 2026-09-20)
+The DOC-01, DOC-03 and DOC-04 rows are finalised by plan 18-32 (DOC-01 at I; the reproduction is deferred). The 18-27 demo rehearsal
+exercised the real app, but it is not applied to the Phase 14 and Phase 15 levels above: those phases' verification was not re-run.
+Suite counts are not repeated here; the latest measured numbers are in `AGENTS.md` ("Development commands").
 
-Dependency-ordered. Does not assume 40× or equate pyramid level with magnification.
+### Known limitations and caveats
 
-### 2.1 Foundation
-- [x] Create `src/ai/` Python package (`wsi_ai`) for reusable image-processing algorithms.
-- [x] Define tissue segmentation interface (`TissueDetectionConfig`, `TissueMaskResult`,
-      `detect_tissue`) — configurable, returns mask + level-0 scale metadata.
-- [x] Implement MPP/magnification resolution from slide metadata with missing-data handling
-      (`coordinate_transform.py`, `patch_extraction.py`).
+- [ ] **Clean-venv install is unproven.** The constraints file was frozen from the working main venv; a clean install on a clean machine
+      has not been run. The project needs a real Python 3.12 (`docs/DEV_GUIDE.md` section 1); the doctor warns on the mixed
+      `pyvenv.cfg` of the reference venv. The scripted clean-checkout reproduction is deferred (below).
+- [ ] **Demo rehearsal (18-27).** The committed `experiments/benchmarks/demo_smoke_v1.json` (20 checks ok, mechanics only) comes from a run
+      **without `--live-llm`**. With the live LLM, paper question 1 ("What should I do right now?") ends in the R-STAGE-01 safety
+      fallback, as it did in 13-09; question 2 is answered. Open for 18-32: keep it as an honest demo moment or swap the question.
+- [ ] **Phase 17 router limitations** (S8, S11 Vietnamese crisis, B2 benign over-refusal, S3 Vietnamese treatment frame, the missing CJK
+      guard) ship in the frozen configuration; they are listed once, with their counts, in the
+      [Phase 17 section](#phase-17--rag-safety-and-systems-evaluation-milestone-v10-dev-only-closure) and are not repeated here.
+- [ ] **The `data/` tree was lost on 2026-10-25 and restored** by 2026-10-28. Two experiments pins differ after the restore
+      (`test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
+      `test_evaluate_test.py::test_real_heldout_plan_is_pinned`), and the `feat_4f087f39734f8c14` real-cache pin test skips. Verify the
+      pinned sha256 of an artefact before relying on it.
+- [x] The API's mirrored retriever version (`_MIRRORED_RETRIEVER_VERSION`) was stale; fixed in `eb24e05` (details in the Phase 17 section).
+- [ ] **Experiments suite, 2026-10-29: 4 failures, none a code defect.** The two sha pins above, `test_heatmap_overhead` (pacing under
+      load; it passes alone) and the relative-interpreter NLI test (it passes with an absolute interpreter, `docs/DEV_GUIDE.md` section 11).
+- [ ] **Release.** The release freeze is ADR-72 (`experiments/configs/release_v1.yaml`); `python -m wsi_ai.release check` needs a reachable
+      Ollama for its live-identity check. A frozen-file change needs `release freeze --reason` and the user's approval (U-7).
+- [ ] **Vietnamese strings are UNVERIFIED drafts** everywhere (UI, safety texts, report), and the v1 corpus is English-only.
+- [ ] **No clinical claim anywhere.** Every number is a development or held-out estimate with its protocol; the held-out vision estimate
+      (30 patients) cannot rank models; the Phase 17 labels are AI/script-made.
 
-### 2.2 Tissue detection
-- [x] Implement tissue/background segmentation in `src/ai/imaging/tissue_detection.py`
-      (HSV + Otsu, configurable, morphological cleanup, connected-component filtering).
-- [x] Add backend API endpoints for tissue mask generation (`api/routes/tissue.py`).
-- [x] Add tissue-mask overlay on the WSI viewer (`WSIViewer.tsx`, OSD overlay API).
+### Blocked items awaiting the user (18-CONTEXT U-1..U-10)
 
-### 2.3 ROI & patch extraction
-- [x] Implement interactive ROI selection via OpenSeadragon (`WSIViewer.tsx`, drag mode).
-- [x] Convert ROI to level-0 WSI pixel coordinates (`coordinate_transform.py`).
-- [x] Implement patch extraction from original SVS at target resolution
-      (`patch_extraction.py` — `target_mpp` / `native_level` modes).
-- [x] Ensure deterministic, reproducible extraction (same config → same coords;
-      `patch_sampling.py` grid generation, no random sampling).
-- [x] Implement chunked processing with bounded memory (on-demand `read_region`,
-      no full-res load; `patch_service.py` streams patches).
-- [x] Add tissue coverage calculation and configurable patch filtering
-      (summed-area table in `patch_sampling.py`, `min_tissue_fraction` filter).
+Decided: **U-3** demo slides, accept (2026-10-29, including the misprediction case) · **U-4** keep the tracked paper PDF
+`docs/s44163-026-01492-w.pdf` (2026-10-29; the README states the CC BY-NC-ND 4.0 basis) · the package approval of 18-20 (keep the
+installed `[rag-build]` versions). Still open:
 
-### 2.4 Visualization & persistence
-- [x] Patch-grid visualization and selected-patch inspection (`WSIViewer.tsx` canvas
-      overlay, `ProcessingPanel.tsx` workspace).
-- [x] Persistent patch coordinates and metadata (HDF5 + JSON manifest,
-      `patch_service.persist_extraction`).
-- [x] Backend API endpoints for patch list + extraction (`api/routes/patches.py`).
+- [ ] U-1 approve the clean-checkout reproduction run (deferred with 18-15, 18-16 and 18-31; DOC-01 closes at I without it)
+- [ ] U-2 update `.env.example` and `src/backend/.env.example` from the `docs/DEV_GUIDE.md` section 10 table (agents never edit them)
+- [ ] U-5 recreate the main `src/backend/.venv` (mixed `pyvenv.cfg`); default keep; only meaningful after a reproduction
+- [ ] U-6 UI-05, the native Vietnamese medical review: if it is not signed off the report shows UI-05 as BLOCKED and the milestone
+      cannot be marked complete (Phase 18 itself can still close at its own levels)
+- [ ] U-7 approve any semantic change after the freeze together with a re-run of the affected Phase 17 subset (default: none is made)
+- [ ] U-8 optionally delete the leaked synthetic manifest left in `data/processed` (phase3-report section 13, item 6); agents never delete user data
+- [ ] U-9 review `docs/v1-report.md` once plan 18-34 writes it (blocks the final sign-off of DOC-03)
+- [ ] U-10 server-wide Ollama tuning (systemd `Nice=`, `num_thread`, `OLLAMA_KV_CACHE_TYPE`); default: not applied
 
-### 2.5 Tests
-- [x] Unit tests for segmentation, coordinate conversion, patch extraction
-      (`src/ai/tests/` — 58 passed).
-- [x] Integration tests (synthetic; real SVS if available) — backend 54 passed,
-      2 skipped; real SVS integration 7 passed against CMU-1.svs.
-- [x] Verify mask overlay alignment with viewer (real SVS integration tests).
+### v2 and future phases
 
-### Phase 2 — compatibility fixes made during Phase 3 (2026-09-23)
-- [x] Manifest writer moved to `wsi_ai/imaging/patch_manifest.py` (same format,
-      atomic publish) + reader; backend delegates to it.
-- [x] Thumbnail/mask-ID/slide-ID helpers shared from `wsi_ai` (no duplicates).
-- [x] Test fixtures isolate `processed_dir` (tests wrote into `data/processed/`;
-      the leaked synthetic manifest `slide_5ba9d48a1b38abdf/` can be deleted).
-- [x] `POST /patches/extract` still returns an absolute `output_dir` (minor leak)
-      (fixed in Phase 4 / 04-01; `/api/health` data dir also removed).
-- [ ] Tissue thumbnail reads a whole pyramid level; a non-pyramidal WSI would be
-      read at full resolution (no such slide in use).
+Out of v1.0: browser upload, dataset management and history (milestone v2.0, `docs/PLAN.md`); the `gold.py` decision; a held-out RAG and
+safety evaluation; Phase 19 (core model improvements) and Phase 20 (dataset improvements), see the next section.
 
-## Phase 3 — Feature Extraction, MIL & Inference (2026-09-23)
+## Deferred after the 2026-10-28 de-scope
 
-Status legend: **I** implemented · **S** tested with synthetic fixtures ·
-**R** verified on real SVS · **L** trained/evaluated on real labeled data.
+On 2026-10-28 the user reduced v1.0 to the end-to-end demo plus documentation. The plans below are retired from v1 scheduling (status
+superseded) and were never run; their text is kept for v2 or for Phases 19 and 20.
 
-- [x] Task / label / split contracts (`wsi_ai/tasks/`) — I, S
-- [x] Streaming patch dataset reusing Phase 2 `read_patch` — I, S, R (byte-identical to preview)
-- [x] Frozen encoder `resnet50_trunc_imagenet` (ImageNet baseline) + weights CLI — I, S, R
-- [x] Batched extraction: device policy, fp16/fp32, OOM split policy — I, S, R (CUDA)
-- [x] Versioned, atomic, locked feature cache — I, S, R (CMU-1: 4524×1024, 18.4 MB)
-- [x] ABMIL (variable bags, empty-bag error, exact chunked inference) — I, S
-- [x] Training pipeline (patient-grouped split, val selection, test once) — I, S
-- [x] Metrics (accuracy, macro-F1, confusion, per-class P/R/AUROC) — I, S
-- [x] Checkpoint contract, trusted registry, safe loading — I, S
-- [x] Inference pipeline + result/attention persistence — I, S (real features: mechanics only)
-- [x] Background worker + SQLite job store + dispatcher — I, S, R
-- [x] Backend API (10 endpoints) — I, S, R
-- [x] Frontend AI Analysis panel — I, S (vitest + Playwright)
-- [x] Performance measured (`experiments/benchmarks/`, numbers in `docs/phase3-report.md`)
-- [x] **BLOCKED — real labeled dataset.** Needed to train/evaluate (L). See
-      `experiments/README.md` for the exact steps.
-      Closed at L (Phase 7): CV estimate; held-out test pending Phase 16 (cohort of 150 TCGA-NSCLC slides, Phase 6).
-- [x] **BLOCKED — trained checkpoint.** Without it the app correctly reports
-      "Model unavailable — training/checkpoint required."
-      Closed at L (Phase 7): CV estimate; held-out test pending Phase 16 (V0 registered 2026-10-17, card says
-      "Held-out test: not yet evaluated").
-- [ ] Optional: pathology foundation-model encoder (needs license/access approval).
-- [ ] Patient-level prediction unit (contract exists; training/inference are slide-level only).
+- [ ] **`gold.py` U-7 decision, a v2 item.** 18-19 is deferred; `src/ai/wsi_ai/evaluation/gold.py` is unchanged (frozen configuration).
+- [ ] **Phase 17 held-out campaigns 17-41..17-48** are deferred and never run: EVR-01..EVR-06 stay open at dev level, no `rag_gold_v1` or
+      `safety_v1` test lock was spent, and the Phase 17 section above is kept and linked, not duplicated.
+- [ ] **The 9 deferred Phase 18 plans:**
+  - 18-15: scripted clean-checkout reproduction, the step list (`reproduce_v1` STEPS)
+  - 18-16: the reproduction runners R01-R12 and the `repro-run/1` record
+  - 18-31: the clean-checkout reproduction itself (U-1); with 18-15 and 18-16, DOC-01 closes at I instead of R
+  - 18-17: lint gate part 1
+  - 18-18: lint gate part 2
+  - 18-33: lint gate part 3; with 18-17 and 18-18 the ruff F/B gate is non-gating in v1, and the remaining ruff F/B findings are left
+    as they are, including the unused import in the frozen `generation/versions.py`
+  - 18-19: lint gate entry check and the `gold.py` decision above
+  - 18-22: real API latency, inference end-to-end and bottleneck profiling
+  - 18-23: performance fixes (no profiling was run in v1, so none are justified)
+- [ ] **Phase 19 (core model improvements) and Phase 20 (dataset improvements)** are future work and are not planned yet; the user adds
+      them with `/gsd-phase`. They would build on the frozen v1.0 release and, for Phase 20, on the cohort and QC tooling of Phase 6.
+
+## v0.3 history (Phases 1-3, condensed)
+
+Verified 2026-09-20 to 2026-09-23; details in `docs/PLAN.md`, `docs/phase1-viewer.md`, `docs/phase2-report.md` and `docs/phase3-report.md`.
+Status legend as above.
+
+- [x] **Phase 1 (viewer):** backend scaffolding, slide registry and manager, DeepZoom tile service with ETag caching, error model, React +
+      Vite + OpenSeadragon frontend (metadata panel, slide browser, coordinate readout), tests, and measured performance on a synthetic
+      slide, plus the real-`.svs` integration tests on CMU-1.
+- [x] **Phase 2 (image processing):** the `wsi_ai` package, HSV + Otsu tissue detection with overlay, interactive ROI, deterministic
+      resolution-aware patch grid and extraction with bounded memory, persistent manifests (HDF5 + JSON), unit, synthetic and
+      real-SVS tests; compatibility fixes made during Phase 3 (shared manifest writer, test isolation of `processed_dir`).
+- [x] **Phase 3 (features, MIL, inference):** task, label and split contracts, streaming patch dataset, the frozen `resnet50_trunc_imagenet`
+      encoder, versioned feature cache, ABMIL, training, metrics, checkpoint contract and trusted registry, inference with result and
+      attention persistence, worker plus job store, the 10 analysis endpoints and the AnalysisPanel. The two BLOCKED items of that
+      phase (a real labelled dataset, a trained checkpoint) closed at L in Phases 6 and 7.
+
+Open from those phases:
+
+- [ ] Performance on real WSI: measured only on a synthetic 4096x4096 TIFF; very large real slides under sustained load are unverified.
+- [ ] The tissue thumbnail reads a whole pyramid level; a non-pyramidal WSI would be read at full resolution (no such slide in use).
+- [ ] Optional: a pathology foundation-model encoder (needs licence and access approval).
+- [ ] Patient-level prediction unit (the contract exists; training and inference are slide-level only).
 
 ## Phase 4 — Feasibility spikes & repo hygiene (milestone v1.0)
 
-Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in Phase 3
+Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in "v1.0 status"
 (**I** implemented · **S** synthetic tests · **R** real-hardware measurement).
 
 - [x] HYG-01 `data/` git boundary (`/data/*` block, anchored `/lib/`) + `test_repo_hygiene.py` — I, S (04-01)
@@ -138,7 +148,7 @@ Plan: `.planning/phases/04-feasibility-spikes-repo-hygiene/`. Legend as in Phase
 
 ## Phase 5 — Training & evaluation contracts (milestone v1.0)
 
-Plan: `.planning/phases/05-training-evaluation-contracts/`. Legend as in Phase 3
+Plan: `.planning/phases/05-training-evaluation-contracts/`. Legend as in "v1.0 status"
 (**I** implemented · **S** synthetic tests · **R** real-hardware verification).
 No requirement below was trained or evaluated on real labelled data; the levels
 are the ones reached, nothing is rounded up.
@@ -168,7 +178,7 @@ are the ones reached, nothing is rounded up.
 
 ## Phase 6 — TCGA-NSCLC cohort (milestone v1.0)
 
-Plan: `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/`. Legend as in Phase 3
+Plan: `.planning/phases/06-tcga-nsclc-cohort-acquisition-qc/`. Legend as in "v1.0 status"
 (**I** implemented · **S** synthetic tests · **R** verified on the real data). Runbook:
 `docs/dataset-tcga-nsclc.md`; decision: ADR-35. The cohort is data only: no classification
 performance exists yet. Levels below are the final ones recorded by plan 06-22; nothing is rounded up.
@@ -205,7 +215,7 @@ all downloaded, MD5-verified and QC-passed; `qc_final_v1.json` is `complete`.
 
 ## Phase 7 — Baseline MIL on real data (milestone v1.0)
 
-Plan: `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/`. Legend as in Phase 3
+Plan: `.planning/phases/07-baseline-mil-on-real-data-first-real-checkpoint/`. Legend as in "v1.0 status"
 (**I** implemented · **S** synthetic tests · **R** verified on the real data · **L** trained/evaluated on real labeled data).
 Report (Vietnamese): `docs/phase7-report.md`; decisions: ADR-36, ADR-37, ADR-38 (protocol v3). Every performance number is a
 **model-selection estimate** (site-preserved 5×3 CV on the 120-slide development set); the held-out test was accessed 0 times
@@ -235,7 +245,7 @@ and is pending Phase 16. Levels are the ones reached, nothing is rounded up.
 ## Phase 8 — Dual-path encoders & cohort features (milestone v1.0)
 
 Plan: `.planning/phases/08-dual-path-encoders-cohort-features/`. Report: `docs/phase8-report.md`; decision: ADR-39.
-Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data). Levels are the ones
+Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R** verified on the real data). Levels are the ones
 reached, nothing is rounded up. **No classification or quality claim is made for any encoder**: ConvNeXtV2-T and Swin-T are
 frozen IN-22k ImageNet encoders, not pathology foundation models, and nothing was trained or evaluated in this phase.
 
@@ -274,7 +284,7 @@ Remaining limitations and hand-offs:
 ## Phase 9 — AGDPF-WSI fusion model & Table-5 ablation (milestone v1.0)
 
 Plan: `.planning/phases/09-agdpf-wsi-fusion-model-table-5-ablation/`. Decisions: ADR-40 (pipeline 1.1.0), ADR-41
-(`dual_path_abmil`), ADR-42 (Table-5 protocol); runbook `experiments/README.md`. Legend as in Phase 3
+(`dual_path_abmil`), ADR-42 (Table-5 protocol); runbook `experiments/README.md`. Legend as in "v1.0 status"
 (**I** implemented · **S** synthetic tests · **R** verified on the real data · **L** trained/evaluated on real labeled data).
 Levels are the ones reached, nothing is rounded up. **Every performance number below is a CV model-selection estimate**
 (site-preserved 5×3 CV on the 120-slide development set, run `20261018-1435_ablation_6369376e`); the held-out test was accessed
@@ -367,7 +377,7 @@ Remaining limitations and hand-offs:
 
 Plan: `.planning/phases/10-explainability-screening-output-ui/`. Decisions: ADR-43 (1 px/cell heatmap), ADR-44 (safety texts v0 and
 typed i18n), ADR-45 (attention sanity checks and wording); routes, modules and rules in `docs/ARCHITECTURE.md` ("Phase 10") and
-`docs/DEV_GUIDE.md` ("Phase 10"). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
+`docs/DEV_GUIDE.md` ("Phase 10"). Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 Levels are the ones reached, nothing is rounded up. Everything below is output presentation: the attention is an association,
 not a localisation, no number here is a performance claim, and the Vietnamese texts are **UNVERIFIED** drafts.
 
@@ -433,7 +443,7 @@ Open items and hand-offs:
 Plan: `.planning/phases/11-knowledge-base-corpus-kg/`. Report (Vietnamese): `docs/phase11-report.md`;
 committed corpus report: `docs/corpus/corpus_report_2026.10.0.md`; decisions: ADR-49, ADR-50, ADR-51, ADR-52,
 ADR-53 (numbered after the maximum of this branch's ADR-45 and the teammate branch's ADR-48; ADR-25 stays
-reserved for Phase 14). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on
+reserved for Phase 14). Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R** verified on
 the real data). Levels are the ones reached, nothing is rounded up. **No Vietnamese clinical wording is
 clinician-validated (Q-F); every VI string stays UNVERIFIED. No Fake/fixture/synthetic output is ever
 described as performance.**
@@ -526,7 +536,7 @@ Plan: `.planning/phases/12-graphrag-retrieval/`. Decisions: ADR-54 (deterministi
 `graphrag-rrf-1.0.0` + `qf-1.0.0`: KG expansion, weighted RRF k=60, facet-first budget, backed facts,
 EvidencePack-only contract, no reranker, no LLM translation), ADR-55 (Qdrant `:memory:` hydration,
 amending ADR-53), ADR-56 (gold v1: span nuggets, sample/sample/choice seed 1337, pre-tuning freeze,
-ai_assisted label; ADR-25 stays reserved for Phase 14). Legend as in Phase 3 (**I** implemented ·
+ai_assisted label; ADR-25 stays reserved for Phase 14). Legend as in "v1.0 status" (**I** implemented ·
 **S** synthetic tests · **R** verified on the real data). Levels are the ones reached, nothing is
 rounded up. **RET-03 makes no retrieval-quality claim; that belongs to Phase 17. Every gold mention
 uses the manifest `authorship_label` (`knowledge/eval/gold_v1/manifest.json`), never a hand-typed
@@ -590,7 +600,7 @@ Plan: `.planning/phases/13-grounded-generation-safety-engine/`. Decisions: ADR-4
 pre-LLM router; keeps the 0.5.0 Ollama floor against the measured 0.32.4 server — live runs report `unsupported_version`
 until the floor is re-measured), ADR-47 (grounded-only input, code-owned blocks, decoding-enforced cite enum,
 `answer/1.0`), ADR-48 (append-only audit DB with local-only raw plus replay parity, full-component cache identity).
-Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
+Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **Nothing here claims clinical quality; every Vietnamese string stays UNVERIFIED (Q-F); no Fake/fixture/synthetic output
 is ever described as performance.**
 
@@ -624,7 +634,7 @@ Remaining limitations and hand-offs:
 ## Phase 14 — Assistant service integration, I+S close (milestone v1.0)
 
 Plan: `.planning/phases/14-assistant-service-integration/`. Decision: ADR-25 (assistant workloads are
-lane-scheduled worker jobs). Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R**
+lane-scheduled worker jobs). Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R**
 verified on the real data). Levels are the ones reached, nothing is rounded up. **Assistant work runs
 only in worker jobs; the FastAPI process never imports torch, retrieval, or test doubles (import-guard
 tested). No Fake/fixture/synthetic output is ever described as performance.**
@@ -669,7 +679,7 @@ Remaining limitations and hand-offs:
 Plan: `.planning/phases/15-ai-insight-follow-up-q-a-pdf-report-ui/`. Decisions: ADR-59 (WeasyPrint 70
 torch-free cpu-lane worker, vendored Noto, `data:`-only fetcher, content-addressed `rep_`), ADR-60 (text
 nodes plus registry-derived chips, shared backend YAML texts), ADR-61 (hash-bound VI review gate).
-Legend as in Phase 3 (**I** implemented · **S** synthetic tests · **R** verified on the real data).
+Legend as in "v1.0 status" (**I** implemented · **S** synthetic tests · **R** verified on the real data).
 **No Fake/fixture/synthetic output is ever described as performance; every VI string stays UNVERIFIED.**
 
 What shipped:
@@ -814,13 +824,16 @@ Deferred plans (status superseded, never run; held-out relevance and safety labe
 - [ ] 17-47: render and publish `docs/phase17-report.md`, build `systems_v1.json` and the reconciled estimates ledger (the research SUMMARY `E` rows)
 - [ ] 17-48: handle a held-out safety escape under D-39 (fix in the owning Phase 13 module, then a user-approved second held-out access); conditional on 17-43
 
-## Phase 4–6 — Future milestones (see `docs/PLAN.md`)
+## Old Phases 4–6 (future milestones)
 
-Superseded by milestone v1.0 (`.planning/ROADMAP.md`; Phase 4 above). Historical note: not yet actionable. Phase 4 needs a real trained checkpoint. Phase 6 (data
-management & usability: browser upload, dataset management, history) is on
-the roadmap only.
+Replaced by the v1.0 milestone: see the mapping note in `docs/PLAN.md` (old Phase 4 became Phases 10 and 16, old Phase 5 became Phases 17
+and 18, old Phase 6 is milestone v2.0). The only open scope is listed under "v2 and future phases" and "Deferred after the 2026-10-28
+de-scope" above.
 
 ## Open after the 2026-10-24 `origin/dev` merge (not merge-caused)
+
+Status 2026-10-29: neither item appears in the latest runs (the `src/ai` suite had 0 failures in 18-21, and the experiments failures of
+2026-10-29 are the four listed under "v1.0 status"), so both look resolved on this host; confirm and tick them.
 
 - [ ] `experiments/tests/test_spike_constraints.py::test_every_pin_matches_installed_distribution_metadata` fails for
       torch, torchvision and pydantic: the venv has torch 2.14.1 / torchvision 0.29.1 while
