@@ -3224,6 +3224,32 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+## ADR-73: Re-derived CV split files accepted through the recomputed equivalence proof; test pins follow the run configs (Phase 18 gap closure)
+
+**Status:** Accepted (Phase 18 gap plan 18-35; user decision of 2026-10-29, "re-pin under an ADR"; closes verification gap 1 on the test side). It builds on the re-derivation proof added in commit c5cb694.
+
+**Context:** The data tree was lost on 2026-10-25 and the cohort was re-acquired byte for byte on 2026-10-26. The two CV split files were re-frozen with the same slides, the same folds and the same held-out set (`test_set_sha256` 809bb4c7... is unchanged), but the extraction ids changed (the `slide_version` of an extraction holds the slide file's mtime and inode), so the split files have new sha256 values. Commit c5cb694 re-pinned the run configs (`ablation_table5.yaml`, `tcga_nsclc_v0_cv.yaml`) to the new values and left `eval_protocol.yaml` (its pilot-G amendment record) and the run byte copies untouched. Two experiments tests still compared against the original pins and failed, so the "every suite is green" part of DOC-04 was not met.
+
+**Decision:**
+
+- **The two mappings.** `cv_split_v1` 59a3ca3d31738fb9fcbcd6113fc658bf89cb727d809884eb4e8a7249ff0feb32 (on disk) stands for f3f3b5dd45e07e779da810e3d54a99971acddfdb7ffebaf7b1097ecb6a80fec5 (the original pin); `cv_split_patient_v1` bf709b0bb3dede3d19117b30be198f3dbb889b45886ab7dc41cbc286a41de484 (on disk) stands for 8e5c5a44071757fa54f77d2c893adf1fdf676570664ecef7dc33b65d891b7020 (the original pin).
+- **The proof.** A differing split is accepted only through `cv_common.rederived_original_split_sha`. It reads the git-ignored record `split_rederivations.json` next to the splits, requires the re-derived file to have its recorded sha256, puts the recorded provenance (extraction ids, registry sha, primary split sha) back into the parsed document and recomputes the original sha256 from those bytes. It returns the original sha only when the recomputation reproduces it byte for byte; without a record it returns nothing; a record that fails the proof is an error (exit 3).
+- **The held-out plan test.** `test_real_heldout_plan_is_pinned` resolves the on-disk sha256 to the plan pin through the proof and asserts plan pin == resolved sha == frozen-set pin. Every other assertion of that test (protocol sha, `test_set_sha256`, frozen-set sha, members, run id, randomisation levels) is unchanged. A split that equals the pin needs no record.
+- **The ablation tests.** `test_real_ablation_config_is_pinned_and_materialises` follows the committed config (the re-derived shas) and needs no data file. A new test proves, when the record is present, that both on-disk shas map to the two original pins, that the original cv sha equals the pilot-G pin of `eval_protocol.yaml`, and that an unknown sha resolves to nothing. When the git-ignored record is absent (a fresh clone) only this proof test skips, with an explicit reason; the two pin tests are never skipped, never marked as expected failures and never deselected.
+- **What did not change.** No frozen-pattern file, no Phase 16 record (the committed held-out plan, the frozen ablation set), no frozen protocol file and no file under `data/` was edited. The frozen-tree sha256 stays 8cfad94a... and no `freeze --reason` entry was needed (ADR-72). A test helper stages the record and the split files it names into the temporary splits directory of the isolation fixture; it only reads the real splits and refuses a destination inside the data tree.
+
+**Why this is not making a red test green:** The proof recomputes the original sha256 from the on-disk bytes, so a split whose membership, folds or test set differ cannot reproduce it. Synthetic tests show that a changed fold layout raises an error, that a differing split with no record resolves to nothing (the plan assertion fails), and that an edited split file or a path in the file name is refused. The `test_set_sha256` assertion is the same as before.
+
+**Trade-off:** The tests regain their meaning (the committed pins still name the evaluated splits) at the price of trusting a git-ignored record, but only after recomputing it. If the record is lost, the held-out plan test fails and the proof test skips.
+
+**Consequences:** The experiments suite can be green again (the count re-record is 18-37). `evaluate_test.check_split_provenance` still compares the raw split sha256 with the plan pin and the frozen set, so it would refuse the re-derived split (`split_sha_mismatch`) if a second held-out access were attempted. No such access is planned in v1; wiring the proof into that check would be a separate decision.
+
+**Revisit if:** the split files are re-frozen again, the record is lost, or v2 re-cuts the evaluation protocol.
+
+**Evidence:** commit c5cb694; `experiments/cv_common.py` (`rederived_original_split_sha`); `experiments/tests/test_split_rederivation.py`; `experiments/tests/split_rederivation_staging.py`; `18-VERIFICATION.md` gap 1; `18-35-SUMMARY.md`; ADR-72.
+
+---
+
 ## Previously undecided: resolved or deferred
 
 The three open items of the early log, resolved or deferred at Phase 18 (18-26):
