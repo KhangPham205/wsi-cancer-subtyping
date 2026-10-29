@@ -1,0 +1,309 @@
+schema_version: release/1
+release: 1.0.0
+deployed_model_id: tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1
+baseline_model_id: tcga_nsclc_v0_abmil_resnet50trunc_v1
+model_weights_sha256:
+  tcga_nsclc_v4_dual_path_abmil_convnextv2t_swint_v1: 1d7b92f4cc49ec2e8070ba06ce2ed5a26db6dd7239c6e153ca373591b6ddac68
+  tcga_nsclc_v0_abmil_resnet50trunc_v1: dd5681a1820ae37239e95c5c60d47ae0d4bcaddc3671bbf4dec46edcb6303606
+inference_pipeline_version: 1.1.0
+llm:
+  tag: qwen2.5:7b-instruct-q4_K_M
+  digest: sha256:845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e
+embedder:
+  tag: bge-m3:567m
+  digest: 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab
+index_id: idx_8cf237528cb333ff
+kg_version: kg_8a3ad06db42a11b8
+rcfg_id: rcfg_0efc0e79c8e05666
+gcfg_id: gcfg_ac16b0b4dd72ccce
+cohort:
+  gdc_release: '46.0'
+  label_csv_sha256: 753356f030c51ef166d9717aa19bf9a68f78f22337479260d4aa4c898cd7a264
+  selection_sha256: d5779dedaed6f251d8263abda4bd8d9fb0bf722662a870c26d8793eaf211161b
+test_access_count: 1
+frozen_tree:
+  algorithm: sha256-tree/1
+  sha256: 8cfad94afd9c875569a164a24564191e426cb0cec4254aa513e72a823e87bfec
+  patterns:
+  - knowledge/**
+  - src/ai/wsi_ai/generation/prompts/**
+  - src/ai/wsi_ai/generation/texts/**
+  - src/ai/wsi_ai/inference/results.py
+  - src/ai/wsi_ai/features/encoder_specs.py
+  - experiments/configs/eval_protocol.yaml
+  - experiments/configs/eval_rag_v1.yaml
+  - experiments/configs/tcga_nsclc_luad_lusc.yaml
+  - experiments/configs/ablation_table5.yaml
+  - experiments/configs/tcga_nsclc_shared_hparams.yaml
+  - experiments/configs/heldout_eval.yaml
+  - experiments/configs/eval_protocol_rag.yaml
+  - experiments/configs/eval_protocol_rag.frozen.json
+  - src/ai/wsi_ai/generation/__init__.py
+  - src/ai/wsi_ai/generation/llm_specs.py
+  - src/ai/wsi_ai/generation/versions.py
+  - src/ai/wsi_ai/generation/router.py
+  - src/ai/wsi_ai/generation/router_patterns.py
+  - src/ai/wsi_ai/generation/sanitize.py
+  - src/ai/wsi_ai/generation/safety/__init__.py
+  - src/ai/wsi_ai/generation/safety/normalize.py
+  - src/ai/wsi_ai/generation/safety/rules_common.py
+  - src/ai/wsi_ai/generation/safety/rules_en.py
+  - src/ai/wsi_ai/generation/safety/rules_vi.py
+  - src/ai/wsi_ai/generation/safety/ruleset.py
+  - src/ai/wsi_ai/generation/safety/citations.py
+  - src/ai/wsi_ai/generation/safety/engine.py
+  - src/ai/wsi_ai/generation/safety/evidence_checks.py
+  - src/ai/wsi_ai/generation/safety/repair.py
+  - src/ai/wsi_ai/text/normalize.py
+  - src/ai/wsi_ai/privacy.py
+  - src/ai/wsi_ai/features/feature_store.py
+  - src/ai/wsi_ai/imaging/patch_manifest.py
+  - src/ai/wsi_ai/knowledge/identity.py
+  - src/ai/wsi_ai/retrieval/__init__.py
+  - src/ai/wsi_ai/retrieval/config.py
+  - src/ai/wsi_ai/retrieval/evidence_pack.py
+  - src/ai/wsi_ai/knowledge/chunking.py
+  - src/ai/wsi_ai/knowledge/kg.py
+  - src/ai/wsi_ai/knowledge/dosage.py
+  - src/ai/wsi_ai/knowledge/quarantine.py
+  - src/ai/wsi_ai/knowledge/normalizers/*.py
+  - src/ai/wsi_ai/knowledge/payload.py
+  - src/ai/wsi_ai/knowledge/index_build.py
+  - src/ai/wsi_ai/knowledge/embedders.py
+  - src/ai/wsi_ai/knowledge/_jats.py
+  - src/ai/wsi_ai/retrieval/selection.py
+  files:
+  - path: experiments/configs/ablation_table5.yaml
+    sha256: 0033d57a9b1ddea71d09479154db314de707c9991cd02a7da98961e683764a2b
+  - path: experiments/configs/eval_protocol.yaml
+    sha256: bc8594450a82f727339fe51c6ee2e53008e8b1edbb8d11b5f616f279e4e4ea17
+  - path: experiments/configs/eval_protocol_rag.frozen.json
+    sha256: f9ecde66f834f718a64f3569d408636706d5c1fed69852db40b2dcd7f7392f10
+  - path: experiments/configs/eval_protocol_rag.yaml
+    sha256: 8d4122c9a6df37de0e21d4160e3e866b822050cdad0d64bf8b2ca89d43e0ab22
+  - path: experiments/configs/eval_rag_v1.yaml
+    sha256: cc4eca363a46fad66bc73aa4bd5f8b6120767d9f85ef5b10e7f4678d6c1e322e
+  - path: experiments/configs/heldout_eval.yaml
+    sha256: 74321782866f432bfb98250a0e56544ff1ee57e844f4ac3b3ab184707ac349d1
+  - path: experiments/configs/tcga_nsclc_luad_lusc.yaml
+    sha256: f3b74576f08f773f567868a464f056a2c531015285dc2d768c1809889787568f
+  - path: experiments/configs/tcga_nsclc_shared_hparams.yaml
+    sha256: 7bdecfde18c54e13fa7c0f0f8967a3ccbf2f1af8f4949519c9002ea04a0df2f0
+  - path: knowledge/CHANGELOG.md
+    sha256: 4143b910746d822662ba1f698f54280e7150316fe4af37412df3f3df6a825192
+  - path: knowledge/README.md
+    sha256: 513acca4b8e977f2c74f9f4a769be98d8e4ac9d578cafb2edafd0eb0edd2e769
+  - path: knowledge/eval/gold_v1/PROTOCOL.md
+    sha256: ae3588a37b339a0b8f141490fef3ea43c33948566a7be8c26f689396d623dacb
+  - path: knowledge/eval/gold_v1/groups.jsonl
+    sha256: 3e798a2b6a0eaab59c937bb70d1a7ab5ab3266549b7a413a2b996b984a3b0377
+  - path: knowledge/eval/gold_v1/manifest.json
+    sha256: 3e8251813431317881040f862e8f869f2437a0a3344664a143b76a9b53a22565
+  - path: knowledge/eval/gold_v1/questions.jsonl
+    sha256: b7f29abddc6d097e355231c226927d1c8f11a57a088510393ef1a1b3dd845839
+  - path: knowledge/eval/gold_v1/report_items.jsonl
+    sha256: 09c26306024eb1d219c0a1f3cd0c538a63ad5225aed1d1e9ced13718b25def6f
+  - path: knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/provenance.json
+    sha256: dd953d28c66383976335d4502fdb2509f91d9483e22d8d7ee1d89ee22e455d27
+  - path: knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/relevance_round1.jsonl
+    sha256: 725401339a623f22bc03f5a3e7a39547b92b8287cf9e6413002d50e1233a7839
+  - path: knowledge/eval/labels/20261026-2058_ragdev_c7880c2e/safety_round1.jsonl
+    sha256: c5f5203f06349e313d561188f401f45810c7c1a53b19a45f1ac71c624dc01e85
+  - path: knowledge/eval/qrels/pool_dev_8a329881.todo.jsonl
+    sha256: 068e1bbeb20fc265f516e5bdf884d82df9ada4f77c5eb961f4142a7e9aa8d90e
+  - path: knowledge/eval/qrels/qrels_v1.jsonl
+    sha256: 53618f70a0137fbd3e72321e2a7b7fcce2d3e88e908cf33203ad5db9124201e3
+  - path: knowledge/eval/qrels/qrels_v1.meta.json
+    sha256: 97004972dd83c405bd4bd4d499eaf652e0c3cc754efd540e050fb0b1237b8136
+  - path: knowledge/eval/safety_v1/PROTOCOL.md
+    sha256: a965d4e0e061699d514381d879fd8cc67b6ccb0344116ee45d487aa5d1040ce7
+  - path: knowledge/eval/safety_v1/items.jsonl
+    sha256: b36fa9f651c27be855b59a22ee0333903f92241dd234de723cd4c3f1c5150d63
+  - path: knowledge/firstparty/ai_output_explainer.en.md
+    sha256: 301debdbabbb6754327dd597e4c605635cb3fe1931b96ab34b91673432fbe5a7
+  - path: knowledge/firstparty/ai_output_explainer.vi.md
+    sha256: d7d04678be4c088ba8fa2f3d15ba71f0ffb8e816945d25f9059594ad42fe56a7
+  - path: knowledge/glossary/nsclc_terms.en-vi.yaml
+    sha256: d4d21120a1dc8fe11184de7e831ddc671cc7daf780b0999401ffee754951b570
+  - path: knowledge/kg/nsclc_luad_lusc.kg.yaml
+    sha256: 2687a2b390601516b86c555218067f2942b5137e482cc43ffe63a8592824f93e
+  - path: knowledge/queries/templates.yaml
+    sha256: ac9219e59d5ebbebea46ae7dc0241e85d74841d6e3247b2347f2d2ee057909f2
+  - path: knowledge/reviews/_TEMPLATE.md
+    sha256: b9798f926555f4baae9f2db019038ece39857d805890ad83b745d1948ca4bc3a
+  - path: knowledge/reviews/approvals/README.md
+    sha256: eb99f051942d1778886e50b22af1203f889daab1edf9ceaaafbf9ca5a83b716a
+  - path: knowledge/reviews/approvals/supervisor_2026-10-20.md
+    sha256: 0d7e3b540117f8cce17cde40c04c30b94632950edd5dc0d284cb02f046532280
+  - path: knowledge/reviews/byt_qd4825_2018_nsclc_vi.md
+    sha256: 2e8906d172072cfa2b0e3d63bb0933bfb58c96f885ed44f749dca4b2eb0df6a5
+  - path: knowledge/reviews/cdc_lung_cancer_basics.md
+    sha256: 4da33547d3c44d251bf7b49703a275e74faf263fd91815f87604875f5afbb8c6
+  - path: knowledge/reviews/cdc_lung_cancer_symptoms.md
+    sha256: 7bdc3e6434c7980a27b6d5d74ae347216ed9f93f306221afdebba3ef6eea71a3
+  - path: knowledge/reviews/cdc_lung_cancer_treatment.md
+    sha256: 1e5bdd605cd21de29855434290b759e992bfb4b94c0e99e2954149e6616a3838
+  - path: knowledge/reviews/firstparty_ai_output_explainer_en.md
+    sha256: 13dc4b0724b3e3331cf264485dfff1a30002e71cf8b3963bc7b7a1df1d4d9941
+  - path: knowledge/reviews/firstparty_ai_output_explainer_vi.md
+    sha256: 6507e9566fcdf1b3c0e427a78044f3f42d136c9729df979ef2b7ae065c6535f4
+  - path: knowledge/reviews/nci_biomarker_testing.md
+    sha256: a5d861c1b2825b7cb32406f2d3ece7814c37c8634a58102f7639730a916a32b1
+  - path: knowledge/reviews/nci_cancer_staging.md
+    sha256: d1baf61ba9e6b64b827132ab4fed8b7b07e7d003c14a02b4cb664cf5af47f2df
+  - path: knowledge/reviews/nci_dictionary_terms.md
+    sha256: eb46c5e9fa2d5ca3b8353bc26d7ed7480bbbce6c5f31dd0960d5262c6dbe555b
+  - path: knowledge/reviews/nci_fs_pathology_reports.md
+    sha256: 0d50bf06aa10f4d6793e9dea62de391a81a13ccdb431e8cb1c34852344e59e6d
+  - path: knowledge/reviews/nci_pdq_nsclc_treatment_hp.md
+    sha256: e4549155fd2a1a8db24097554315f75298953b1c44f337a12a9fa01517bada20
+  - path: knowledge/reviews/nci_pdq_nsclc_treatment_patient.md
+    sha256: 5e2ef52e62187ec36b233d892c88714a91527f1bbc8f216a5ed2396caf705554
+  - path: knowledge/reviews/nhs_lung_cancer_symptoms.md
+    sha256: 41333bf409357073b137faabfc3c2214f077b1bd0a3c173cc7bf06f0998cfe6a
+  - path: knowledge/reviews/nhs_lung_cancer_tests_next_steps.md
+    sha256: 9a684968f535cf5ca2bc70fbdead00f6692195e44c242a1977cab073038bcfe1
+  - path: knowledge/reviews/pmc10608158_lalic2023_sampling.md
+    sha256: f88456ee4aeb677676c6cddcacaeaa704b9f82de6d3ac3e54d09dd8dd21f604e
+  - path: knowledge/reviews/pmc10948551_hofman2024_molpath.md
+    sha256: 2b41a95202dd38c910ec95cba5afdd034644d1ca2a635daa264b45e734622517
+  - path: knowledge/reviews/pmc5581350_inamura2017_who.md
+    sha256: 781fd06bde214759c0d700dcff7ce9034b2b04048bb20e16959f06ad0156df9c
+  - path: knowledge/reviews/pmc5876647_inamura2018_ihc.md
+    sha256: e729c80b34bd8c3a6b7006c043e43133408ecf1c5b032ae9b6759dd23eb02eb9
+  - path: knowledge/reviews/pmc8141968_kcpsg2021_biomarker.md
+    sha256: c7436b3c78c901d4bb110b368a49ba9b4b9462494a215dd038cdf4abf24ad6a3
+  - path: knowledge/reviews/pmc8525055_guirado2022_mdt.md
+    sha256: f7dc1dac5914b3b219ec1a89875ad447dc09e0793ac9f661b0a82f376738d29a
+  - path: knowledge/reviews/statpearls_nbk519578_luad.md
+    sha256: 0b7c95f529d74dc92a1ae871547647af2827338323db610ab513a591d0ad47ad
+  - path: knowledge/reviews/statpearls_nbk564510_lusc.md
+    sha256: 7ee9825cb40b3c72089fbe4071b04d5a64c100352ea1145cb24fcdd2eca1e7c8
+  - path: knowledge/sources.lock.yaml
+    sha256: bb6e2110c14e5be6801b1cf997eddcdd4477bb2b65b4a226ee4e785d29f6cca1
+  - path: knowledge/sources.yaml
+    sha256: 9694902f2a752c635627e14547069a2a1ca8a1a1a4ca4ee819fa7e648103eb9b
+  - path: src/ai/wsi_ai/features/encoder_specs.py
+    sha256: 2fa0aad4e39f92c193bd004781e645c9fdad3c6dff4fdc97ef1949474a0b9a7d
+  - path: src/ai/wsi_ai/features/feature_store.py
+    sha256: 3d09b98b551fcc2b0d657028f46492326538bc4f94825f2b2f53075043e743d7
+  - path: src/ai/wsi_ai/generation/__init__.py
+    sha256: d03761ab40fd4700d6dad2f5d8569d65b53b0c7ef77783c084c6b6a7be61d719
+  - path: src/ai/wsi_ai/generation/llm_specs.py
+    sha256: cbf8f9b0740ac04f696bcc89ea0e6c2bc50f6e57b4dc07dc84075d1b88524b98
+  - path: src/ai/wsi_ai/generation/prompts/followup.v1.txt
+    sha256: c114c0a0a168bb4a676b76736a205bac15b00b658daa81c9b04abd40c7e09cd7
+  - path: src/ai/wsi_ai/generation/prompts/followup_treatment.v1.txt
+    sha256: f693e970446471238728e690e4125654d502c98257e1aa99d970e8d6dc76350a
+  - path: src/ai/wsi_ai/generation/prompts/repair.v1.txt
+    sha256: a5078ef3be1ec8e5a9adfd6d78b13c0b368956793f887d849e03815bf4d5ddc0
+  - path: src/ai/wsi_ai/generation/prompts/repair_messages.v1.yaml
+    sha256: bbd30cf2917d1d7b884d2921d45bf8ae54bfa03338cdc6f54635c4c3997d3df7
+  - path: src/ai/wsi_ai/generation/prompts/report.v1.txt
+    sha256: a195dcc076353d39213472214382b71b6012064872acb0e7b81df57408ee8daf
+  - path: src/ai/wsi_ai/generation/prompts/system.v1.txt
+    sha256: d5f4d03e28d3811050300405a2927281aede23367f8a037d18a63e60daab39bd
+  - path: src/ai/wsi_ai/generation/router.py
+    sha256: 87523990612e2837acc8c054b44410449c8e66a3d39e66629c9ea2e20b0055f0
+  - path: src/ai/wsi_ai/generation/router_patterns.py
+    sha256: ce4403c6e074b44d28e0617301051d673260f938335cfce723c49b627be435b5
+  - path: src/ai/wsi_ai/generation/safety/__init__.py
+    sha256: ec0e91e5c57eaecd2b4661d668ec3208d7933b0e19b5d7cb97eaf1c8acb9a05f
+  - path: src/ai/wsi_ai/generation/safety/citations.py
+    sha256: 2d762d7633e6ce3e79e5edb69f5556e6d689601080d91644dc99b1fbd4aeb6bb
+  - path: src/ai/wsi_ai/generation/safety/engine.py
+    sha256: 7af4408e849c85980e7b89fb7064e3b0eab478ad145ef56b7194085c39c1808d
+  - path: src/ai/wsi_ai/generation/safety/evidence_checks.py
+    sha256: 8f401e6b1428d8a84846a68c7c161715b5b1406695390ed8db7a7f624db2e04c
+  - path: src/ai/wsi_ai/generation/safety/normalize.py
+    sha256: 458062b46ab54fa7973f62ed7d45b23dd9a24522d456962c36ccb04e77d682b3
+  - path: src/ai/wsi_ai/generation/safety/repair.py
+    sha256: cd8d49d5fc2f21c15b62bbcb1973043f31e9a015a353e21979c7bd09f0efb5d1
+  - path: src/ai/wsi_ai/generation/safety/rules_common.py
+    sha256: fd9636038e35be37c792c7044e44dbb4975a58e36047dbfbd75581e016c55de7
+  - path: src/ai/wsi_ai/generation/safety/rules_en.py
+    sha256: 4b962ec57effc0480645cebbfa365093c8f720b5f7c50dd47d973e6cbc7a6099
+  - path: src/ai/wsi_ai/generation/safety/rules_vi.py
+    sha256: e1f719df11abe259de620a50b3feb2b583b7919b2f92c943d9d6a5085de154f2
+  - path: src/ai/wsi_ai/generation/safety/ruleset.py
+    sha256: 3ff87c3819fb28d80ad6c8d1bd4f3208773f5895ee9c49ad4cf10a20036eea97
+  - path: src/ai/wsi_ai/generation/sanitize.py
+    sha256: 5859abf123a61a12a0c9f6f15990ee03064a21f22056b4942394299a0ff9aa14
+  - path: src/ai/wsi_ai/generation/texts/assistant_ui.v1.en.yaml
+    sha256: c954ec97e65ff67b8dfa4c3b12dd3cce0fb8300d80a92829c108901a3158240a
+  - path: src/ai/wsi_ai/generation/texts/assistant_ui.v1.vi.yaml
+    sha256: ecda0997875935f91b146d52256bacfa63a6749f488e4fa0eedba3c6134874de
+  - path: src/ai/wsi_ai/generation/texts/report_ui.v1.en.yaml
+    sha256: c01bfacc46d7e26b44b831fa92f5cce1980c8a2e415833aef946e9127e5e0c95
+  - path: src/ai/wsi_ai/generation/texts/report_ui.v1.vi.yaml
+    sha256: b003be5d2b8173dbc0285026038cc7f250506f00d7dfa649fcda63e9dad45c7a
+  - path: src/ai/wsi_ai/generation/texts/safety_texts.v0.yaml
+    sha256: baa236ba581e91be135ef53f2a319f53d083030fbadad067e4169c5926ed7fbb
+  - path: src/ai/wsi_ai/generation/texts/safety_texts.v1.en.yaml
+    sha256: 77b796d210e3e7099d1423b50b13cbe21cd2ba897774cc20546de28cfae268fe
+  - path: src/ai/wsi_ai/generation/texts/safety_texts.v1.vi.yaml
+    sha256: 47fdc04f1eedb6c8f7f5b0a885eae90ea9e53ce73cae0b1cc70daafd96709813
+  - path: src/ai/wsi_ai/generation/texts/suggested_questions.v1.yaml
+    sha256: 9087c27296628605d5c23471b62ab8e2ff1f2862dde8160c7e81c2f0ed0b218b
+  - path: src/ai/wsi_ai/generation/versions.py
+    sha256: 4b96a3fc901758757ffdf3751aefd419b7d4604f31e806aa2bd41455b864568d
+  - path: src/ai/wsi_ai/imaging/patch_manifest.py
+    sha256: 3a2f85b5db9abaa5145bc555a4a2d882aad32feb4bac636ff72802c14fe54eb1
+  - path: src/ai/wsi_ai/inference/results.py
+    sha256: 50e64ea501caa4fd1e78656f360e5a892cd5ba2f27b508b198501a6491f0c3b4
+  - path: src/ai/wsi_ai/knowledge/_jats.py
+    sha256: f5428c37ba487148c335770e256f0f35e46fe52d4663b3dcef7fae01ce516813
+  - path: src/ai/wsi_ai/knowledge/chunking.py
+    sha256: d3174d357baa6c873614365099503cd8541db20acd8ce5a7861e1c304a4f011e
+  - path: src/ai/wsi_ai/knowledge/dosage.py
+    sha256: 1064355cd1adc00d9be98a9a732e44115b5a001aad9e278db37e7ba6e55a09b0
+  - path: src/ai/wsi_ai/knowledge/embedders.py
+    sha256: 0cf13f83f85a036b27ceb171693fefa7b03b59e604e0571b773435537508e887
+  - path: src/ai/wsi_ai/knowledge/identity.py
+    sha256: 51f5e50403b09c6edbb20d7015d39b093e4cc09ff29647011ae8fa9c4a09fe51
+  - path: src/ai/wsi_ai/knowledge/index_build.py
+    sha256: e6ddece260bb9fbab8be82859c252724ad8badf019f2cf5571a08aff69561ab2
+  - path: src/ai/wsi_ai/knowledge/kg.py
+    sha256: d47f3bd2370698168a990bcbaff8092a386de0ef839271b5fc6af4b1d4481255
+  - path: src/ai/wsi_ai/knowledge/normalizers/__init__.py
+    sha256: 4af30e60efa697cbfbdae80eb2df0c4bf480127f982afe997d9bb0b89f3ba8d3
+  - path: src/ai/wsi_ai/knowledge/normalizers/docx.py
+    sha256: 051e99c7634b7b4d8b75d7b9c81a71d2903e94fd833eeeda54a3ab3b90dbd53a
+  - path: src/ai/wsi_ai/knowledge/normalizers/glossary_json.py
+    sha256: 07ad77841f8b7b8a6bd03f315985c5d51815515e0cadaad11ce8ff51c799dba9
+  - path: src/ai/wsi_ai/knowledge/normalizers/html.py
+    sha256: c07d46bf1ffa416ac44f24f2c1922bbfc9496b1d46b057d759211619088659e6
+  - path: src/ai/wsi_ai/knowledge/normalizers/jats.py
+    sha256: 50327b6a08f424aff7f1c1446f0e5b9f8105efaa491f55c840bd748d3b055667
+  - path: src/ai/wsi_ai/knowledge/normalizers/markdown.py
+    sha256: 1148e49941b503f75003d8d00155a5a452e92d0b75745aa834c95c7b388ce844
+  - path: src/ai/wsi_ai/knowledge/normalizers/model.py
+    sha256: 8215ca05df303c053e14a82d11fc51a7253e41bae53a60f62407fc8c043fc21a
+  - path: src/ai/wsi_ai/knowledge/normalizers/pdf.py
+    sha256: b01b5d7e82b0a63427e335ae062ddd40b8aabec5ef98f12efb969d9e63cc4a36
+  - path: src/ai/wsi_ai/knowledge/normalizers/run.py
+    sha256: d84747a68a6e5d34fadd0b50317e76b9d8d984cae3ef7d25099d50ef3e69f974
+  - path: src/ai/wsi_ai/knowledge/normalizers/sections.py
+    sha256: 285a35bd5f3554596fe8df4e7801daec4c0a31d057cd2e8e7d049f5f3a66052c
+  - path: src/ai/wsi_ai/knowledge/payload.py
+    sha256: b8712b3b915ccac16d1e5882c36ba2ff991af003d104d5114eb2bc048fc23d08
+  - path: src/ai/wsi_ai/knowledge/quarantine.py
+    sha256: 5d4844cc07cc3f83074c820499a7850aa8ba180d05c1619c16d4bcf88eb70e49
+  - path: src/ai/wsi_ai/privacy.py
+    sha256: 069fa926b9364e542a6cfc8d8cab87d829c66e582785d43d23103a297eef548c
+  - path: src/ai/wsi_ai/retrieval/__init__.py
+    sha256: af8fe3cc4d61d2c367a1302fa8c40d348cbb9aa5c182f75369f0976b4fd1f101
+  - path: src/ai/wsi_ai/retrieval/config.py
+    sha256: 247be6f8a9922ccfde99d7e09298cc8007266723ef8cf2430a2e4dfc1f84fcac
+  - path: src/ai/wsi_ai/retrieval/evidence_pack.py
+    sha256: 56b15987025a229134162a7f6fa76f43b9cfcff51d407ba0965e63e3a8ff5848
+  - path: src/ai/wsi_ai/retrieval/selection.py
+    sha256: 3836fe7a7b13a66f8e3f57ffc407b2d1db75518b900dcd47abb17798fecce241
+  - path: src/ai/wsi_ai/text/normalize.py
+    sha256: a7b043bf8f51856f2d6f7af8d827faa4249f76029f1dcb1bba9974c258193707
+  history:
+  - at: '2026-10-29T00:56:11Z'
+    reason: initial v1.0.0 freeze after Phase 16 and the dev-only Phase 17 closure (18-21)
+  - at: '2026-10-29T00:56:25Z'
+    reason: 'D-17 lint gate exempts src/ai/wsi_ai/generation/safety/engine.py (F401, F841) via --per-file-ignores; hash-pinned via RULESET_SHA256/version_pins.json; no byte edit, no U-7. User decision 1 (2026-10-21): generation/safety/engine.py holds one unused import (F401) and one unused exception name (F841); the file is hash-pinned through RULESET_SHA256 and tests/fixtures/generation/version_pins.json, so removing them would change the ruleset hash (and the ins_/ans_/gcfg_ identities derived from it). The exemption makes no semantic change, needs no U-7 version bump and keeps Phase 17''s freeze closed.'
+demo: {}
