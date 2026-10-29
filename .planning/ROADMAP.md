@@ -140,7 +140,7 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 - [ ] **Phase 17: RAG, safety & systems evaluation** — retrieval/grounding/citation/safety/ (closed dev-only 2026-10-29: 40/48 plans; Waves 1-13 complete; held-out 17-41..17-48 DEFERRED 2026-10-28 (user de-scope); verification pending)
   provenance/KG/latency evaluation (beyond the paper)
 
-- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 14/34 plans; Waves 1-6 done 2026-10-22/23/29; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 7 (18-24, 18-27) next)
+- [ ] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (in progress: 16/34 plans; Waves 1-7 done 2026-10-22/23/29; 14 of 23 remaining kept, 9 deferred 2026-10-28; Wave 8 (18-25) next)
   docs and ADRs, final Vietnamese report, demo
 
 ## Phase Details
@@ -1099,7 +1099,7 @@ Plans:
   documented manual clean setup (DEV_GUIDE section 14: bootstrap.sh → doctor → run_demo.sh) at I; the scripted
   clean-checkout reproduction (R), the profiling and performance fixes and the lint clean-up are DEFERRED, and the ruff
   gate is recorded non-gating. DOC-01 closes at I.*
-**Plans**: 14/34 plans executed; 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
+**Plans**: 16/34 plans executed; 14 of 23 remaining kept, 9 deferred (2026-10-28 user de-scope: e2e course demo and docs; the 9 are marked `status: superseded`)
 
 Plans:
 **Wave 1**
@@ -1136,8 +1136,8 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
-- [ ] 18-24-PLAN.md — ARCHITECTURE v1.0 and docs-consistency tests (merges the dev-only 17-04 evaluation section)
-- [ ] 18-27-PLAN.md — Demo selection (U-3), demo block, rehearsal (may run alongside 18-24)
+- [x] 18-24-PLAN.md — ARCHITECTURE v1.0 and docs-consistency tests (merges the dev-only 17-04 evaluation section)
+- [x] 18-27-PLAN.md — Demo selection (U-3), demo block, rehearsal (may run alongside 18-24)
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
@@ -1211,4 +1211,4 @@ Plans:
 | 15. AI Insight, Q&A & PDF report UI | v1.0 | 3/3 | In Progress (held open: UI-05 + R rows) | - |
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
-| 18. Hardening, packaging & final docs | v1.0 | 14/34 | In Progress (Waves 4-6 done; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
+| 18. Hardening, packaging & final docs | v1.0 | 16/34 | In Progress (Waves 4-7 done; 14 of 23 remaining kept, 9 deferred 2026-10-28) |  |
