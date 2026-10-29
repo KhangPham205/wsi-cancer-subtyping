@@ -25,6 +25,7 @@ import pytest
 import yaml
 from cv_common import CliError
 from site_cohort_fixtures import CSV_COLUMNS
+from split_rederivation_staging import resolve_split_pin, stage_real_split_rederivations
 from wsi_ai.evaluation.test_lock import TestLock, access_count_line
 from wsi_ai.slide_identity import compute_slide_id
 
@@ -930,7 +931,11 @@ def test_real_heldout_plan_is_pinned():
     frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
     protocol = yaml.safe_load(REAL_PROTOCOL.read_text(encoding="utf-8"))
     assert plan["eval_protocol_sha256"] == protocol_sha == frozen["eval_protocol_sha256"]
-    assert plan["cv_split_sha256"] == split_sha == frozen["cv_split_sha256"]
+    # The split was re-frozen after the 2026-10-26 re-acquisition (c5cb694, ADR-73): the on-disk sha differs from the plan
+    # pin only in provenance, and is accepted solely through the recomputed re-derivation proof (no proof -> None -> fail).
+    stage_real_split_rederivations(plan["task_id"])
+    resolved = resolve_split_pin(plan["task_id"], split_sha, plan["cv_split_sha256"])
+    assert plan["cv_split_sha256"] == resolved == frozen["cv_split_sha256"]
     assert plan["test_set_sha256"] == split["test"]["slide_ids_sha256"] == frozen["test_set_sha256"]
     assert plan["ablation_frozen_set_sha256"] == frozen_sha
     assert plan["members"]["deployed_model_id"] == frozen["deployed_model_id"]

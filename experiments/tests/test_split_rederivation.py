@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import cv_common
+from split_rederivation_staging import REPO_ROOT, resolve_split_pin, stage_real_split_rederivations
 
 TASK = "synthetic_task"
 OLD_IDS = {"slide_aaaaaaaaaaaaaaaa": "ext_1111111111111111", "slide_bbbbbbbbbbbbbbbb": "ext_2222222222222222"}
@@ -113,3 +114,67 @@ def test_verify_amendment_accepts_only_a_proven_rederivation(tmp_path: Path, mon
     assert cv_common.verify_amendment(protocol, split_sha256=rederived)["cv_split_sha256"] == original
     with pytest.raises(cv_common.CliError, match="another frozen split"):
         cv_common.verify_amendment(protocol, split_sha256="e" * 64)
+
+
+# ------------------------------------------------------------------ the pin resolver and the staging helper (18-35, ADR-73)
+def test_resolve_split_pin_returns_an_equal_pin_without_any_record() -> None:
+    """An on-disk split that equals the pin needs no record (none is staged here)."""
+    assert resolve_split_pin(TASK, "a" * 64, "a" * 64) == "a" * 64
+
+
+def test_resolve_split_pin_without_a_record_never_matches(tmp_path: Path) -> None:
+    """A differing split with no record resolves to None, so the plan assertion fails instead of passing."""
+    assert resolve_split_pin(TASK, "b" * 64, "a" * 64) is None
+    _setup(tmp_path)
+    assert resolve_split_pin(TASK, "e" * 64, "a" * 64) is None
+
+
+def test_resolve_split_pin_returns_the_original_for_a_proven_split(tmp_path: Path) -> None:
+    original, rederived, _ = _setup(tmp_path)
+    assert resolve_split_pin(TASK, rederived, original) == original
+    assert resolve_split_pin(TASK, rederived, "f" * 64) == original != "f" * 64
+
+
+def test_resolve_split_pin_refuses_a_changed_membership(tmp_path: Path) -> None:
+    original_doc = _doc(OLD_IDS, OLD_REG)
+    _, rederived, path = _setup(tmp_path, mutate=lambda d: d["folds"].reverse())
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["records"][0]["original_split_sha256"] = _sha(original_doc)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(cv_common.CliError, match="does not reproduce"):
+        resolve_split_pin(TASK, rederived, _sha(original_doc))
+
+
+def test_staging_without_a_source_record_stages_nothing(tmp_path: Path) -> None:
+    source = tmp_path / "empty_source"
+    source.mkdir()
+    assert stage_real_split_rederivations(TASK, source=source) is False
+    assert not (Path(os.environ["WSI_SPLITS_DIR"]) / TASK / cv_common.SPLIT_REDERIVATIONS_FILE).exists()
+
+
+def test_staging_copies_the_record_and_the_files_it_names(tmp_path: Path) -> None:
+    original, rederived, path = _setup(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    for item in path.parent.iterdir():
+        (source / item.name).write_bytes(item.read_bytes())
+        item.unlink()
+    (source / "unrelated.json").write_text("{}", encoding="utf-8")
+    assert not (path.parent / "split.json").exists()
+    assert stage_real_split_rederivations(TASK, source=source) is True
+    staged = Path(os.environ["WSI_SPLITS_DIR"]) / TASK
+    assert sorted(p.name for p in staged.iterdir()) == ["split.json", cv_common.SPLIT_REDERIVATIONS_FILE]
+    assert cv_common.rederived_original_split_sha(TASK, rederived) == original
+
+
+def test_staging_refuses_a_destination_inside_the_data_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, path = _setup(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    for item in path.parent.iterdir():
+        (source / item.name).write_bytes(item.read_bytes())
+    inside = REPO_ROOT / "data" / "splits_staging_refusal_probe"
+    monkeypatch.setenv("WSI_SPLITS_DIR", str(inside))
+    with pytest.raises(RuntimeError, match="data tree"):
+        stage_real_split_rederivations("refused_task", source=source)
+    assert not inside.exists()
