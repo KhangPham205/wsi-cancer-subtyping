@@ -1,0 +1,993 @@
+{
+  "schema": "report-sources/1",
+  "rows": [
+    {
+      "sid": "S1",
+      "value": 1,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "test_access_count"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S2",
+      "value": 10000,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "bootstrap",
+        "B"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S3",
+      "value": 15,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "accuracy",
+        "n_units"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S4",
+      "value": 120,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "n_dev_slides"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S5",
+      "value": 150,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase7_features_manifest",
+        "sha256": "900fc782698ecaeab5ec9439ff3b13278903e652d3ba709fd686baa2efbcfaf5"
+      },
+      "pointer": [
+        "prepare",
+        "ok"
+      ],
+      "honesty_level": "REAL-VERIFIED"
+    },
+    {
+      "sid": "S6",
+      "value": 0,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase7_features_manifest",
+        "sha256": "900fc782698ecaeab5ec9439ff3b13278903e652d3ba709fd686baa2efbcfaf5"
+      },
+      "pointer": [
+        "prepare",
+        "failed"
+      ],
+      "honesty_level": "REAL-VERIFIED"
+    },
+    {
+      "sid": "S7",
+      "value": 30,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "n_patients"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S8",
+      "value": 5,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "n_institutions"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S14",
+      "value": 0.7666666666666667,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S15",
+      "value": 0.6,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S16",
+      "value": 0.9,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S17",
+      "value": 30,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "n_slides"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S20",
+      "value": 120,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase9_comparisons",
+        "sha256": "8a3cf74552d2ab5121225c81bd84e9906df8e8abe63ab95bc38eb0e88e3be73b"
+      },
+      "pointer": [
+        "n_patients"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S21",
+      "value": 0.7277777777777777,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S22",
+      "value": 0.08009584206027123,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S23",
+      "value": 0.6311069912089302,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S24",
+      "value": 0.8244485643466253,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "4",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S29",
+      "value": 0.8266666666666667,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "roc_auc",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S30",
+      "value": 0.8008603270367977,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "pr_auc",
+        "LUAD",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S31",
+      "value": 0.8625190670842845,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "pr_auc",
+        "LUSC",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S32",
+      "value": 0.6533333333333333,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "roc_auc",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S33",
+      "value": 0.96,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "roc_auc",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S36",
+      "value": 0.8,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S37",
+      "value": 0.6333333333333333,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S38",
+      "value": 0.9333333333333333,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V1",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S39",
+      "value": 0.7222222222222221,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S40",
+      "value": 0.07159372441535203,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S41",
+      "value": 0.6358129720714166,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S42",
+      "value": 0.8086314723730276,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "1",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S45",
+      "value": 0.7,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S46",
+      "value": 0.5333333333333333,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S47",
+      "value": 0.8333333333333334,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V2",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S48",
+      "value": 0.7305555555555556,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S49",
+      "value": 0.08461318770966812,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S50",
+      "value": 0.6284326088508305,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S51",
+      "value": 0.8326785022602807,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "2",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S54",
+      "value": 0.7666666666666667,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S55",
+      "value": 0.6,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S56",
+      "value": 0.9,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V3",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S57",
+      "value": 0.7083333333333335,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S58",
+      "value": 0.10326994983867545,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S59",
+      "value": 0.5836928148864715,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S60",
+      "value": 0.8329738517801955,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "3",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S63",
+      "value": 0.6,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S64",
+      "value": 0.43333333333333335,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S65",
+      "value": 0.7666666666666667,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V0",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S66",
+      "value": 0.6611111111111112,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S67",
+      "value": 0.09164862737363227,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S68",
+      "value": 0.5504968186800836,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S69",
+      "value": 0.7717254035421388,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "0",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S70",
+      "value": 0.8,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "accuracy",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S71",
+      "value": 0.6333333333333333,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "accuracy",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S72",
+      "value": 0.9333333333333333,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase16_heldout_metrics",
+        "sha256": "3e70ff5c4f91ce6c4d2860dc1b9f1d7538fab3752a74e17582d0118bc13984d0"
+      },
+      "pointer": [
+        "members",
+        "frozen:V5",
+        "accuracy",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S73",
+      "value": 0.7416666666666668,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "accuracy",
+        "mean"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S74",
+      "value": 0.072511630156386,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "accuracy",
+        "sd"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S75",
+      "value": 0.6541495603812689,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "accuracy",
+        "ci95_corrected",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S76",
+      "value": 0.8291837729520647,
+      "unit": "fraction",
+      "origin": {
+        "artifact": "phase9_table5",
+        "sha256": "e38d52f19b2647a85ecae111c726279e95e852f2e145be4ad7e244175088db74"
+      },
+      "pointer": [
+        "rows",
+        "5",
+        "accuracy",
+        "ci95_corrected",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S77",
+      "value": 1.7577173703790159,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_calibration",
+        "sha256": "785b6e52956f8dd4df4b83229d4c5313982d9a38662de885fb1d428553a0b76d"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "temperature"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S78",
+      "value": 0.1732822355893272,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_calibration",
+        "sha256": "785b6e52956f8dd4df4b83229d4c5313982d9a38662de885fb1d428553a0b76d"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "brier",
+        "after_t",
+        "value"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S79",
+      "value": 0.10116993744764488,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_calibration",
+        "sha256": "785b6e52956f8dd4df4b83229d4c5313982d9a38662de885fb1d428553a0b76d"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "brier",
+        "after_t",
+        "ci95",
+        "0"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    },
+    {
+      "sid": "S80",
+      "value": 0.2557331885837617,
+      "unit": "number",
+      "origin": {
+        "artifact": "phase16_heldout_calibration",
+        "sha256": "785b6e52956f8dd4df4b83229d4c5313982d9a38662de885fb1d428553a0b76d"
+      },
+      "pointer": [
+        "members",
+        "frozen:V4",
+        "brier",
+        "after_t",
+        "ci95",
+        "1"
+      ],
+      "honesty_level": "TRAINED-ON-REAL"
+    }
+  ]
+}

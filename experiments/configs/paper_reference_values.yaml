@@ -8,6 +8,9 @@ schema: paper-reference-values/1.0
 source: docs/s44163-026-01492-w.pdf
 verified_with: "pdftotext -f 15 -l 19 -layout"
 verified_at: "2026-10-21"
+# 18-29: the report provenance checker (wsi_ai.evaluation.report_sources) reads a top-level honesty_level from every artefact it cites.
+# The label states what is verified: the transcription against the local PDF. These are the paper's numbers, not a result of this system.
+honesty_level: REAL-VERIFIED
 table3:
   # Table 3 (p. 16): train and "test" accuracy (%) per model and optimiser/lr/batch setting, 100 epochs each. Rows are
   # transcribed as printed (including rows whose test accuracy exceeds the train accuracy); the 'test' column is the

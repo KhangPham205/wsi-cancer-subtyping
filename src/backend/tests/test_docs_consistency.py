@@ -27,6 +27,9 @@ are unique and contiguous from 1, and a gap names the missing number and the pla
 the five-level honesty legend), ``test_readme_lists_registered_licences`` (every registered encoder, LLM and active corpus
 licence appears in the README), ``test_relative_links_resolve`` (every relative markdown link of the documentation exists) and
 ``test_docs_contain_no_absolute_paths_or_barcodes`` (no host path, TCGA barcode or GDC UUID in any documentation file).
+
+18-29 adds the report-structure test: ``test_v1_report_has_required_sections`` (``docs/v1-report.md`` has the 22 required D-40
+headings, verbatim, in order, each once and no other level-2 heading), with ``test_v1_report_heading_check_is_not_blind``.
 """
 
 from __future__ import annotations
@@ -748,3 +751,69 @@ def test_docs_contain_no_absolute_paths_or_barcodes() -> None:
     assert not identifier_findings, f"barcodes or GDC UUIDs in the documentation: {identifier_findings}"
     stale = sorted(set(ABSOLUTE_PATH_ALLOWLIST) - seen_allowlisted)
     assert not stale, f"allowlisted lines that no longer exist (remove the entry): {stale}"
+
+
+# --------------------------------------------------------------------------- the final report structure (D-40, 18-29)
+V1_REPORT = DOCS / "v1-report.md"
+
+#: The 22 level-2 headings of ``docs/v1-report.md`` (D-40), in order.  The report body is Vietnamese.
+V1_REPORT_HEADINGS: tuple[str, ...] = (
+    "## Tóm tắt trạng thái",
+    "## 1. Mục tiêu, phạm vi và các quyết định D1–D4",
+    "## 2. Kiến trúc hệ thống",
+    "## 3. So sánh bài báo và hệ thống",
+    "## 4. Dữ liệu TCGA-NSCLC",
+    "## 5. Mô hình thị giác, ablation kiểu Table 5 và đánh giá held-out",
+    "## 6. Heatmap attention và màn hình Screening",
+    "## 7. Kho tri thức, knowledge graph và GraphRAG",
+    "## 8. Sinh văn bản có căn cứ và cơ chế an toàn",
+    "## 9. AI Insight, hỏi đáp và báo cáo PDF",
+    "## 10. Đánh giá RAG, an toàn và hệ thống",
+    "## 11. Hiệu năng, tối ưu hóa và hardening",
+    "## 12. Tái lập từ bản checkout sạch",
+    "## 13. Khác biệt so với bài báo (P1–P11)",
+    "## 14. Giới hạn",
+    "## 15. Kiểm thử và các lệnh đã thực sự chạy",
+    "## 16. Kịch bản demo",
+    "## 17. Blocker, việc còn lại và v2",
+    "## Phụ lục A — Nguồn số liệu",
+    "## Phụ lục B — Mức trung thực theo yêu cầu",
+    "## Phụ lục C — ADR và artefact",
+    "## Lời cảm ơn và giấy phép",
+)
+
+
+def v1_report_headings(text: str) -> list[str]:
+    """The level-2 headings of *text*, fenced code blocks excluded."""
+    return [line.rstrip() for line in _FENCED_BLOCK.sub("", text).splitlines() if line.startswith("## ")]
+
+
+def v1_report_heading_problems(found: list[str], required: tuple[str, ...] = V1_REPORT_HEADINGS) -> list[str]:
+    """What differs between the headings *found* and the *required* ones: missing, repeated, unexpected, out of order."""
+    problems = [f"missing heading: {heading}" for heading in required if heading not in found]
+    problems += [f"repeated heading: {heading}" for heading in dict.fromkeys(found) if found.count(heading) > 1]
+    problems += [f"unexpected heading: {heading}" for heading in found if heading not in required]
+    if not problems and found != list(required):
+        problems.append("headings are not in the required order")
+    return problems
+
+
+def test_v1_report_heading_check_is_not_blind() -> None:
+    required = V1_REPORT_HEADINGS
+    assert len(required) == 22 and len(set(required)) == 22
+    assert v1_report_heading_problems(list(required)) == []
+    assert v1_report_heading_problems(list(required[:-1])) == [f"missing heading: {required[-1]}"]
+    assert v1_report_heading_problems([*required, "## Thêm"]) == ["unexpected heading: ## Thêm"]
+    assert v1_report_heading_problems([*required, required[3]]) == [f"repeated heading: {required[3]}"]
+    swapped = list(required)
+    swapped[4], swapped[5] = swapped[5], swapped[4]
+    assert v1_report_heading_problems(swapped) == ["headings are not in the required order"]
+    fenced = "```\n## 99. inside a fence\n```\n## 1. real\n"
+    assert v1_report_headings(fenced) == ["## 1. real"]
+
+
+def test_v1_report_has_required_sections() -> None:
+    """``docs/v1-report.md`` has the 22 D-40 headings verbatim and in order (the later sections are written by 18-32, 18-34)."""
+    assert V1_REPORT.is_file(), "docs/v1-report.md does not exist"
+    problems = v1_report_heading_problems(v1_report_headings(V1_REPORT.read_text(encoding="utf-8")))
+    assert not problems, "docs/v1-report.md headings differ from the D-40 list:\n  " + "\n  ".join(problems)

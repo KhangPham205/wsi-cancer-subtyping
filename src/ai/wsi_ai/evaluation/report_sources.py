@@ -68,7 +68,17 @@ REQUIREMENT_LEVELS = ("I", "S", "R", "L")
 
 #: Logical name of a git-ignored artefact -> ``(helper in wsi_ai.runtime.paths, glob under that root)``.
 #: Entries are added by the plans that cite a git-ignored source (18-29, 18-34); the tests inject their own.
-ORIGIN_ARTIFACTS: dict[str, tuple[str, str]] = {}
+#: The glob is relative to the root helper and names exactly one file per logical source; a snapshot row is resolved
+#: by the sha256 of the file, so a file replaced on a machine is reported, never silently accepted.  18-29: the Phase 16
+#: held-out run (``phase16_*``), the Phase 9 ablation statistics (``phase9_*``) and the Phase 7 feature-preparation record.
+ORIGIN_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "phase16_heldout_metrics": ("experiments_runs_dir", "20261021-0558_heldout_74321782/test/metrics.json"),
+    "phase16_heldout_calibration": ("experiments_runs_dir", "20261021-0558_heldout_74321782/test/calibration.json"),
+    "phase16_heldout_comparisons": ("experiments_runs_dir", "20261021-0558_heldout_74321782/test/comparisons.json"),
+    "phase9_table5": ("experiments_runs_dir", "20261018-1435_ablation_6369376e/stats/table5.json"),
+    "phase9_comparisons": ("experiments_runs_dir", "20261018-1435_ablation_6369376e/stats/comparisons.json"),
+    "phase7_features_manifest": ("experiments_runs_dir", "features_tcga_nsclc_v1/run_manifest.json"),
+}
 
 #: Root helpers of :mod:`wsi_ai.runtime.paths` an :data:`ORIGIN_ARTIFACTS` entry may name.
 ORIGIN_ROOT_HELPERS = (
