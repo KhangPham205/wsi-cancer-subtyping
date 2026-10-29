@@ -1,8 +1,8 @@
 {
   "schema": "test-counts/1",
-  "generated_at": "2026-10-29T09:29:53Z",
-  "commit": "dda1cc443a2fc35d3655cddce6847d973936a4bb",
-  "dirty": false,
+  "generated_at": "2026-10-29T16:49:53Z",
+  "commit": "fc2e18002d303bb1e7d97448ee956e96d88324f0",
+  "dirty": true,
   "machine": {
     "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
     "ram_gib": 14.5,
@@ -36,8 +36,8 @@
       "id": "backend",
       "command": "python -m pytest --junitxml=$TMP/backend.xml",
       "cwd": "src/backend",
-      "collected": 914,
-      "passed": 901,
+      "collected": 940,
+      "passed": 927,
       "failed": 0,
       "skipped": 13,
       "errors": 0,
@@ -47,7 +47,7 @@
         "needs a real svs and encoder weights": 4,
         "no completed real V0 inference with attention in the processed directory": 1
       },
-      "duration_s": 328.889,
+      "duration_s": 349.863,
       "conditions": "",
       "gating": true,
       "honesty_level": "SYNTHETIC-TESTED"
@@ -56,16 +56,16 @@
       "id": "experiments",
       "command": "python -m pytest tests --junitxml=$TMP/experiments.xml",
       "cwd": "experiments",
-      "collected": 1121,
-      "passed": 1117,
-      "failed": 2,
+      "collected": 1129,
+      "passed": 1127,
+      "failed": 0,
       "skipped": 2,
       "errors": 0,
       "skip_reasons": {
         "HELDOUT_REAL_DEV_REHEARSAL=1 is not set: the real development-slide rehearsal is opt-in (it runs with the user in 16-26)": 1,
         "[path] is not present under the raw data directory": 1
       },
-      "duration_s": 4910.993,
+      "duration_s": 4916.284,
       "conditions": "",
       "gating": true,
       "honesty_level": "SYNTHETIC-TESTED"

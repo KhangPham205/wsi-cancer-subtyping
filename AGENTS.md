@@ -298,9 +298,9 @@ interpreter such as `../src/backend/.venv/bin/python`, `sys.executable` keeps th
 REPO="$(git rev-parse --show-toplevel)"; PY="$REPO/src/backend/.venv/bin/python"
 cd "$REPO/src/backend" && .venv/bin/pip install -e "../ai[ml,dev]" -e ".[dev]"
 "$PY" -m wsi_ai.features.weights download --encoder resnet50_trunc_imagenet --dest "$REPO/data/models/encoders"
-cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:backend -->901<!-- /count --> passed, 0 failed; the skips need real .svs or encoder weights; the `-m ollama` live tests deselect by default
+cd "$REPO/src/backend" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:backend -->927<!-- /count --> passed, 0 failed; the skips need real .svs or encoder weights; the `-m ollama` live tests deselect by default
 cd "$REPO/src/ai"      && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # <!-- count:wsi_ai -->5515<!-- /count --> passed, 0 failed; run it alone (load-sensitive timing tests)
-cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # <!-- count:experiments -->1117<!-- /count --> passed, two tests FAIL on this host (see below); about 82 min
+cd "$REPO/experiments" && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # <!-- count:experiments -->1127<!-- /count --> passed, 0 failed; about 82 min
 cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build   # <!-- count:vitest -->602<!-- /count --> passed, tsc clean, build ok
 cd "$REPO/src/frontend" && npx playwright test                    # <!-- count:playwright -->33<!-- /count --> passed (clean + seeded + llm-offline + index-missing; Node 24) - needs Node 20+; build first: the previews serve dist/; run in the foreground
 cd "$REPO/src/frontend" && npx playwright test --project=seeded screening.spec.ts   # one project (use the equals form; --project takes a list: clean | seeded | llm-offline | index-missing)
@@ -312,12 +312,13 @@ Counts: every number of passed tests quoted in this file, in `docs/DEV_GUIDE.md`
 with `docs/test-counts.json`, the record written by `src/backend/scripts/collect_test_counts.py` from the suites' own reporter files. Skip,
 failure and lint counts are in the record only; never type a suite count without a marker.
 
-**Two experiments tests fail on this host, and the record says so.** After the `data/` tree was restored, the CV split files were
+**The two split-pin tests pass through a recomputed proof (ADR-73).** After the `data/` tree was restored, the CV split files were
 re-derived (commit `c5cb694`: the same slides, folds and test set, but a different file sha). `test_ablation.py::test_real_ablation_config_is_pinned_and_materialises`
-and `test_evaluate_test.py::test_real_heldout_plan_is_pinned` still compare against the original pins, so they fail; this is a host
-reason, not a code defect, and the tests were left unchanged on purpose (not skipped, not deselected). `docs/test-counts.json` therefore records
-`experiments` with those failures and `collect_test_counts.py` exits 1, so the DOC-04 aim "all suites green" is **not fully met** (`docs/TODO.md`).
-The recorded run has exactly those two failures; the two tests that depend on how the suite is run did not fail in it: `test_heatmap_overhead`
+and `test_evaluate_test.py::test_real_heldout_plan_is_pinned` now accept a re-derived split file only through
+`cv_common.rederived_original_split_sha`, the recomputed equivalence proof, so no frozen file, Phase 16 record or data file changed
+(ADR-73, plan 18-35). Without the git-ignored record the new ablation proof test skips with its reason, and the held-out plan test
+then fails. The record `docs/test-counts.json` shows every gating suite at 0 failed and 0 errors (plan 18-37), so the DOC-04 aim "all suites green" is met
+at I,S; the final `collect_test_counts.py --check` on the final commit is plan 18-38. Two tests depend on how the suite is run: `test_heatmap_overhead`
 (pacing; run the suites one at a time) and the NLI test above (needs the absolute `$PY`).
 
 Demo: `bash scripts/bootstrap.sh --python <python3.12> --with-frontend`, then

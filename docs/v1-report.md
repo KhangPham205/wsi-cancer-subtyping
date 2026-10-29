@@ -324,13 +324,13 @@ Mục này hợp nhất các giới hạn trung thực của đánh giá (EVALUA
 
 ## 15. Kiểm thử và các lệnh đã thực sự chạy
 
-Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `docs/test-counts.json` (schema `test-counts/1`), được `src/backend/scripts/collect_test_counts.py` ghi từ các tệp reporter của từng suite chạy thật trên máy này, mỗi lần một suite, bằng interpreter của venv chính theo đường dẫn tuyệt đối và với `TMPDIR` đặt trên đĩa (`docs/DEV_GUIDE.md` mục 11). Bản ghi là tệp đã commit, nên nó là một nguồn ở Phụ lục A mà không cần ảnh chụp. Nhãn mức trung thực của từng suite là nhãn của chính bản ghi; nó mô tả việc chạy suite, **không phải hiệu năng của mô hình**. Bản ghi mang `commit` dda1cc4 và `dirty` là false, nhưng các trường này chỉ mô tả lần chạy lại gần nhất, và lần đó chỉ đo lại suite `wsi_ai` (kế hoạch 18-02, sau khi 18-32 thêm một kiểm thử); tám mục còn lại được đo ở lần chạy trước tại 0f8f885 khi cây làm việc còn thay đổi chưa commit (`dirty` true), nên bản ghi không phải là kết quả của một lần chạy trọn vẹn trên một commit sạch. Việc chạy lại toàn bộ bằng `collect_test_counts.py --check` trên commit cuối được ghi trong bản tóm tắt 18-02.
+Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `docs/test-counts.json` (schema `test-counts/1`), được `src/backend/scripts/collect_test_counts.py` ghi từ các tệp reporter của từng suite chạy thật trên máy này, mỗi lần một suite, bằng interpreter của venv chính theo đường dẫn tuyệt đối và với `TMPDIR` đặt trên đĩa (`docs/DEV_GUIDE.md` mục 11). Bản ghi là tệp đã commit, nên nó là một nguồn ở Phụ lục A mà không cần ảnh chụp. Nhãn mức trung thực của từng suite là nhãn của chính bản ghi; nó mô tả việc chạy suite, **không phải hiệu năng của mô hình**. Bản ghi mang `commit` fc2e180 và `dirty` là true. Hai trường này chỉ mô tả lần chạy gần nhất, kế hoạch 18-37, đã đo lại hai suite `experiments` và `backend` sau ADR-73 và sau các test của trình khởi chạy demo (kế hoạch 18-35 và 18-36); lần chạy đó diễn ra khi các sửa đổi tài liệu của chính kế hoạch còn chưa commit nên `dirty` là true, và `commit` là HEAD ngay trước commit của kế hoạch 18-37. Các mục còn lại có nguồn khác: suite `wsi_ai` được đo ở kế hoạch 18-02 (sau khi 18-32 thêm một kiểm thử); vitest, tsc, vite build, Playwright và hai mục ruff được đo ở kế hoạch 18-30 tại 0f8f885 khi cây làm việc còn thay đổi chưa commit. Vì vậy bản ghi không phải là kết quả của một lần chạy trọn vẹn trên một commit sạch; việc chạy lại toàn bộ bằng `collect_test_counts.py --check` trên commit cuối là kế hoạch 18-38 và kết quả nằm trong `18-38-SUMMARY.md`.
 
 | Suite | Đạt (passed) | Thất bại (failed) | Bỏ qua (skipped) | Chặn (gating) |
 |-------|--------------|-------------------|------------------|---------------|
 | `wsi_ai` (`src/ai`) | 5515 [S173] | 0 [S174] | 14 [S175] | có |
-| `backend` (`src/backend`) | 901 [S176] | 0 [S177] | 13 [S178] | có |
-| `experiments` | 1117 [S179] | **2** [S180] | 2 [S181] | có |
+| `backend` (`src/backend`) | 927 [S176] | 0 [S177] | 13 [S178] | có |
+| `experiments` | 1127 [S179] | 0 [S180] | 2 [S181] | có |
 | `vitest` (`src/frontend`) | 602 [S182] | 0 [S183] | 0 [S184] | có |
 | `tsc --noEmit` | 1 [S185] | 0 [S186] | 0 [S187] | có |
 | `vite build` | 1 [S188] | 0 [S189] | 0 [S190] | có |
@@ -340,7 +340,7 @@ Mọi số trong mục này đọc từ bản ghi số lượng kiểm thử `do
 
 `tsc` và `vite build` là một lệnh mỗi cái, nên "1" nghĩa là lệnh đó đạt. Với hai dòng ruff, "thất bại 1" nghĩa là lệnh thoát khác 0 vì có phát hiện, không phải số phát hiện.
 
-**Hai test của `experiments` thất bại, và lý do nằm ở máy này.** Cây `data` từng mất ngày 2026-10-25 và đã được khôi phục (mục 14.4); các tệp chia CV sau đó được suy ra lại (cùng các slide, cùng các gấp, cùng tập test, nhưng sha tệp khác). Hai test vẫn so với pin sha ban đầu: `experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` và `experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned`. Theo quyết định của người dùng ngày 2026-10-29, hai thất bại này được ghi đúng như vậy: các test không bị sửa, không bị bỏ qua, không bị loại khỏi lần chạy, và `experiments` vẫn là suite chặn, nên `collect_test_counts.py` thoát với mã 1. Hệ quả cho DOC-04 là yêu cầu chỉ đạt một phần: số lượng đã được ghi nhưng không phải mọi suite đều xanh (Phụ lục B).
+**Hai test ghim chia CV của `experiments` nay đã đạt, nên mọi suite chặn đều xanh.** Cây `data` từng mất ngày 2026-10-25 và đã được khôi phục (mục 14.4); các tệp chia CV sau đó được suy ra lại (cùng các slide, cùng các gấp, cùng tập test, nhưng sha tệp khác) ở commit c5cb694, kèm bằng chứng tương đương. Hai test `experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` và `experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned` trước đây so với pin sha ban đầu nên thất bại. Theo quyết định của người dùng ngày 2026-10-29 (ADR-73, kế hoạch 18-35), chúng nay chỉ chấp nhận tệp chia suy ra lại thông qua phép chứng minh tương đương được tính lại, `cv_common.rederived_original_split_sha`; không tệp đóng băng, bản ghi Phase 16 hay tệp dữ liệu nào bị đổi, và các test không bị bỏ qua hay loại khỏi lần chạy. Bản ghi đo ở kế hoạch 18-37 cho số thất bại của `experiments` là 0 [S180], và mọi suite chặn đều không có thất bại hay lỗi. Hệ quả cho DOC-04 là yêu cầu đạt mục tiêu I,S (Phụ lục B): cổng ruff vẫn không chặn trong v1, và lần chạy lại `--check` cuối cùng là kế hoạch 18-38.
 
 **Các test bị bỏ qua đều có lý do được nêu tên trong bản ghi** và đều là điều kiện của máy hoặc lựa chọn bật thủ công, không phải test bị tắt để cho xanh: bộ nhớ đệm đặc trưng hay slide CMU-1 không có trên máy này; một test chỉ chạy trên Linux có `/proc`; bộ đánh giá NLI mDeBERTa cần môi trường đánh giá riêng và trọng số đã kiểm chứng; một test chờ người dịch y khoa bản ngữ (UI-05 BLOCKED); các test cần tệp svs thật, trọng số bộ mã hóa hay một lần suy luận V0 thật có attention; và buổi diễn tập held-out trên slide phát triển, vốn chỉ chạy khi được bật rõ ràng. Số lượng theo từng lý do nằm trong bản ghi và không được lặp lại ở đây.
 
@@ -421,7 +421,7 @@ Những mục dưới đây chặn việc đánh dấu hoàn tất toàn bộ mi
 - **Giới hạn của router Phase 17** (khủng hoảng tiếng Việt, urgent_first, từ chối quá mức, khuôn khung điều trị tiếng Việt), chốt chặn CJK còn thiếu và cổng escape gần như rỗng: nằm một lần ở `docs/TODO.md` và được tóm tắt ở mục 14.3. Sửa chúng đổi các băm đã đóng băng nên cần U-7.
 - **Cây dữ liệu từng mất ngày 2026-10-25 và đã được khôi phục** (mục 4, 14.4).
 - **Đóng băng bản phát hành** là ADR-72; `python -m wsi_ai.release check` cần Ollama truy cập được.
-- **Mức cuối cùng của DOC-01 đến DOC-04** được đặt ở kế hoạch 18-32 (Phụ lục B): DOC-01 ở mức I (R không đạt), DOC-02 ở mức I, DOC-03 ở mức I (còn chờ U-9), DOC-04 chỉ đạt một phần (mục 15). Các mục 12 và 15 đã được viết ở kế hoạch này.
+- **Mức cuối cùng của DOC-01 đến DOC-04** được đặt ở kế hoạch 18-32 (Phụ lục B): DOC-01 ở mức I (R không đạt), DOC-02 ở mức I, DOC-03 ở mức I (còn chờ U-9), DOC-04 ở mức I,S (mục 15; kế hoạch 18-35, 18-37; `--check` cuối là kế hoạch 18-38). Các mục 12 và 15 đã được viết ở kế hoạch này.
 
 ### 17.4 Việc bị hoãn và nơi nhận chúng
 
@@ -617,11 +617,11 @@ Mỗi hàng: `| Sxx | giá trị | đơn vị | artefact (đường dẫn tươn
 | S173 | 5515 | tests | docs/test-counts.json | /suites/0/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số đạt |
 | S174 | 0 | tests | docs/test-counts.json | /suites/0/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số thất bại |
 | S175 | 14 | tests | docs/test-counts.json | /suites/0/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite wsi_ai, số bỏ qua |
-| S176 | 901 | tests | docs/test-counts.json | /suites/1/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số đạt |
+| S176 | 927 | tests | docs/test-counts.json | /suites/1/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số đạt |
 | S177 | 0 | tests | docs/test-counts.json | /suites/1/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số thất bại |
 | S178 | 13 | tests | docs/test-counts.json | /suites/1/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite backend, số bỏ qua |
-| S179 | 1117 | tests | docs/test-counts.json | /suites/2/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số đạt |
-| S180 | 2 | tests | docs/test-counts.json | /suites/2/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số thất bại |
+| S179 | 1127 | tests | docs/test-counts.json | /suites/2/passed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số đạt |
+| S180 | 0 | tests | docs/test-counts.json | /suites/2/failed | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số thất bại |
 | S181 | 2 | tests | docs/test-counts.json | /suites/2/skipped | SYNTHETIC-TESTED | bản ghi test-counts/1: suite experiments, số bỏ qua |
 | S182 | 602 | tests | docs/test-counts.json | /suites/3/passed | REAL-VERIFIED | bản ghi test-counts/1: suite vitest, số đạt |
 | S183 | 0 | tests | docs/test-counts.json | /suites/3/failed | REAL-VERIFIED | bản ghi test-counts/1: suite vitest, số thất bại |
@@ -644,7 +644,7 @@ Mỗi hàng: `| Sxx | giá trị | đơn vị | artefact (đường dẫn tươn
 
 ## Phụ lục B — Mức trung thực theo yêu cầu
 
-Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức cao nhất đã đạt trong thang I (IMPLEMENTED), S (SYNTHETIC-TESTED), R (REAL-VERIFIED), L (TRAINED-ON-REAL), lấy từ `.planning/REQUIREMENTS.md` và mục "v1.0 status" của `docs/TODO.md`; không mức nào được làm tròn lên. Một yêu cầu thấp hơn mục tiêu của nó có lý do ở cột cuối. Các yêu cầu **chưa đóng** (đang thực hiện, một phần, BLOCKED hoặc NOT MET): UI-05 (BLOCKED), XAI-03 (NOT MET, hoãn), DATA-06 (một phần), EVR-01 đến EVR-06 (mở ở mức dev), SVC-02, SVC-03, SVC-06, RPT-01, RPT-03 (R chưa đạt), DOC-01 (mức cuối I, R không đạt) và DOC-04 (một phần). DOC-02 và DOC-03 đạt mục tiêu I của chúng; mức cuối cùng của DOC-01 đến DOC-04 được đặt ở kế hoạch 18-32. Với các yêu cầu đang thực hiện, chữ cái ở cột "mức" chỉ phần đã làm, không có nghĩa yêu cầu đã đóng.
+Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức cao nhất đã đạt trong thang I (IMPLEMENTED), S (SYNTHETIC-TESTED), R (REAL-VERIFIED), L (TRAINED-ON-REAL), lấy từ `.planning/REQUIREMENTS.md` và mục "v1.0 status" của `docs/TODO.md`; không mức nào được làm tròn lên. Một yêu cầu thấp hơn mục tiêu của nó có lý do ở cột cuối. Các yêu cầu **chưa đóng** (đang thực hiện, một phần, BLOCKED hoặc NOT MET): UI-05 (BLOCKED), XAI-03 (NOT MET, hoãn), DATA-06 (một phần), EVR-01 đến EVR-06 (mở ở mức dev), SVC-02, SVC-03, SVC-06, RPT-01, RPT-03 (R chưa đạt), và DOC-01 (mức cuối I, R không đạt). DOC-02 và DOC-03 đạt mục tiêu I của chúng, và DOC-04 đạt mục tiêu I,S; mức cuối cùng của DOC-01 đến DOC-03 được đặt ở kế hoạch 18-32 và của DOC-04 ở kế hoạch 18-37. Với các yêu cầu đang thực hiện, chữ cái ở cột "mức" chỉ phần đã làm, không có nghĩa yêu cầu đã đóng.
 
 | REQ-ID | Mức | Lý do |
 |--------|-----|-------|
@@ -743,13 +743,13 @@ Mỗi yêu cầu v1 xuất hiện đúng một lần. Cột "mức" là mức ca
 | DOC-01 | I | Mức cuối I, mục tiêu R không đạt (kế hoạch 18-32): `18-01-SUMMARY.md` (672617b, 9b269d6) ghi script cài đặt (bootstrap, run_demo, ràng buộc phiên bản), doctor, kiểm tra phát hành và các test có tên đều xanh; R không được tuyên bố vì tái lập bằng script (18-15, 18-16, 18-31) và profiling cùng sửa hiệu năng (18-22, 18-23) bị hoãn ngày 2026-10-28, và lần chạy bootstrap venv mới tùy chọn bị người dùng bỏ qua nên cài đặt trên máy sạch vẫn chưa được chứng minh (mục 12) |
 | DOC-02 | I | Đạt mục tiêu I (kế hoạch 18-24, 18-25, 18-26, 18-28): ARCHITECTURE, DECISIONS (ADR-71, ADR-72), DEV_GUIDE, PLAN, TODO, AGENTS và README đã cập nhật, được test nhất quán tài liệu giữ; không có mức nào cao hơn I |
 | DOC-03 | I | Đạt mục tiêu I (kế hoạch 18-29, 18-34, 18-32): báo cáo đủ 22 mục, mục 12 và 15 đã viết, trình kiểm tra báo cáo (`--verify-origins`) thoát với mã 0; việc xem lại của người dùng (U-9) và buổi diễn tập kịch bản mục 16 vẫn chưa làm, nên chưa có chữ ký cuối cùng |
-| DOC-04 | I | Một phần (Partial), mục tiêu I,S không đạt: ràng buộc phiên bản, đóng băng bản phát hành và các số lượng kiểm thử đã được ghi (`docs/test-counts.json`, mục 15), nhưng `experiments` có hai test thất bại vì pin sha của tệp chia CV sau khi khôi phục cây `data`, nên "mọi suite xanh" chưa đạt và S không được tuyên bố; cổng ruff không chặn trong v1 |
+| DOC-04 | I,S | Đạt mục tiêu I,S: ràng buộc phiên bản (18-20), đóng băng bản phát hành (18-21) và các số lượng kiểm thử đã được ghi (`docs/test-counts.json`, mục 15); hai test ghim chia CV của `experiments` nay đạt qua phép chứng minh tương đương tính lại (ADR-73, kế hoạch 18-35), và lần đo lại của kế hoạch 18-37 cho mọi suite chặn không có thất bại hay lỗi; lần `--check` cuối trên commit cuối là kế hoạch 18-38; cổng ruff không chặn trong v1 |
 
 ## Phụ lục C — ADR và artefact
 
 ### C.1 Nhật ký ADR
 
-Các quyết định kiến trúc nằm trong `docs/DECISIONS.md` (ADR-1 đến ADR-72, liên tục và không trùng). Hai ADR do kế hoạch 18-26 thêm cho v1: **ADR-A là ADR-71** (đích đóng gói và triển khai v1) và **ADR-B là ADR-72** (chính sách thay đổi sau đánh giá, tức đóng băng bản phát hành). Tiêu đề dưới đây giữ nguyên bản tiếng Anh của nhật ký.
+Các quyết định kiến trúc nằm trong `docs/DECISIONS.md` (ADR-1 đến ADR-73, liên tục và không trùng). Hai ADR do kế hoạch 18-26 thêm cho v1: **ADR-A là ADR-71** (đích đóng gói và triển khai v1) và **ADR-B là ADR-72** (chính sách thay đổi sau đánh giá, tức đóng băng bản phát hành). Tiêu đề dưới đây giữ nguyên bản tiếng Anh của nhật ký.
 
 | ADR | Tiêu đề |
 |-----|---------|
@@ -825,6 +825,7 @@ Các quyết định kiến trúc nằm trong `docs/DECISIONS.md` (ADR-1 đến 
 | ADR-70 | R-CITE-04 stays log-only in v1 (Phase 17) |
 | ADR-71 | v1 packaging and deployment target |
 | ADR-72 | Post-evaluation change policy (release freeze) |
+| ADR-73 | Re-derived CV split files accepted through the recomputed equivalence proof; test pins follow the run configs (Phase 18 gap closure) |
 
 ### C.2 Artefact
 

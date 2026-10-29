@@ -980,8 +980,8 @@ TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest      # prefix every pytest 
 
 ```bash
 cd "$REPO/src/ai"       && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # wsi_ai: <!-- count:wsi_ai -->5515<!-- /count --> passed; run it alone
-cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend: <!-- count:backend -->901<!-- /count --> passed
-cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments: <!-- count:experiments -->1117<!-- /count --> passed, two tests fail on this host (below); long: about 82 min
+cd "$REPO/src/backend"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest         # backend: <!-- count:backend -->927<!-- /count --> passed
+cd "$REPO/experiments"  && TMPDIR="$HOME/.cache/wsi-pytest-tmp" "$PY" -m pytest tests   # experiments: <!-- count:experiments -->1127<!-- /count --> passed, 0 failed; long: about 82 min
 cd "$REPO/src/frontend" && npx vitest run && npx tsc --noEmit && npx vite build         # vitest: <!-- count:vitest -->602<!-- /count --> passed; tsc clean; build ok
 cd "$REPO/src/frontend" && npx playwright test                                         # browser harness (see section 9): <!-- count:playwright -->33<!-- /count --> passed
 ```
@@ -999,13 +999,15 @@ block above), and `test_quoted_test_counts_match_record` fails when a quoted num
 and lint counts are not quoted; read them in the record. Real-data tests skip, with a named reason, when the real `data/` tree, the
 encoder weights or the registered models are absent.
 
-**Recorded state (plan 18-30, 2026-10-29, the main checkout's venv after the `[rag-build]` install).** Every default suite ran to
-completion. Two experiments tests fail on this host and the record shows them: after the `data/` tree was restored the CV split
-files were re-derived (commit `c5cb694`: the same slides, folds and test set, a different file sha), and
-`experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
-`experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned` still compare against the original pins. They are left as they
-are (not skipped, not deselected, `experiments` not made non-gating), so `collect_test_counts.py` exits 1 and the DOC-04 aim "all suites
-green" is not fully met while those two pins differ from the re-derived files. The optional suites below are not part of the default record.
+**Recorded state (plans 18-30, 18-02 and 18-37, 2026-10-29, the main checkout's venv after the `[rag-build]` install).** The record comes from
+three runs: plan 18-30 measured vitest, tsc, vite build, Playwright and the two ruff entries; plan 18-02 measured `wsi_ai`; plan 18-37 measured
+`experiments` and `backend` after ADR-73 and the launcher guard tests (plans 18-35 and 18-36). Every gating suite shows 0 failed and 0 errors.
+The two experiments split-pin tests that failed on the earlier record
+(`experiments/tests/test_ablation.py::test_real_ablation_config_is_pinned_and_materialises` and
+`experiments/tests/test_evaluate_test.py::test_real_heldout_plan_is_pinned`) now pass: the CV split files were re-derived (commit `c5cb694`: the same
+slides, folds and test set, a different file sha), and the tests accept them only through the recomputed proof
+`cv_common.rederived_original_split_sha` (ADR-73), with no frozen file or Phase 16 record changed. The ruff entries stay non-gating (the lint
+clean-up plans were deferred on 2026-10-28). The final-commit `collect_test_counts.py --check` is plan 18-38. The optional suites below are not part of the default record.
 
 ### Markers and optional suites
 
