@@ -119,6 +119,16 @@ The tool supports screening and education; it does not diagnose.
     synthetic worlds only; no second access of the real test exists.
   - ADR-57, ADR-58 (EVV-01 L · EVV-02 L · EVV-03 L) — Phase 16 (held-out estimate; re-verification
     passed 8/8 on 2026-10-22).
+- ✓ Hardening, packaging and final documentation for the course demo.
+  - Local single-user Linux target with `scripts/bootstrap.sh`, `scripts/run_demo.sh` (loopback only,
+    doctor `--scope runtime` and a live test-double guard), 105 exact constraint pins and `doctor.py`.
+  - Release freeze `experiments/configs/release_v1.yaml` checked by `wsi_ai.release check` (frozen tree,
+    live `rcfg_`/`gcfg_`); committed-JSON hygiene, path-leak and route-id fuzz tests.
+  - Docs, ADR-71..73 and the Vietnamese report `docs/v1-report.md` with checked report sources; all
+    gating suites green and recorded in `docs/test-counts.json` (ruff non-gating).
+  - DOC-02 I · DOC-03 I · DOC-04 I,S; DOC-01 at I only (R not reached) — Phase 18 (29/38 plans, 9
+    superseded by the 2026-10-28 de-scope; verification passed 6/6, UAT 2/2 incl. the report sign-off
+    and the demo rehearsal, SECURITY 102/102 closed, 2026-11-03).
 
 ### Active
 
@@ -173,7 +183,9 @@ The tool supports screening and education; it does not diagnose.
 - [ ] AI Insight, evidence drawer, follow-up Q&A and PDF "AI Screening Support Report" in the UI
   (UI, RPT)
 - [ ] RAG, safety, provenance, KG and systems evaluation — beyond the paper (EVR)
-- [ ] Hardening, reproducible setup and final documentation (DOC)
+- [ ] DOC-01 at R: real-data profiling and fixes (18-22, 18-23) and the scripted clean-checkout
+  reproduction (18-15, 18-16, 18-31). Deferred by the 2026-10-28 de-scope; v1 records DOC-01 at I.
+  (carried from Phase 18)
 
 ### Out of Scope
 
@@ -201,6 +213,10 @@ The tool supports screening and education; it does not diagnose.
 - **Browser upload and dataset management UI.** Moved to milestone v2.0 (formerly "Phase 6").
 - **Clinical deployment claims.** This is a research and education project, with no regulatory
   pathway.
+- **Container images, service managers, multi-user or remote access in v1.** ADR-71 fixes a local,
+  single-user, loopback-only workstation target with no authentication (Phase 18).
+- **The ruff lint gate and the `gold.py` U-7 fix in v1.** Plans 18-17, 18-18, 18-19 and 18-33 were
+  deferred on 2026-10-28; ruff is recorded non-gating and the fix waits for v2 (ADR-72).
 
 ## Context
 
@@ -277,6 +293,9 @@ The tool supports screening and education; it does not diagnose.
 | ADR-43: A server-rendered 1 px/cell heatmap PNG is drawn into the overlay canvas, with keyed DOM overlays and an `update-viewport` redraw. The 10-39 amendment moves overview and patch reads to a bounded reader-handle pool off the tile lock, makes `max_size` an upper bound snapped to 256/512/1024/2048, and puts the post-snap values into the ETag params | The heatmap must not cost frame time or tile latency, and must not depend on a client-side colour pipeline | ⚠ Accepted with a gap — Phase 10. Frame half MET; tile half NOT MET (1.216/1.497 vs 1.10); XAI-03 deferred; Phase 10 open |
 | ADR-57: Single held-out unlock with a frozen access set, an idempotent lock, versioned reruns and CPU evaluation through the app predictor; gap-closure amendment (16-35, 16-36): a reasoned second access is prepared read-only with `--new-test-access --reason` and refused for an already-accessed set | The only unbiased estimate must come from one access after every variant is frozen, and any later access must be visible as access #2 | ✓ Accepted (Phase 16; one real access, lock count 1; the second-access path is proven on synthetic worlds only) |
 | ADR-58: Model card 1.2 held-out block; descriptive-only test comparisons; T never fitted on the test; pseudonymous patient keys; gap-closure amendment (16-30..16-33): the attention block names the randomisation level and carries the attention_uv rho, `held_out_roc_auc` is typed | A 30-patient test cannot rank models, and the card and UI must label each attention interval as what it is | ✓ Accepted (Phase 16; six cards re-applied with user approval, no test access) |
+| ADR-71: v1 packaging target — local single-user Linux workstation, one Python 3.12 venv, `bootstrap.sh` with 105 exact constraints, `run_demo.sh` gated by the doctor and a live test-double check, loopback only, no auth, no container | A course demo for one user with the data on local disk; anything multi-user or networked needs new work | ✓ Accepted — Phase 18 (not reproduced from a clean clone in v1) |
+| ADR-72: Post-evaluation release freeze — non-semantic changes allowed, semantic ones need U-7 approval; `release_v1.yaml` and `wsi_ai.release check` (frozen-tree hash, live `rcfg_`/`gcfg_`) | Reported numbers must keep describing the shipped system while Phase 18 still edits the repository | ✓ Accepted — Phase 18; release check exit 0 on 5e786ea |
+| ADR-73: Re-derived CV split files accepted only through a recomputed byte-for-byte equivalence proof; test pins follow the run configs | The 2026-10-25 data loss changed extraction ids, not membership; tests must keep naming the evaluated splits without trusting an unverified record | ✓ Accepted — Phase 18 gap closure (18-35); frozen tree unchanged |
 
 The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs are added to
 `docs/DECISIONS.md` as phases land.
@@ -294,4 +313,4 @@ The full decision register is `.planning/research/SUMMARY.md` (R-01..R-24). ADRs
 Scope (especially the v2 items).
 
 ---
-*Last updated: 2026-10-22 after Phase 16 (vision held-out evaluation, gap closure 16-30..16-39)*
+*Last updated: 2026-11-03 after Phase 18 (hardening, packaging and final documentation)*

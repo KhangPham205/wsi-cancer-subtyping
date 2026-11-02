@@ -566,13 +566,14 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   clean venv: extras, weights CLI, Ollama pulls with digests, dataset builder and downloader, index
   build and activate, model registration.
   - *2026-10-28 de-scope (user-approved): v1 targets I for DOC-01 (setup scripted with bootstrap.sh, run_demo.sh, freeze_constraints.py and the doctor, plus the documented manual clean setup); the real-data profiling and fixes (18-22, 18-23) and the scripted clean-checkout reproduction (18-15, 18-16, 18-31) are deferred, so R is not claimed.*
-- [ ] **DOC-02** (I): Docs are updated: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-25+),
+  - *Recorded at I (18-01; Phase 18 complete 2026-11-03). R is not reached, so the box stays unticked.*
+- [x] **DOC-02** (I): Docs are updated: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-25+),
   `docs/DEV_GUIDE.md`, `docs/PLAN.md` (pointer), `docs/TODO.md`, `AGENTS.md` (test counts, new
   rules) and the README (acknowledgements, licences, honesty levels).
-- [ ] **DOC-03** (I): The final milestone report is written in Vietnamese (`docs/v1-report.md`). It
+- [x] **DOC-03** (I): The final milestone report is written in Vietnamese (`docs/v1-report.md`). It
   gives a paper-vs-ours comparison table, what is TRAINED-ON-REAL and what is only SYNTHETIC-TESTED,
   deviations P1–P11, and limitations. It comes with a demo script.
-- [ ] **DOC-04** (I,S): All test suites are green, and the counts are recorded: wsi_ai, backend,
+- [x] **DOC-04** (I,S): All test suites are green, and the counts are recorded: wsi_ai, backend,
   experiments, vitest, Playwright.
   - *2026-10-28 de-scope: the ruff F/B gate is recorded non-gating in v1 (the lint plans 18-17, 18-18, 18-19 and 18-33 are deferred); the test suites stay gating.*
 
@@ -668,7 +669,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | EVV-01 | Phase 16 | Complete (L) |
 | EVV-02, EVV-03 | Phase 16 | Complete (L) |
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Partial (dev) / deferred: the held-out campaigns 17-41..17-48 are deferred (user de-scope 2026-10-28); dev evidence only, no level above IMPLEMENTED (17-04 recorded EVR-01..EVR-04 at I with AI/script dev labels, EVR-05 and EVR-06 at I,S for tooling only; all six stay unchecked) |
-| DOC-01, DOC-02, DOC-03, DOC-04 | Phase 18 | Pending (2026-10-28 de-scope: DOC-01 targets I; reproduction, profiling and lint deferred; the ruff gate is non-gating) |
+| DOC-01 | Phase 18 | Partial: met at I only (setup scripted; reproduction and profiling deferred by the 2026-10-28 de-scope); R not reached, stays unchecked |
+| DOC-02, DOC-03, DOC-04 | Phase 18 | Complete 2026-11-03 (DOC-02 I; DOC-03 I, U-9 report sign-off passed in 18-UAT; DOC-04 I,S, all gating suites failed 0 in docs/test-counts.json, the ruff gate non-gating) |
 
 **Coverage:**
 - v1 requirements: 96 total
