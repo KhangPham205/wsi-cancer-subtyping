@@ -169,6 +169,24 @@ Ký hiệu: **G0** = điều kiện tiên quyết, **K** = Kaggle, **19-/20-** =
 | G0-05 | Tạo branch `phase19-shared` từ `dev`; **giữ chỗ ADR-74..78** sau khi kiểm tra `origin/dev` (ADR mới nhất hiện tại là ADR-73; Phase 17 dùng ADR-63..70, Phase 18 dùng ADR-71..73) | Hung | → branch + ghi chú trong `docs/DECISIONS.md` | Push được, TV3 checkout được |
 | G0-06 | Đọc LICENSE.pdf của Phikon-v2, ghi `license_id`. Mỗi người tự xin quyền UNI bằng **email tổ chức** (tùy chọn) | Hung (Phikon), cả hai (UNI) | → ghi chú giấy phép | Có `license_id` cho Phikon-v2 |
 
+#### G0-06 — Ghi chú giấy phép Phikon-v2 (Hung, 2026-11-09)
+
+| Mục | Giá trị |
+|---|---|
+| Model | `owkin/phikon-v2` trên Hugging Face, revision `2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd` (sửa lần cuối 2026-01-19), **không gated** |
+| Trọng số | `model.safetensors`, 1 213 455 560 byte, sha256 `261ae680fa699b3b951597fd57aa19c02ef735805acb104b93af69b36d928569` (Xet etag; kiểm lại sau khi tải) |
+| Giấy phép | "Owkin non-commercial licence" (`LICENSE.pdf` trong repo model, 14 trang, sha256 `8a9b8325b19305ed8438d04ae76de08e8d072ad03c32982764c73ab7c1237739`); tag HF `license:other` |
+| `license_id` đề xuất | `owkin-phikon-v2-nc`, `license_requires_acceptance=True` (cổng `--accept-license owkin-phikon-v2-nc`, giống ConvNeXtV2) |
+| Kiến trúc / tiền xử lý | `Dinov2Model` ViT-L/16, 24 lớp, 16 head, 1024-d (token CLS); `BitImageProcessor`: resize cạnh ngắn 224 (bicubic) + center crop 224, mean/std ImageNet `[0.485, 0.456, 0.406]` / `[0.229, 0.224, 0.225]` |
+
+Điều khoản chính (đọc từ LICENSE.pdf):
+- Chỉ dùng cho **nghiên cứu phi thương mại bởi tổ chức phi lợi nhuận**; không dùng cho mục đích thương mại, nghiên cứu theo hợp đồng, hay đơn xin bằng sáng chế.
+- **ShareAlike:** Derivative Work và "Results" (mọi kết quả từ việc dùng model) khi chia sẻ phải mang cùng điều khoản phi thương mại. Vì vậy cache đặc trưng Phikon-v2, checkpoint P/T/M và số liệu báo cáo đều mang hạn chế này (tương tự cách CC-BY-NC của ConvNeXtV2 lan sang V1/V3/V4/V5).
+- Khi chia sẻ chính model phải giữ ghi công, link giấy phép và ghi rõ có sửa đổi hay không. Kế hoạch không chia sẻ trọng số (notebook tự tải từ HF), nên chỉ cần ghi công trong báo cáo và model card.
+- Owkin có thể sửa hoặc chấm dứt giấy phép bất cứ lúc nào, nên ghi lại revision và sha256 ở trên.
+
+**Lưu ý nghiên cứu (cần đưa vào ADR-76 và báo cáo):** Phikon-v2 được pre-train tự giám sát (không dùng nhãn) trên PANCAN-XL, gồm **29 502 WSI của TCGA**. Cohort TCGA-NSCLC của dự án, kể cả 30 slide test, nhiều khả năng nằm trong dữ liệu pre-train. So sánh "P1 vs V4" vì vậy phải ghi rõ giới hạn này (rò rỉ không có nhãn ở mức pre-train); UNI (pre-train trên Mass-100K, không có TCGA) là đối chứng tốt hơn nếu xin được quyền.
+
 ### 4.2 Kaggle (tuần 1–2)
 
 | ID | Việc | Người | Xong khi |
@@ -370,10 +388,10 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 ## 10. Checklist ngày đầu tiên
 
 **Hung**
-- [ ] Gửi TV2 yêu cầu G0-01 và danh sách bàn giao G0-02 (copy bảng ở §4.1).
-- [ ] Tạo `phase19-shared`, giữ chỗ ADR-74..78.
+- [x] Gửi TV2 yêu cầu G0-01 và danh sách bàn giao G0-02 (copy bảng ở §4.1). — TV2 đã đóng gói `handoff_tv2_dev_only_20261104` (commit 860e14d), Hung nhận và kiểm sha256: 527/527 khớp `SHA256SUMS.txt`, 120 slide dev (96 train / 24 val, 60 LUAD / 60 LUSC), không có slide, không có gì về test (2026-11-07). Gói giữ ngoài repo vì có GDC id và barcode.
+- [x] Tạo `phase19-shared`, giữ chỗ ADR-74..78. — commit 4dcc9f2 (2026-11-09), chưa push.
 - [ ] Tạo bundle đầu tiên → dataset `wsi-code`; mở notebook K-01, pin image, chạy test `src/ai`.
-- [ ] Đọc LICENSE.pdf của Phikon-v2; (tùy chọn) xin quyền UNI bằng email VNU.
+- [x] Đọc LICENSE.pdf của Phikon-v2 (ghi chú G0-06 ở §4.1, 2026-11-09); [ ] (tùy chọn) xin quyền UNI bằng email VNU.
 
 **TV3**
 - [ ] Tạo hoặc xác minh tài khoản Kaggle, gửi username cho Hung để được share dataset.
