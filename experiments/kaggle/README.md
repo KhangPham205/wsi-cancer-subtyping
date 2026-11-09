@@ -1,0 +1,39 @@
+# Kaggle notebooks (Phases 19–20)
+
+Kaggle (GPU T4 ×2) is the official run host for Phase 19–20 feature extraction and CV runs; this machine writes code and
+tests. Plan: `.planning/PHASES-19-20-PLAN.vi.md` (§4.2 tasks K-01..K-06, §6 Kaggle operations).
+
+| Notebook | Task | Owner | What it does |
+|---|---|---|---|
+| `k01_env/k01_env.ipynb` | K-01 | Hung | clones the code bundle, installs `wsi_ai[ml,dev]` + `openslide-bin`, lays out the `WSI_*` workspace, checks the 526 handoff files, runs the `src/ai` suite, writes `env.json` |
+
+## Inputs (private datasets, owner `honolulu0630`, shared with TV3 as viewer)
+
+| Dataset | Mounted at | Content |
+|---|---|---|
+| `wsi-code` | `/kaggle/input/wsi-code/` | `wsi-code-<sha>.bundle`: one dataset version per commit used in an official run |
+| `wsi-cohort-meta` | `/kaggle/input/wsi-cohort-meta/cohort-meta/data/` | dev-only cohort metadata (`raw/`, `splits/`, `processed/`), `dev_file_ids.txt`, `handoff-SHA256SUMS.txt` |
+| `wsi-models-v1` | `/kaggle/input/wsi-models-v1/{checkpoints-v0-v5,phase9-ablation-run}/` | V0–V5 checkpoints and the Phase 9 ablation run |
+
+Kaggle extracted the uploaded `.tar` files into folders named after them; verify with `handoff-SHA256SUMS.txt`.
+
+## Rules
+
+- **Nothing about the test split is on Kaggle.** `WSI_EVAL_LOCKS_DIR` points at an empty read-only directory, so every
+  held-out command fails.
+- **Identifiers:** the cohort metadata holds GDC file and case ids and TCGA barcodes. It is copied only to scratch
+  (`/tmp/wsi`, not saved with a notebook version); logs print counts and paths only; each notebook scans its
+  `/kaggle/working` outputs for barcodes and UUIDs before it ends.
+- **Weights:** encoder weights (Phikon-v2, UNI) are downloaded inside the notebook into scratch and never written to
+  `/kaggle/working` or to a dataset. UNI uses each person's own Hugging Face token from Kaggle Secrets.
+- **Licences:** V1, V3, V4, V5 carry the ConvNeXtV2 CC-BY-NC-4.0 restriction; anything derived from Phikon-v2 carries the
+  Owkin non-commercial ShareAlike terms (plan §4.1, G0-06).
+- **Environment:** pin each notebook's environment (Settings → Environment → *Pin to original environment*) before an
+  official run, and keep the `env.json` of that run.
+
+## Running a notebook
+
+Website: *Create → New Notebook → File → Import notebook*, attach the three datasets, set *GPU T4 ×2* and *Internet on*,
+*Run All*, then *Save Version*. CLI (uses GPU quota): `kaggle kernels push -p experiments/kaggle/k01_env`, then
+`kaggle kernels status honolulu0630/wsi-k01-env` and `kaggle kernels output honolulu0630/wsi-k01-env -p <dir>`.
+TV3 runs a copy under their own account: change `id` in `kernel-metadata.json` to their username.
