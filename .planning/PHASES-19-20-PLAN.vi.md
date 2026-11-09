@@ -300,6 +300,8 @@ print("code sha:", sha)  # ghi vào run manifest
 | `wsi-feat-phikon2-dev` | cache Phikon-v2 + manifest của 120 slide dev | Hung (K-04) |
 | `wsi-runs-<variant>` | output CV/refit của từng biến thể | Người chạy biến thể đó |
 
+**Trạng thái 2026-11-09:** cả 3 dataset đầu đã được Hung tạo, **private** (truy cập ẩn danh trả 404), kiểm bằng Kaggle CLI: `honolulu0630/wsi-code` (bundle `wsi-code-e29c3a7.bundle`, sha256 `3b087502…`, refs `HEAD` + `phase19-shared` @ `e29c3a7`), `honolulu0630/wsi-cohort-meta`, `honolulu0630/wsi-models-v1`; 526/526 file của gói G0-02 có mặt, đúng kích thước. **Kaggle tự giải nén các `.tar`** thành thư mục mang tên tar, nên đường dẫn trong notebook là: `/kaggle/input/wsi-cohort-meta/cohort-meta/data/{raw,splits,processed}/…`, `/kaggle/input/wsi-models-v1/checkpoints-v0-v5/data/models/checkpoints/…`, `/kaggle/input/wsi-models-v1/phase9-ablation-run/experiments/runs/…` (chỉ đọc). `SHA256SUMS.txt` ở cấp cao nhất của hai dataset này ghi sha của file tar gốc nên không còn dùng được; kiểm toàn vẹn bằng `handoff-SHA256SUMS.txt` (bỏ dòng `./README.md`) với tiền tố thư mục tar ở trên. Chưa share cho TV3 (cần username, G0-03).
+
 ### 6.4 Quyền riêng tư và giấy phép
 - Mọi notebook và dataset để **private**, chỉ share cho Hung và TV3.
 - **Không in GDC file id hay barcode ra log** (log notebook được lưu theo version), chỉ in số đếm và `slide_id`, theo quy tắc của repo (ADR-58).
@@ -390,7 +392,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 **Hung**
 - [x] Gửi TV2 yêu cầu G0-01 và danh sách bàn giao G0-02 (copy bảng ở §4.1). — TV2 đã đóng gói `handoff_tv2_dev_only_20261104` (commit 860e14d), Hung nhận và kiểm sha256: 527/527 khớp `SHA256SUMS.txt`, 120 slide dev (96 train / 24 val, 60 LUAD / 60 LUSC), không có slide, không có gì về test (2026-11-07). Gói giữ ngoài repo vì có GDC id và barcode.
 - [x] Tạo `phase19-shared`, giữ chỗ ADR-74..78. — commit 4dcc9f2 (2026-11-09), chưa push.
-- [ ] Tạo bundle đầu tiên → dataset `wsi-code`; mở notebook K-01, pin image, chạy test `src/ai`.
+- [x] Tạo bundle đầu tiên → dataset `wsi-code` (cùng `wsi-cohort-meta`, `wsi-models-v1`, 2026-11-09, private); [ ] mở notebook K-01, pin image, chạy test `src/ai`.
 - [x] Đọc LICENSE.pdf của Phikon-v2 (ghi chú G0-06 ở §4.1, 2026-11-09); [ ] (tùy chọn) xin quyền UNI bằng email VNU.
 
 **TV3**
