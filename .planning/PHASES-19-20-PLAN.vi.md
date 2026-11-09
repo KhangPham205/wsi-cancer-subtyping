@@ -1,0 +1,405 @@
+# Phase 19–20 — Kế hoạch thực hiện (bản dùng để bắt đầu)
+
+> **Đây là tài liệu chính để làm việc.** Hai file trước là bối cảnh:
+> `.planning/PHASES-19-20.vi.md` (phạm vi, các điểm đã sửa trong bản phân tích GeoPatho-MambaMIL, ngoài phạm vi) và
+> `.planning/PHASES-19-20-SPLIT.vi.md` (lịch sử các quyết định chia việc). Nếu hai file đó mâu thuẫn với file này, **file này thắng**.
+> **Ngày:** 2026-11-03. **Trạng thái:** kế hoạch làm việc, chưa đưa vào `ROADMAP.md`. Khi bắt đầu chính thức, mỗi phase vẫn đi
+> qua GSD (discuss → CONTEXT → PLAN). File này là đầu vào cho bước discuss.
+> **Người thực hiện:** HungPham-VNU (Hung) và thành viên 3 (TV3). **Hỗ trợ:** thành viên 2 (TV2, chủ repo, người giữ cohort
+> và held-out), không thực hiện phase.
+
+---
+
+## 0. Các quyết định đã chốt
+
+| # | Quyết định | Ngày |
+|---|---|---|
+| Q1 | Phase 19 = encoder bệnh học (Phikon-v2, thêm UNI nếu có quyền) + phần nền chung. Phase 20 = TransMIL (TV3) song song MambaMIL (Hung), rồi so sánh chung | 2026-11-01 |
+| Q2 | Hai mô hình chỉ khác nhau ở **khối trộn ngữ cảnh (mixer)**; phần chiếu, head attention theo lớp, loss và quy trình train là chung (`ContextMIL`) | 2026-11-01 |
+| Q3 | **Kaggle (GPU T4 x2) là máy chạy chính thức** cho trích đặc trưng và mọi run CV. Máy local dùng để viết code, chạy test, chạy app | 2026-11-03 |
+| Q4 | Không copy slide từ TV2. Kaggle tải **120 slide train/val** trực tiếp từ GDC. **Slide test không bao giờ lên Kaggle** | 2026-11-03 |
+| Q5 | Repo private thuộc TV2 → code lên Kaggle bằng **git bundle** làm dataset private, không có credential nào trên Kaggle (§6.2) | 2026-11-03 |
+| Q6 | Hung có tài khoản Kaggle đã xác minh số điện thoại | 2026-11-03 |
+
+**Số ADR (sửa 2026-11-09):** ADR-63..73 đã được Phase 17–18 dùng, nên Phase 19–20 giữ chỗ **ADR-74..78**, đánh số theo thứ tự sẽ viết vì `test_adr_numbers_unique_and_contiguous` không cho phép khoảng trống: ADR-74 contract (19-S1) · ADR-75 pre-registration, sau đó thêm kết quả Phase 20 (19-S3, 20C-04) · ADR-76 encoder bệnh học, giấy phép, Kaggle, quyền riêng tư (19-06) · ADR-77 TransMIL · ADR-78 MambaMIL (20C-04). Chủ sở hữu từng số được ghi trong `ADR_OWNERS` của `src/backend/tests/test_docs_consistency.py`.
+
+**Các đề xuất chờ hai người ký ở 19-S3** (mặc định nếu không ai phản đối):
+- TransMIL đặt patch theo tọa độ thật làm biến thể chính T1, lưới vuông gốc làm `T1-orig`.
+- Mixer ≤ 1.0 M tham số, tổng ≤ 1.5 M.
+- Chỉ tune lr trên {1e-4, 5e-4} theo luật hòa 0.005 của Phase 7; refit theo protocol v3.
+- Held-out lần 2 chỉ mở có điều kiện (§8).
+
+---
+
+## 1. Mục tiêu
+
+**Câu hỏi nghiên cứu** (mọi câu đều trả lời bằng CV 5×3 trên các fold đóng băng `cv_split_v1.json`):
+1. Encoder bệnh học có tốt hơn encoder ImageNet (V4, CV ROC-AUC 0.824) không?
+2. Khi đã có encoder bệnh học, trộn ngữ cảnh không gian bằng **TransMIL** hay **MambaMIL** có tốt hơn ABMIL (patch độc lập) không?
+3. TransMIL hay MambaMIL, cái nào tốt hơn, hoặc nếu hòa thì cái nào rẻ hơn và dễ giải thích hơn?
+
+```
+                      ABMIL                 TransMIL (TV3)     MambaMIL (Hung)
+E0 ImageNet (V4)      V4 (đã có, Phase 9)    phụ                phụ
+E1 Phikon-v2          P1, P1-cls             T1, T1-orig        M1 (+ ablation)
+E2 UNI (nếu có)       P2                     phụ                phụ
+```
+
+Các ô "phụ" chỉ chạy nếu còn quota, và chỉ mang tính mô tả.
+
+**Sản phẩm cuối:**
+- Encoder spec mới, cache đặc trưng PFM cho phần train/val.
+- Kiến trúc `context_mil` với 3 mixer: `identity`, `transmil`, `mamba`.
+- Checkpoint contract 1.3.
+- Bảng so sánh chung.
+- Heatmap theo lớp trên UI.
+- Báo cáo `docs/phase19-report.md` và `docs/phase20-report.md`.
+- ADR-74..78.
+
+---
+
+## 2. Vai trò
+
+| Người | Phase 19 | Phase 20 | Ghi chú |
+|---|---|---|---|
+| **Hung** | Môi trường Kaggle, notebook trích đặc trưng, encoder spec, chạy trích, truyền tọa độ trong code | **MambaMIL** (20B) | Phase 19 nặng phía hạ tầng và dữ liệu |
+| **TV3** | `ContextMIL` + head + bộ test contract, notebook CV mẫu, baseline P1/P1-cls | **TransMIL** (20A) | Phase 19 nặng phía model và CV |
+| **Cả hai** | Ký contract (19-S1), ký pre-registration (19-S3) | So sánh, UI, báo cáo (20C) | — |
+| **TV2** (hỗ trợ) | Bàn giao một lần (G0-02), đồng ý đưa code lên Kaggle, review PR sửa trainer/predictor | Chạy held-out lần 2 trên máy họ, **chỉ khi** điều kiện §8 thỏa | Không thực hiện phase |
+
+---
+
+## 3. Pipeline
+
+### 3.1 Hạ tầng: code và dữ liệu đi đâu
+
+```mermaid
+flowchart LR
+    subgraph L["Máy local (Hung, TV3)"]
+        C["Viết code + test<br/>(fixture tổng hợp)"]
+        B["git bundle &lt;sha&gt;"]
+        REG["Registry + model card<br/>+ UI + screenshot"]
+    end
+    subgraph G["GitHub (private, TV2)"]
+        DEV["branch dev / phase19-* / phase20-*"]
+    end
+    subgraph T2["Máy TV2"]
+        META["split, task data, manifest Phase 7,<br/>V0–V5, kết quả CV Phase 9"]
+        TEST["30 slide test + eval_locks<br/>(KHÔNG rời máy này)"]
+    end
+    subgraph K["Kaggle (private)"]
+        DSC["dataset wsi-code<br/>(version = sha)"]
+        DSM["dataset wsi-cohort-meta"]
+        GDC["GDC API"]
+        NBX["Notebook TRÍCH<br/>(K-04)"]
+        DSF["dataset wsi-feat-phikon2-dev"]
+        NBT["Notebook CV<br/>(K-05)"]
+        OUT["output: fold, checkpoint,<br/>run manifest"]
+    end
+    C --> DEV --> B --> DSC
+    META -->|"bàn giao 1 lần"| DSM
+    DSC --> NBX
+    DSM --> NBX
+    GDC -->|"120 slide train/val"| NBX
+    NBX --> DSF
+    DSC --> NBT
+    DSM --> NBT
+    DSF --> NBT
+    NBT --> OUT -->|"tải về + kiểm sha256"| REG
+```
+
+### 3.2 Dữ liệu trên Kaggle: luồng từng slide (notebook trích, K-04)
+
+```mermaid
+flowchart LR
+    A["Danh sách slide dev<br/>(chưa xong)"] --> B["Tải 1 slide từ GDC<br/>download.py --only"]
+    B --> C["Kiểm MD5"]
+    C --> D["Lưới patch Phase 7<br/>(--extractions-in, chỉ đọc)"]
+    D --> E["Phikon-v2 fp16<br/>2 GPU song song"]
+    E --> F["Ghi cache + đánh dấu xong"]
+    F --> G["XÓA slide"]
+    G --> A
+    F -->|"gần hết 12 giờ"| H["Lưu version dataset<br/>wsi-feat-phikon2-dev"]
+```
+
+Phải xóa slide ngay sau khi trích vì Kaggle chỉ lưu 20 GB. Lưới patch được ghim theo Phase 7 nên trùng với lưới TV2 đã dùng, không cần tạo lại rồi đối chiếu.
+
+### 3.3 Model: `ContextMIL`
+
+```mermaid
+flowchart LR
+    F["Đặc trưng PFM [N,1024]"] --> P["CHUNG: chiếu 256-d<br/>(+ mã vị trí, tùy biến thể)"]
+    XY["Tọa độ → ô lưới"] --> P
+    XY --> X
+    P --> X{"mixer"}
+    X -->|"identity"| H
+    X -->|"transmil (TV3)"| H
+    X -->|"mamba (Hung)"| H
+    H["CHUNG: head attention theo lớp<br/>a_LUAD, a_LUSC → z_c → Linear_c"] --> O["logits [2]<br/>attention [N,2]<br/>contribution [N,2], Σ = logit"]
+```
+
+### 3.4 Thí nghiệm: một mô hình đi từ code đến UI
+
+```mermaid
+flowchart LR
+    A["Qua test contract chung<br/>(local)"] --> B["git bundle → Kaggle"]
+    B --> C["Pilot lr {1e-4, 5e-4}<br/>repeat 0"]
+    C --> D["CV 5×3 với lr đã chọn<br/>(--resume nhiều phiên)"]
+    D --> E["Analyze: AUC, CI hiệu chỉnh,<br/>so cặp với V4 / P1-cls"]
+    E --> F["Refit (E cố định, protocol v3)<br/>+ temperature scaling"]
+    F --> G["Tải về local, kiểm sha256"]
+    G --> H["Đăng ký registry + model card<br/>(evaluated = chưa)"]
+    H --> I["UI heatmap theo lớp"]
+```
+
+---
+
+## 4. Danh sách công việc
+
+Ký hiệu: **G0** = điều kiện tiên quyết, **K** = Kaggle, **19-/20-** = phase. "Xong khi" là tiêu chí nghiệm thu.
+
+### 4.1 Giai đoạn 0: điều kiện tiên quyết (tuần 1)
+
+| ID | Việc | Người | Đầu vào → đầu ra | Xong khi |
+|---|---|---|---|---|
+| G0-01 | Xin TV2 đồng ý (a) đưa code của repo private lên Kaggle dưới dạng dataset private; (b) bàn giao G0-02; (c) review PR sửa trainer/predictor | Hung | → câu trả lời bằng văn bản (chat hoặc issue) | TV2 đồng ý cả 3 |
+| G0-02 | **TV2 bàn giao** (rsync hoặc ổ cứng, không qua đám mây công khai): `data/splits/tcga_nsclc_luad_lusc/cv_split_v1.json`; các file trong `data/` mà `experiments/configs/tcga_nsclc_luad_lusc.yaml` trỏ tới (manifest dataset, nhãn, freeze, QC); **manifest/extraction registry Phase 7 của 120 slide dev**; `data/models/checkpoints/<V0..V5>`; thư mục run Phase 9 (`variants/*/cv`, `stats/`); kết quả suy luận V4 đã lưu cho 2 slide train (để kiểm tra tương đương). **Không có slide và không có gì về test.** | TV2 → Hung | → thư mục bàn giao + `SHA256SUMS` | sha256 khớp ở máy Hung |
+| G0-03 | TV3 tạo tài khoản Kaggle **đã xác minh số điện thoại**; Hung share các dataset private cho TV3 | TV3, Hung | → 2 tài khoản | TV3 mở được dataset `wsi-code` |
+| G0-04 | Môi trường local của TV3 (venv `--without-pip` + wheel `openslide-bin` nếu không có sudo); chạy suite `src/ai` | TV3 | → số pass/skip | Suite xanh như baseline trong STATE (các test cần dữ liệu thật được phép skip) |
+| G0-05 | Tạo branch `phase19-shared` từ `dev`; **giữ chỗ ADR-74..78** sau khi kiểm tra `origin/dev` (ADR mới nhất hiện tại là ADR-73; Phase 17 dùng ADR-63..70, Phase 18 dùng ADR-71..73) | Hung | → branch + ghi chú trong `docs/DECISIONS.md` | Push được, TV3 checkout được |
+| G0-06 | Đọc LICENSE.pdf của Phikon-v2, ghi `license_id`. Mỗi người tự xin quyền UNI bằng **email tổ chức** (tùy chọn) | Hung (Phikon), cả hai (UNI) | → ghi chú giấy phép | Có `license_id` cho Phikon-v2 |
+
+### 4.2 Kaggle (tuần 1–2)
+
+| ID | Việc | Người | Xong khi |
+|---|---|---|---|
+| K-01 | **Notebook môi trường:** giải nén git bundle → `pip install -e src/ai[ml]` + `openslide-bin`; đặt `WSI_REPO_ROOT`, `WSI_DATA_DIR`, `WSI_PROCESSED_DIR`, `WSI_MODELS_DIR`, `WSI_ENCODER_WEIGHTS_DIR`, `WSI_SPLITS_DIR`, `WSI_EXPERIMENTS_RUNS_DIR` trỏ vào `/kaggle/working` hoặc scratch; **pin image**; chạy test `src/ai`; ghi torch/CUDA/driver/GPU vào `env.json` | Hung | Suite chạy trên Kaggle, có `env.json`, image đã pin |
+| K-02 | **Spike dữ liệu:** tải 2–3 slide dev (`download.py fetch --only …`), đo MB/s, dung lượng scratch, patch/s của Phikon-v2 fp16 trên 1 và 2 GPU, kiểm tra `prepare_features.py --min-free-gb` hợp với scratch | Hung | Có bảng số đo + ước tính giờ quota cho 120 slide |
+| K-03a | Spike `mamba_ssm` / `causal-conv1d` trên T4 (sm_75) với torch của image; nếu không cài được thì chạy scan thuần PyTorch trên bag lớn nhất | Hung | Biết dùng kernel nào, VRAM và thời gian trên bag lớn nhất |
+| K-03b | Spike Nyström attention (thư viện `nystrom-attention` hoặc tự viết) trên bag lớn nhất | TV3 | VRAM và thời gian trên bag lớn nhất |
+| K-04 | **Notebook trích đặc trưng có resume** (luồng ở §3.2), dùng `prepare_features.py --encoder-id phikon_v2 --partition dev --extractions-in … --split-file …`; cuối cùng chạy `--verify-only` | Hung | 120/120, `--verify-only` exit 0 (N/N) |
+| K-05 | **Notebook CV mẫu** chung cho mọi mô hình: chỉ đổi config; `run_ablation.py --preflight` → `--stage cv --resume <RUN>`; mỗi phiên lưu output; ghi `commit_sha`, image, `gpu_name`, sha256 dataset cache vào run manifest; thử chạy 2 đơn vị fold song song trên 2 GPU (nếu runner không hỗ trợ thì chạy 1 GPU) | TV3 | Một run synthetic chạy hết qua 2 phiên liên tiếp nhờ `--resume` |
+| K-06 | **Kế hoạch quota** (bảng giờ mỗi tuần cho từng người, lập từ số đo K-02 và K-03) | Hung + TV3 | Bảng quota nằm trong file này (§7) |
+
+### 4.3 Phase 19: phần nền chung (tuần 2–3)
+
+| ID | Việc | Người | Xong khi |
+|---|---|---|---|
+| 19-03 | `EncoderSpec` cho `phikon_v2` (và `uni_v1`): 224 px, mean/std theo model card, 1024-d, `pretraining_domain="pathology"`, `license_id`, sha256, cổng `--accept-license`; với UNI thêm test bảo đảm trọng số không bao giờ được copy ra ngoài thư mục encoder | Hung | Test I+S xanh; tải được trên Kaggle |
+| 19-04 | **Chạy K-04 thật** cho 120 slide dev | Hung | Dataset `wsi-feat-phikon2-dev` có version cuối + `--verify-only` N/N + sha256 |
+| **19-S1** | **Contract (ADR-74):** `forward(bag, coords=None, …)`; `ABMILOutput.attention` có thể `[N]` hoặc `[N,C]`, thêm cờ `supports_exact_contribution`; checkpoint **1.3** (`requires_coords`, `coord_unit="grid"`, `ordering`); quy tắc đổi tọa độ (level-0 px → ô lưới theo patch size và MPP); chia chunk: mixer có ngữ cảnh chạy full-bag tới `N_max` đo ở K-03, quá thì lỗi rõ ràng; tương thích ngược: V0/V4 không nhận coords và kết quả không đổi; UI: trường `attention` cũ = map của lớp được dự đoán | **Cả hai ký** | ADR được merge vào `phase19-shared` |
+| 19-S2a | **Truyền coords** qua `training/bag_dataset.py`, `trainer.train_mil` / `evaluate_bags` (hiện gọi `model(bag)` ở dòng 237/335), `inference/predictor.py`, `batch_predict.py`, `pipeline.py`; **kiểm tra hồi quy**: V0/V4 load được, kết quả không đổi; trên Kaggle chạy lại V4 trên 2 slide của G0-02 (cần trích ConvNeXtV2/Swin cho đúng 2 slide đó) và so với kết quả TV2 | Hung (PR, TV2 review) | Test xanh + tương đương 2/2 slide |
+| 19-S2b | `models/context_mil.py`: phần chiếu chung, `ClassSpecificGatedAttention`, registry mixer, mixer `identity`; đăng ký **một** kiến trúc `context_mil` trong `factory.py` + `SUPPORTED_ARCHITECTURES`; **bộ test contract chung** `tests/test_context_mil_contract.py`, chạy với mọi mixer có trong registry: (1) tổng contribution bằng logit, sai số < 1e-5; (2) shuffle input + coords cho cùng output; (3) chạy deterministic với seed; (4) API không import torch; (5) save/load checkpoint 1.3; (6) báo số tham số; fixture tổng hợp có tọa độ | TV3 | Test xanh với `identity` |
+| 19-05 | Baseline: **P1** = ABMIL(Phikon-v2), **P1-cls** = `context_mil`+`identity`, (**P2** nếu có UNI): pilot lr → CV 5×3 → analyze → refit → calibration | TV3 | Kết quả fold + so cặp với V4 (dùng kết quả Phase 9 từ G0-02) |
+| **19-S3** | **Pre-registration (ADR-75, phần luật):** các luật ở §5; các biến thể T1, `T1-orig`, M1 và ablation của M; 4 so sánh chính + Holm; luật chọn ứng viên; điều kiện held-out §8. Thêm P1/P1-cls/P2 vì "P1 vs V4" nằm trong 4 so sánh chính. **Commit trước pilot/CV có nhãn đầu tiên của mọi biến thể mới (P, T, M)**; sửa 2026-11-04, bản trước chỉ chặn T/M | **Cả hai ký** | Commit nằm trên `dev`, có tên cả hai |
+| 19-06 | `docs/phase19-report.md` + ADR-76 (PFM, giấy phép, Kaggle là hạ tầng ngoài, quyền riêng tư) + cập nhật ARCHITECTURE/TODO/AGENTS (số test) | Hung (ADR-76), TV3 (báo cáo) | Merge vào `dev` |
+
+### 4.4 Phase 20: làm song song (tuần 3–6)
+
+**20A — TransMIL (TV3)**, branch `phase20a-transmil`, file `models/mixers/transmil.py`
+
+| ID | Việc | Xong khi |
+|---|---|---|
+| 20A-01 | Mixer TransMIL: 2 lớp Nyström (8 head, 256 landmark, d = 256) + PPEG. **T1**: PPEG trên lưới thật (đặt token vào ô (hàng, cột), ô trống = 0, conv depthwise 7/5/3, lấy token lại). **`T1-orig`**: lưới vuông √N giống bài gốc + CLS token (heatmap xấp xỉ, gắn nhãn) | Qua bộ test contract chung (T1); `T1-orig` có cờ `supports_exact_contribution=False` |
+| 20A-02 | Chạy 1–2 fold trên Kaggle để kiểm tra VRAM và thời gian, chưa đưa vào bảng | Có số đo |
+| 20A-03 | CV chính thức T1, `T1-orig` (sau 19-S3) | Kết quả fold đầy đủ |
+
+**20B — MambaMIL (Hung)**, branch `phase20b-mamba`, file `models/hilbert.py` + `models/mixers/mamba.py`
+
+| ID | Việc | Xong khi |
+|---|---|---|
+| 20B-01 | `hilbert.py`: chỉ số Hilbert trên ô lưới, có test tính lân cận (patch gần nhau trên slide thì gần nhau trong chuỗi) | Test xanh |
+| 20B-02 | Mixer Mamba: sắp theo Hilbert → Bi-Mamba (d = 256, d_state 16, expand 2, quét xuôi + ngược, residual + LN) → trả về thứ tự gốc | Qua bộ test contract chung |
+| 20B-03 | Các biến thể ablation đã pre-register: M1 (hai chiều, không mã vị trí), M1-uni (một chiều), M1-pe (+ mã vị trí 2D theo ô lưới, số band nhỏ) | Cả 3 qua test contract |
+| 20B-04 | Chạy 1–2 fold trên Kaggle để kiểm tra, rồi CV chính thức (sau 19-S3) | Kết quả fold đầy đủ |
+
+**20C — Ghép kết quả (cả hai)**, branch `phase20c-compare`
+
+| ID | Việc | Người | Xong khi |
+|---|---|---|---|
+| 20C-01 | `experiments/compare_context_mil.py`: một bảng cho mọi ô, CI đã hiệu chỉnh, kiểm định cặp Nadeau–Bengio, Holm trên 4 so sánh chính, wording lấy từ `wsi_ai.evaluation.wording`; thêm cột tham số, VRAM, giây/epoch, giây/slide khi suy luận, giải thích chính xác hay xấp xỉ | TV3 | Bảng sinh từ đúng các output đã tải về |
+| 20C-02 | Refit + calibration cho ứng viên theo luật; tải về; đăng ký vào registry local; model card (`evaluated` = chưa) | Hung | Registry load được, card hiện trên UI |
+| 20C-03 | UI: nút chọn heatmap LUAD / LUSC / lớp dự đoán; gallery top-k theo lớp; câu chữ EN/VI "đóng góp của token đã mang ngữ cảnh lân cận"; Playwright + screenshot để user duyệt (không giả mạo review VI) | Hung (backend) + TV3 (frontend) | User duyệt screenshot |
+| 20C-04 | `docs/phase20-report.md` (kết quả âm cũng là kết quả) + ADR-77 (TransMIL), ADR-78 (Mamba), ADR-75 (kết quả) | Cả hai | Merge vào `dev` |
+| 20C-05 | (**Có điều kiện, §8**) gửi checkpoint ứng viên cho TV2 để chạy held-out lần 2 trên máy họ | TV2 | Chỉ khi điều kiện thỏa |
+
+---
+
+## 5. Luật công bằng (nội dung của pre-registration 19-S3)
+
+| Hạng mục | Luật |
+|---|---|
+| Dữ liệu | Cùng version dataset `wsi-feat-phikon2-dev` (sha256), cùng `cv_split_v1.json`, cùng seed, cùng class weighting, cùng calibration |
+| Môi trường | Cùng image Kaggle đã pin, cùng loại GPU (T4). Run manifest ghi `commit_sha`, image, `gpu_name` |
+| Bag | Suy luận dùng cả bag. Nếu train phải lấy mẫu con vì VRAM thì mọi mô hình dùng cùng một chính sách, cùng N |
+| Tham số | Mixer ≤ 1.0 M, tổng ≤ 1.5 M; báo cáo số thực tế |
+| Kiến trúc | Cố định trước, không tune (xem 20A-01, 20B-02); dropout 0.25 |
+| Tune | Chỉ tune lr trên {1e-4, 5e-4}, pilot ở repeat 0, nếu chênh < 0.005 AUC thì chọn lr thấp hơn (giống amendment v2 của Phase 7) |
+| Train | Cùng optimizer; CV dùng early stopping như Phase 7/9; refit dùng E = lower median best-epoch (protocol v3, ADR-38) |
+| So sánh chính | (1) P1 vs V4 · (2) T1 vs P1-cls · (3) M1 vs P1-cls · (4) T1 vs M1; hiệu chỉnh Holm trên 4 phép |
+| Chọn ứng viên | Thắng P1-cls với CI hiệu số (sau Holm) không chứa 0; nếu cả T1 và M1 cùng thắng thì chọn AUC cao hơn, chênh < 0.005 thì chọn mô hình rẻ hơn (giây/slide); nếu không ai thắng thì ứng viên là P1 (nếu P1 thắng V4), còn không thì giữ V4 |
+| Wording | Không có con số "kỳ vọng"; CI chứa 0 thì viết "no detectable difference at this sample size" |
+
+---
+
+## 6. Vận hành Kaggle
+
+### 6.1 Giới hạn (kiểm tra ngày 2026-11-03)
+- GPU: T4 x2 (16 GB mỗi card); 4 CPU, 29 GB RAM.
+- Khoảng 30 giờ GPU/tuần mỗi tài khoản. Phiên tối đa 12 giờ, idle 60 phút thì tắt.
+- Lưu lại được 20 GB ở `/kaggle/working`.
+- Dataset private tổng ≤ 200 GB, ≤ 50 file ở cấp cao nhất. Vì vậy mỗi thư mục được đóng gói thành một `.tar`.
+- Kaggle có thể thay đổi các giới hạn này, cần kiểm tra lại khi bắt đầu mỗi tuần.
+
+### 6.2 Đưa code lên: git bundle (không phải `git archive`)
+
+`run_ablation.py` và `cv_common.py` **từ chối config không được git theo dõi hoặc đã bị sửa** (`git_tracked_and_clean`).
+`git archive` không có `.git`, nên CV sẽ bị từ chối. Vì vậy dùng **bundle**, gói này có lịch sử git (khoảng 33 MB):
+
+```bash
+# máy local, sau khi commit
+SHA=$(git rev-parse --short HEAD)
+git bundle create wsi-code-$SHA.bundle HEAD
+kaggle datasets version -p <thư mục chứa bundle> -m "$SHA"   # dataset private wsi-code
+```
+
+```python
+# cell đầu tiên của mọi notebook
+import subprocess, glob
+b = glob.glob("/kaggle/input/wsi-code/*.bundle")[0]
+subprocess.run(["git", "clone", "-q", b, "/kaggle/working/code"], check=True)
+sha = subprocess.check_output(["git", "-C", "/kaggle/working/code", "rev-parse", "HEAD"], text=True).strip()
+print("code sha:", sha)  # ghi vào run manifest
+```
+
+### 6.3 Các dataset private
+
+| Dataset | Nội dung | Ai tạo |
+|---|---|---|
+| `wsi-code` | git bundle, mỗi version là một commit sha | Người đẩy commit chạy chính thức |
+| `wsi-cohort-meta` | bàn giao G0-02 (chỉ phần dev) + `dev_file_ids.txt` | Hung |
+| `wsi-models-v1` | V0–V5 checkpoint + kết quả CV Phase 9 | Hung |
+| `wsi-feat-phikon2-dev` | cache Phikon-v2 + manifest của 120 slide dev | Hung (K-04) |
+| `wsi-runs-<variant>` | output CV/refit của từng biến thể | Người chạy biến thể đó |
+
+### 6.4 Quyền riêng tư và giấy phép
+- Mọi notebook và dataset để **private**, chỉ share cho Hung và TV3.
+- **Không in GDC file id hay barcode ra log** (log notebook được lưu theo version), chỉ in số đếm và `slide_id`, theo quy tắc của repo (ADR-58).
+- Không có slide test, đặc trưng test hay id test trên Kaggle. CV runner đã có kiểm tra `test_ids_absent`; đặt thêm `WSI_EVAL_LOCKS_DIR` trỏ tới một thư mục rỗng chỉ đọc để mọi lệnh đánh giá test đều lỗi.
+- **Phikon-v2:** notebook tải từ Hugging Face; không đóng gói trọng số vào dataset.
+- **UNI:** mỗi người dùng token Hugging Face của chính mình, cất trong Kaggle Secrets; **không bao giờ** đưa trọng số UNI vào dataset; cache đặc trưng UNI giữ private.
+- Token và secret chỉ đọc qua `kaggle_secrets`, không dán vào cell.
+
+### 6.5 Tiết kiệm quota
+- Chỉ dùng GPU trong phiên batch ("Save & Run All" hoặc `kaggle kernels push`). Phiên tương tác chỉ dùng CPU để debug.
+- Debug logic trên máy local bằng fixture tổng hợp trước. Kaggle chỉ để chạy thật.
+- Tắt phiên ngay khi xong.
+
+---
+
+## 7. Lịch dự kiến và điểm đồng bộ
+
+Đây là ước tính, sẽ chỉnh sau khi có số đo K-02 và K-03.
+
+| Tuần | Hung | TV3 | Điểm đồng bộ |
+|---|---|---|---|
+| 1 (03–09/11) | G0-01, G0-02 (nhận), G0-05, G0-06, K-01, K-02 | G0-03, G0-04, đọc code `abmil.py` / `trainer.py`, nháp 19-S1 | **Ký 19-S1** cuối tuần |
+| 2 (10–16/11) | 19-03, K-04, **19-04 (trích, chạy nền trên Kaggle)**, 19-S2a, K-03a | 19-S2b, K-05, K-03b | Merge `phase19-shared` → `dev` |
+| 3 (17–23/11) | 20B-01, 20B-02 (local) | 20A-01 (local), **ký 19-S3 đầu tuần**, sau đó chạy 19-05 baseline trên Kaggle | **Ký 19-S3** trước mọi pilot/CV có nhãn (kể cả P1/P1-cls) |
+| 4–5 (24/11–07/12) | 20B-03, 20B-04 CV trên Kaggle | 20A-02, 20A-03 CV trên Kaggle | Mỗi tuần đối chiếu quota |
+| 6 (08–14/12) | 20C-02, 20C-03 (backend) | 20C-01, 20C-03 (frontend) | **20C:** cùng chốt bảng và luật chọn |
+| 7 | 20C-04, ADR | 20C-04, báo cáo | User duyệt screenshot; 20C-05 nếu điều kiện thỏa |
+
+**Quota ước tính** (chỉnh lại sau K-02/K-03):
+- Trích đặc trưng: khoảng 1 tuần quota của Hung.
+- CV: một đơn vị ABMIL mất vài phút (epoch khoảng 2.2 s ở Phase 7). TransMIL/Mamba chậm hơn 5–20 lần.
+- Mỗi mô hình cần 10 đơn vị pilot + 15 đơn vị CV + refit, nên mỗi người cần khoảng 1–2 tuần quota cho mô hình của mình.
+
+```mermaid
+flowchart LR
+    G0["G0 + K-01/02"] --> S1["Ký 19-S1"]
+    S1 --> S2["19-S2a/b + 19-03"]
+    G0 --> X["19-04 trích (Kaggle)"]
+    S3 --> B["19-05 baseline"]
+    X --> B
+    S2 --> S3["Ký 19-S3"]
+    S2 --> A1["20A-01 (local)"]
+    S2 --> M1["20B-01..03 (local)"]
+    S3 --> A3["20A-03 CV"]
+    S3 --> M4["20B-04 CV"]
+    A1 --> A3
+    M1 --> M4
+    B --> C["20C"]
+    A3 --> C
+    M4 --> C
+```
+
+**Quy tắc:** trước khi ký 19-S3, **không ai chạy pilot hay CV có nhãn** của bất kỳ biến thể mới nào (P1, P1-cls, P2, T, M). Chỉ được chạy fixture tổng hợp và 1–2 fold để đo VRAM/thời gian, và kết quả đó không được đưa vào bảng.
+
+---
+
+## 8. Held-out (điều kiện cho 20C-05)
+
+Held-out lần 2 **chỉ mở khi** cả hai điều sau đúng:
+1. Luật chọn ở §5 cho ra một ứng viên **khác V4**.
+2. Nhóm quyết định deploy ứng viên đó thay V4.
+
+Nếu mở:
+- TV2 chạy trên máy của họ, với `--new-test-access --reason "<lý do>"`.
+- Chỉ đánh giá ứng viên đó cộng V4 làm mốc, trong một lần truy cập.
+- Kết quả chỉ mang tính mô tả (ADR-58), nhãn ghi "test accessed 2 time(s)".
+
+Nếu không mở, model card ghi held-out "chưa đánh giá".
+
+---
+
+## 9. Git, branch, PR, ADR
+
+- Branch: `phase19-shared` → merge `dev`; sau đó `phase20a-transmil` (TV3), `phase20b-mamba` (Hung), `phase20c-compare` (cả hai), đều tách từ `dev` sau khi merge `phase19-shared`.
+- **Sở hữu file:**
+  - TV3: `models/mixers/transmil.py`, notebook CV mẫu, `compare_context_mil.py`.
+  - Hung: `models/hilbert.py`, `models/mixers/mamba.py`, notebook trích.
+  - File chung (`context_mil.py`, `factory.py`, `checkpoint.py`, `trainer.py`, `bag_dataset.py`, `predictor.py`, `batch_predict.py`) chỉ sửa qua PR có **người kia review**. Phần trainer/predictor thêm TV2 review.
+- Sau 19-S2b không ai phải sửa `factory.py` nữa, vì mixer đăng ký qua registry mixer.
+- ADR: 63 (PFM + Kaggle + giấy phép + quyền riêng tư), 64 (contract `context_mil` / checkpoint 1.3), 65 (TransMIL), 66 (MambaMIL), 67 (luật pre-registration + kết quả). Kiểm tra `origin/dev` trước khi dùng số.
+- Commit message theo kiểu repo đang dùng (`feat(19): …`, `test(20): …`, `docs(19): …`).
+- Mọi run chính thức phải dùng một commit đã push lên `dev` hoặc branch phase, và bundle của đúng commit đó.
+
+---
+
+## 10. Checklist ngày đầu tiên
+
+**Hung**
+- [ ] Gửi TV2 yêu cầu G0-01 và danh sách bàn giao G0-02 (copy bảng ở §4.1).
+- [ ] Tạo `phase19-shared`, giữ chỗ ADR-74..78.
+- [ ] Tạo bundle đầu tiên → dataset `wsi-code`; mở notebook K-01, pin image, chạy test `src/ai`.
+- [ ] Đọc LICENSE.pdf của Phikon-v2; (tùy chọn) xin quyền UNI bằng email VNU.
+
+**TV3**
+- [ ] Tạo hoặc xác minh tài khoản Kaggle, gửi username cho Hung để được share dataset.
+- [ ] Clone repo, dựng venv, chạy suite `src/ai`.
+- [ ] Đọc `src/ai/wsi_ai/models/abmil.py`, `dual_path.py`, `training/trainer.py`, `experiments/run_ablation.py` (đầu file).
+- [ ] Viết nháp 19-S1 (contract) để hai người ký cuối tuần 1.
+- [ ] (Tùy chọn) xin quyền UNI bằng email tổ chức của mình.
+
+---
+
+## 11. Rủi ro và phương án dự phòng
+
+| Rủi ro | Dấu hiệu | Dự phòng |
+|---|---|---|
+| TV2 không bàn giao được | G0-02 trễ quá tuần 1 | Tải lại metadata cohort bằng `build_selection.py verify` từ các file đã có trong git; nếu thiếu split thì **không được tạo split mới** (split mới làm mất khả năng so sánh với V4), dừng lại và hỏi user |
+| Không cài được kernel `mamba_ssm` | K-03a lỗi | Scan thuần PyTorch (16 GB đủ); nếu vẫn quá chậm thì giảm `N_max` khi train (lấy mẫu con, áp dụng cho mọi mô hình theo §5) |
+| Trích đặc trưng tốn hơn 1 tuần quota | K-02 cho thấy patch/s thấp | Chia trích cho cả hai tài khoản theo danh sách slide (2 notebook, 2 nửa danh sách), rồi gộp dataset; ghi deviation |
+| Kaggle đổi giới hạn hoặc image | Lỗi lạ, quota giảm | Image đã pin; số đo cũ vẫn dùng được; nếu mất GPU thì dừng và báo user |
+| Overfit (~120 slide) | Gap train/val lớn, CI rộng | Đã giới hạn tham số; kết quả âm được báo cáo trung thực |
+| UNI không được duyệt | Không có email tổ chức | Chỉ dùng Phikon-v2; bỏ ô E2 |
+| Lộ dữ liệu hoặc giấy phép | File id trong log, dataset bị public | Checklist §6.4 trước mỗi lần lưu version; review notebook trước khi share |
+
+---
+
+## 12. Còn mở
+1. TV2 đồng ý G0-01 (a)(b)(c)?
+2. TV3 xác nhận tài khoản Kaggle đã xác minh số điện thoại.
+3. Hai người ký các đề xuất mặc định ở §0 (trong 19-S1 và 19-S3).
+4. Có đưa Phase 19–20 vào `ROADMAP.md` (milestone v1.1) ngay không, hay chạy theo file này trước?

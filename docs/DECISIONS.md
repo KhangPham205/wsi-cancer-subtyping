@@ -3250,6 +3250,10 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 
 ---
 
+*Reserved 2026-11-09 for Phases 19–20 (post-v1.0 model research; plan `.planning/PHASES-19-20-PLAN.vi.md`; HungPham-VNU and thành viên 3): the next five numbers, 74 to 78, numbered in the order they will be written so the log stays contiguous — 74 the shared `context_mil` contract and checkpoint 1.3 (19-S1); 75 the pre-registration rules, later extended with the Phase 20 result (19-S3, 20C-04); 76 the pathology foundation-model encoder (Phikon-v2, optional UNI), licences, Kaggle as the external run host and privacy (19-06); 77 the TransMIL mixer and 78 the MambaMIL mixer (20C-04). Reservations only, not decisions; owners are listed in `ADR_OWNERS` of `src/backend/tests/test_docs_consistency.py`.*
+
+---
+
 ## Previously undecided: resolved or deferred
 
 The three open items of the early log, resolved or deferred at Phase 18 (18-26):
