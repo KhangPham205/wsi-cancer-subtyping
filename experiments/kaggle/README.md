@@ -11,11 +11,11 @@ tests. Plan: `.planning/PHASES-19-20-PLAN.vi.md` (§4.2 tasks K-01..K-06, §6 Ka
 
 | Dataset | Mounted at | Content |
 |---|---|---|
-| `wsi-code` | `/kaggle/input/wsi-code/` | `wsi-code-<sha>.bundle`: one dataset version per commit used in an official run |
-| `wsi-cohort-meta` | `/kaggle/input/wsi-cohort-meta/cohort-meta/data/` | dev-only cohort metadata (`raw/`, `splits/`, `processed/`), `dev_file_ids.txt`, `handoff-SHA256SUMS.txt` |
-| `wsi-models-v1` | `/kaggle/input/wsi-models-v1/{checkpoints-v0-v5,phase9-ablation-run}/` | V0–V5 checkpoints and the Phase 9 ablation run |
+| `wsi-code` | found by search (`**/wsi-code-*.bundle`) | `wsi-code-<sha>.bundle`: one dataset version per commit used in an official run |
+| `wsi-cohort-meta` | `…/cohort-meta/data/` (found by search) | dev-only cohort metadata (`raw/`, `splits/`, `processed/`), `dev_file_ids.txt`, `handoff-SHA256SUMS.txt` |
+| `wsi-models-v1` | `…/{checkpoints-v0-v5,phase9-ablation-run}/` (found by search) | V0–V5 checkpoints and the Phase 9 ablation run |
 
-Kaggle extracted the uploaded `.tar` files into folders named after them; verify with `handoff-SHA256SUMS.txt`.
+Kaggle extracted the uploaded `.tar` files into folders named after them, and it chooses the mount root itself (not always `/kaggle/input/<slug>/`), so notebooks locate inputs with a recursive search under `/kaggle/input` and record the result in `env.json`. Verify with `handoff-SHA256SUMS.txt`.
 
 ## Rules
 
