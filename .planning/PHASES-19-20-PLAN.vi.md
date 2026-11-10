@@ -218,6 +218,23 @@ Hai điều phải nhớ cho mọi notebook sau: (1) Kaggle có gói `tests` th�
 
 **Kích thước bag (120 slide dev, từ manifest Phase 7):** min 663, trung vị 10 302, p90 17 758, **max 28 345** patch; tổng 1 225 601 patch (dùng cho K-02 và K-03).
 
+#### K-02a — Kết quả (Hung, 2026-11-10, notebook `experiments/kaggle/k02a_phikon/k02a_phikon.ipynb`, version 1 của `honolulu0630/wsi-k02a-phikon`)
+
+Patch tổng hợp (không đọc dữ liệu cohort), cùng dạng với pipeline: uint8 256 px → GPU → bicubic 224 (antialias) → mean/std ImageNet → token CLS của `Dinov2Model` dưới `torch.autocast(fp16)` (cache float32 như `wsi_ai.features.extractor`). transformers 5.20.2, SDPA.
+
+| Mục | Giá trị |
+|---|---|
+| Tải trọng số | 1.21 GB trong 9.8 s (118 MB/s) từ Hugging Face; sha256 trọng số và LICENSE.pdf khớp revision `2ae989a9` |
+| Model | ViT-L, 303 351 808 tham số, đặc trưng 1024-d |
+| fp16 so với fp32 | cosine min 1.000000 (64 patch), sai khác tuyệt đối tối đa 8.3e-4 → dùng fp16 autocast |
+| 1 T4, fp16 | **136 patch/s** ở batch 64 (VRAM 1.7 GB); batch 128–512 không nhanh hơn (112–118 patch/s) |
+| 1 T4, fp32 | 31 patch/s |
+| 2 T4, fp16 | **240 patch/s** tổng (mỗi GPU một model, một thread) |
+| Ước tính 1 225 601 patch dev | **2.5 giờ GPU trên 1 T4, khoảng 1.4 giờ thực trên 2 T4** (chỉ phần encode) |
+| Cache đặc trưng | 5.0 GB float32, vừa `/kaggle/working` (trống 20.9 GB); scratch `/tmp` trống 1 037 GB |
+
+Chưa đo (K-02b, cần `summary_v1.json`): tốc độ tải slide từ GDC và tốc độ đọc patch bằng OpenSlide trên 4 CPU, nhiều khả năng mới là nút cổ chai thật. Có thể tăng tốc encode sau (`model.half()`, `channels_last`, `torch.compile`) nếu cần, nhưng con số hiện tại đã đủ cho quota 30 giờ/tuần.
+
 #### K-03a — Kết quả (Hung, 2026-11-10, notebook `experiments/kaggle/k03a_mamba/k03a_mamba.ipynb`, version 2 của `honolulu0630/wsi-k03a-mamba`)
 
 Wheel dựng sẵn của `mamba-ssm`/`causal-conv1d` chỉ tới torch 2.10, Kaggle có torch 2.11, nên phải build từ source. Image có `nvcc` 13.0 (khớp torch cu130). Build từ sdist PyPI (kiểm sha256), sửa `setup.py` để chỉ compile **sm_75**: `causal-conv1d` 1.7.0 mất 364 s, `mamba-ssm` 2.3.2.post1 mất 378 s. `selective_scan_fn` (CUDA) so với `selective_scan_ref` (PyTorch) ở L = 512, fp32: sai khác tối đa 3.4e-4 (trong ngưỡng test của thư viện, atol 2e-3).
