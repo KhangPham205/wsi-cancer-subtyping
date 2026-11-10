@@ -199,6 +199,23 @@ Ký hiệu: **G0** = điều kiện tiên quyết, **K** = Kaggle, **19-/20-** =
 | K-05 | **Notebook CV mẫu** chung cho mọi mô hình: chỉ đổi config; `run_ablation.py --preflight` → `--stage cv --resume <RUN>`; mỗi phiên lưu output; ghi `commit_sha`, image, `gpu_name`, sha256 dataset cache vào run manifest; thử chạy 2 đơn vị fold song song trên 2 GPU (nếu runner không hỗ trợ thì chạy 1 GPU) | TV3 | Một run synthetic chạy hết qua 2 phiên liên tiếp nhờ `--resume` |
 | K-06 | **Kế hoạch quota** (bảng giờ mỗi tuần cho từng người, lập từ số đo K-02 và K-03) | Hung + TV3 | Bảng quota nằm trong file này (§7) |
 
+#### K-01 — Kết quả (Hung, 2026-11-09, notebook `experiments/kaggle/k01_env/k01_env.ipynb`, version 4 của `honolulu0630/wsi-k01-env`)
+
+| Mục | Giá trị |
+|---|---|
+| Code | bundle `e29c3a7`, clone sạch |
+| Image Kaggle | `gcr.io/kaggle-gpu-images/python@sha256:de153e6d303881930c51286216393d56f56b26458d0661350305a1e8144eea01` (ghi trong `env.json`); **cần bấm Pin to original environment trong Settings của notebook** |
+| Runtime | Python 3.13.16, torch 2.11.0+cu130 của Kaggle (pip không cài lại, chỉ thêm `wsi-ai`), timm 1.0.30, OpenSlide 4.0.1, numpy 2.1.3 |
+| Phần cứng | 2 × Tesla T4 14 911 MiB, driver 580.178.04, 4 CPU, 31 GB RAM; trống: `/kaggle/working` 19.5 GB, `/tmp` 967 GB |
+| Đường dẫn input | `/kaggle/input/datasets/honolulu0630/<slug>/…` (notebook tìm bằng glob, không hard-code) |
+| Toàn vẹn | 526/526 file của gói G0-02 khớp sha256 |
+| Suite `src/ai` | 5365 test: 5301 passed, 52 skipped, 12 failed, 0 unexpected, 716 s. 12 lỗi đều là thiếu môi trường đã biết: extra `[report]` (4) và `[rag]` (4) không cài, corpus RAG bị git-ignore (3), Kaggle import sẵn module lúc khởi động (1) |
+| Quét định danh | không có id thật trong output; 5 chuỗi giống id là fixture tổng hợp có trong test đã commit |
+
+Hai điều phải nhớ cho mọi notebook sau: (1) Kaggle có gói `tests` thường trong `dist-packages` che mất gói namespace `src/ai/tests` (test dùng `from tests.<module> import`); notebook dời gói đó sang chỗ khác khi chạy test rồi trả lại. Không thêm `src/ai/tests/__init__.py` vì làm hỏng mọi `from conftest import`. (2) Clone code vào `/tmp`, chỉ ghi output nhỏ vào `/kaggle/working` (mọi thứ ở đó được lưu theo version).
+
+**Kích thước bag (120 slide dev, từ manifest Phase 7):** min 663, trung vị 10 302, p90 17 758, **max 28 345** patch; tổng 1 225 601 patch (dùng cho K-02 và K-03).
+
 ### 4.3 Phase 19: phần nền chung (tuần 2–3)
 
 | ID | Việc | Người | Xong khi |
@@ -392,7 +409,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 **Hung**
 - [x] Gửi TV2 yêu cầu G0-01 và danh sách bàn giao G0-02 (copy bảng ở §4.1). — TV2 đã đóng gói `handoff_tv2_dev_only_20261104` (commit 860e14d), Hung nhận và kiểm sha256: 527/527 khớp `SHA256SUMS.txt`, 120 slide dev (96 train / 24 val, 60 LUAD / 60 LUSC), không có slide, không có gì về test (2026-11-07). Gói giữ ngoài repo vì có GDC id và barcode.
 - [x] Tạo `phase19-shared`, giữ chỗ ADR-74..78. — commit 4dcc9f2 (2026-11-09), chưa push.
-- [x] Tạo bundle đầu tiên → dataset `wsi-code` (cùng `wsi-cohort-meta`, `wsi-models-v1`, 2026-11-09, private); [ ] mở notebook K-01, pin image, chạy test `src/ai`.
+- [x] Tạo bundle đầu tiên → dataset `wsi-code` (cùng `wsi-cohort-meta`, `wsi-models-v1`, 2026-11-09, private); [x] mở notebook K-01, chạy test `src/ai` (version 4, 2026-11-09); [ ] pin image trong Settings (bấm tay).
 - [x] Đọc LICENSE.pdf của Phikon-v2 (ghi chú G0-06 ở §4.1, 2026-11-09); [ ] (tùy chọn) xin quyền UNI bằng email VNU.
 
 **TV3**
