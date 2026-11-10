@@ -179,6 +179,8 @@ Ký hiệu: **G0** = điều kiện tiên quyết, **K** = Kaggle, **19-/20-** =
 | `license_id` đề xuất | `owkin-phikon-v2-nc`, `license_requires_acceptance=True` (cổng `--accept-license owkin-phikon-v2-nc`, giống ConvNeXtV2) |
 | Kiến trúc / tiền xử lý | `Dinov2Model` ViT-L/16, 24 lớp, 16 head, 1024-d (token CLS); `BitImageProcessor`: resize cạnh ngắn 224 (bicubic) + center crop 224, mean/std ImageNet `[0.485, 0.456, 0.406]` / `[0.229, 0.224, 0.225]` |
 
+**Chấp nhận giấy phép:** HungPham-VNU chấp nhận điều khoản Owkin non-commercial cho dự án này ngày 2026-11-10 (câu trả lời: "Yes, I accept"); ghi kèm trong kết quả mọi notebook tải Phikon-v2. Trọng số chỉ nằm trong scratch, không lưu vào output hay dataset.
+
 Điều khoản chính (đọc từ LICENSE.pdf):
 - Chỉ dùng cho **nghiên cứu phi thương mại bởi tổ chức phi lợi nhuận**; không dùng cho mục đích thương mại, nghiên cứu theo hợp đồng, hay đơn xin bằng sáng chế.
 - **ShareAlike:** Derivative Work và "Results" (mọi kết quả từ việc dùng model) khi chia sẻ phải mang cùng điều khoản phi thương mại. Vì vậy cache đặc trưng Phikon-v2, checkpoint P/T/M và số liệu báo cáo đều mang hạn chế này (tương tự cách CC-BY-NC của ConvNeXtV2 lan sang V1/V3/V4/V5).
