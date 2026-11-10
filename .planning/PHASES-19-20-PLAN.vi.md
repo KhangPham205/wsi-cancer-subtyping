@@ -449,7 +449,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 - [ ] Tạo hoặc xác minh tài khoản Kaggle, gửi username cho Hung để được share dataset.
 - [ ] Clone repo, dựng venv, chạy suite `src/ai`.
 - [ ] Đọc `src/ai/wsi_ai/models/abmil.py`, `dual_path.py`, `training/trainer.py`, `experiments/run_ablation.py` (đầu file).
-- [ ] Viết nháp 19-S1 (contract) để hai người ký cuối tuần 1.
+- [ ] Viết nháp 19-S1 (contract) để hai người ký cuối tuần 1. — Hung đã soạn bản nháp `.planning/PHASE-19-S1-CONTRACT.draft.md` (2026-11-10); TV3 đọc, trả lời Q1–Q7 và ký.
 - [ ] (Tùy chọn) xin quyền UNI bằng email tổ chức của mình.
 
 ---
