@@ -6,6 +6,7 @@ tests. Plan: `.planning/PHASES-19-20-PLAN.vi.md` (§4.2 tasks K-01..K-06, §6 Ka
 | Notebook | Task | Owner | What it does |
 |---|---|---|---|
 | `k01_env/k01_env.ipynb` | K-01 | Hung | clones the code bundle, installs `wsi_ai[ml,dev]` + `openslide-bin`, lays out the `WSI_*` workspace, checks the 526 handoff files, runs the `src/ai` suite, writes `env.json` |
+| `k03a_mamba/k03a_mamba.ipynb` | K-03a | Hung | synthetic tensors only: builds `causal-conv1d` + `mamba-ssm` from source for sm_75 (no torch 2.11 wheels), checks kernel parity, installs the pure-PyTorch `mambapy` fallback, benchmarks a bidirectional d=256 mixer at the median / p90 / max dev bag (10 302 / 17 758 / 28 345) |
 
 ## Inputs (private datasets, owner `honolulu0630`, shared with TV3 as viewer)
 
