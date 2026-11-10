@@ -216,6 +216,20 @@ Hai điều phải nhớ cho mọi notebook sau: (1) Kaggle có gói `tests` th�
 
 **Kích thước bag (120 slide dev, từ manifest Phase 7):** min 663, trung vị 10 302, p90 17 758, **max 28 345** patch; tổng 1 225 601 patch (dùng cho K-02 và K-03).
 
+#### K-03a — Kết quả (Hung, 2026-11-10, notebook `experiments/kaggle/k03a_mamba/k03a_mamba.ipynb`, version 2 của `honolulu0630/wsi-k03a-mamba`)
+
+Wheel dựng sẵn của `mamba-ssm`/`causal-conv1d` chỉ tới torch 2.10, Kaggle có torch 2.11, nên phải build từ source. Image có `nvcc` 13.0 (khớp torch cu130). Build từ sdist PyPI (kiểm sha256), sửa `setup.py` để chỉ compile **sm_75**: `causal-conv1d` 1.7.0 mất 364 s, `mamba-ssm` 2.3.2.post1 mất 378 s. `selective_scan_fn` (CUDA) so với `selective_scan_ref` (PyTorch) ở L = 512, fp32: sai khác tối đa 3.4e-4 (trong ngưỡng test của thư viện, atol 2e-3).
+
+Mixer hai chiều (d = 256, d_state 16, d_conv 4, expand 2; quét xuôi + quét trên chuỗi đảo), **875 520 tham số** (dưới ngân sách 1.0 M), trên bag lớn nhất 28 345 patch, 1 T4:
+
+| Đường | fwd+bwd | VRAM đỉnh | suy luận | VRAM |
+|---|---|---|---|---|
+| `mamba_ssm` CUDA, fp16 | 0.064 s | 531 MiB | 0.013 s | 265 MiB |
+| `mamba_ssm` CUDA, fp32 | 0.098 s | 975 MiB | 0.022 s | 450 MiB |
+| `mambapy` 1.2.0 (PyTorch thuần, pad lên 32 768) | 0.91 s | 12.7 GB | 0.30 s | 5.5 GB |
+
+**Quyết định đề xuất (Hung):** MambaMIL (20B) dùng **kernel CUDA `mamba_ssm`** build cho sm_75 trên Kaggle; `mambapy` chỉ là phương án dự phòng và cách chạy test trên máy local không có `nvcc` (cần một test so khớp hai đường trên bag nhỏ trong bộ test contract). Để không phải build lại 12 phút mỗi phiên, nên lưu wheel đã build (`pip wheel`) thành dataset private `wsi-wheels-t4` (mã nguồn Apache-2.0 / BSD-3). Mixer chạy full-bag tới 28 345 patch không cần chia chunk.
+
 ### 4.3 Phase 19: phần nền chung (tuần 2–3)
 
 | ID | Việc | Người | Xong khi |
