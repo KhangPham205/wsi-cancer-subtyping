@@ -41,7 +41,6 @@ from wsi_ai.training.bag_dataset import BagPart, FeatureBagDataset, FeatureSelec
 PATCH_CFG = {
     "output_width": 256, "output_height": 256, "resolution_mode": "native_level",
     "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
-    "stride_x": 256, "stride_y": 256,
 }
 EXT_A = "ext_" + "a" * 16
 EXT_B = "ext_" + "b" * 16
@@ -49,6 +48,13 @@ FP_A = "a" * 64
 FP_B = "b" * 64
 T_OLD = "2026-01-01T00:00:00Z"
 T_NEW = "2026-02-01T00:00:00Z"
+
+
+def _write_top_stride(processed: Path, slide_id: str, extraction_id: str, sx: int = 256, sy: int = 256) -> None:
+    """Sibling ``patch_manifest.json`` with a top-level level-0 stride (19-08)."""
+    pm_dir = processed / slide_id / extraction_id
+    pm_dir.mkdir(parents=True, exist_ok=True)
+    (pm_dir / "patch_manifest.json").write_text(json.dumps({"stride": {"x": sx, "y": sy}}))
 
 
 def _manifest(slide_id: str, n: int, extraction_id: str, fingerprint: str) -> PatchManifest:
@@ -173,6 +179,40 @@ def test_single_part_bag_byte_identical_to_phase3_subsample(tmp_path):
         assert tensor_digest(tensor) == digest
     evaluation = FeatureBagDataset(bags, training=False, max_instances=12)
     assert tensor_digest(evaluation[0][0]) == PHASE3_FULL_DIGEST
+
+
+def test_default_dataset_yields_none_coords(tmp_path):
+    """Default path (v1 ABMIL/dual-path) never reads a stride (19-08)."""
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    write_cache(processed, sid, encoder_id="enc_a", dim=8, n=20)
+    bags, missing, _ = resolve_bags(processed, ds, [sid], selector("enc_a"))
+    assert not missing
+    emb, coords, label, out_sid = FeatureBagDataset(bags)[0]
+    assert coords is None
+    assert tuple(emb.shape) == (20, 8) and out_sid == sid
+
+
+def test_with_coords_true_exact_and_aligned_through_subsampling(tmp_path):
+    """Opt-in coords come from the top-level level-0 stride and share the keep set."""
+    ds, (sid,) = make_dataset(tmp_path, ["synthetic/s0.tif"])
+    processed = tmp_path / "processed"
+    write_cache(processed, sid, encoder_id="enc_a", dim=8, n=40)
+    _write_top_stride(processed, sid, EXT_A, 256, 256)
+    bags, missing, _ = resolve_bags(processed, ds, [sid], selector("enc_a"))
+    assert not missing
+    full = FeatureBagDataset(bags, with_coords=True)
+    emb_full, coords_full, _, _ = full[0]
+    assert coords_full is not None and tuple(coords_full.shape) == (40, 2)
+    assert str(coords_full.dtype) == "torch.int64"
+    assert coords_full.numpy().tolist() == [[0, i] for i in range(40)]
+    sub = FeatureBagDataset(bags, training=True, max_instances=12, seed=3, with_coords=True)
+    sub.set_epoch(2)
+    emb_sub, coords_sub, _, _ = sub[0]
+    assert coords_sub is not None and tuple(coords_sub.shape) == (12, 2)
+    keep = np.sort(np.random.default_rng([3, 2, 0]).choice(40, size=12, replace=False))
+    assert np.array_equal(coords_sub.numpy(), coords_full.numpy()[keep])
+    assert np.array_equal(emb_sub.numpy(), emb_full.numpy()[keep])
 
 
 # --------------------------------------------------------------------------- #

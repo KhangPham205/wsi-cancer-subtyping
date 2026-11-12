@@ -26,7 +26,6 @@ DIM = 16
 PATCH_CFG = {
     "output_width": 256, "output_height": 256, "resolution_mode": "native_level",
     "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
-    "stride_x": 256, "stride_y": 256,
 }
 
 
@@ -128,6 +127,14 @@ def test_bag_sampling_is_deterministic_and_bounded(synthetic_setup):
     assert not np.array_equal(train[0][0].numpy(), a.numpy())
     full = FeatureBagDataset(bags, training=False, max_instances=10)
     assert full[0][0].shape[0] == bags[0].patch_count  # evaluation never subsamples
+
+
+def test_default_dataset_coords_is_none(synthetic_setup):
+    """Default datasets carry no coords so v1 training never reads a stride (19-08)."""
+    _, ds, split, processed = synthetic_setup
+    bags, _, _ = resolve_bags(processed, ds, split.train[:1], FeatureSelector(encoder_id="test_tiny_cnn"))
+    _, coords, _, _ = FeatureBagDataset(bags)[0]
+    assert coords is None
 
 
 def test_class_weights():

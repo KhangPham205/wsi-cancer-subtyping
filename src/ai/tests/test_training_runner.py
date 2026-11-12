@@ -31,7 +31,6 @@ from wsi_ai.training.trainer import TrainingConfig
 PATCH_CFG = {
     "output_width": 256, "output_height": 256, "resolution_mode": "native_level",
     "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
-    "stride_x": 256, "stride_y": 256,
 }
 EXT_A = "ext_" + "a" * 16
 EXT_B = "ext_" + "b" * 16

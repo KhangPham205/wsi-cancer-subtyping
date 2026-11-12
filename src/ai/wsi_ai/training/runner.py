@@ -162,6 +162,7 @@ def _headline(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
+    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
     metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags), device, ctx.task.class_names)
     return metrics, preds
 
@@ -301,6 +302,7 @@ def run_training(
     if overrides:
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
+    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
     train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed)
     val_ds = FeatureBagDataset(bags["val"])
     log(
