@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: planning
-stopped_at: Completed 19-02-PLAN.md
-last_updated: "2026-11-12T16:32:42.309Z"
+stopped_at: Completed 19-04-PLAN.md
+last_updated: "2026-11-12T18:39:16.000Z"
 last_activity: 2026-11-03
 last_activity_desc: Phase 18 complete (18-UAT 2/2 d88f6bc, 18-SECURITY 102/102 closed de5a615, 18-VERIFICATION passed)
-state_head: c66fe80adc470fa65f7716838f2dd00593beb10d
+state_head: 285ab8da7e6e89e279f061bf66575580b45345ad
 progress:
   total_phases: 17
   completed_phases: 11
   total_plans: 335
-  completed_plans: 330
+  completed_plans: 331
   percent: 65
 current_plan: "Not started (Phase 10 reopened: 39/39 executed, XAI-03 deferred; a /gsd-debug session precedes the next gap plan)"
 ---
@@ -362,6 +362,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 18 P13 | 14 min | 2 tasks | 3 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P01 | 8min | 2 tasks | 2 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P02 | 21min | 3 tasks | 9 files |
+| Phase 19-pathology-encoder-shared-context-mil-base P04 | 7min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -817,6 +818,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 19-pathology-encoder-shared-context-mil-base]: coords_for_cache refuses (never defaults) a missing/non-positive manifest stride (T-19-01-01) — 19-S2a/19-S2b coordinate work builds on D4: grid cells are (row, col) relative to the bag minimum, int64 [N,2]
 - [Phase 19-pathology-encoder-shared-context-mil-base]: coords_for_cache on part 0 only (row-aligned); coords/embedding row-count mismatch raises FeatureCacheError, never truncated (19-02, T-19-02-01)
 - [Phase 19-pathology-encoder-shared-context-mil-base]: Byte-identity claimed only within the same pooling path; chunked-vs-unchunked stays at the documented rounding-level allclose 1e-5 (19-02)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: phikon_v2 registered (transformers Dinov2 ViT-L/16 CLS, 1024-d, pathology) with pinned revision/sha/size plus config.json aux pin and the owkin-phikon-v2-nc gate (19-04, PFM-01)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: offline loader uses from_pretrained(local dir, local_files_only=True) with empty loading-info refusal, never raw load_state_dict (transformers 5.x key rename; 19-04 notebook finding)
 
 ### Pending Todos
 
@@ -1016,9 +1019,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 19-02-PLAN.md
+**Stopped at:** Completed 19-04-PLAN.md (19-03 still pending; 19-04 has no dependency on it)
 
-Last session: 2026-11-12T16:32:41.867Z
+Last session: 2026-11-12T18:39:16.000Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
