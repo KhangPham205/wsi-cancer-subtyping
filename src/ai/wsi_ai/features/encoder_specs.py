@@ -3,7 +3,7 @@
 Kept separate from ``encoder.py`` so the FastAPI process can report encoder
 availability and compute feature-cache identities without importing torch.
 
-Three encoders are registered (Phase 3 resnet, Phase 8 dual-path pair):
+Four encoders are registered (Phase 3 resnet, Phase 8 dual-path pair, Phase 19 phikon-v2):
 
 ``resnet50_trunc_imagenet``
     torchvision ResNet-50 with ImageNet-1K supervised weights
@@ -23,6 +23,14 @@ Three encoders are registered (Phase 3 resnet, Phase 8 dual-path pair):
     The ConvNeXt V2 weights are CC-BY-NC-4.0: they are unavailable until the
     user accepts the licence through the weights CLI, and that acceptance is
     recorded next to the file and bound to the file digest.
+
+``phikon_v2`` (Phase 19, PFM-01)
+    Owkin Phikon-v2 pathology foundation model (ViT-L/16, Dinov2, 1024-d CLS).
+    Weights are pinned by the full SHA-256 of ``model.safetensors`` at the
+    fixed revision ``2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd`` plus the pinned
+    ``config.json`` aux file needed to build the model offline. The Owkin
+    non-commercial licence (``owkin-phikon-v2-nc``) gates installation through
+    the weights CLI exactly like the ConvNeXtV2 CC-BY-NC-4.0 gate.
 """
 
 from __future__ import annotations
@@ -121,10 +129,23 @@ class EncoderSpec:
     license_requires_acceptance: bool = False
     pooling: str = "gap"
     auto_precision: str | None = None
+    aux_filename: str | None = None
+    """Optional aux file (e.g. config.json) needed to build the model offline."""
+    aux_sha256: str | None = None
+    """Full SHA-256 of the aux file when ``aux_filename`` is set."""
+    aux_url: str | None = None
+    """Pinned download URL of the aux file at ``weights_revision``."""
+    aux_size_bytes: int | None = None
+    """Expected byte size of the aux file."""
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["preprocessing"] = self.preprocessing.to_dict()
+        # Omit aux pins when empty so existing specs' dicts stay byte-stable
+        # (same omitted-when-None pattern as PreprocessingConfig).
+        for key in ("aux_filename", "aux_sha256", "aux_url", "aux_size_bytes"):
+            if d.get(key) is None:
+                d.pop(key, None)
         return d
 
 
@@ -214,6 +235,48 @@ ENCODER_SPECS: dict[str, EncoderSpec] = {
         license_url="https://huggingface.co/timm/swin_tiny_patch4_window7_224.ms_in22k_ft_in1k",
         license_requires_acceptance=False,
         pooling="gap",
+    ),
+    "phikon_v2": EncoderSpec(
+        encoder_id="phikon_v2",
+        encoder_version="1.0.0",
+        display_name="Phikon-v2 (Owkin pathology foundation model) \u2014 ViT-L/16 CLS branch",
+        category="Pathology foundation model",
+        pretraining_domain="pathology",
+        architecture=(
+            "transformers Dinov2Model ViT-L/16 (owkin/phikon-v2) frozen backbone + CLS token (1024-d)"
+        ),
+        embedding_dim=1024,
+        weights_filename="model.safetensors",
+        weights_url=(
+            "https://huggingface.co/owkin/phikon-v2/resolve/"
+            "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/model.safetensors"
+        ),
+        weights_sha256_prefix="261ae680fa699b3b951597fd57aa19c02ef735805acb104b93af69b36d928569",
+        license=(
+            "Owkin Non-Commercial Licence for Phikon-v2 "
+            "(non-commercial use only; any checkpoint trained on these features inherits the restriction)"
+        ),
+        source="owkin/phikon-v2@2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd (Hugging Face)",
+        preprocessing=DUAL_PATH_PREPROCESSING,
+        notes=(
+            "Pathology foundation model (D1); frozen Dinov2 ViT-L/16; "
+            "256\u2192224 resize keeps the full field of view (\u22480.571 \u00b5m/px)."
+        ),
+        library="transformers",
+        library_model_name="owkin/phikon-v2",
+        weights_revision="2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd",
+        weights_size_bytes=1213455560,
+        license_id="owkin-phikon-v2-nc",
+        license_url="https://huggingface.co/owkin/phikon-v2",
+        license_requires_acceptance=True,
+        pooling="cls",
+        aux_filename="config.json",
+        aux_sha256="31b069a93e6b68741aba703e9b44b01c2e0d00a251023fde2af8e6fd80bc77fc",
+        aux_url=(
+            "https://huggingface.co/owkin/phikon-v2/resolve/"
+            "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/config.json"
+        ),
+        aux_size_bytes=1214,
     ),
 }
 
