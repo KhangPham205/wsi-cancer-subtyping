@@ -14,8 +14,9 @@ cell raises :class:`CoordinateGridError` -- never rounded, never deduplicated
 way instead of falling back to a default (T-19-01-01).
 
 The feature cache is read through the existing
-``FeatureCacheEntry.load_patch_table()`` and the
-``source_patch_manifest.extraction_config`` stride of the feature manifest;
+``FeatureCacheEntry.load_patch_table()`` and the level-0 stride of the source
+patch manifest's top-level ``stride {x, y}`` (level-0 pixels, located via
+``source_patch_manifest.extraction_id``);
 ``features/feature_store.py`` is frozen (ADR-72) and is not edited here.
 
 Import rule: numpy only. This module must stay free of the deep-learning
@@ -25,11 +26,13 @@ torch-free (D11).
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-__all__ = ["CoordinateGridError", "coords_for_cache", "grid_coords"]
+__all__ = ["CoordinateGridError", "coords_for_cache", "grid_coords", "level0_stride_for_cache"]
 
 
 class CoordinateGridError(ValueError):
@@ -105,14 +108,61 @@ def grid_coords(x_level0: Any, y_level0: Any, stride_x: Any, stride_y: Any) -> n
     return cells
 
 
+def level0_stride_for_cache(entry: Any) -> tuple[int, int]:
+    """Level-0 stride for one feature cache, from the source patch manifest.
+
+    Reads ``entry.manifest["source_patch_manifest"]["extraction_id"]`` and
+    returns the top-level ``stride`` ``x``/``y`` (level-0 pixels) of
+    ``<slide>/<extraction_id>/patch_manifest.json`` located at
+    ``entry.directory.parent.parent / extraction_id / "patch_manifest.json"``,
+    as positive ints. ``extraction_config.stride_x/y`` is never read (it is
+    ``None`` on all 120 real dev manifests when unset, and output pixels when
+    set). A missing id, a missing file, or a missing/``None``/non-positive/
+    non-int stride raises :class:`CoordinateGridError` without naming any
+    slide or GDC identifier.
+    """
+    manifest = getattr(entry, "manifest", None)
+    if not isinstance(manifest, dict):
+        raise CoordinateGridError("Feature cache manifest is missing.")
+    source = manifest.get("source_patch_manifest")
+    if not isinstance(source, dict):
+        raise CoordinateGridError("Feature cache manifest has no source_patch_manifest.")
+    ext_id = source.get("extraction_id")
+    if not isinstance(ext_id, str) or not ext_id:
+        raise CoordinateGridError("Feature cache manifest has no source_patch_manifest.extraction_id.")
+    directory = getattr(entry, "directory", None)
+    if directory is None:
+        raise CoordinateGridError("Feature cache entry has no directory.")
+    pm_path = Path(directory).parent.parent / ext_id / "patch_manifest.json"
+    if not pm_path.is_file():
+        raise CoordinateGridError("Source patch manifest file is missing next to the feature cache.")
+    try:
+        data = json.loads(pm_path.read_text())
+    except (OSError, ValueError) as exc:
+        raise CoordinateGridError("Source patch manifest is unreadable.") from exc
+    if not isinstance(data, dict):
+        raise CoordinateGridError("Source patch manifest has no top-level stride {x, y}.")
+    stride = data.get("stride")
+    if not isinstance(stride, dict):
+        raise CoordinateGridError("Source patch manifest has no top-level stride {x, y}.")
+    if "x" not in stride:
+        raise CoordinateGridError("Source patch manifest stride is missing x.")
+    if "y" not in stride:
+        raise CoordinateGridError("Source patch manifest stride is missing y.")
+    sx = _positive_stride(stride["x"], "stride.x")
+    sy = _positive_stride(stride["y"], "stride.y")
+    return sx, sy
+
+
 def coords_for_cache(entry: Any) -> np.ndarray:
-    """Grid cells for one feature cache, from its patch table and manifest stride.
+    """Grid cells for one feature cache, from its patch table and level-0 stride.
 
     Reads ``x_level0``/``y_level0`` via the existing
-    ``FeatureCacheEntry.load_patch_table()`` and ``stride_x``/``stride_y`` from
-    ``entry.manifest["source_patch_manifest"]["extraction_config"]`` (read-only;
-    the frozen ``feature_store.py`` is untouched). A missing stride block or a
+    ``FeatureCacheEntry.load_patch_table()`` and the level-0 stride from
+    :func:`level0_stride_for_cache` (read-only; the frozen
+    ``feature_store.py`` is untouched). A missing stride block or a
     missing/non-positive stride raises :class:`CoordinateGridError`.
+    Never reads ``extraction_config``.
     """
     try:
         table = entry.load_patch_table()
@@ -120,22 +170,5 @@ def coords_for_cache(entry: Any) -> np.ndarray:
         y = table["y_level0"]
     except (AttributeError, KeyError, TypeError) as exc:
         raise CoordinateGridError(f"Feature cache has no patch table with x_level0/y_level0: {exc}.") from exc
-    manifest = getattr(entry, "manifest", None)
-    if not isinstance(manifest, dict):
-        raise CoordinateGridError("Feature cache manifest is missing.")
-    try:
-        config = manifest["source_patch_manifest"]["extraction_config"]
-    except (KeyError, TypeError) as exc:
-        raise CoordinateGridError(
-            "Feature cache manifest has no source_patch_manifest.extraction_config stride."
-        ) from exc
-    if not isinstance(config, dict):
-        raise CoordinateGridError("Feature cache manifest has no source_patch_manifest.extraction_config stride.")
-    try:
-        stride_x = config["stride_x"]
-        stride_y = config["stride_y"]
-    except (KeyError, TypeError) as exc:
-        raise CoordinateGridError(
-            "Feature cache manifest has no source_patch_manifest.extraction_config stride."
-        ) from exc
-    return grid_coords(x, y, stride_x, stride_y)
+    sx, sy = level0_stride_for_cache(entry)
+    return grid_coords(x, y, sx, sy)

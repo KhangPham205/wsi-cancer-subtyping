@@ -18,7 +18,12 @@ import pytest
 
 from wsi_ai.features.feature_store import FEATURE_MANIFEST, FeatureCacheIdentity, FeatureCacheWriter
 from wsi_ai.imaging.patch_manifest import PatchManifest
-from wsi_ai.models.coords import CoordinateGridError, coords_for_cache, grid_coords
+from wsi_ai.models.coords import (
+    CoordinateGridError,
+    coords_for_cache,
+    grid_coords,
+    level0_stride_for_cache,
+)
 
 AI_ROOT = Path(__file__).resolve().parents[1]
 COORDS_SOURCE = AI_ROOT / "wsi_ai" / "models" / "coords.py"
@@ -73,6 +78,24 @@ def _manifest(
     )
 
 
+def _write_patch_manifest(
+    processed: Path,
+    slide_id: str,
+    extraction_id: str,
+    stride_x,
+    stride_y,
+    *,
+    raw: dict | None = None,
+) -> Path:
+    """Write the sibling ``<slide>/<extraction_id>/patch_manifest.json`` (read-only layout)."""
+    pm_dir = processed / slide_id / extraction_id
+    pm_dir.mkdir(parents=True, exist_ok=True)
+    payload = raw if raw is not None else {"stride": {"x": stride_x, "y": stride_y}}
+    path = pm_dir / "patch_manifest.json"
+    path.write_text(json.dumps(payload))
+    return path
+
+
 def _write_cache(
     processed: Path,
     slide_id: str,
@@ -81,8 +104,14 @@ def _write_cache(
     *,
     config: dict | None = None,
     fingerprint: str = "c" * 64,
+    extraction_id: str = "ext_" + "c" * 16,
+    top_stride: tuple | None = (256, 256),
+    write_patch: bool = True,
+    patch_raw: dict | None = None,
 ):
-    manifest = _manifest(slide_id, xs, ys, config=config, fingerprint=fingerprint)
+    manifest = _manifest(
+        slide_id, xs, ys, extraction_id=extraction_id, config=config, fingerprint=fingerprint
+    )
     identity = FeatureCacheIdentity.build(
         manifest,
         encoder_id="enc_test",
@@ -95,7 +124,15 @@ def _write_cache(
     emb = np.arange(n * dim, dtype=np.float32).reshape(n, dim)
     with FeatureCacheWriter(processed, identity, manifest, dim, {"encoder_id": "enc_test"}) as w:
         w.write_batch(np.arange(n), emb)
-        return w.commit({"note": "synthetic"})
+        entry = w.commit({"note": "synthetic"})
+    if write_patch:
+        if patch_raw is not None:
+            pm_dir = processed / slide_id / extraction_id
+            pm_dir.mkdir(parents=True, exist_ok=True)
+            (pm_dir / "patch_manifest.json").write_text(json.dumps(patch_raw))
+        elif top_stride is not None:
+            _write_patch_manifest(processed, slide_id, extraction_id, top_stride[0], top_stride[1])
+    return entry
 
 
 # --------------------------------------------------------------------------- #
@@ -141,39 +178,124 @@ def test_single_patch_bag_is_origin() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# coords_for_cache
+# coords_for_cache (19-08: level-0 stride from the source patch manifest)
 # --------------------------------------------------------------------------- #
 
 
-def test_coords_for_cache_reads_patch_table_and_manifest_stride(tmp_path: Path) -> None:
-    xs = np.array([512, 768, 512, 768], dtype=np.int64)
-    ys = np.array([512, 512, 768, 768], dtype=np.int64)
-    entry = _write_cache(tmp_path / "processed", "slide_test_grid", xs, ys)
+def test_coords_for_cache_reads_level0_stride_with_none_extraction_config(tmp_path: Path) -> None:
+    """Real-manifest shape: top-level stride 507, ``extraction_config.stride_x/y`` None."""
+    xs = np.array([0, 507, 0, 507], dtype=np.int64)
+    ys = np.array([0, 0, 507, 507], dtype=np.int64)
+    config = dict(PATCH_CFG)
+    config["stride_x"] = None
+    config["stride_y"] = None
+    entry = _write_cache(
+        tmp_path / "processed", "slide_test_grid", xs, ys, config=config, top_stride=(507, 507)
+    )
+    assert level0_stride_for_cache(entry) == (507, 507)
     assert coords_for_cache(entry).tolist() == [[0, 0], [0, 1], [1, 0], [1, 1]]
 
 
-def test_coords_for_cache_missing_stride_raises(tmp_path: Path) -> None:
-    xs = np.array([0, 256], dtype=np.int64)
-    ys = np.array([0, 0], dtype=np.int64)
+def test_coords_for_cache_ignores_extraction_config_stride(tmp_path: Path) -> None:
+    """An output-pixel ``extraction_config`` stride (224) is ignored; level-0 507 wins."""
+    xs = np.array([0, 507, 0, 507], dtype=np.int64)
+    ys = np.array([0, 0, 507, 507], dtype=np.int64)
     config = dict(PATCH_CFG)
-    del config["stride_x"]
-    entry = _write_cache(tmp_path / "processed", "slide_test_grid", xs, ys, config=config)
-    with pytest.raises(CoordinateGridError):
+    config["stride_x"] = 224
+    config["stride_y"] = 224
+    entry = _write_cache(
+        tmp_path / "processed", "slide_test_grid", xs, ys, config=config, top_stride=(507, 507)
+    )
+    assert level0_stride_for_cache(entry) == (507, 507)
+    assert coords_for_cache(entry).tolist() == [[0, 0], [0, 1], [1, 0], [1, 1]]
+
+
+def test_coords_for_cache_missing_extraction_id_raises(tmp_path: Path) -> None:
+    xs = np.array([0, 507], dtype=np.int64)
+    ys = np.array([0, 0], dtype=np.int64)
+    entry = _write_cache(
+        tmp_path / "processed", "slide_test_grid", xs, ys, top_stride=(507, 507)
+    )
+    entry.manifest["source_patch_manifest"] = dict(
+        entry.manifest["source_patch_manifest"]
+    )
+    del entry.manifest["source_patch_manifest"]["extraction_id"]
+    with pytest.raises(CoordinateGridError) as excinfo:
         coords_for_cache(entry)
+    assert "extraction_id" in str(excinfo.value)
+    assert "slide_test_grid" not in str(excinfo.value)
 
 
-@pytest.mark.parametrize("stride_x,stride_y", [(0, 256), (256, 0), (-256, 256), (256, -1), (None, 256)])
+def test_coords_for_cache_missing_patch_manifest_file_raises(tmp_path: Path) -> None:
+    xs = np.array([0, 507], dtype=np.int64)
+    ys = np.array([0, 0], dtype=np.int64)
+    entry = _write_cache(
+        tmp_path / "processed", "slide_test_grid", xs, ys, top_stride=(507, 507), write_patch=False
+    )
+    with pytest.raises(CoordinateGridError) as excinfo:
+        coords_for_cache(entry)
+    assert "slide_test_grid" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"stride": None},
+        {"stride": {"x": None, "y": 507}},
+        {"stride": {"x": 507, "y": None}},
+        {"stride": {"y": 507}},
+        {"stride": {"x": 507}},
+    ],
+)
+def test_coords_for_cache_missing_stride_raises(tmp_path: Path, raw) -> None:
+    xs = np.array([0, 507], dtype=np.int64)
+    ys = np.array([0, 0], dtype=np.int64)
+    entry = _write_cache(
+        tmp_path / "processed", "slide_test_grid", xs, ys, top_stride=(507, 507), patch_raw=raw
+    )
+    with pytest.raises(CoordinateGridError) as excinfo:
+        coords_for_cache(entry)
+    assert "slide_test_grid" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "stride_x,stride_y", [(0, 507), (507, 0), (-507, 507), (507, -1), (None, 507), (507, None)]
+)
 def test_coords_for_cache_non_positive_stride_raises(
     tmp_path: Path, stride_x, stride_y
 ) -> None:
-    xs = np.array([0, 256], dtype=np.int64)
+    xs = np.array([0, 507], dtype=np.int64)
     ys = np.array([0, 0], dtype=np.int64)
-    config = dict(PATCH_CFG)
-    config["stride_x"] = stride_x
-    config["stride_y"] = stride_y
-    entry = _write_cache(tmp_path / "processed", "slide_test_grid", xs, ys, config=config)
-    with pytest.raises(CoordinateGridError):
+    entry = _write_cache(
+        tmp_path / "processed",
+        "slide_test_grid",
+        xs,
+        ys,
+        top_stride=(stride_x, stride_y),
+    )
+    with pytest.raises(CoordinateGridError) as excinfo:
         coords_for_cache(entry)
+    assert "slide_test_grid" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "stride_x,stride_y",
+    [("507", 507), (507.0, 507), (507.5, 507), (True, 507), (507, False), ([507], 507)],
+)
+def test_coords_for_cache_non_int_stride_raises(tmp_path: Path, stride_x, stride_y) -> None:
+    xs = np.array([0, 507], dtype=np.int64)
+    ys = np.array([0, 0], dtype=np.int64)
+    entry = _write_cache(
+        tmp_path / "processed",
+        "slide_test_grid",
+        xs,
+        ys,
+        top_stride=(stride_x, stride_y),
+    )
+    with pytest.raises(CoordinateGridError) as excinfo:
+        coords_for_cache(entry)
+    assert "slide_test_grid" not in str(excinfo.value)
 
 
 def test_coords_for_cache_manifest_keeps_synthetic_shape(tmp_path: Path) -> None:
