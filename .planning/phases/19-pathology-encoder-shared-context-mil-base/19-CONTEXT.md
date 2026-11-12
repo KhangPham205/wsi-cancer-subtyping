@@ -32,6 +32,7 @@
 - Phikon-v2 licence (Owkin, non-commercial) accepted by HungPham-VNU 2026-11-10 ("Yes, I accept"); proposed `license_id` `owkin-phikon-v2-nc`; revision `2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd`; weights sha256 `261ae680…8569` (full value in plan §4.1 G0-06 / K-02a).
 - K-03a: MambaMIL uses the `mamba_ssm` CUDA kernel built for sm_75 on Kaggle; `mambapy` is the fallback and the local reference.
 - Dev-only sha256 pins go in a **new** Phase 19 config; `experiments/configs/tcga_nsclc_luad_lusc.yaml` is release-frozen.
+- "Before you implement something, I would like to use Jupyter Notebook to do the work" (2026-11-13), answered "Notebook first, then code" and "Local Jupyter": for every remaining plan, first build and demonstrate the logic in a local notebook under `experiments/notebooks/phase19/` (kernel "WSI repo (src/backend/.venv)", JupyterLab as a uv tool, `ipykernel` in the venv); only then port it into `src/ai` with tests. Notebooks use synthetic data or dev-only data, never print GDC ids/barcodes, and are generated from `~/.cache/wsi-gen/make_nb19_*.py`. 19-01/19-02 were already coded; `19-01_02_grid_coords_walkthrough.ipynb` documents them after the fact.
 </user_decisions_2026_11_12>
 
 <decisions>
