@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: planning
-stopped_at: Completed 19-01-PLAN.md
-last_updated: "2026-11-12T16:07:50.942Z"
+stopped_at: Completed 19-02-PLAN.md
+last_updated: "2026-11-12T16:32:42.309Z"
 last_activity: 2026-11-03
 last_activity_desc: Phase 18 complete (18-UAT 2/2 d88f6bc, 18-SECURITY 102/102 closed de5a615, 18-VERIFICATION passed)
-state_head: 610e61ab6660e7f53a57bee6c1a49bd9a6cb477f
+state_head: c66fe80adc470fa65f7716838f2dd00593beb10d
 progress:
   total_phases: 17
   completed_phases: 11
   total_plans: 335
-  completed_plans: 329
+  completed_plans: 330
   percent: 65
 current_plan: "Not started (Phase 10 reopened: 39/39 executed, XAI-03 deferred; a /gsd-debug session precedes the next gap plan)"
 ---
@@ -47,7 +47,7 @@ Planning inventory: Phases 4–9 are executed and verified (plans per phase: 4: 
 All 15 CONTEXT.md files exist and have completion markers.
 Phase 10 planned 2026-10-18: 32 PLAN.md files in 13 waves (10-01..10-32), ready to execute after its cross-phase gates (05-02/06-01/07-03 code gate in 10-04 and 10-07; 07-03 real gate in 10-26 and 10-03). 10-01/10-02/10-03 are the closure plans of the backend, frontend and exit families. Real-data plans (10-26, 10-30, 10-03) run in the main checkout; 10-30 Task 3 holds a user decision on success criterion 2 at DPR 2.
 
-Progress: [███████░░░] 329/335 plans (65%) — 8/15 v1.0 phases complete and verified (04–09, 16, 18; 18 at 29/38 with 9 superseded, completed 2026-11-03); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28)
+Progress: [███████░░░] 329/335 plans ([███████░░░] 65%) — 8/15 v1.0 phases complete and verified (04–09, 16, 18; 18 at 29/38 with 9 superseded, completed 2026-11-03); executed, verification pending: 11 (32/32), 12 (12/12), 13 (10/10, GEN-01 R closed 2026-10-23 by the 13-10 threshold); executed, held open: 10 (39/39 executed, reopened, XAI-03 deferred), 14 (3/3, live R parts open), 15 (3/3, UI-05 + R rows); closed dev-only, verification pending: 17 (40/48; Waves 1-13 complete; 8 held-out plans deferred 2026-10-28)
 
 **Integration (2026-10-24):** `dev` is the integration branch (user confirmed). `origin/dev` @ `5f40ea7` merged into track B (`75c87ca`, teammate side preferred on conflicts). Measured on the track-B host after the merge: backend 514 passed / 6 skipped / 3 live-deselected; src/ai 5030 passed / 12 skipped / 1 failed (timm/safetensors not installed); experiments 857 passed / 2 skipped / 3 failed (spike-constraints version drift, pin file unchanged by the merge — open for later); vitest 602, tsc clean, build ok; Playwright 33/33 (Node 20). This host lacks the TCGA cohort and trained V0/V4 models, so those real tests skip here.
 
@@ -361,6 +361,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 18 P09 | 15 min | 2 tasks | 2 files |
 | Phase 18 P13 | 14 min | 2 tasks | 3 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P01 | 8min | 2 tasks | 2 files |
+| Phase 19-pathology-encoder-shared-context-mil-base P02 | 21min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -814,6 +815,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 17]: 17-13 user reply "approve-defaults" freezes the protocol before human labels/dev retrieval: grid and adoption margins retained, B0 off, student-authored safety suite, disclosed evaluation-only Selene licence reading, A7/A8 accepted and A9: markdown-kept. The approved promotion route needs no repeat approval; never edit the committed protocol. See 17-13-SUMMARY.md.
 - [Phase 17]: 17-34 audits every applicable scope against the frozen index/KG and complete parity, retains poisoned source counts across repeated audits and consumes NO_EVIDENCE_CONDITIONS for R0. Poisoned rendered answers are checked against exact worker-input M1 before deletion; empty-store C4/C5 applicability comes from already-audited rows with checked=0. score-kg uses the run split and requires recorded test access without spending a new one. See 17-34-SUMMARY.md.
 - [Phase 19-pathology-encoder-shared-context-mil-base]: coords_for_cache refuses (never defaults) a missing/non-positive manifest stride (T-19-01-01) — 19-S2a/19-S2b coordinate work builds on D4: grid cells are (row, col) relative to the bag minimum, int64 [N,2]
+- [Phase 19-pathology-encoder-shared-context-mil-base]: coords_for_cache on part 0 only (row-aligned); coords/embedding row-count mismatch raises FeatureCacheError, never truncated (19-02, T-19-02-01)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: Byte-identity claimed only within the same pooling path; chunked-vs-unchunked stays at the documented rounding-level allclose 1e-5 (19-02)
 
 ### Pending Todos
 
@@ -1013,9 +1016,9 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 
 ## Session Continuity
 
-**Stopped at:** Completed 19-01-PLAN.md
+**Stopped at:** Completed 19-02-PLAN.md
 
-Last session: 2026-11-12T16:07:31.030Z
+Last session: 2026-11-12T16:32:41.867Z
 Resume file: None
 Source revision reviewed: `0968395d912461185c617c34bc1ac864871b4af5`.
 
