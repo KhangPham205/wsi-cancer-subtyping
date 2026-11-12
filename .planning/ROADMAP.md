@@ -1237,6 +1237,7 @@ mixers differ only in the mixer. Nothing about the released v1 system changes (A
 - [ ] 19-05-PLAN.md
 - [ ] 19-06-PLAN.md
 - [ ] 19-07-PLAN.md
+- [x] 19-08-PLAN.md (gap closure for 19-02)
 
 ### Phase 20: TransMIL vs MambaMIL
 
@@ -1288,5 +1289,5 @@ per-class heatmaps of the selected candidate in the UI. A negative result is a r
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 29/38 | Complete (verification passed 6/6; UAT 2/2; SECURITY 102/102 closed; 9 plans superseded by the 2026-10-28 de-scope, not executed) | 2026-11-03 |
-| 19. Pathology encoder & context-MIL base | v1.1 | 3/7 | In Progress (19-S1 signed by Hung, awaiting TV3; 19-04 done, 19-03 pending) | - |
+| 19. Pathology encoder & context-MIL base | v1.1 | 4/8 | In Progress (19-S1 signed by Hung, awaiting TV3; 19-04 and 19-08 done, 19-03 pending) | - |
 | 20. TransMIL vs MambaMIL | v1.1 | 0/TBD | Not started | - |

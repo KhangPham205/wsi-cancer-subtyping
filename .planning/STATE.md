@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: planning
-stopped_at: Completed 19-04-PLAN.md
-last_updated: "2026-11-12T18:39:16.000Z"
+stopped_at: Completed 19-08-PLAN.md
+last_updated: "2026-11-12T22:17:20.000Z"
 last_activity: 2026-11-03
 last_activity_desc: Phase 18 complete (18-UAT 2/2 d88f6bc, 18-SECURITY 102/102 closed de5a615, 18-VERIFICATION passed)
-state_head: 285ab8da7e6e89e279f061bf66575580b45345ad
+state_head: c079185f25b7168a32a84b487c924b33ddfdabf9
 progress:
   total_phases: 17
   completed_phases: 11
-  total_plans: 335
-  completed_plans: 331
+  total_plans: 336
+  completed_plans: 332
   percent: 65
 current_plan: "Not started (Phase 10 reopened: 39/39 executed, XAI-03 deferred; a /gsd-debug session precedes the next gap plan)"
 ---
@@ -363,6 +363,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 19-pathology-encoder-shared-context-mil-base P01 | 8min | 2 tasks | 2 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P02 | 21min | 3 tasks | 9 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P04 | 7min | 3 tasks | 9 files |
+| Phase 19-pathology-encoder-shared-context-mil-base P08 | 2h04m | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -820,6 +821,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 19-pathology-encoder-shared-context-mil-base]: Byte-identity claimed only within the same pooling path; chunked-vs-unchunked stays at the documented rounding-level allclose 1e-5 (19-02)
 - [Phase 19-pathology-encoder-shared-context-mil-base]: phikon_v2 registered (transformers Dinov2 ViT-L/16 CLS, 1024-d, pathology) with pinned revision/sha/size plus config.json aux pin and the owkin-phikon-v2-nc gate (19-04, PFM-01)
 - [Phase 19-pathology-encoder-shared-context-mil-base]: offline loader uses from_pretrained(local dir, local_files_only=True) with empty loading-info refusal, never raw load_state_dict (transformers 5.x key rename; 19-04 notebook finding)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: level-0 stride comes only from the source patch manifest top-level stride via extraction_id; extraction_config.stride is never read (None on 120/120 real dev manifests; 19-08, CTX-02 gap closure for 19-02)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: default datasets return coords None (v1 never reads a stride); with_coords=True shares the max_instances keep set; K-04 must ship each slide's patch_manifest.json next to features/ (19-08)
 
 ### Pending Todos
 
