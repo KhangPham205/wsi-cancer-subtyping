@@ -218,6 +218,12 @@ def load_encoder(config: EncoderConfig, device: ResolvedDevice | str = "auto") -
         from wsi_ai.features.timm_backbones import build_timm_backbone
 
         module = build_timm_backbone(spec, path)
+    elif spec.library == "transformers":
+        # Lazy: importing hf_dinov2 forces HF offline mode and imports transformers.
+        # The API process never calls load_encoder, so it never imports transformers.
+        from wsi_ai.features.hf_dinov2 import build_dinov2_backbone
+
+        module = build_dinov2_backbone(spec, path)
     else:
         raise EncoderUnavailableError(f"Encoder '{spec.encoder_id}' uses unsupported library '{spec.library}'.")
 

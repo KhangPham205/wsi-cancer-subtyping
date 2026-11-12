@@ -296,6 +296,13 @@ def encoder_weights_path(spec: EncoderSpec, weights_dir: Path) -> Path:
     return Path(weights_dir) / spec.encoder_id / spec.weights_filename
 
 
+def aux_weights_path(spec: EncoderSpec, weights_dir: Path) -> Path | None:
+    """Local path of the optional aux file (e.g. config.json), or None when the spec has none."""
+    if not spec.aux_filename:
+        return None
+    return Path(weights_dir) / spec.encoder_id / spec.aux_filename
+
+
 _SHA_CACHE: dict[tuple[str, int, int], str] = {}
 _SHA_LOCK = threading.Lock()
 
@@ -338,17 +345,45 @@ def verify_weights_file(spec: EncoderSpec, weights_dir: Path) -> str | None:
     return digest
 
 
+def verify_aux_file(spec: EncoderSpec, weights_dir: Path) -> str | None:
+    """Checksum-only verification of the optional aux file (e.g. config.json).
+
+    Returns the digest when the spec declares an aux file and it exists and
+    matches ``aux_sha256``, else None. Specs without an aux file return None
+    (no aux to verify); callers treat that as "no aux required".
+    """
+    if not spec.aux_filename:
+        return None
+    path = aux_weights_path(spec, weights_dir)
+    assert path is not None
+    if not path.is_file():
+        return None
+    digest = file_sha256(path)
+    if spec.aux_sha256 and not digest.startswith(spec.aux_sha256):
+        return None
+    return digest
+
+
 def license_record_path(spec: EncoderSpec, weights_dir: Path) -> Path:
     return Path(weights_dir) / spec.encoder_id / LICENSE_RECORD_FILENAME
 
 
 def build_license_record(
-    spec: EncoderSpec, weights_sha256: str, *, accepted_via: str, accepted_at: str
+    spec: EncoderSpec,
+    weights_sha256: str,
+    *,
+    accepted_via: str,
+    accepted_at: str,
+    aux_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """The D-15 acceptance record for ``spec`` bound to the installed file digest."""
+    """The D-15 acceptance record for ``spec`` bound to the installed file digest(s).
+
+    ``aux_sha256`` binds the optional aux file (e.g. config.json) when the spec
+    declares one; specs without an aux file keep the exact 9-key record.
+    """
     if accepted_via not in _ACCEPTED_VIA:
         raise ValueError(f"accepted_via must be one of {_ACCEPTED_VIA}, got {accepted_via!r}")
-    return {
+    record: dict[str, Any] = {
         "schema": LICENSE_RECORD_SCHEMA,
         "encoder_id": spec.encoder_id,
         "license_id": spec.license_id,
@@ -359,6 +394,11 @@ def build_license_record(
         "accepted_at": accepted_at,
         "accepted_via": accepted_via,
     }
+    if spec.aux_filename:
+        if aux_sha256 is None:
+            raise ValueError(f"aux_sha256 is required for encoder '{spec.encoder_id}' with aux file.")
+        record["aux_sha256"] = aux_sha256
+    return record
 
 
 _RECORD_CACHE: dict[tuple[str, int, int, int], dict[str, Any] | None] = {}
@@ -392,13 +432,20 @@ def read_license_record(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any] 
 
 def _license_accepted(spec: EncoderSpec, weights_dir: Path, digest: str) -> bool:
     record = read_license_record(spec, weights_dir)
-    return bool(record) and record.get("weights_sha256") == digest and record.get("license_id") == spec.license_id
+    if not (bool(record) and record.get("weights_sha256") == digest and record.get("license_id") == spec.license_id):
+        return False
+    if spec.aux_filename:
+        aux_digest = verify_aux_file(spec, weights_dir)
+        if aux_digest is None or record.get("aux_sha256") != aux_digest:
+            return False
+    return True
 
 
 def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]:
     """Whether the encoder's weights are installed, pass the checksum and (if required) the licence gate.
 
-    Reason precedence: not installed, checksum failed, licence not accepted. No reason contains a path.
+    Reason precedence: not installed, checksum failed, aux not installed/checksum
+    failed (specs with an aux file only), licence not accepted. No reason contains a path.
     """
     path = encoder_weights_path(spec, weights_dir)
     info: dict[str, Any] = {
@@ -418,6 +465,18 @@ def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]
     if digest is None:
         info["reason"] = "Encoder weights file failed checksum verification."
         return info
+    if spec.aux_filename:
+        aux_digest = verify_aux_file(spec, weights_dir)
+        if aux_digest is None:
+            aux_path = aux_weights_path(spec, weights_dir)
+            if aux_path is not None and not aux_path.is_file():
+                info["reason"] = (
+                    "Encoder aux file is not installed. Download it explicitly with: "
+                    f"python -m wsi_ai.features.weights download --encoder {spec.encoder_id} --dest <weights_dir>"
+                )
+            else:
+                info["reason"] = "Encoder aux file failed checksum verification."
+            return info
     if spec.license_requires_acceptance:
         info["license_accepted"] = _license_accepted(spec, weights_dir, digest)
         if not info["license_accepted"]:
