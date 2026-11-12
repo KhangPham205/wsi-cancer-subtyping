@@ -5,16 +5,16 @@ milestone_name: ClinicGraphRAG-WSI
 current_phase: 10
 current_phase_name: Explainability & screening output UI
 status: planning
-stopped_at: Completed 19-08-PLAN.md
-last_updated: "2026-11-12T22:17:20.000Z"
+stopped_at: Completed 19-07-PLAN.md
+last_updated: "2026-11-12T23:56:52.000Z"
 last_activity: 2026-11-03
 last_activity_desc: Phase 18 complete (18-UAT 2/2 d88f6bc, 18-SECURITY 102/102 closed de5a615, 18-VERIFICATION passed)
-state_head: c079185f25b7168a32a84b487c924b33ddfdabf9
+state_head: 4353c4d96cf43bad4f98b8c4a0a64ed5441696e4
 progress:
   total_phases: 17
   completed_phases: 11
   total_plans: 336
-  completed_plans: 332
+  completed_plans: 333
   percent: 65
 current_plan: "Not started (Phase 10 reopened: 39/39 executed, XAI-03 deferred; a /gsd-debug session precedes the next gap plan)"
 ---
@@ -364,6 +364,7 @@ the Phase 14 seams against the 14-0x SUMMARYs).
 | Phase 19-pathology-encoder-shared-context-mil-base P02 | 21min | 3 tasks | 9 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P04 | 7min | 3 tasks | 9 files |
 | Phase 19-pathology-encoder-shared-context-mil-base P08 | 2h04m | 3 tasks | 9 files |
+| Phase 19-pathology-encoder-shared-context-mil-base P07 | 5min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -823,6 +824,8 @@ Decisions are logged in PROJECT.md Key Decisions; the canonical cross-area regis
 - [Phase 19-pathology-encoder-shared-context-mil-base]: offline loader uses from_pretrained(local dir, local_files_only=True) with empty loading-info refusal, never raw load_state_dict (transformers 5.x key rename; 19-04 notebook finding)
 - [Phase 19-pathology-encoder-shared-context-mil-base]: level-0 stride comes only from the source patch manifest top-level stride via extraction_id; extraction_config.stride is never read (None on 120/120 real dev manifests; 19-08, CTX-02 gap closure for 19-02)
 - [Phase 19-pathology-encoder-shared-context-mil-base]: default datasets return coords None (v1 never reads a stride); with_coords=True shares the max_instances keep set; K-04 must ship each slide's patch_manifest.json next to features/ (19-08)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: ADR-76 draft in .planning/ (Hung-signed-draft-awaiting-TV3): phikon_v2 pins, Owkin non-commercial ShareAlike block, Kaggle infra pins, privacy rules, TCGA pre-train overlap caveat; promotion only after ADR-74/75 land (19-07, PFM-03 draft share)
+- [Phase 19-pathology-encoder-shared-context-mil-base]: 19-S3 pre-registration draft in .planning/ (plan §5 rules, variants, 4 Holm comparisons, selection/wording rules, §8 held-out, commit-before-pilot; Hung signed, TV3 line empty and never filled by an agent) (19-07, PRE-01 draft share)
 
 ### Pending Todos
 
