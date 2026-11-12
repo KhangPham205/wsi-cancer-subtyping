@@ -110,9 +110,15 @@ class ABMIL(nn.Module):
         bag: torch.Tensor,
         instance_chunk_size: int | None = None,
         *,
+        coords: torch.Tensor | None = None,
         return_contributions: bool = False,
         return_instance_stats: bool = False,
     ) -> ABMILOutput:
+        # ``coords`` is part of the shared context-MIL contract (19-S1 D2): ABMIL
+        # ignores it everywhere (including the chunked path), so outputs are
+        # byte-identical with and without it. It stays keyword-only so existing
+        # positional calls ``model(bag, chunk)`` keep working (Q1).
+        _ = coords
         if bag.ndim != 2:
             raise ValueError(f"Expected a bag of shape [N, {self.config.in_dim}], got {tuple(bag.shape)}.")
         if bag.shape[0] == 0:

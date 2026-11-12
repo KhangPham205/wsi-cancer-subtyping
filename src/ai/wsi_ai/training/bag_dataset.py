@@ -41,6 +41,7 @@ from wsi_ai.features.feature_store import (
 )
 from wsi_ai.inference.results import bag_feature_key
 from wsi_ai.models.checkpoint import PATCH_SIGNATURE_FIELDS, cross_part_problems, patch_signature
+from wsi_ai.models.coords import coords_for_cache
 from wsi_ai.tasks.labels import LabeledDataset
 
 
@@ -235,7 +236,13 @@ def resolve_bags(
 
 
 class FeatureBagDataset(Dataset):
-    """One item per slide: ``(embeddings [N, D], label, slide_id)``; D is the sum of the part dims."""
+    """One item per slide: ``(embeddings [N, D], coords [N, 2], label, slide_id)``; D is the sum of the part dims.
+
+    Coords are integer ``(row, col)`` grid cells from
+    :func:`wsi_ai.models.coords.coords_for_cache` on part 0's cache (parts are row-aligned by
+    contract; computed once from the first part). The ``max_instances`` subsample applies the same
+    keep indices to embeddings and coords.
+    """
 
     def __init__(
         self,
@@ -262,7 +269,7 @@ class FeatureBagDataset(Dataset):
     def labels(self) -> list[int]:
         return [b.label_index for b in self.bags]
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, int, str]:
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, int, str]:
         bag = self.bags[i]
         sources = [FeatureCacheEntry(p.feature_id, p.feature_dir, p.feature_manifest) for p in bag.parts] or [
             FeatureCacheEntry(bag.feature_id, bag.feature_dir, bag.feature_manifest)
@@ -277,8 +284,15 @@ class FeatureBagDataset(Dataset):
                 )
             arrays.append(part)
         emb = arrays[0] if len(arrays) == 1 else np.concatenate(arrays, axis=1)
+        coords = np.ascontiguousarray(coords_for_cache(sources[0]), dtype=np.int64)
+        if coords.shape[0] != bag.patch_count:
+            raise FeatureCacheError(
+                f"Slide {bag.slide_id}: coords have {coords.shape[0]} rows, "
+                f"expected {bag.patch_count}."
+            )
         if self.training and self.max_instances is not None and emb.shape[0] > self.max_instances:
             rng = np.random.default_rng([self.seed, self.epoch, i])
             keep = np.sort(rng.choice(emb.shape[0], size=self.max_instances, replace=False))
             emb = emb[keep]
-        return torch.from_numpy(emb), bag.label_index, bag.slide_id
+            coords = coords[keep]
+        return torch.from_numpy(emb), torch.from_numpy(coords), bag.label_index, bag.slide_id
