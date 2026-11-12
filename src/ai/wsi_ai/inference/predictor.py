@@ -22,6 +22,7 @@ from wsi_ai.models.checkpoint import (
     IncompatibleCheckpointError,
     check_features_compatibility,
 )
+from wsi_ai.models.coords import MissingCoordinatesError
 from wsi_ai.models.model_registry import ModelRegistry
 from wsi_ai.runtime.device import ResolvedDevice, resolve_device
 
@@ -107,9 +108,18 @@ class MILPredictor:
         self,
         embeddings: np.ndarray,
         *,
+        coords: np.ndarray | torch.Tensor | None = None,
         return_contributions: bool = True,
         return_instance_stats: bool = True,
     ) -> Prediction:
+        """Score the full bag in manifest order, forwarding grid coords when given (19-03, D2).
+
+        ``coords`` is keyword-only ``[N, 2]`` int64 grid cells from
+        :func:`wsi_ai.models.coords.coords_for_cache` (same rows as ``embeddings``,
+        full bag, no resampling). ABMIL/dual-path ignore it (19-02 identity);
+        a model with ``requires_coords=True`` without coords raises
+        :class:`MissingCoordinatesError` (never a silent fallback).
+        """
         if embeddings.ndim != 2 or embeddings.shape[0] == 0:
             raise EmptyBagError("Cannot predict from an empty bag.")
         if embeddings.shape[1] != self.contract.embedding_dim:
@@ -119,10 +129,32 @@ class MILPredictor:
         x = torch.from_numpy(np.ascontiguousarray(embeddings, dtype=np.float32)).to(
             next(self.model.parameters()).device
         )
+        coords_tensor: torch.Tensor | None = None
+        if coords is not None:
+            if isinstance(coords, torch.Tensor):
+                if coords.shape[0] != embeddings.shape[0]:
+                    raise ValueError(
+                        f"coords has {int(coords.shape[0])} rows, embeddings has {embeddings.shape[0]}."
+                    )
+                coords_tensor = coords.to(x.device)
+            else:
+                try:
+                    coords_np = np.ascontiguousarray(np.asarray(coords), dtype=np.int64)
+                except Exception as exc:
+                    raise ValueError(f"coords must be an [N, 2] int64 array: {exc}.") from exc
+                if coords_np.ndim != 2 or coords_np.shape[1] != 2:
+                    raise ValueError(f"coords must have shape [N, 2], got {tuple(coords_np.shape)}.")
+                if coords_np.shape[0] != embeddings.shape[0]:
+                    raise ValueError(
+                        f"coords has {coords_np.shape[0]} rows, embeddings has {embeddings.shape[0]}."
+                    )
+                coords_tensor = torch.from_numpy(coords_np).to(x.device)
+        elif bool(getattr(self.model, "requires_coords", False)):
+            raise MissingCoordinatesError("Model requires coords but none were provided.")
         flags: dict[str, bool] = {}
         if getattr(self.model, "supports_class_contribution", False):
             flags = {"return_contributions": return_contributions, "return_instance_stats": return_instance_stats}
-        out = self.model(x, instance_chunk_size=self.instance_chunk_size, **flags)
+        out = self.model(x, instance_chunk_size=self.instance_chunk_size, coords=coords_tensor, **flags)
         logits = out.logits.float()
         probs = torch.softmax(logits, dim=0).cpu().numpy()
         idx = int(probs.argmax())

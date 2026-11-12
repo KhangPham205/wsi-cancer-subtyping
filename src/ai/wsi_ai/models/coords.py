@@ -32,7 +32,13 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["CoordinateGridError", "coords_for_cache", "grid_coords", "level0_stride_for_cache"]
+__all__ = [
+    "CoordinateGridError",
+    "MissingCoordinatesError",
+    "coords_for_cache",
+    "grid_coords",
+    "level0_stride_for_cache",
+]
 
 
 class CoordinateGridError(ValueError):
@@ -40,6 +46,14 @@ class CoordinateGridError(ValueError):
 
     Raised for a non-integer cell, two patches sharing one cell, a missing or
     non-positive stride, or coordinates that are not integer level-0 pixels.
+    """
+
+
+class MissingCoordinatesError(CoordinateGridError):
+    """A model that requires coords was called without them (19-S1 D3).
+
+    No silent fallback to input order: callers must compute grid cells via
+    :func:`coords_for_cache` and pass them, never proceed without them.
     """
 
 
