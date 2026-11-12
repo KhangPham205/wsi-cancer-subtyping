@@ -26,6 +26,7 @@ DIM = 16
 PATCH_CFG = {
     "output_width": 256, "output_height": 256, "resolution_mode": "native_level",
     "target_mpp_x": None, "target_mpp_y": None, "native_level": 0,
+    "stride_x": 256, "stride_y": 256,
 }
 
 

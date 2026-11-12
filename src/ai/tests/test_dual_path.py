@@ -311,8 +311,11 @@ class InMemoryBagDataset:
     def labels(self) -> list[int]:
         return list(self._labels)
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, int, str]:
-        return torch.from_numpy(np.ascontiguousarray(self._bags[i], dtype=np.float32)), self._labels[i], f"bag{i}"
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, int, str]:
+        n = int(self._bags.shape[1])
+        idx = np.arange(n, dtype=np.int64)
+        coords = torch.from_numpy(np.stack([idx // 8, idx % 8], axis=1))
+        return torch.from_numpy(np.ascontiguousarray(self._bags[i], dtype=np.float32)), coords, self._labels[i], f"bag{i}"
 
 
 def _dual_cfg(*, input_norm: str = "layernorm", fusion: str = "concat_channel_attention",
