@@ -23,7 +23,7 @@ cohort:
 test_access_count: 1
 frozen_tree:
   algorithm: sha256-tree/1
-  sha256: 3b338bdde813105a86a6359509b438927c5c5e56332fc22133799cc335be3075
+  sha256: 6c2e85fe1dcfb4451fd22b4563146285c3b28f05a144776d0e9e83391a3c6c47
   patterns:
   - knowledge/**
   - src/ai/wsi_ai/generation/prompts/**
@@ -250,7 +250,7 @@ frozen_tree:
   - path: src/ai/wsi_ai/imaging/patch_manifest.py
     sha256: 3a2f85b5db9abaa5145bc555a4a2d882aad32feb4bac636ff72802c14fe54eb1
   - path: src/ai/wsi_ai/inference/results.py
-    sha256: 50e64ea501caa4fd1e78656f360e5a892cd5ba2f27b508b198501a6491f0c3b4
+    sha256: f4712d139422cc2f63efa87f6f0e6ed34c39fc49622e835b03e7d278c433abea
   - path: src/ai/wsi_ai/knowledge/_jats.py
     sha256: f5428c37ba487148c335770e256f0f35e46fe52d4663b3dcef7fae01ce516813
   - path: src/ai/wsi_ai/knowledge/chunking.py
@@ -308,6 +308,8 @@ frozen_tree:
     reason: 'D-17 lint gate exempts src/ai/wsi_ai/generation/safety/engine.py (F401, F841) via --per-file-ignores; hash-pinned via RULESET_SHA256/version_pins.json; no byte edit, no U-7. User decision 1 (2026-10-21): generation/safety/engine.py holds one unused import (F401) and one unused exception name (F841); the file is hash-pinned through RULESET_SHA256 and tests/fixtures/generation/version_pins.json, so removing them would change the ruleset hash (and the ins_/ans_/gcfg_ identities derived from it). The exemption makes no semantic change, needs no U-7 version bump and keeps Phase 17''s freeze closed.'
   - at: '2026-11-12T18:37:49Z'
     reason: 19-04 phikon_v2 spec (additive, non-semantic)
+  - at: '2026-11-12T22:44:54Z'
+    reason: 19-03 D9 schema 1.2 acceptance in frozen results module, additive only, writer stays 1.1, pipeline stays 1.1.0
 demo:
   roles:
   - demo_luad

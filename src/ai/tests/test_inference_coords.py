@@ -1,10 +1,12 @@
-"""Coords through the inference path (Phase 19, 19-03 Task 1: D2, D4, 19-08 gap).
+"""Coords through the inference path + attention.h5 1.2 acceptance (Phase 19, 19-03).
 
 Synthetic only: tiny ABMIL/dual-path checkpoints, synthetic feature caches and
 synthetic slides. Verifies that predictor, batch_predict and pipeline forward
 grid coords on full bags in manifest order, that v1 models never read a stride
 (``requires_coords`` False), and that a model that requires coords fails loudly
-when they cannot be computed.
+when they cannot be computed. Also pins schema 1.1/1.2 acceptance in frozen
+``inference/results.py`` (D9): a good 1.2 file and the three tampered variants
+of notebook 19-03 (rows, column sum, wrong column).
 """
 
 from __future__ import annotations
@@ -317,3 +319,104 @@ def test_pipeline_requires_coords_row_aligned(monkeypatch, tmp_path, manifest, s
         assert f["attention"].shape == (manifest.patch_count,)
         assert np.array_equal(f["x_level0"][()], manifest.x_level0)
         assert np.array_equal(f["y_level0"][()], manifest.y_level0)
+
+
+# --------------------------------------------------------------------------- #
+# results.py 1.2 acceptance (D9, notebook 19-03): good + three tampers
+# --------------------------------------------------------------------------- #
+
+def _write_12_pair(tmp_path, tamper=None):
+    """Hand-built 1.1 pair plus its 1.2 copy (good or tampered like the notebook)."""
+    import h5py
+
+    from test_inference_results_v11 import CLASS_NAMES, write_artifacts
+    from wsi_ai.inference.results import (
+        INFERENCE_ATTENTION,
+        INFERENCE_RESULT,
+        inference_dir,
+        verify_inference_artifacts,
+    )
+
+    slide_id, inference_id = "slide_0123456789abcdef", "inf_0123456789abcdef"
+    import shutil
+
+    src = inference_dir(tmp_path, slide_id, inference_id)
+    if src.exists():
+        shutil.rmtree(src)
+    write_artifacts(tmp_path, slide_id=slide_id, inference_id=inference_id)
+    src = inference_dir(tmp_path, slide_id, inference_id)
+    good_id = "inf_" + format(abs(hash("good12")) % 16**16, "016x")
+    dst = inference_dir(tmp_path, slide_id, good_id)
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    path = dst / INFERENCE_ATTENTION
+    with h5py.File(path, "r+") as f:
+        n = f["attention"].shape[0]
+        logits = f["logits"][()]
+        pred = int(np.argmax(logits))
+        rng = np.random.default_rng(0)
+        other = rng.random(n)
+        other /= other.sum()
+        ca = np.zeros((n, len(logits)), np.float32)
+        ca[:, pred] = f["attention"][()]
+        ca[:, 1 - pred] = other
+        if tamper == "rows":
+            ca = ca[:-1]
+        if tamper == "column":
+            ca[:, 1 - pred] *= 1.3
+        if tamper == "pred":
+            ca = ca[:, ::-1].copy()
+        f.create_dataset("class_attention", data=ca)
+        f.attrs.update({
+            "schema_version": "1.2", "requires_coords": True, "coord_unit": "grid",
+            "ordering": "hilbert", "supports_exact_contribution": True,
+        })
+    result_path = dst / INFERENCE_RESULT
+    result = json.loads(result_path.read_text())
+    result["inference_id"] = good_id
+    result_path.write_text(json.dumps(result))
+    report = verify_inference_artifacts(tmp_path, slide_id, good_id)
+    return report
+
+
+def test_results_11_unchanged_and_12_good(tmp_path):
+    from test_inference_results_v11 import INFERENCE_ID, SLIDE_ID, write_artifacts
+
+    from wsi_ai.inference.results import verify_inference_artifacts
+
+    write_artifacts(tmp_path)
+    rep11 = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert rep11["ok"] is True and rep11["schema_version"] == "1.1" and rep11["problems"] == []
+    rep12 = _write_12_pair(tmp_path)
+    assert rep12["ok"] is True and rep12["problems"] == [] and rep12["schema_version"] == "1.2"
+
+
+def test_results_12_rows_tamper_fails(tmp_path):
+    rep = _write_12_pair(tmp_path, tamper="rows")
+    assert rep["ok"] is False and any("class_attention has shape" in p for p in rep["problems"])
+
+
+def test_results_12_column_sum_tamper_fails(tmp_path):
+    rep = _write_12_pair(tmp_path, tamper="column")
+    assert rep["ok"] is False and any("columns sum to 1" in p for p in rep["problems"])
+
+
+def test_results_12_wrong_column_tamper_fails(tmp_path):
+    rep = _write_12_pair(tmp_path, tamper="pred")
+    assert rep["ok"] is False and any("predicted-class column" in p for p in rep["problems"])
+
+
+def test_results_class_attention_requires_12(tmp_path):
+    import h5py
+
+    from test_inference_results_v11 import INFERENCE_ID, SLIDE_ID, write_artifacts
+    from wsi_ai.inference.results import INFERENCE_ATTENTION, inference_dir, verify_inference_artifacts
+
+    write_artifacts(tmp_path)
+    path = inference_dir(tmp_path, SLIDE_ID, INFERENCE_ID) / INFERENCE_ATTENTION
+    with h5py.File(path, "r+") as f:
+        n = f["attention"].shape[0]
+        f.create_dataset("class_attention", data=np.zeros((n, 2), np.float32))
+    rep = verify_inference_artifacts(tmp_path, SLIDE_ID, INFERENCE_ID)
+    assert rep["ok"] is False and any("schema_version is not 1.2" in p for p in rep["problems"])

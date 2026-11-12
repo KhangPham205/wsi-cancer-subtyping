@@ -32,15 +32,27 @@ INFERENCE_PIPELINE_VERSION = "1.1.0"
 
 # attention.h5 schema 1.1 (09 D-17): dataset names, written by the pipeline and read back by the one reader below.
 ATTENTION_SCHEMA_VERSION = "1.1"
+# D9 (19-03): the validator accepts 1.1 and 1.2; the writer keeps 1.1 for models
+# without class_attention (the 1.2 writer is TV3's 19-S2b). INFERENCE_PIPELINE_VERSION stays 1.1.0.
+ATTENTION_SCHEMA_VERSIONS = ("1.1", "1.2")
 ATTN_ATTENTION = "attention"
 ATTN_CLASS_CONTRIBUTION = "class_contribution"
+ATTN_CLASS_ATTENTION = "class_attention"
 ATTN_LOGITS = "logits"
 ATTN_CHANNEL_GATE_MEAN = "channel_gate_mean"
+# 1.2 attribute names (D9/Q6): stored on attention.h5 by context_mil results.
+ATTN_REQUIRES_COORDS = "requires_coords"
+ATTN_COORD_UNIT = "coord_unit"
+ATTN_ORDERING = "ordering"
+ATTN_SUPPORTS_EXACT_CONTRIBUTION = "supports_exact_contribution"
 
 # Verifier tolerances (D-12 real tolerance): softmax weights sum to 1, contribution columns sum to the logits.
 _ATTENTION_SUM_TOLERANCE = 1e-4
 _CONTRIBUTION_RESIDUAL_TOLERANCE = 1e-3
 _LOGITS_MATCH_TOLERANCE = 1e-5
+# D9/contract D6 (19-03 notebook): each class_attention column sums to 1; attention is the predicted-class column.
+_CLASS_ATTENTION_COLUMN_SUM_TOLERANCE = 1e-4
+_CLASS_ATTENTION_PREDICTED_COLUMN_TOLERANCE = 1e-6
 
 
 def model_confidence(result: Mapping[str, Any]) -> tuple[float, bool]:
@@ -217,8 +229,11 @@ def verify_inference_artifacts(
     report["schema_version"] = attrs.get("schema_version")
     if attrs.get("pipeline_version") is not None:
         report["pipeline_version"] = attrs["pipeline_version"]
-    if attrs.get("schema_version") != ATTENTION_SCHEMA_VERSION:
-        problems.append(f"attention.h5 schema_version is {attrs.get('schema_version')!r}, expected {ATTENTION_SCHEMA_VERSION!r}")
+    if attrs.get("schema_version") not in ATTENTION_SCHEMA_VERSIONS:
+        problems.append(
+            f"attention.h5 schema_version is {attrs.get('schema_version')!r}, "
+            f"expected one of {list(ATTENTION_SCHEMA_VERSIONS)!r}"
+        )
 
     attention = arrays.get(ATTN_ATTENTION)
     if attention is None:
@@ -254,6 +269,36 @@ def verify_inference_artifacts(
                     f"class_contribution column sums differ from the logits by {residual:.6g} "
                     f"(tolerance {_CONTRIBUTION_RESIDUAL_TOLERANCE:g})"
                 )
+    class_attention = arrays.get(ATTN_CLASS_ATTENTION)
+    if class_attention is not None:
+        # D9/Q6 + notebook 19-03: 1.2 extras. attention [N] stays the predicted-class
+        # column of class_attention [N, C] (contract D6); without this check a heatmap
+        # could silently show the wrong class.
+        if report["schema_version"] != "1.2":
+            problems.append("class_attention present but schema_version is not 1.2")
+        ca = np.asarray(class_attention, dtype=np.float64)
+        if report["rows"] is None or logits64 is None:
+            if ca.ndim != 2:
+                problems.append(f"class_attention has shape {tuple(ca.shape)}, expected [N, C]")
+            elif report["rows"] is not None and ca.shape[0] != report["rows"]:
+                problems.append(f"class_attention has {ca.shape[0]} rows, attention has {report['rows']}")
+            elif logits64 is not None and ca.shape[1] != logits64.shape[0]:
+                problems.append(f"class_attention has {ca.shape[1]} classes, logits has {logits64.shape[0]}")
+            else:
+                problems.append("class_attention cannot be checked without attention and logits")
+        elif ca.ndim != 2 or ca.shape != (report["rows"], logits64.shape[0]):
+            problems.append(f"class_attention has shape {tuple(ca.shape)}, expected ({report['rows']}, {logits64.shape[0]})")
+        else:
+            column_residual = float(np.max(np.abs(ca.sum(axis=0) - 1.0)))
+            if column_residual > _CLASS_ATTENTION_COLUMN_SUM_TOLERANCE:
+                problems.append(
+                    f"class_attention columns sum to 1 ± {column_residual:.3g} "
+                    f"(tolerance {_CLASS_ATTENTION_COLUMN_SUM_TOLERANCE:g})"
+                )
+            predicted = int(np.asarray(logits64).argmax())
+            attention_vec = np.asarray(attention, dtype=np.float64).reshape(-1)
+            if float(np.max(np.abs(ca[:, predicted] - attention_vec))) > _CLASS_ATTENTION_PREDICTED_COLUMN_TOLERANCE:
+                problems.append("attention is not the predicted-class column of class_attention")
     if result is not None:
         if bool(result.get("has_class_contribution")) != report["has_class_contribution"]:
             problems.append("has_class_contribution in result.json disagrees with attention.h5")
