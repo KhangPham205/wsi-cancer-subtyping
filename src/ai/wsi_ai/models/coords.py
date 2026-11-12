@@ -18,8 +18,9 @@ The feature cache is read through the existing
 ``source_patch_manifest.extraction_config`` stride of the feature manifest;
 ``features/feature_store.py`` is frozen (ADR-72) and is not edited here.
 
-Import rule: numpy only. This module must never import torch (or any mixer
-dependency), so the FastAPI process stays torch-free (D11).
+Import rule: numpy only. This module must stay free of the deep-learning
+stack and of every mixer dependency, so the FastAPI process stays
+torch-free (D11).
 """
 
 from __future__ import annotations
