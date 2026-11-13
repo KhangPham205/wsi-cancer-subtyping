@@ -144,18 +144,22 @@ and course use only. Several corpus sources are also non-commercial (CC-BY-NC-4.
 Model weights are never committed to this repository; they are installed
 explicitly with `python -m wsi_ai.features.weights` (see
 [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md)) and are never downloaded
-automatically. The three registered image encoders carry these licences:
+automatically. The four registered image encoders carry these licences:
 
 | Encoder id | Weights | Licence |
 |------------|---------|---------|
 | `resnet50_trunc_imagenet` | ResNet-50 (torchvision) | BSD-3-Clause |
 | `convnextv2_tiny_in22k_imagenet` | ConvNeXt V2-T (Meta, via timm) | **CC-BY-NC-4.0, non-commercial use only** |
 | `swin_tiny_in22k_imagenet` | Swin-T (Microsoft, via timm) | MIT |
+| `phikon_v2` | Phikon-v2 ViT-L/16 (Owkin, via transformers; Phase 19 research, not used by the v1 release) | **Owkin Non-Commercial Licence for Phikon-v2, non-commercial use only** |
 
 The ConvNeXt V2-T weights are installed only with `--accept-license cc-by-nc-4.0`
 (or `weights accept`), which records the acceptance bound to the file digest.
 The ResNet-50 baseline path does not carry the non-commercial restriction; every
-dual-path model that uses ConvNeXt V2-T does.
+dual-path model that uses ConvNeXt V2-T does. The Phikon-v2 weights (and their pinned `config.json`)
+are installed only with `--accept-license owkin-phikon-v2-nc`; every checkpoint trained on Phikon-v2
+features inherits the non-commercial restriction. Phikon-v2 was pre-trained on TCGA slides, so the
+TCGA-NSCLC cohort is likely part of its pre-training data (recorded in the Phase 19 encoder decision draft under `.planning/`).
 
 ### Knowledge corpus
 
