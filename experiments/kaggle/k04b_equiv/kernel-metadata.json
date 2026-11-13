@@ -1,0 +1,19 @@
+{
+  "id": "honolulu0630/wsi-k04b-equiv",
+  "title": "wsi-k04b-equiv",
+  "code_file": "k04b_equiv.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [
+    "honolulu0630/wsi-code",
+    "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-models-v1"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}

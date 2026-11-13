@@ -9,6 +9,7 @@ tests. Plan: `.planning/PHASES-19-20-PLAN.vi.md` (§4.2 tasks K-01..K-06, §6 Ka
 | `k02a_phikon/k02a_phikon.ipynb` | K-02 (part a) | Hung | synthetic patches only: downloads Phikon-v2 at the pinned revision into scratch (sha256-checked, licence accepted 2026-11-10), checks fp16-autocast parity, measures patches/s on 1 and 2 T4s, estimates GPU hours for the 1 225 601 dev patches |
 | `k03a_mamba/k03a_mamba.ipynb` | K-03a | Hung | synthetic tensors only: builds `causal-conv1d` + `mamba-ssm` from source for sm_75 (no torch 2.11 wheels), checks kernel parity, installs the pure-PyTorch `mambapy` fallback, benchmarks a bidirectional d=256 mixer at the median / p90 / max dev bag (10 302 / 17 758 / 28 345) |
 | `k04_extract/k04_extract.ipynb` | K-04 | Hung | per-slide GDC download (TV2 `summary_v1.json` gate) → pinned-grid Phikon-v2 extract (`prepare_features.py --encoder-id phikon_v2 --partition dev --extractions-in … --split-file …`) → `--verify-only` N/N, resumable with `done.json` markers; writes `wsi-feat-phikon2-dev` (120 slides, N/N verified) |
+| `k04b_equiv/k04b_equiv.ipynb` | K-04b | Hung | D10(a) equivalence evidence (19-06): V0/V4 base-vs-PR on the same caches of 3 dev slides (probs and attention within 1e-6, identical argmax, 1.1 validator verdict identical); *CPU-only* (no accelerator); gated on the slide caches (same TV2 handoff blocker as K-04); generator `~/.cache/wsi-gen/make_k04b.py` |
 
 ## Inputs (private datasets, owner `honolulu0630`, shared with TV3 as viewer)
 
