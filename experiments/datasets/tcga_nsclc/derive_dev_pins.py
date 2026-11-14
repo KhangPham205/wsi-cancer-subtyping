@@ -3,6 +3,9 @@
 
 ``derive``           run the proof P1-P4 and write the dev-pinned task config, extraction registry (+ sidecar) and
                      ``dev_subset_proof.json`` into ``--out-dir``. Exit 0 on success, 3 on a failed check.
+``map-extractions``  prove each grid recomputed on another host equals its pinned Phase 7 grid (R1) and write the
+                     old -> new extraction-id map plus the re-hosted registry (the pinned ids hash the slide file's
+                     mtime and inode, so a re-downloaded slide can never reproduce them). Exit 3 on any difference.
 ``verify-features``  the N/N coverage check of feature caches against the dev-pinned registry (torch-free; the
                      ``prepare_features.py --verify-only`` path needs the frozen split, which the dev-only handoff
                      cannot satisfy). Writes ``--features-out`` (the ``cohort-features`` registry, privacy-scanned) and
@@ -20,7 +23,16 @@ from pathlib import Path
 
 from wsi_ai import privacy
 from wsi_ai.datasets import cohort_batch
-from wsi_ai.datasets.dev_subset import DEV_REGISTRY_NAME, PROOF_NAME, DevSubsetError, derive_dev_pins, sha256_file
+from wsi_ai.datasets.dev_subset import (
+    DEV_REGISTRY_NAME,
+    EXTRACTION_MAP_NAME,
+    KAGGLE_REGISTRY_NAME,
+    PROOF_NAME,
+    DevSubsetError,
+    build_extraction_map,
+    derive_dev_pins,
+    sha256_file,
+)
 from wsi_ai.features.encoder_specs import encoder_availability, get_encoder_spec
 
 EXIT_OK, EXIT_CONFIG, EXIT_INTEGRITY, EXIT_COVERAGE = 0, 2, 3, 6
@@ -42,12 +54,29 @@ def _derive(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _map(args: argparse.Namespace) -> int:
+    slide_ids = None
+    if args.slide_ids is not None:
+        slide_ids = [ln.strip() for ln in args.slide_ids.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    try:
+        record = build_extraction_map(pins_dir=args.pins_dir, pinned_processed=args.pinned_processed_dir,
+                                      new_processed=args.processed_dir, slide_ids=slide_ids)
+    except DevSubsetError as exc:
+        _emit({"ok": False, "error": "grid_not_equivalent", "message": str(exc)})
+        return EXIT_INTEGRITY
+    _emit({"ok": True, "n_slides": record["n_slides"], "complete": record["complete"],
+           "rehosted_registry_sha256": record["rehosted_registry_sha256"]})
+    return EXIT_OK
+
+
 def _verify(args: argparse.Namespace) -> int:
     proof = json.loads((args.pins_dir / PROOF_NAME).read_text(encoding="utf-8"))
-    reg_path = args.pins_dir / DEV_REGISTRY_NAME
+    reg_path = args.pins_dir / (KAGGLE_REGISTRY_NAME if args.rehosted else DEV_REGISTRY_NAME)
     reg_sha = sha256_file(reg_path)
     side = (reg_path.with_name(reg_path.name + ".sha256")).read_text(encoding="utf-8").split()[0]
-    if reg_sha != side or reg_sha != proof["derived"]["cohort_extractions_sha256"]:
+    expected = (json.loads((args.pins_dir / EXTRACTION_MAP_NAME).read_text(encoding="utf-8"))["rehosted_registry_sha256"]
+                if args.rehosted else proof["derived"]["cohort_extractions_sha256"])
+    if reg_sha != side or reg_sha != expected:
         _emit({"ok": False, "error": "registry_sha_mismatch"})
         return EXIT_INTEGRITY
     registry = json.loads(reg_path.read_text(encoding="utf-8"))
@@ -97,19 +126,25 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--registry", type=Path, required=True, help="the handoff cohort_extractions_v1.json")
     d.add_argument("--handoff-sums", type=Path, required=True, help="the handoff SHA256SUMS.txt")
     d.add_argument("--out-dir", type=Path, required=True)
+    m = sub.add_parser("map-extractions", help="prove recomputed grids equal the pinned ones; write the id map")
+    m.add_argument("--pins-dir", type=Path, required=True, help="the --out-dir of derive")
+    m.add_argument("--pinned-processed-dir", type=Path, required=True, help="the handoff <slide>/<ext>/patch_manifest.json tree")
+    m.add_argument("--processed-dir", type=Path, required=True, help="the recomputed tree (one ext_* per slide)")
+    m.add_argument("--slide-ids", type=Path, default=None, help="optional file of slide ids (smoke runs)")
     v = sub.add_parser("verify-features", help="N/N coverage of the feature caches against the dev-pinned registry")
     v.add_argument("--pins-dir", type=Path, required=True, help="the --out-dir of derive")
     v.add_argument("--processed-dir", type=Path, required=True)
     v.add_argument("--weights-dir", type=Path, required=True)
     v.add_argument("--encoder-id", dest="encoder_ids", action="append", required=True)
     v.add_argument("--features-out", type=Path, default=None)
+    v.add_argument("--rehosted", action="store_true", help="check against the re-hosted registry of map-extractions")
     args = ap.parse_args(argv)
     for name in ("task_config", "label_csv", "selection_csv", "split", "registry", "handoff_sums", "out_dir",
-                 "pins_dir", "processed_dir", "weights_dir", "features_out"):
+                 "pins_dir", "processed_dir", "weights_dir", "features_out", "pinned_processed_dir", "slide_ids"):
         value = getattr(args, name, None)
         if value is not None and not value.is_absolute():
             ap.error(f"--{name.replace('_', '-')} must be an absolute path")
-    return _derive(args) if args.cmd == "derive" else _verify(args)
+    return {"derive": _derive, "map-extractions": _map, "verify-features": _verify}[args.cmd](args)
 
 
 if __name__ == "__main__":

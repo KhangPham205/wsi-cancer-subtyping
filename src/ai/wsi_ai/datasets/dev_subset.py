@@ -247,6 +247,93 @@ def derive_dev_pins(
     return proof
 
 
+# --------------------------------------------------------------------------------------------------------------------
+# Re-extraction on another host: the pinned extraction ids cannot be reproduced there
+# --------------------------------------------------------------------------------------------------------------------
+# An extraction id hashes the tissue-mask id, which hashes ``slide_file_version`` = ``size:mtime_ns:inode``. A slide
+# downloaded again (Kaggle, K-04) is byte-identical (MD5-verified) but has another mtime and inode, so the Phase 7
+# ``--extractions-in`` path refuses it (``manifest_mismatch``). The grid is therefore recomputed with the same code and
+# configuration and proven equal to the pinned one field by field; ``extraction_map_v1.json`` records old -> new ids.
+EXTRACTION_MAP_SCHEMA = "dev-extraction-map/1.0"
+EXTRACTION_MAP_NAME = "extraction_map_v1.json"
+KAGGLE_REGISTRY_NAME = "cohort_extractions_dev_rehosted_v1.json"
+GRID_FIELDS = (
+    "slide_id", "extraction_config", "resolution", "footprint", "stride", "original_dimensions", "native_level",
+    "native_level_downsample", "roi", "coordinate_system", "extraction_algorithm", "algorithm_version",
+    "patch_count", "total_candidates", "accepted_count", "rejected_count",
+)
+
+
+def grid_equivalence_problems(pinned: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    """The fields in which a recomputed patch manifest differs from the pinned one (empty list = the same grid).
+
+    Every geometry and count field of :data:`GRID_FIELDS` must be equal, and the slide file size (the first field of
+    ``slide_version``) must match; ``mtime_ns`` and ``inode`` are host facts and are not compared. Field names only.
+    """
+    problems = [k for k in GRID_FIELDS if pinned.get(k) != new.get(k)]
+    size = lambda m: str(m.get("slide_version") or "").split(":")[0]  # noqa: E731
+    if not size(pinned) or size(pinned) != size(new):
+        problems.append("slide_version.size")
+    return problems
+
+
+def _single_manifest(processed: Path, slide_id: str) -> tuple[str, dict[str, Any]]:
+    dirs = sorted(p for p in (processed / slide_id).glob("ext_*") if (p / "patch_manifest.json").is_file())
+    if len(dirs) != 1:
+        _fail("R1", f"expected exactly one recomputed patch manifest per slide, found {len(dirs)}")
+    return dirs[0].name, json.loads((dirs[0] / "patch_manifest.json").read_text(encoding="utf-8"))
+
+
+def build_extraction_map(*, pins_dir: str | Path, pinned_processed: str | Path, new_processed: str | Path,
+                         slide_ids: list[str] | None = None) -> dict[str, Any]:
+    """Prove every recomputed grid equals its pinned Phase 7 grid (R1) and write the old -> new extraction-id map.
+
+    Writes ``extraction_map_v1.json`` and the re-hosted registry ``cohort_extractions_dev_rehosted_v1.json`` (+ sidecar,
+    the dev registry with each row's ``extraction_id`` replaced) into ``pins_dir``. ``slide_ids`` restricts the map
+    (a smoke run); by default every registry slide must be present.
+    """
+    pins_dir, pinned_processed, new_processed = Path(pins_dir), Path(pinned_processed), Path(new_processed)
+    reg_path = pins_dir / DEV_REGISTRY_NAME
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    rows = {r["slide_id"]: r for r in reg["slides"]}
+    wanted = sorted(rows) if slide_ids is None else sorted(slide_ids)
+    if not set(wanted) <= set(rows):
+        _fail("R1", "a requested slide is not in the dev registry")
+    entries, mismatched = [], 0
+    for sid in wanted:
+        pinned_ext = rows[sid]["extraction_id"]
+        pinned = json.loads((pinned_processed / sid / pinned_ext / "patch_manifest.json").read_text(encoding="utf-8"))
+        new_ext, new = _single_manifest(new_processed, sid)
+        problems = grid_equivalence_problems(pinned, new)
+        if pinned.get("patch_count") != rows[sid]["patch_count"]:
+            problems.append("registry.patch_count")
+        mismatched += bool(problems)
+        entries.append({"slide_id": sid, "pinned_extraction_id": pinned_ext, "extraction_id": new_ext,
+                        "patch_count": new.get("patch_count"), "problems": problems})
+    if mismatched:
+        fields = sorted({p for e in entries for p in e["problems"]})
+        _fail("R1", f"{mismatched} recomputed grid(s) differ from the pinned grid in {fields}")
+    rehosted = copy.deepcopy(reg)
+    new_ids = {e["slide_id"]: e["extraction_id"] for e in entries}
+    rehosted["slides"] = [dict(r, extraction_id=new_ids[r["slide_id"]]) for r in reg["slides"] if r["slide_id"] in new_ids]
+    rehosted["dev_subset"] = dict(reg.get("dev_subset") or {}, rehosted_from_sha256=sha256_file(reg_path),
+                                  note="extraction ids recomputed on another host; grids proven equal (R1)")
+    privacy.assert_public_payload_clean(json.loads(json.dumps(rehosted)))
+    data = (json.dumps(rehosted, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    out_reg = pins_dir / KAGGLE_REGISTRY_NAME
+    _atomic_write(out_reg, data)
+    reg_sha = hashlib.sha256(data).hexdigest()
+    _atomic_write(out_reg.with_name(out_reg.name + ".sha256"), f"{reg_sha}  {out_reg.name}\n".encode())
+    record = {"schema": EXTRACTION_MAP_SCHEMA, "dev_registry_sha256": sha256_file(reg_path),
+              "rehosted_registry_sha256": reg_sha, "n_slides": len(entries), "complete": slide_ids is None,
+              "grid_fields_compared": list(GRID_FIELDS) + ["slide_version.size"],
+              "slides": [{k: e[k] for k in ("slide_id", "pinned_extraction_id", "extraction_id", "patch_count")}
+                         for e in entries]}
+    privacy.assert_public_payload_clean(json.loads(json.dumps(record)))
+    _atomic_write(pins_dir / EXTRACTION_MAP_NAME, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    return record
+
+
 def _atomic_write(path: Path, data: bytes) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
