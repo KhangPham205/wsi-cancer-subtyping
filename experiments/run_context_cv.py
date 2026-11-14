@@ -72,8 +72,13 @@ class RunError(RuntimeError):
 # --------------------------------------------------------------------------------------------------------------------
 # inputs
 # --------------------------------------------------------------------------------------------------------------------
-def load_inputs(pins_dir: Path, split_path: Path) -> dict[str, Any]:
-    """The dev-pinned task and dataset, the proven split folds and the extraction pins, with every sha re-checked."""
+def load_inputs(pins_dir: Path, split_path: Path, extraction_map: Path | None = None) -> dict[str, Any]:
+    """The dev-pinned task and dataset, the proven split folds and the extraction pins, with every sha re-checked.
+
+    With ``extraction_map`` (``derive_dev_pins.py map-extractions``, the K-04 re-host on Kaggle) the pins become the
+    recomputed extraction ids, after checking that the map was built from this dev registry, covers every dev slide and
+    names the split's own pinned ids as the old ones.
+    """
     from wsi_ai.datasets.dev_subset import DEV_REGISTRY_NAME, DEV_TASK_CONFIG_NAME, PROOF_NAME
     from wsi_ai.tasks.labels import load_labeled_dataset
     from wsi_ai.tasks.task_config import load_task_config
@@ -110,8 +115,21 @@ def load_inputs(pins_dir: Path, split_path: Path) -> dict[str, Any]:
                           "train": tr, "inner_val": iv, "outer_val": ov})
         if seen != dev:
             raise RunError(EXIT_INTEGRITY, "split_roles", "a repeat's outer folds do not partition the dev set")
+    pins = dict(split["extra"]["extraction_ids"])
+    map_sha = None
+    if extraction_map is not None:
+        emap = json.loads(extraction_map.read_text(encoding="utf-8"))
+        if emap.get("schema") != "dev-extraction-map/1.0" or not emap.get("complete"):
+            raise RunError(EXIT_INTEGRITY, "extraction_map", "the extraction map is not a complete dev-extraction-map/1.0")
+        if emap.get("dev_registry_sha256") != proof["derived"]["cohort_extractions_sha256"]:
+            raise RunError(EXIT_INTEGRITY, "extraction_map", "the extraction map was built from another dev registry")
+        rows = {r["slide_id"]: r for r in emap["slides"]}
+        if set(rows) != dev or any(rows[s]["pinned_extraction_id"] != pins[s] for s in dev):
+            raise RunError(EXIT_INTEGRITY, "extraction_map", "the extraction map does not cover the split's pinned ids")
+        pins = {s: rows[s]["extraction_id"] for s in dev}
+        map_sha = _sha(extraction_map)
     return {"proof": proof, "task": task, "dataset": dataset, "split": split, "split_sha256": split_sha,
-            "units": units, "extraction_ids": dict(split["extra"]["extraction_ids"])}
+            "units": units, "extraction_ids": pins, "extraction_map_sha256": map_sha}
 
 
 def select_units(units: list[dict[str, Any]], which: str, shard: str | None) -> list[dict[str, Any]]:
@@ -172,6 +190,7 @@ def _context(inputs: dict[str, Any], args: argparse.Namespace):
     run_cfg = {"schema": RUN_SCHEMA, "variant": args.variant, "learning_rate": args.lr, "architecture": "context_mil_stub",
                "model": model_overrides, "training": training, "encoder_id": args.encoder_id,
                "split_sha256": inputs["split_sha256"], "dev_subset_proof": inputs["proof"]["derived"],
+               "extraction_map_sha256": inputs["extraction_map_sha256"],
                "deviations": ["19-S3 pre-registration not signed by both people before this labelled CV (user 2026-11-14)",
                               "dev-subset re-pin of the TV2 dev-only handoff instead of the frozen 150-slide pins",
                               "context_mil_stub stands in for the 19-S2b shared base (not yet written)"]}
@@ -199,7 +218,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     from wsi_ai.runtime.gpu_session import gpu_session
     from wsi_ai.training.runner import CVUnitSpec, run_cv_unit
 
-    inputs = load_inputs(args.pins_dir, args.split)
+    inputs = load_inputs(args.pins_dir, args.split, args.extraction_map)
     units = select_units(inputs["units"], args.units, args.shard)
     ctx, run_cfg, config_sha = _context(inputs, args)
     vdir = args.run_dir / args.variant / _lr_tag(args.lr)
@@ -257,7 +276,7 @@ def _completed(vdir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 def cmd_analyze(args: argparse.Namespace) -> int:
     from wsi_ai.evaluation.cv_analysis import summarize_cv
 
-    inputs = load_inputs(args.pins_dir, args.split)
+    inputs = load_inputs(args.pins_dir, args.split, args.extraction_map)
     vdir = args.run_dir / args.variant / _lr_tag(args.lr)
     oof, reports = _completed(vdir)
     if not reports:
@@ -306,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--pins-dir", type=Path, required=True, help="derive_dev_pins.py --out-dir")
         p.add_argument("--split", type=Path, required=True, help="the handoff cv_split_v1.json the proof checked")
+        p.add_argument("--extraction-map", type=Path, default=None,
+                       help="map-extractions output: use the re-hosted (recomputed) extraction ids")
         p.add_argument("--run-dir", type=Path, required=True)
         p.add_argument("--variant", choices=sorted(VARIANTS), required=True)
         if name != "pilot":
@@ -321,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--min-free-vram-gib", type=float, default=2.0)
             p.add_argument("--budget-h", type=float, default=None, help="stop before a new unit after this many hours")
     args = ap.parse_args(argv)
-    for name in ("pins_dir", "split", "run_dir", "processed_dir"):
+    for name in ("pins_dir", "split", "run_dir", "processed_dir", "extraction_map"):
         v = getattr(args, name, None)
         if v is not None and not v.is_absolute():
             ap.error(f"--{name.replace('_', '-')} must be an absolute path")
