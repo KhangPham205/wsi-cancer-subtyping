@@ -44,7 +44,8 @@ WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
 CONTEXT_MIL_ARCHITECTURE = "context_mil"
-SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE, CONTEXT_MIL_ARCHITECTURE)
+CONTEXT_MIL_STUB_ARCHITECTURE = "context_mil_stub"
+SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE, CONTEXT_MIL_ARCHITECTURE, CONTEXT_MIL_STUB_ARCHITECTURE)
 
 # AGDPF-WSI dual-path model (Phase 9, D-05): plain constants so the API process can validate
 # a dual-path contract without importing torch (the model lives in ``wsi_ai.models.dual_path``).
@@ -227,6 +228,8 @@ class CheckpointContract:
             errors.extend(self._validate_dual_path())
         if self.architecture == CONTEXT_MIL_ARCHITECTURE:
             errors.extend(self._validate_context_mil())
+        if self.architecture == CONTEXT_MIL_STUB_ARCHITECTURE:
+            errors.extend(self._validate_context_mil_stub())
         return errors
 
     def _validate_context_mil(self) -> list[str]:
@@ -396,6 +399,21 @@ class CheckpointContract:
                         f"model_config.ca_reduction {reduction} must divide align_dim * branches "
                         f"{align * len(roles)}."
                     )
+        return errors
+
+    def _validate_context_mil_stub(self) -> list[str]:
+        """Rules that only exist for ``context_mil_stub`` (19-S2b stub of ADR-74).
+
+        Reads dicts only, never raises, never imports torch. The stub keeps
+        checkpoint format 1.1 (single encoder): only the mixer selection is
+        validated here, nothing else changes for abmil/dual_path.
+        """
+        errors: list[str] = []
+        cfg = self.model_config
+        if cfg.get("mixer") != "mamba":
+            errors.append(f"model_config.mixer {cfg.get('mixer')!r} not in ['mamba'].")
+        if not isinstance(cfg.get("mixer_config"), dict):
+            errors.append("model_config.mixer_config must be a mapping.")
         return errors
 
     def summary(self) -> dict[str, Any]:
