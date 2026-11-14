@@ -1,0 +1,21 @@
+{
+  "id": "honolulu0630/wsi-k20b-mamba-cv",
+  "title": "wsi-k20b-mamba-cv",
+  "code_file": "k20b_mamba_cv.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "honolulu0630/wsi-code",
+    "honolulu0630/wsi-cohort-meta"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "honolulu0630/wsi-k04-extract"
+  ],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}
