@@ -159,11 +159,28 @@ def _headline(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {k: m.get(k) for k in ("n_samples", "accuracy", "macro_f1", "macro_auroc")}
 
 
+def architecture_requires_coords(architecture: str) -> bool:
+    """True iff the registered model class of ``architecture`` declares ``requires_coords`` (19-S1 D3).
+
+    v1 ABMIL and dual-path declare nothing, so their datasets stay coordinate-free and byte-identical; a context
+    model (Phase 20) gets grid cells in every training and evaluation dataset of the seam.
+    """
+    from wsi_ai.models import factory
+
+    entry = factory.ARCHITECTURES.get(architecture)
+    if entry is None:
+        return False
+    module_name, _, attribute = entry[0].partition(":")
+    import importlib
+
+    return bool(getattr(getattr(importlib.import_module(module_name), attribute), "requires_coords", False))
+
+
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
-    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
-    metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags), device, ctx.task.class_names)
+    with_coords = architecture_requires_coords(ctx.architecture)
+    metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags, with_coords=with_coords), device, ctx.task.class_names)
     return metrics, preds
 
 
@@ -302,9 +319,11 @@ def run_training(
     if overrides:
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
-    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
-    train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed)
-    val_ds = FeatureBagDataset(bags["val"])
+    # coords only for a model that declares requires_coords (19-S1 D3); v1 ABMIL/dual-path stay coordinate-free.
+    with_coords = architecture_requires_coords(ctx.architecture)
+    train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed,
+                                 with_coords=with_coords)
+    val_ds = FeatureBagDataset(bags["val"], with_coords=with_coords)
     log(
         f"Training {ctx.architecture} on {len(train_ds)} slides (val {len(val_ds)}), "
         f"embedding_dim={embedding_dim}, classes={task.class_names}"
