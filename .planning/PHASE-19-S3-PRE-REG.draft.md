@@ -108,8 +108,8 @@ candidate plus V4 as the reference in a single access**; results are descriptive
   1.2, `tests/test_context_mil_contract.py`) — TV3's 19-S2b.
 - The P1 / P1-cls baseline runs (pilot lr → CV 5×3 → analyze → refit → calibration) — TV3's 19-05, after
   the 19-04 K-04 extraction, 19-S2b and this signed pre-registration.
-- The 19-S1 contract decisions D1–D12 — signed by Hung 2026-11-12 in
-  `.planning/PHASE-19-S1-CONTRACT.draft.md`, awaiting TV3.
+- The 19-S1 contract decisions D1–D12 — accepted as ADR-74 in
+  `docs/DECISIONS.md`; signed by Hung 2026-11-12 and thành viên 3 2026-11-15.
 
 ---
 

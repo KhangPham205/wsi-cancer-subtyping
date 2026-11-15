@@ -21,7 +21,7 @@
 | Q5 | Repo private thuộc TV2 → code lên Kaggle bằng **git bundle** làm dataset private, không có credential nào trên Kaggle (§6.2) | 2026-11-03 |
 | Q6 | Hung có tài khoản Kaggle đã xác minh số điện thoại | 2026-11-03 |
 
-**Số ADR (sửa 2026-11-09):** ADR-63..73 đã được Phase 17–18 dùng, nên Phase 19–20 giữ chỗ **ADR-74..78**, đánh số theo thứ tự sẽ viết vì `test_adr_numbers_unique_and_contiguous` không cho phép khoảng trống: ADR-74 contract (19-S1) · ADR-75 pre-registration, sau đó thêm kết quả Phase 20 (19-S3, 20C-04) · ADR-76 encoder bệnh học, giấy phép, Kaggle, quyền riêng tư (19-06) · ADR-77 TransMIL · ADR-78 MambaMIL (20C-04). Chủ sở hữu từng số được ghi trong `ADR_OWNERS` của `src/backend/tests/test_docs_consistency.py`.
+**Số ADR:** ADR-63..73 đã được Phase 17–18 dùng. ADR-74 (contract 19-S1) đã được chấp nhận trong `docs/DECISIONS.md` ngày 2026-11-15; Phase 19–20 còn giữ chỗ **ADR-75..78**, đánh số theo thứ tự sẽ viết vì `test_adr_numbers_unique_and_contiguous` không cho phép khoảng trống: ADR-75 pre-registration, sau đó thêm kết quả Phase 20 (19-S3, 20C-04) · ADR-76 encoder bệnh học, giấy phép, Kaggle, quyền riêng tư (19-06) · ADR-77 TransMIL · ADR-78 MambaMIL (20C-04). Chủ sở hữu từng số được ghi trong `ADR_OWNERS` của `src/backend/tests/test_docs_consistency.py`.
 
 **Các đề xuất chờ hai người ký ở 19-S3** (mặc định nếu không ai phản đối):
 - TransMIL đặt patch theo tọa độ thật làm biến thể chính T1, lưới vuông gốc làm `T1-orig`.
@@ -449,7 +449,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 - [ ] Tạo hoặc xác minh tài khoản Kaggle, gửi username cho Hung để được share dataset.
 - [ ] Clone repo, dựng venv, chạy suite `src/ai`.
 - [ ] Đọc `src/ai/wsi_ai/models/abmil.py`, `dual_path.py`, `training/trainer.py`, `experiments/run_ablation.py` (đầu file).
-- [ ] Viết nháp 19-S1 (contract) để hai người ký cuối tuần 1. — Hung đã soạn bản nháp `.planning/PHASE-19-S1-CONTRACT.draft.md` (2026-11-10); TV3 đọc, trả lời Q1–Q7 và ký.
+- [x] 19-S1 (contract ADR-74) — Hung và TV3 đã ký; ADR-74 được chấp nhận trong `docs/DECISIONS.md` ngày 2026-11-15. Bằng chứng D10 vẫn là gate riêng.
 - [ ] (Tùy chọn) xin quyền UNI bằng email tổ chức của mình.
 
 ---

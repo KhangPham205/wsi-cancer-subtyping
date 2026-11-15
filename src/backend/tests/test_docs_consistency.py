@@ -491,7 +491,6 @@ _ADR_MENTION = re.compile(r"\bADR-(\d+)\b")
 
 #: ADR numbers whose absence points at the plan that was supposed to land them (a gap fails naming it).
 ADR_OWNERS = {25: "Phase 14, plan 14-03"} | {number: "Phase 17, plan 17-04 (dev-only closure)" for number in range(65, 71)} | {
-    74: "Phase 19, plan 19-S1 (context_mil contract)",
     75: "Phase 19, plan 19-S3 (pre-registration)",
     76: "Phase 19, plan 19-06 (pathology encoder, Kaggle)",
     77: "Phase 20, plan 20C-04 (TransMIL)",

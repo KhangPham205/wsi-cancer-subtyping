@@ -7,8 +7,7 @@
 
 **Canonical inputs (read these, they win over this summary on detail):**
 - `.planning/PHASES-19-20-PLAN.vi.md` — the working plan (§0 decisions, §3 pipeline, §4.3 task table, §5 fairness rules, §6 Kaggle operations, §9 git/ownership). It wins over `PHASES-19-20.vi.md` and `PHASES-19-20-SPLIT.vi.md`.
-- `.planning/PHASE-19-S1-CONTRACT.draft.md` — ADR-74 draft, decisions D1–D12, Q1–Q7. Signed by HungPham-VNU 2026-11-12; awaiting thành viên 3.
-- `docs/DECISIONS.md` ADR-40, ADR-41, ADR-57, ADR-72 (release freeze D-03/D-04); the 74–78 reservation note.
+- `docs/DECISIONS.md` — ADR-40, ADR-41, ADR-57, ADR-72 (release freeze D-03/D-04), and accepted ADR-74 (the signed D1–D12/Q1–Q7 contract); ADR-75..78 remain reserved.
 - `experiments/kaggle/README.md` and the three notebooks K-01, K-02a, K-03a (and their generators in `~/.cache/wsi-gen/make_*.py`).
 
 <domain>
@@ -25,7 +24,7 @@
 <user_decisions_2026_11_12>
 ## Decisions (verbatim user input where quoted)
 
-- "i agree, and dont wait for them to response, just process" (2026-11-12) — HungPham-VNU signs the 19-S1 draft with the defaults for Q1–Q7 and proceeds with his own track without waiting for thành viên 3's signature or thành viên 2's reply. **Consequence:** Hung's 19-S2a and 19-03 code are built against the draft D1–D12; if TV3's review changes a decision, the affected plan is revised. ADR-74 is **not** moved into `docs/DECISIONS.md` and nothing is merged into `dev` until TV3 signs. TV3's signature is never filled in by an agent.
+- "i agree, and dont wait for them to response, just process" (2026-11-12) — HungPham-VNU signed the 19-S1 draft with the defaults for Q1–Q7 and proceeded with his own track before TV3's review. **Update 2026-11-15:** TV3 reviewed and signed D1–D12/Q1–Q7 with explicit user approval; ADR-74 is now accepted in `docs/DECISIONS.md`. The D10 equivalence evidence and release checks remain separate gates and are not recorded as complete here. A TV3 signature may only be recorded after that user's explicit approval.
 - Standing instruction (2026-10-22): "Every phase need my sign: use HungPham-VNU with auto approval" — sign-offs and installs auto-approved as HungPham-VNU; never facts, live results, clinician or Vietnamese medical review.
 - GSD mode: plan → execute only (no plan-checker, no verifier), executors run sequentially on the main tree, all tests in the foreground.
 - Q1–Q7 of the contract: defaults (keyword-only `coords`; checkpoint **1.2** — the plan's "1.3" is wrong, the code is at 1.1; `attention [N]` = predicted-class map; T1-orig exempt from permutation/exactness tests; `max_full_bag` 32 768; `attention.h5` 1.2 with `class_attention`, no `INFERENCE_PIPELINE_VERSION` bump; D10(a) equivalence evidence base-vs-PR on the same feature caches of 3 dev slides on Kaggle).
@@ -55,9 +54,9 @@
 
 | Task | Owner | State 2026-11-12 |
 |---|---|---|
-| 19-S1 contract | both sign | Hung signed; awaiting TV3 |
+| 19-S1 contract | both sign | Both signed 2026-11-15; ADR-74 accepted in `docs/DECISIONS.md` |
 | 19-03 `phikon_v2` encoder spec | Hung | to plan |
-| 19-04 / K-04 Kaggle extraction notebook + real run | Hung | notebook to plan; **real run blocked** on TV2's dev-only `summary_v1.json` (K-02b) |
+| 19-04 / K-04 Kaggle extraction notebook + real run | Hung | notebook authored; dev-only `summary_v1.json` stub recorded 2026-11-13 to unblock K-04; real Kaggle extraction result not verified here |
 | 19-S2a coordinate plumbing + D9 + D10 evidence | Hung (PR; TV3 review, TV2 reviews trainer/predictor) | to plan; Kaggle equivalence run blocked on slides (same blocker) |
 | 19-S2b `ContextMIL`, head, registry, checkpoint 1.2, contract suite | TV3 | TV3 |
 | 19-05 P1 / P1-cls baselines | TV3 | after 19-04, 19-S2b, 19-S3 |

@@ -18,7 +18,7 @@ Short index. Read the analog before writing the new code.
 | K-04 notebook | `~/.cache/wsi-gen/make_k02a.py` (generator idiom) + `k02a_phikon.ipynb`/`kernel-metadata.json` + `k01_env.ipynb` (bundle clone, WSI_* layout, `tests`-shadow workaround, handoff shas) | cells, metadata, scans; never add `src/ai/tests/__init__.py` |
 | D10(a) notebook | `~/.cache/wsi-gen/make_k03a.py` + `experiments/verify_inference.py` + `inference/attention_probes.py::attention_for_bag` | measurement idiom; 1e-6 tolerances; two-sha evidence JSON |
 | ADR-76 draft | `docs/DECISIONS.md` ADR-41/42 (style) + plan §4.1 G0-06 (exact licence/sha block) | header + promotion rule; exact pins, never retyped |
-| 19-S3 draft | plan §5 (rules) + §8 (held-out) + `.planning/PHASE-19-S1-CONTRACT.draft.md` (header/signatures) | rules verbatim in intent; TV3 line stays empty |
+| 19-S3 draft | plan §5 (rules) + §8 (held-out) + `docs/DECISIONS.md` ADR-74 (accepted ADR format/signature pattern) | rules verbatim in intent; 19-S3 signature remains pending |
 
 ## Frozen-file map (verify with `DEFAULT_FROZEN_PATTERNS` before editing)
 
