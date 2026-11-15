@@ -249,6 +249,8 @@ Mixer hai chiều (d = 256, d_state 16, d_conv 4, expand 2; quét xuôi + quét 
 
 **Quyết định đề xuất (Hung):** MambaMIL (20B) dùng **kernel CUDA `mamba_ssm`** build cho sm_75 trên Kaggle; `mambapy` chỉ là phương án dự phòng và cách chạy test trên máy local không có `nvcc` (cần một test so khớp hai đường trên bag nhỏ trong bộ test contract). Để không phải build lại 12 phút mỗi phiên, nên lưu wheel đã build (`pip wheel`) thành dataset private `wsi-wheels-t4` (mã nguồn Apache-2.0 / BSD-3). Mixer chạy full-bag tới 28 345 patch không cần chia chunk.
 
+**K-03b (TV3, 2026-11-15):** Đã chuẩn bị notebook `experiments/kaggle/k03b_nystrom/k03b_nystrom.ipynb` để đo Nyström attention trên bag tổng hợp 28 345 token, 1/2 lớp, fp32/fp16, forward+backward và suy luận; package 0.0.14 được pin bằng SHA-256. Chưa có run Kaggle T4 hay số đo VRAM/thời gian; K-03b chỉ đóng khi `k03b_results.json` từ phiên thật được kiểm tra và ghi kết quả vào đây.
+
 ### 4.3 Phase 19: phần nền chung (tuần 2–3)
 
 | ID | Việc | Người | Xong khi |

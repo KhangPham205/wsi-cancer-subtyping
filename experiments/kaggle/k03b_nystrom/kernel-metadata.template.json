@@ -1,0 +1,16 @@
+{
+  "id": "YOUR_KAGGLE_USERNAME/wsi-k03b-nystrom",
+  "title": "wsi-k03b-nystrom",
+  "code_file": "k03b_nystrom.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}
