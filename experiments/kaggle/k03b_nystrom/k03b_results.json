@@ -1,0 +1,208 @@
+{
+  "schema": "k03b-nystrom-spike/1",
+  "task": "K-03b",
+  "synthetic": true,
+  "bag_size_source": "Phase 7 development manifests, counts only",
+  "input": {
+    "batch": 1,
+    "tokens": 28345,
+    "dim": 256
+  },
+  "configuration": {
+    "heads": 8,
+    "dim_head": 32,
+    "landmarks": 256,
+    "pinv_iterations": 6,
+    "attention_value_residual": true,
+    "residual_conv_kernel": 33,
+    "depths": [
+      1,
+      2
+    ],
+    "warmup": 1,
+    "repeats": 3,
+    "precisions": [
+      "fp32",
+      "fp16_autocast"
+    ]
+  },
+  "host": {
+    "python": "3.13.16",
+    "torch": "2.11.0+cu130",
+    "torch_cuda": "13.0",
+    "gpu": "Tesla T4",
+    "capability": [
+      7,
+      5
+    ],
+    "gpu_total_mib": 14912,
+    "kaggle_image": "gcr.io/kaggle-gpu-images/python@sha256:de153e6d303881930c51286216393d56f56b26458d0661350305a1e8144eea01"
+  },
+  "package": {
+    "name": "nystrom-attention",
+    "version": "0.0.14",
+    "wheel_sha256": "d7e33a7d963e235dd7b862c4a1463bb049554487e4313851e832a0185d73094b",
+    "einops": "0.8.2"
+  },
+  "bench": [
+    {
+      "depth": 1,
+      "precision": "fp32",
+      "mode": "forward_backward",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 263176,
+      "gpu_seconds_median": 0.14027,
+      "wall_seconds_median": 0.14037,
+      "gpu_seconds_samples": [
+        0.14027,
+        0.14074,
+        0.14007
+      ],
+      "baseline_allocated_mib": 19.3,
+      "peak_allocated_mib": 1564.4,
+      "incremental_peak_mib": 1545.1,
+      "peak_reserved_mib": 1942.0
+    },
+    {
+      "depth": 1,
+      "precision": "fp32",
+      "mode": "inference",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 263176,
+      "gpu_seconds_median": 0.04032,
+      "wall_seconds_median": 0.04037,
+      "gpu_seconds_samples": [
+        0.04032,
+        0.04187,
+        0.0402
+      ],
+      "baseline_allocated_mib": 18.3,
+      "peak_allocated_mib": 1330.2,
+      "incremental_peak_mib": 1311.9,
+      "peak_reserved_mib": 1412.0
+    },
+    {
+      "depth": 1,
+      "precision": "fp16_autocast",
+      "mode": "forward_backward",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 263176,
+      "gpu_seconds_median": 0.07465,
+      "wall_seconds_median": 0.07472,
+      "gpu_seconds_samples": [
+        0.07456,
+        0.07478,
+        0.07465
+      ],
+      "baseline_allocated_mib": 19.3,
+      "peak_allocated_mib": 1398.1,
+      "incremental_peak_mib": 1378.9,
+      "peak_reserved_mib": 1962.0
+    },
+    {
+      "depth": 1,
+      "precision": "fp16_autocast",
+      "mode": "inference",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 263176,
+      "gpu_seconds_median": 0.02233,
+      "wall_seconds_median": 0.02237,
+      "gpu_seconds_samples": [
+        0.0212,
+        0.02233,
+        0.02288
+      ],
+      "baseline_allocated_mib": 18.3,
+      "peak_allocated_mib": 1038.7,
+      "incremental_peak_mib": 1020.4,
+      "peak_reserved_mib": 1256.0
+    },
+    {
+      "depth": 2,
+      "precision": "fp32",
+      "mode": "forward_backward",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 526352,
+      "gpu_seconds_median": 0.2795,
+      "wall_seconds_median": 0.27956,
+      "gpu_seconds_samples": [
+        0.2795,
+        0.28259,
+        0.27482
+      ],
+      "baseline_allocated_mib": 21.3,
+      "peak_allocated_mib": 2489.5,
+      "incremental_peak_mib": 2468.3,
+      "peak_reserved_mib": 2860.0
+    },
+    {
+      "depth": 2,
+      "precision": "fp32",
+      "mode": "inference",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 526352,
+      "gpu_seconds_median": 0.07913,
+      "wall_seconds_median": 0.07919,
+      "gpu_seconds_samples": [
+        0.08262,
+        0.07898,
+        0.07913
+      ],
+      "baseline_allocated_mib": 19.3,
+      "peak_allocated_mib": 1358.9,
+      "incremental_peak_mib": 1339.6,
+      "peak_reserved_mib": 1636.0
+    },
+    {
+      "depth": 2,
+      "precision": "fp16_autocast",
+      "mode": "forward_backward",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 526352,
+      "gpu_seconds_median": 0.14908,
+      "wall_seconds_median": 0.14916,
+      "gpu_seconds_samples": [
+        0.14908,
+        0.14931,
+        0.14902
+      ],
+      "baseline_allocated_mib": 21.3,
+      "peak_allocated_mib": 2336.5,
+      "incremental_peak_mib": 2315.3,
+      "peak_reserved_mib": 2900.0
+    },
+    {
+      "depth": 2,
+      "precision": "fp16_autocast",
+      "mode": "inference",
+      "tokens": 28345,
+      "status": "ok",
+      "parameters": 526352,
+      "gpu_seconds_median": 0.0463,
+      "wall_seconds_median": 0.04635,
+      "gpu_seconds_samples": [
+        0.04616,
+        0.04664,
+        0.0463
+      ],
+      "baseline_allocated_mib": 19.3,
+      "peak_allocated_mib": 1067.4,
+      "incremental_peak_mib": 1048.2,
+      "peak_reserved_mib": 1258.0
+    }
+  ],
+  "complete": true,
+  "created_utc": "2026-11-15T14:14:44Z",
+  "limitations": [
+    "Synthetic tokens; no slide or label data.",
+    "Attention block only; excludes projection, PPEG, class head, optimizer and data loading.",
+    "Single T4 device 0; not a two-GPU scaling measurement."
+  ]
+}
