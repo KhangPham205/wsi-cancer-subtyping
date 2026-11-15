@@ -52,7 +52,6 @@ from wsi_ai.inference.results import (
     inference_dir,
 )
 from wsi_ai.models.checkpoint import (
-    CHECKPOINT_FORMAT_VERSION,
     CHECKPOINT_JSON,
     PROVENANCE_SYNTHETIC,
     WEIGHTS_FILE,
@@ -245,7 +244,7 @@ def _build_contract(
         weights_file=WEIGHTS_FILE,
         weights_sha256=weights_sha256,
         created_at=SYNTHETIC_CREATED_AT,
-        format_version=CHECKPOINT_FORMAT_VERSION,
+        format_version="1.1",  # The synthetic V0 fixture preserves its released checkpoint shape.
         calibration=(
             {
                 "method": "temperature",

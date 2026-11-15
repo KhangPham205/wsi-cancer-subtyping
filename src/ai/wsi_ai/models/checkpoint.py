@@ -37,13 +37,14 @@ from typing import Any
 
 from wsi_ai.tasks.task_config import validate_label_mapping
 
-CHECKPOINT_FORMAT_VERSION = "1.1"
-SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1")
+CHECKPOINT_FORMAT_VERSION = "1.2"
+SUPPORTED_FORMAT_VERSIONS = ("1.0", "1.1", "1.2")
 CHECKPOINT_JSON = "checkpoint.json"
 WEIGHTS_FILE = "model_weights.pt"
 MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
-SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE)
+CONTEXT_MIL_ARCHITECTURE = "context_mil"
+SUPPORTED_ARCHITECTURES = ("abmil", DUAL_PATH_ARCHITECTURE, CONTEXT_MIL_ARCHITECTURE)
 
 # AGDPF-WSI dual-path model (Phase 9, D-05): plain constants so the API process can validate
 # a dual-path contract without importing torch (the model lives in ``wsi_ai.models.dual_path``).
@@ -63,6 +64,10 @@ MAX_CALIBRATION_TEMPERATURE = 1000.0
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Keys that exist only in format 1.1 and are never written to (or accepted in) a 1.0 file.
 _V11_ONLY_KEYS = ("encoders", "feature_composition", "calibration")
+_V12_ONLY_KEYS = ("requires_coords", "coord_unit", "ordering", "supports_exact_contribution", "permutation_invariant")
+# Torch-free mirror of the 19-S2b identity mixer's runtime contract (ADR-74 D3).
+IDENTITY_MIXER_CONTRACT = (False, "grid", "identity", True, True)
+LEGACY_MIL_CONTRACT = (False, True, True)  # requires_coords, exact contribution, permutation invariant
 
 PROVENANCE_TRAINED = "trained_on_labeled_data"
 PROVENANCE_SYNTHETIC = "synthetic_test_fixture"
@@ -100,16 +105,25 @@ class CheckpointContract:
     weights_file: str = WEIGHTS_FILE
     weights_sha256: str | None = None
     created_at: str | None = None
-    format_version: str = CHECKPOINT_FORMAT_VERSION
+    format_version: str | None = None
     notes: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
     # -- format 1.1 --------------------------------------------------------------
     encoders: list[dict[str, Any]] | None = None
     feature_composition: str | None = None
     calibration: dict[str, Any] | None = None
+    # -- format 1.2 --------------------------------------------------------------
+    requires_coords: bool | None = None
+    coord_unit: str | None = None
+    ordering: str | None = None
+    supports_exact_contribution: bool | None = None
+    permutation_invariant: bool | None = None
 
     def __post_init__(self) -> None:
         """Normalise the 1.1 fields. Tolerant by design: malformed input is reported by validate()."""
+        if self.format_version is None:
+            # Existing ABMIL/dual-path construction remains 1.1. A new context model uses 1.2.
+            self.format_version = CHECKPOINT_FORMAT_VERSION if self.architecture == CONTEXT_MIL_ARCHITECTURE else "1.1"
         if self.encoders is None and isinstance(self.encoder, dict):
             self.encoders = [{
                 "role": DEFAULT_ENCODER_ROLE,
@@ -117,7 +131,7 @@ class CheckpointContract:
                 "embedding_dim": self.embedding_dim,
                 "license": _encoder_license(self.encoder.get("encoder_id")),
             }]
-        if self.format_version == "1.1" and self.feature_composition is None:
+        if self.format_version in ("1.1", "1.2") and self.feature_composition is None:
             self.feature_composition = FEATURE_COMPOSITION
 
     # -- convenience -----------------------------------------------------------
@@ -141,6 +155,9 @@ class CheckpointContract:
         data = asdict(self)
         if self.format_version == "1.0":
             for key in _V11_ONLY_KEYS:
+                data.pop(key, None)
+        if self.format_version in ("1.0", "1.1"):
+            for key in _V12_ONLY_KEYS:
                 data.pop(key, None)
         return data
 
@@ -204,10 +221,41 @@ class CheckpointContract:
         for key in PATCH_SIGNATURE_FIELDS:
             if key not in self.patch_extraction:
                 errors.append(f"patch_extraction.{key} is missing.")
-        if self.format_version == "1.1":
+        if self.format_version in ("1.1", "1.2"):
             errors.extend(self._validate_v11())
         if self.architecture == DUAL_PATH_ARCHITECTURE:
             errors.extend(self._validate_dual_path())
+        if self.architecture == CONTEXT_MIL_ARCHITECTURE:
+            errors.extend(self._validate_context_mil())
+        return errors
+
+    def _validate_context_mil(self) -> list[str]:
+        """Validate the new architecture without importing torch or mixer modules."""
+        errors: list[str] = []
+        if self.format_version != "1.2":
+            errors.append("architecture 'context_mil' requires checkpoint format_version '1.2'.")
+        cfg = self.model_config
+        mixer = cfg.get("mixer")
+        if mixer not in ("identity", "transmil", "mamba"):
+            errors.append("model_config.mixer must be identity, transmil or mamba.")
+        if not isinstance(cfg.get("mixer_config"), dict):
+            errors.append("model_config.mixer_config must be a mapping.")
+        if not isinstance(cfg.get("max_full_bag"), int) or isinstance(cfg.get("max_full_bag"), bool) or cfg["max_full_bag"] < 1:
+            errors.append("model_config.max_full_bag must be a positive integer.")
+        for key in ("requires_coords", "supports_exact_contribution", "permutation_invariant"):
+            if not isinstance(getattr(self, key), bool):
+                errors.append(f"{key} must be a boolean in format 1.2.")
+        if self.coord_unit != "grid":
+            errors.append("coord_unit must be 'grid' in format 1.2.")
+        if not isinstance(self.ordering, str) or not self.ordering:
+            errors.append("ordering must be a non-empty string in format 1.2.")
+        if mixer == "identity":
+            actual = (self.requires_coords, self.coord_unit, self.ordering,
+                      self.supports_exact_contribution, self.permutation_invariant)
+            if actual != IDENTITY_MIXER_CONTRACT:
+                errors.append("Identity mixer checkpoint flags do not match its runtime contract.")
+            if cfg.get("mixer_config") != {}:
+                errors.append("Identity mixer model_config.mixer_config must be empty.")
         return errors
 
     def _validate_v11(self) -> list[str]:

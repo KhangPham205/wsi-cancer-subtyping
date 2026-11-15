@@ -68,11 +68,16 @@ class ABMILOutput:
     # Encoder-specific per-patch statistics (e.g. dual-path ``channel_gate_mean`` [N, B]); only filled
     # when ``return_instance_stats`` and the instance encoder reports any.
     instance_stats: dict[str, torch.Tensor] = field(default_factory=dict)
+    # ContextMIL adds per-class maps; legacy models leave this unset.
+    class_attention: torch.Tensor | None = None  # [N, C]
 
 
 class ABMIL(nn.Module):
     architecture = "abmil"
     supports_class_contribution = True
+    requires_coords = False
+    supports_exact_contribution = True
+    permutation_invariant = True
 
     def __init__(self, config: ABMILConfig) -> None:
         super().__init__()
