@@ -448,7 +448,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
 - [x] Đọc LICENSE.pdf của Phikon-v2 (ghi chú G0-06 ở §4.1, 2026-11-09); [ ] (tùy chọn) xin quyền UNI bằng email VNU.
 
 **TV3**
-- [ ] Tạo hoặc xác minh tài khoản Kaggle, gửi username cho Hung để được share dataset.
+- [x] Quyền truy cập dataset private `wsi-code`: TV3 xác nhận mở được ngày 2026-11-15. Quyền vào các dataset private khác và version bundle mới vẫn cần kiểm riêng trước khi chạy notebook tương ứng.
 - [ ] Clone repo, dựng venv, chạy suite `src/ai`.
 - [ ] Đọc `src/ai/wsi_ai/models/abmil.py`, `dual_path.py`, `training/trainer.py`, `experiments/run_ablation.py` (đầu file).
 - [x] 19-S1 (contract ADR-74) — Hung và TV3 đã ký; ADR-74 được chấp nhận trong `docs/DECISIONS.md` ngày 2026-11-15. Bằng chứng D10 vẫn là gate riêng.
