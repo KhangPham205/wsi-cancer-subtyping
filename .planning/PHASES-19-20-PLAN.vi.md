@@ -198,7 +198,7 @@ Ký hiệu: **G0** = điều kiện tiên quyết, **K** = Kaggle, **19-/20-** =
 | K-03a | Spike `mamba_ssm` / `causal-conv1d` trên T4 (sm_75) với torch của image; nếu không cài được thì chạy scan thuần PyTorch trên bag lớn nhất | Hung | Biết dùng kernel nào, VRAM và thời gian trên bag lớn nhất |
 | K-03b | Spike Nyström attention (thư viện `nystrom-attention` hoặc tự viết) trên bag lớn nhất | TV3 | VRAM và thời gian trên bag lớn nhất |
 | K-04 | **Notebook trích đặc trưng có resume** (luồng ở §3.2), dùng `prepare_features.py --encoder-id phikon_v2 --partition dev --extractions-in … --split-file …`; cuối cùng chạy `--verify-only` | Hung | 120/120, `--verify-only` exit 0 (N/N) |
-| K-05 | **Notebook CV mẫu** chung cho mọi mô hình: chỉ đổi config; `run_ablation.py --preflight` → `--stage cv --resume <RUN>`; mỗi phiên lưu output; ghi `commit_sha`, image, `gpu_name`, sha256 dataset cache vào run manifest; thử chạy 2 đơn vị fold song song trên 2 GPU (nếu runner không hỗ trợ thì chạy 1 GPU) | TV3 | Một run synthetic chạy hết qua 2 phiên liên tiếp nhờ `--resume` |
+| K-05 | **Notebook CV mẫu** chung cho các mô hình mới: đổi config đã đăng ký; `run_cv.py --preflight` → `--repeats 0 --folds 0` → `--resume <RUN>`; mỗi phiên lưu output; ghi `commit_sha`, image, `gpu_name`, sha256 dataset cache vào run manifest. `run_ablation.py` chỉ nhận V0–V6 của Phase 9; `run_cv.py` chạy fold tuần tự dưới một GPU lease nên dùng 1 GPU | TV3 | Một run synthetic chạy hết qua 2 phiên liên tiếp nhờ `--resume` (notebook đã chuẩn bị; chờ chạy hai phiên Kaggle) |
 | K-06 | **Kế hoạch quota** (bảng giờ mỗi tuần cho từng người, lập từ số đo K-02 và K-03) | Hung + TV3 | Bảng quota nằm trong file này (§7) |
 
 #### K-01 — Kết quả (Hung, 2026-11-09, notebook `experiments/kaggle/k01_env/k01_env.ipynb`, version 4 của `honolulu0630/wsi-k01-env`)
@@ -304,10 +304,10 @@ Mixer hai chiều (d = 256, d_state 16, d_conv 4, expand 2; quét xuôi + quét 
 | Bag | Suy luận dùng cả bag. Nếu train phải lấy mẫu con vì VRAM thì mọi mô hình dùng cùng một chính sách, cùng N |
 | Tham số | Mixer ≤ 1.0 M, tổng ≤ 1.5 M; báo cáo số thực tế |
 | Kiến trúc | Cố định trước, không tune (xem 20A-01, 20B-02); dropout 0.25 |
-| Tune | Chỉ tune lr trên {1e-4, 5e-4}, pilot ở repeat 0, nếu chênh < 0.005 AUC thì chọn lr thấp hơn (giống amendment v2 của Phase 7) |
+| Tune | Chỉ tune lr trên {1e-4, 5e-4}, pilot ở repeat 0, nếu độ chênh tuyệt đối ≤ 0.005 AUC thì chọn lr thấp hơn (đúng biên bao gồm của `select_learning_rate` Phase 7); đề xuất dùng một lr chung chọn từ P1-cls, chờ cả hai ký 19-S3 |
 | Train | Cùng optimizer; CV dùng early stopping như Phase 7/9; refit dùng E = lower median best-epoch (protocol v3, ADR-38) |
 | So sánh chính | (1) P1 vs V4 · (2) T1 vs P1-cls · (3) M1 vs P1-cls · (4) T1 vs M1; hiệu chỉnh Holm trên 4 phép |
-| Chọn ứng viên | Thắng P1-cls với CI hiệu số (sau Holm) không chứa 0; nếu cả T1 và M1 cùng thắng thì chọn AUC cao hơn, chênh < 0.005 thì chọn mô hình rẻ hơn (giây/slide); nếu không ai thắng thì ứng viên là P1 (nếu P1 thắng V4), còn không thì giữ V4 |
+| Chọn ứng viên | Thắng P1-cls khi hiệu số dương, p đã hiệu chỉnh Holm < 0.05 **và** CI hiệu chỉnh 95 % nằm hoàn toàn trên 0; nếu cả T1 và M1 cùng thắng thì chọn AUC cao hơn, chênh < 0.005 thì chọn mô hình rẻ hơn (giây/slide); nếu không ai thắng thì ứng viên là P1 chỉ khi P1 thắng V4 theo cùng luật, còn không thì giữ V4 |
 | Wording | Không có con số "kỳ vọng"; CI chứa 0 thì viết "no detectable difference at this sample size" |
 
 ---
