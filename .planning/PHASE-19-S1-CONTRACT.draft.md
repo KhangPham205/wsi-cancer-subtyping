@@ -1,8 +1,7 @@
 # 19-S1 — Bản nháp contract chung `context_mil` (ADR-74)
 
-> **Trạng thái:** Hung đã ký 2026-11-12; **chờ TV3 ký**. Bản nháp để **Hung và TV3 cùng ký** (plan `.planning/PHASES-19-20-PLAN.vi.md` §4.3, 19-S1). Chưa phải quyết định.
-> Khi cả hai ký, phần "ADR-74" bên dưới được chép nguyên văn vào `docs/DECISIONS.md` (trạng thái đổi thành *Accepted*), số 74 được bỏ
-> khỏi `ADR_OWNERS` trong `src/backend/tests/test_docs_consistency.py`, và bản nháp này được xoá.
+> **Trạng thái:** Hung đã ký 2026-11-12; TV3 đã ký 2026-11-15. Hai người đồng ý D1–D12 và Q1–Q7 theo các mặc định trong bản nháp. ADR-74 vẫn *Proposed* trong bản nháp này cho tới khi được chuyển vào `docs/DECISIONS.md`.
+> **Bước tiếp theo sau khi ký:** chép nguyên văn phần "ADR-74" vào `docs/DECISIONS.md` với trạng thái *Accepted*, bỏ số 74 khỏi `ADR_OWNERS` trong `src/backend/tests/test_docs_consistency.py`, rồi xoá bản nháp này.
 > **Soạn:** Hung (AI-assisted), 2026-11-10, từ code tại `phase19-shared` @ `4d2e50f` và kết quả K-01, K-02a, K-03a.
 >
 > **Cách ký:** mỗi người đọc các quyết định D1–D12, trả lời 7 câu hỏi mở ở cuối (đồng ý mặc định hoặc ghi ý khác), rồi điền tên và
@@ -116,17 +115,17 @@ ADR-72.
 
 | # | Câu hỏi | Mặc định | Hung | TV3 |
 |---|---|---|---|---|
-| Q1 | `coords` là keyword-only (khác plan, giữ tương thích lời gọi theo vị trí)? | **Có** | Đồng ý (mặc định) | |
-| Q2 | Checkpoint mới là 1.2 (plan ghi 1.3, nhưng code hiện ở 1.1)? | **1.2** | Đồng ý (mặc định) | |
-| Q3 | Trường `attention [N]` = attention của lớp được dự đoán (UI không phải sửa)? | **Có** | Đồng ý (mặc định) | |
-| Q4 | `T1-orig` được miễn test hoán vị và test đóng góp chính xác, map ghi là xấp xỉ? | **Có** | Đồng ý (mặc định) | |
-| Q5 | `max_full_bag` mặc định 32 768, xem lại sau K-03b (TransMIL)? | **32 768** | Đồng ý (mặc định) | |
-| Q6 | `attention.h5` 1.2 thêm `class_attention`, **không** bump `INFERENCE_PIPELINE_VERSION`? | **Có** | Đồng ý (mặc định) | |
-| Q7 | Bằng chứng tương đương D10(a): so commit gốc với commit PR trên cùng cache đặc trưng của 3 slide dev, chạy trên Kaggle? | **Có** | Đồng ý (mặc định) | |
+| Q1 | `coords` là keyword-only (khác plan, giữ tương thích lời gọi theo vị trí)? | **Có** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q2 | Checkpoint mới là 1.2 (plan ghi 1.3, nhưng code hiện ở 1.1)? | **1.2** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q3 | Trường `attention [N]` = attention của lớp được dự đoán (UI không phải sửa)? | **Có** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q4 | `T1-orig` được miễn test hoán vị và test đóng góp chính xác, map ghi là xấp xỉ? | **Có** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q5 | `max_full_bag` mặc định 32 768, xem lại sau K-03b (TransMIL)? | **32 768** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q6 | `attention.h5` 1.2 thêm `class_attention`, **không** bump `INFERENCE_PIPELINE_VERSION`? | **Có** | Đồng ý (mặc định) | Đồng ý (mặc định) |
+| Q7 | Bằng chứng tương đương D10(a): so commit gốc với commit PR trên cùng cache đặc trưng của 3 slide dev, chạy trên Kaggle? | **Có** | Đồng ý (mặc định) | Đồng ý (mặc định) |
 
 ## Ký
 
 | Người | Đồng ý với D1–D12 và câu trả lời ở trên | Ngày |
 |---|---|---|
 | HungPham-VNU | Đồng ý D1–D12 và Q1–Q7 theo mặc định ("i agree", auto-approved per standing instruction) | 2026-11-12 |
-| thành viên 3 | | |
+| thành viên 3 | Đồng ý D1–D12 và Q1–Q7 theo mặc định | 2026-11-15 |

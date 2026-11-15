@@ -50,7 +50,7 @@ Các ô "phụ" chỉ chạy nếu còn quota, và chỉ mang tính mô tả.
 **Sản phẩm cuối:**
 - Encoder spec mới, cache đặc trưng PFM cho phần train/val.
 - Kiến trúc `context_mil` với 3 mixer: `identity`, `transmil`, `mamba`.
-- Checkpoint contract 1.3.
+- Checkpoint contract 1.2 (đã thống nhất trong 19-S1; V0–V5 hiện hữu giữ format 1.1).
 - Bảng so sánh chung.
 - Heatmap theo lớp trên UI.
 - Báo cáo `docs/phase19-report.md` và `docs/phase20-report.md`.
@@ -255,9 +255,9 @@ Mixer hai chiều (d = 256, d_state 16, d_conv 4, expand 2; quét xuôi + quét 
 |---|---|---|---|
 | 19-03 | `EncoderSpec` cho `phikon_v2` (và `uni_v1`): 224 px, mean/std theo model card, 1024-d, `pretraining_domain="pathology"`, `license_id`, sha256, cổng `--accept-license`; với UNI thêm test bảo đảm trọng số không bao giờ được copy ra ngoài thư mục encoder | Hung | Test I+S xanh; tải được trên Kaggle |
 | 19-04 | **Chạy K-04 thật** cho 120 slide dev | Hung | Dataset `wsi-feat-phikon2-dev` có version cuối + `--verify-only` N/N + sha256 |
-| **19-S1** | **Contract (ADR-74):** `forward(bag, coords=None, …)`; `ABMILOutput.attention` có thể `[N]` hoặc `[N,C]`, thêm cờ `supports_exact_contribution`; checkpoint **1.3** (`requires_coords`, `coord_unit="grid"`, `ordering`); quy tắc đổi tọa độ (level-0 px → ô lưới theo patch size và MPP); chia chunk: mixer có ngữ cảnh chạy full-bag tới `N_max` đo ở K-03, quá thì lỗi rõ ràng; tương thích ngược: V0/V4 không nhận coords và kết quả không đổi; UI: trường `attention` cũ = map của lớp được dự đoán | **Cả hai ký** | ADR được merge vào `phase19-shared` |
+| **19-S1** | **Contract (ADR-74):** `forward(bag, instance_chunk_size=None, *, coords=None, …)`; `ABMILOutput.attention [N]` là map lớp dự đoán, `class_attention [N,C]` là map theo lớp, có cờ `supports_exact_contribution`; checkpoint **1.2** (`requires_coords`, `coord_unit="grid"`, `ordering`); tọa độ level-0 đổi thành ô lưới nguyên theo stride trong patch manifest; mixer ngữ cảnh chạy full-bag tới `max_full_bag` (mặc định 32 768), quá thì lỗi rõ ràng; ABMIL/V0/V4 nhận và bỏ qua `coords`, output giữ nguyên | **Cả hai ký** | ADR được merge vào `phase19-shared` |
 | 19-S2a | **Truyền coords** qua `training/bag_dataset.py`, `trainer.train_mil` / `evaluate_bags` (hiện gọi `model(bag)` ở dòng 237/335), `inference/predictor.py`, `batch_predict.py`, `pipeline.py`; **kiểm tra hồi quy**: V0/V4 load được, kết quả không đổi; trên Kaggle chạy lại V4 trên 2 slide của G0-02 (cần trích ConvNeXtV2/Swin cho đúng 2 slide đó) và so với kết quả TV2 | Hung (PR, TV2 review) | Test xanh + tương đương 2/2 slide |
-| 19-S2b | `models/context_mil.py`: phần chiếu chung, `ClassSpecificGatedAttention`, registry mixer, mixer `identity`; đăng ký **một** kiến trúc `context_mil` trong `factory.py` + `SUPPORTED_ARCHITECTURES`; **bộ test contract chung** `tests/test_context_mil_contract.py`, chạy với mọi mixer có trong registry: (1) tổng contribution bằng logit, sai số < 1e-5; (2) shuffle input + coords cho cùng output; (3) chạy deterministic với seed; (4) API không import torch; (5) save/load checkpoint 1.3; (6) báo số tham số; fixture tổng hợp có tọa độ | TV3 | Test xanh với `identity` |
+| 19-S2b | `models/context_mil.py`: phần chiếu chung, `ClassSpecificGatedAttention`, registry mixer, mixer `identity`; đăng ký **một** kiến trúc `context_mil` trong `factory.py` + `SUPPORTED_ARCHITECTURES`; **bộ test contract chung** `tests/test_context_mil_contract.py`, chạy với mọi mixer có trong registry: (1) tổng contribution bằng logit, sai số < 1e-5; (2) shuffle input + coords cho cùng output; (3) chạy deterministic với seed; (4) API không import torch; (5) save/load checkpoint 1.2; (6) báo số tham số; fixture tổng hợp có tọa độ | TV3 | Test xanh với `identity` |
 | 19-05 | Baseline: **P1** = ABMIL(Phikon-v2), **P1-cls** = `context_mil`+`identity`, (**P2** nếu có UNI): pilot lr → CV 5×3 → analyze → refit → calibration | TV3 | Kết quả fold + so cặp với V4 (dùng kết quả Phase 9 từ G0-02) |
 | **19-S3** | **Pre-registration (ADR-75, phần luật):** các luật ở §5; các biến thể T1, `T1-orig`, M1 và ablation của M; 4 so sánh chính + Holm; luật chọn ứng viên; điều kiện held-out §8. Thêm P1/P1-cls/P2 vì "P1 vs V4" nằm trong 4 so sánh chính. **Commit trước pilot/CV có nhãn đầu tiên của mọi biến thể mới (P, T, M)**; sửa 2026-11-04, bản trước chỉ chặn T/M | **Cả hai ký** | Commit nằm trên `dev`, có tên cả hai |
 | 19-06 | `docs/phase19-report.md` + ADR-76 (PFM, giấy phép, Kaggle là hạ tầng ngoài, quyền riêng tư) + cập nhật ARCHITECTURE/TODO/AGENTS (số test) | Hung (ADR-76), TV3 (báo cáo) | Merge vào `dev` |
@@ -431,7 +431,7 @@ Nếu không mở, model card ghi held-out "chưa đánh giá".
   - Hung: `models/hilbert.py`, `models/mixers/mamba.py`, notebook trích.
   - File chung (`context_mil.py`, `factory.py`, `checkpoint.py`, `trainer.py`, `bag_dataset.py`, `predictor.py`, `batch_predict.py`) chỉ sửa qua PR có **người kia review**. Phần trainer/predictor thêm TV2 review.
 - Sau 19-S2b không ai phải sửa `factory.py` nữa, vì mixer đăng ký qua registry mixer.
-- ADR: 63 (PFM + Kaggle + giấy phép + quyền riêng tư), 64 (contract `context_mil` / checkpoint 1.3), 65 (TransMIL), 66 (MambaMIL), 67 (luật pre-registration + kết quả). Kiểm tra `origin/dev` trước khi dùng số.
+- ADR: 74 (contract `context_mil` / checkpoint 1.2), 75 (pre-registration và kết quả), 76 (PFM + Kaggle + giấy phép + quyền riêng tư), 77 (TransMIL), 78 (MambaMIL). Dãy này được giữ chỗ sau ADR-73; kiểm tra `origin/dev` trước khi dùng số.
 - Commit message theo kiểu repo đang dùng (`feat(19): …`, `test(20): …`, `docs(19): …`).
 - Mọi run chính thức phải dùng một commit đã push lên `dev` hoặc branch phase, và bundle của đúng commit đó.
 
