@@ -10,7 +10,8 @@
   "machine_shape": "NvidiaTeslaT4",
   "dataset_sources": [
     "honolulu0630/wsi-code",
-    "honolulu0630/wsi-cohort-meta"
+    "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-wheels-t4"
   ],
   "competition_sources": [],
   "kernel_sources": [

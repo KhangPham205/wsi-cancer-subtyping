@@ -9,7 +9,8 @@
   "enable_internet": "true",
   "machine_shape": "NvidiaTeslaT4",
   "dataset_sources": [
-    "honolulu0630/wsi-code-20b"
+    "honolulu0630/wsi-code-20b",
+    "honolulu0630/wsi-wheels-t4"
   ],
   "competition_sources": [],
   "kernel_sources": [],
