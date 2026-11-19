@@ -1,0 +1,18 @@
+{
+  "id": "honolulu0630/wsi-k20b-probe",
+  "title": "wsi-k20b-probe",
+  "code_file": "k20b_probe.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "honolulu0630/wsi-code-20b"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}

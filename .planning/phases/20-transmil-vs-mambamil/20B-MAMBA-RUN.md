@@ -13,6 +13,7 @@
 | The shared `context_mil` base (19-S2b, TV3) does not exist: how to proceed? | "Mamba only, minimal stub" |
 | 19-S3 is not signed by TV3: what does "train" mean now? | "Full CV now, as a deviation" |
 | The dev-only labels CSV (120 rows) cannot satisfy the 150-row pins: how to unblock? | "Re-pin with a dev-subset proof (Recommended)" |
+| (2026-11-19) The shared `context_mil` base now exists: keep the stub or switch? | "switch the runner to the shared context_mil base with mixer mamba, then launch the memory probe run" |
 
 ## Deviations (each must be named wherever a number from this track is quoted)
 
@@ -26,9 +27,10 @@
    parents; P3 120 dev rows, 0 held-out rows, the same slides and extraction ids everywhere; **P4 `make_cv_split` on the
    120-row table recomputes all 15 fold units and the refit block of the frozen split exactly.** No frozen file is
    edited (ADR-72). The TV2 README itself says the sha checks must be relaxed for a re-run.
-3. **Stub base.** `wsi_ai.models.context_mil_stub` (projection → mixer → class-specific gated attention head, ADR-74
-   D5/D6/D7) stands in for TV3's 19-S2b `context_mil`; it must be reconciled with (or replaced by) that base before any
-   20C comparison, and P1-cls must use the same head for "M1 vs P1-cls" to be fair.
+3. **Mamba adapter on the shared base (was: stub base).** Since 2026-11-19 the runner trains TV3's shared `context_mil`
+   (19-S2b, ADR-74) with the registered `mamba` mixer (`ContextMambaMixer`: `d_model` = `hidden_dim`, unknown
+   `mixer_config` keys refused). The adapter passes TV3's contract test (`test_context_mil_contract.py`) but is not yet
+   reviewed by TV3; `context_mil_stub` is no longer used by the runner and can be deleted after that review.
 4. **Own CV runner.** `experiments/run_context_cv.py` replaces `run_ablation.py` (whose preflight needs the 150-row pins,
    the V0 reference run and the pre-registration chain), but trains every unit through the same seam
    `wsi_ai.training.runner.run_cv_unit` with the same recipe (`train_paper_defaults.yaml`), folds and unit seeds.
@@ -63,4 +65,5 @@ weights (the acceptance record is `LICENSE_ACCEPTED.json`).
 
 ## Runs
 
-(filled in as runs complete)
+- **K-20B probe (resource-only, 2026-11-19):** `wsi-k20b-probe`, cells 1-4 of K-20B on synthetic tensors: `mamba-ssm` wheels,
+  kernel parity, the 19-S3 review item-2 N ladder and full-bag inference. Memory/time only; result below when it completes.

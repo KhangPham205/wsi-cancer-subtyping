@@ -159,13 +159,20 @@ def _headline(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {k: m.get(k) for k in ("n_samples", "accuracy", "macro_f1", "macro_auroc")}
 
 
-def architecture_requires_coords(architecture: str) -> bool:
-    """True iff the registered model class of ``architecture`` declares ``requires_coords`` (19-S1 D3).
+def architecture_requires_coords(architecture: str, model_config: Mapping[str, Any] | None = None) -> bool:
+    """True iff the model of ``architecture`` needs grid coordinates (19-S1 D3).
 
-    v1 ABMIL and dual-path declare nothing, so their datasets stay coordinate-free and byte-identical; a context
-    model (Phase 20) gets grid cells in every training and evaluation dataset of the seam.
+    v1 ABMIL and dual-path declare nothing, so their datasets stay coordinate-free and byte-identical. The shared
+    ``context_mil`` base (ADR-74) takes the flag from its mixer (``model_config["mixer"]``, default ``identity``):
+    ``mamba`` needs grid cells, ``identity`` does not. Any other context model declares ``requires_coords`` on its class.
     """
     from wsi_ai.models import factory
+    from wsi_ai.models.checkpoint import CONTEXT_MIL_ARCHITECTURE
+
+    if architecture == CONTEXT_MIL_ARCHITECTURE:
+        from wsi_ai.models.mixers import mixer_class
+
+        return bool(mixer_class(str((model_config or {}).get("mixer", "identity"))).requires_coords)
 
     entry = factory.ARCHITECTURES.get(architecture)
     if entry is None:
@@ -176,10 +183,24 @@ def architecture_requires_coords(architecture: str) -> bool:
     return bool(getattr(getattr(importlib.import_module(module_name), attribute), "requires_coords", False))
 
 
+def _context_contract_flags(architecture: str, model) -> dict[str, Any]:
+    """The format-1.2 runtime-contract fields of a ``context_mil`` checkpoint, read from the trained model (ADR-74 D3).
+
+    Empty for every other architecture, so ABMIL/dual-path/stub contracts are unchanged (format 1.1).
+    """
+    from wsi_ai.models.checkpoint import CONTEXT_MIL_ARCHITECTURE
+
+    if architecture != CONTEXT_MIL_ARCHITECTURE:
+        return {}
+    return {"requires_coords": bool(model.requires_coords), "coord_unit": "grid", "ordering": str(model.ordering),
+            "supports_exact_contribution": bool(model.supports_exact_contribution),
+            "permutation_invariant": bool(model.permutation_invariant)}
+
+
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
-    with_coords = architecture_requires_coords(ctx.architecture)
+    with_coords = architecture_requires_coords(ctx.architecture, ctx.model_overrides)
     metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags, with_coords=with_coords), device, ctx.task.class_names)
     return metrics, preds
 
@@ -320,7 +341,7 @@ def run_training(
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
     # coords only for a model that declares requires_coords (19-S1 D3); v1 ABMIL/dual-path stay coordinate-free.
-    with_coords = architecture_requires_coords(ctx.architecture)
+    with_coords = architecture_requires_coords(ctx.architecture, model_config)
     train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed,
                                  with_coords=with_coords)
     val_ds = FeatureBagDataset(bags["val"], with_coords=with_coords)
@@ -385,6 +406,7 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
+        **_context_contract_flags(ctx.architecture, result.model),
     )
     errors = contract.validate()
     if errors:

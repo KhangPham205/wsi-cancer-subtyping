@@ -9,7 +9,8 @@ proof (``wsi_ai.datasets.dev_subset``). Everything that decides a number is the 
 recipe, early stopping on the inner validation set, inverse-frequency class weights, the 8192-instance training
 subsample), the frozen folds and unit seeds of ``cv_split_v1.json`` (the handoff copy, proven by P4) and
 ``wsi_ai.evaluation.cv_analysis.summarize_cv`` for the corrected 95 % CI. Only the model differs:
-``context_mil_stub`` with the Hilbert-ordered Mamba mixer (a stub of the 19-S2b base, also a deviation).
+the shared ``context_mil`` base (19-S2b, ADR-74) with the Hilbert-ordered ``mamba`` mixer (``ContextMambaMixer``);
+the earlier ``context_mil_stub`` is no longer used here (switched 2026-11-19, user decision).
 
 Commands (all paths absolute; JSON on stdout; counts, statuses and sha256 only, never an identifier):
 
@@ -45,7 +46,9 @@ VARIANTS: dict[str, dict[str, Any]] = {  # 19-S3 draft R2: M1, M1-uni, M1-pe (ar
     "M1-uni": {"direction": "uni", "positional_encoding": False},
     "M1-pe": {"direction": "bi", "positional_encoding": True, "pe_bands": 8},
 }
-MODEL_COMMON = {"hidden_dim": 256, "attention_dim": 128, "dropout": 0.25}  # 19-S3 draft R1: dropout 0.25
+MODEL_COMMON = {"hidden_dim": 256, "attention_dim": 128, "dropout": 0.25,  # 19-S3 draft R1: dropout 0.25
+                "max_full_bag": 32768}  # ADR-74 D7 default; the largest dev bag has ~28k patches
+ARCHITECTURE = "context_mil"  # the shared 19-S2b base (ADR-74) with the registered "mamba" mixer
 LR_GRID = (1e-4, 5e-4)
 LR_TIE = 0.005
 EXIT_OK, EXIT_CONFIG, EXIT_INTEGRITY = 0, 2, 3
@@ -187,20 +190,21 @@ def _context(inputs: dict[str, Any], args: argparse.Namespace):
     training, _ = merge_training_config(defaults, {"training": {"learning_rate": args.lr, "device": args.device}})
     mixer_config = {**VARIANTS[args.variant], "scan_backend": args.scan_backend}
     model_overrides = {**MODEL_COMMON, "mixer": "mamba", "mixer_config": mixer_config}
-    run_cfg = {"schema": RUN_SCHEMA, "variant": args.variant, "learning_rate": args.lr, "architecture": "context_mil_stub",
+    run_cfg = {"schema": RUN_SCHEMA, "variant": args.variant, "learning_rate": args.lr, "architecture": ARCHITECTURE,
                "model": model_overrides, "training": training, "encoder_id": args.encoder_id,
                "split_sha256": inputs["split_sha256"], "dev_subset_proof": inputs["proof"]["derived"],
                "extraction_map_sha256": inputs["extraction_map_sha256"],
                "deviations": ["19-S3 pre-registration not signed by both people before this labelled CV (user 2026-11-14)",
                               "dev-subset re-pin of the TV2 dev-only handoff instead of the frozen 150-slide pins",
-                              "context_mil_stub stands in for the 19-S2b shared base (not yet written)"]}
+                              "the Mamba mixer joins the shared context_mil base through the ContextMambaMixer adapter "
+                              "(mixer_config d_model = hidden_dim), not yet reviewed by TV3"]}
     config_sha = hashlib.sha256(json.dumps(run_cfg, sort_keys=True).encode()).hexdigest()
     from wsi_ai.tasks.splits import test_set_sha256
 
     ctx = CVContext(
         task=inputs["task"], dataset=inputs["dataset"], processed_dir=args.processed_dir,
         selectors=(FeatureSelector(encoder_id=args.encoder_id),), training_config=TrainingConfig(**training),
-        architecture="context_mil_stub", model_overrides=MappingProxyType(model_overrides),
+        architecture=ARCHITECTURE, model_overrides=MappingProxyType(model_overrides),
         extraction_ids=MappingProxyType(inputs["extraction_ids"]), encoder_roles=("primary",),
         cfg=MappingProxyType({
             "variant": args.variant, "config_sha256": config_sha,
@@ -286,12 +290,13 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     unit_reports = [{"repeat": r["unit"]["repeat"], "fold": r["unit"]["fold"], "best_epoch": r["best_epoch"],
                      "stopped_early": r["stopped_early"], "epoch_seconds": r["epoch_seconds"]} for r in reports]
     summary = summarize_cv(oof, class_names=inputs["task"].class_names, ratio=ratio,
-                           label=f"{args.variant} context_mil_stub+mamba on phikon_v2 (dev-only CV, deviation)",
+                           label=f"{args.variant} context_mil+mamba on phikon_v2 (dev-only CV, deviation)",
                            variant=args.variant, unit_reports=unit_reports)
     summary["n_units_completed"] = len(reports)
     summary["n_units_expected"] = len(folds)
     summary["honesty"] = ("CV model-selection estimate on the 120 development slides; protocol deviation "
-                          "(19-S3 unsigned, dev-subset re-pin, stub base); no held-out slide was used")
+                          "(19-S3 unsigned, dev-subset re-pin, Mamba adapter on the shared base not yet reviewed by TV3); "
+                          "no held-out slide was used")
     out = vdir / "summary.json"
     out.write_text(json.dumps(summary, indent=1, sort_keys=True, default=str) + "\n")
     auc = (summary.get("metrics") or {}).get("roc_auc") or {}
