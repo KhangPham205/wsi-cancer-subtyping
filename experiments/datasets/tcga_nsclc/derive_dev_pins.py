@@ -60,12 +60,14 @@ def _map(args: argparse.Namespace) -> int:
         slide_ids = [ln.strip() for ln in args.slide_ids.read_text(encoding="utf-8").splitlines() if ln.strip()]
     try:
         record = build_extraction_map(pins_dir=args.pins_dir, pinned_processed=args.pinned_processed_dir,
-                                      new_processed=args.processed_dir, slide_ids=slide_ids)
+                                      new_processed=args.processed_dir, slide_ids=slide_ids,
+                                      grid_deviations=args.grid_deviations)
     except DevSubsetError as exc:
         _emit({"ok": False, "error": "grid_not_equivalent", "message": str(exc)})
         return EXIT_INTEGRITY
     _emit({"ok": True, "n_slides": record["n_slides"], "complete": record["complete"],
-           "rehosted_registry_sha256": record["rehosted_registry_sha256"]})
+           "rehosted_registry_sha256": record["rehosted_registry_sha256"],
+           "grid_deviations": [d["slide_id"] for d in record["grid_deviations"]]})
     return EXIT_OK
 
 
@@ -131,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--pinned-processed-dir", type=Path, required=True, help="the handoff <slide>/<ext>/patch_manifest.json tree")
     m.add_argument("--processed-dir", type=Path, required=True, help="the recomputed tree (one ext_* per slide)")
     m.add_argument("--slide-ids", type=Path, default=None, help="optional file of slide ids (smoke runs)")
+    m.add_argument("--grid-deviations", type=Path, default=None,
+                   help="the recorded per-slide count deviations (k04_grid_deviations_v1.json); none accepted without it")
     v = sub.add_parser("verify-features", help="N/N coverage of the feature caches against the dev-pinned registry")
     v.add_argument("--pins-dir", type=Path, required=True, help="the --out-dir of derive")
     v.add_argument("--processed-dir", type=Path, required=True)

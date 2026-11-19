@@ -277,6 +277,47 @@ def grid_equivalence_problems(pinned: Mapping[str, Any], new: Mapping[str, Any])
     return problems
 
 
+GRID_COUNT_FIELDS = ("patch_count", "accepted_count", "rejected_count")
+GRID_DEVIATIONS_SCHEMA = "k04-grid-deviations/1.0"
+
+
+def load_grid_deviations(path: str | Path | None) -> dict[str, dict[str, Any]]:
+    """The recorded per-slide grid deviations (``k04_grid_deviations_v1.json``), keyed by ``slide_id``; ``{}`` for None.
+
+    Each entry keeps the record's ``max_abs_count_delta``. A malformed record fails (R1): a tolerance is never implied.
+    """
+    if path is None:
+        return {}
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    limit = data.get("max_abs_count_delta")
+    if data.get("schema") != GRID_DEVIATIONS_SCHEMA or not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        _fail("R1", "the grid-deviation record is not a valid k04-grid-deviations/1.0 file")
+    out: dict[str, dict[str, Any]] = {}
+    for row in data.get("slides") or []:
+        if not all(isinstance(row.get(k), dict) and set(row[k]) == set(GRID_COUNT_FIELDS) for k in ("pinned", "recomputed")):
+            _fail("R1", "a grid-deviation entry must give pinned and recomputed values for exactly the count fields")
+        out[str(row["slide_id"])] = {**row, "max_abs_count_delta": limit}
+    return out
+
+
+def accepted_grid_deviation(slide_id: str, pinned: Mapping[str, Any], new: Mapping[str, Any], problems: list[str],
+                            deviations: Mapping[str, Mapping[str, Any]]) -> bool:
+    """True iff the only differences are a recorded count deviation of this slide (user decision 2026-11-20).
+
+    Narrow by design: the slide must be listed, only :data:`GRID_COUNT_FIELDS` may differ, the pinned and recomputed
+    counts must be exactly the recorded ones and every difference must be within ``max_abs_count_delta``.
+    """
+    entry = deviations.get(slide_id)
+    if entry is None or not problems or not set(problems) <= set(GRID_COUNT_FIELDS):
+        return False
+    for field in GRID_COUNT_FIELDS:
+        if pinned.get(field) != entry["pinned"][field] or new.get(field) != entry["recomputed"][field]:
+            return False
+        if abs(int(new[field]) - int(pinned[field])) > entry["max_abs_count_delta"]:
+            return False
+    return True
+
+
 def _single_manifest(processed: Path, slide_id: str) -> tuple[str, dict[str, Any]]:
     dirs = sorted(p for p in (processed / slide_id).glob("ext_*") if (p / "patch_manifest.json").is_file())
     if len(dirs) != 1:
@@ -285,13 +326,18 @@ def _single_manifest(processed: Path, slide_id: str) -> tuple[str, dict[str, Any
 
 
 def build_extraction_map(*, pins_dir: str | Path, pinned_processed: str | Path, new_processed: str | Path,
-                         slide_ids: list[str] | None = None) -> dict[str, Any]:
+                         slide_ids: list[str] | None = None,
+                         grid_deviations: str | Path | None = None) -> dict[str, Any]:
     """Prove every recomputed grid equals its pinned Phase 7 grid (R1) and write the old -> new extraction-id map.
 
     Writes ``extraction_map_v1.json`` and the re-hosted registry ``cohort_extractions_dev_rehosted_v1.json`` (+ sidecar,
     the dev registry with each row's ``extraction_id`` replaced) into ``pins_dir``. ``slide_ids`` restricts the map
-    (a smoke run); by default every registry slide must be present.
+    (a smoke run); by default every registry slide must be present. ``grid_deviations`` is the recorded deviation file
+    (:func:`load_grid_deviations`): a listed slide whose only differences are its exact recorded counts passes, its
+    re-hosted row carries the recomputed ``patch_count`` and the map names it under ``grid_deviations``.
     """
+    deviations = load_grid_deviations(grid_deviations)
+    accepted: list[dict[str, Any]] = []
     pins_dir, pinned_processed, new_processed = Path(pins_dir), Path(pinned_processed), Path(new_processed)
     reg_path = pins_dir / DEV_REGISTRY_NAME
     reg = json.loads(reg_path.read_text(encoding="utf-8"))
@@ -305,6 +351,11 @@ def build_extraction_map(*, pins_dir: str | Path, pinned_processed: str | Path, 
         pinned = json.loads((pinned_processed / sid / pinned_ext / "patch_manifest.json").read_text(encoding="utf-8"))
         new_ext, new = _single_manifest(new_processed, sid)
         problems = grid_equivalence_problems(pinned, new)
+        if accepted_grid_deviation(sid, pinned, new, problems, deviations):
+            accepted.append({"slide_id": sid, "fields": problems,
+                             "pinned": {k: pinned.get(k) for k in GRID_COUNT_FIELDS},
+                             "recomputed": {k: new.get(k) for k in GRID_COUNT_FIELDS}})
+            problems = []
         if pinned.get("patch_count") != rows[sid]["patch_count"]:
             problems.append("registry.patch_count")
         mismatched += bool(problems)
@@ -315,7 +366,9 @@ def build_extraction_map(*, pins_dir: str | Path, pinned_processed: str | Path, 
         _fail("R1", f"{mismatched} recomputed grid(s) differ from the pinned grid in {fields}")
     rehosted = copy.deepcopy(reg)
     new_ids = {e["slide_id"]: e["extraction_id"] for e in entries}
-    rehosted["slides"] = [dict(r, extraction_id=new_ids[r["slide_id"]]) for r in reg["slides"] if r["slide_id"] in new_ids]
+    new_counts = {e["slide_id"]: e["patch_count"] for e in entries}   # equal to the pinned count except a recorded deviation
+    rehosted["slides"] = [dict(r, extraction_id=new_ids[r["slide_id"]], patch_count=new_counts[r["slide_id"]])
+                          for r in reg["slides"] if r["slide_id"] in new_ids]
     rehosted["dev_subset"] = dict(reg.get("dev_subset") or {}, rehosted_from_sha256=sha256_file(reg_path),
                                   note="extraction ids recomputed on another host; grids proven equal (R1)")
     privacy.assert_public_payload_clean(json.loads(json.dumps(rehosted)))
@@ -327,6 +380,8 @@ def build_extraction_map(*, pins_dir: str | Path, pinned_processed: str | Path, 
     record = {"schema": EXTRACTION_MAP_SCHEMA, "dev_registry_sha256": sha256_file(reg_path),
               "rehosted_registry_sha256": reg_sha, "n_slides": len(entries), "complete": slide_ids is None,
               "grid_fields_compared": list(GRID_FIELDS) + ["slide_version.size"],
+              "grid_deviations": accepted,
+              "grid_deviations_sha256": sha256_file(Path(grid_deviations)) if grid_deviations is not None else None,
               "slides": [{k: e[k] for k in ("slide_id", "pinned_extraction_id", "extraction_id", "patch_count")}
                          for e in entries]}
     privacy.assert_public_payload_clean(json.loads(json.dumps(record)))

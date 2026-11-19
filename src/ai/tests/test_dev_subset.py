@@ -527,3 +527,93 @@ def test_build_extraction_map_refuses_a_different_grid(tmp_path: Path) -> None:
     with pytest.raises(DevSubsetError, match="R1: 1 recomputed grid"):
         build_extraction_map(pins_dir=pins, pinned_processed=pinned_root, new_processed=new_root)
     assert not (pins / "extraction_map_v1.json").exists()
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# recorded grid deviations (user decision 2026-11-20: one borderline patch on one slide, +/-1, recorded, nothing else)
+# --------------------------------------------------------------------------------------------------------------------
+def _deviation_file(tmp_path: Path, slide_id: str, pinned: int, recomputed: int, *, limit: int = 1) -> Path:
+    import json as _json
+
+    p = tmp_path / "k04_grid_deviations_v1.json"
+    p.write_text(_json.dumps({
+        "schema": "k04-grid-deviations/1.0", "max_abs_count_delta": limit,
+        "slides": [{"slide_id": slide_id,
+                    "pinned": {"patch_count": pinned, "accepted_count": pinned, "rejected_count": 20 - pinned},
+                    "recomputed": {"patch_count": recomputed, "accepted_count": recomputed,
+                                   "rejected_count": 20 - recomputed}}]}))
+    return p
+
+
+def _flip_one_patch(new_root: Path, slide_id: str, count: int) -> None:
+    import json as _json
+
+    (path,) = list((new_root / slide_id).glob("ext_*/patch_manifest.json"))
+    m = _json.loads(path.read_text())
+    m.update(patch_count=count, accepted_count=count, rejected_count=20 - count)
+    path.write_text(_json.dumps(m))
+
+
+def test_recorded_deviation_is_accepted_and_the_rehosted_row_carries_the_new_count(tmp_path: Path) -> None:
+    import json as _json
+
+    from wsi_ai.datasets.dev_subset import build_extraction_map
+
+    pins, pinned_root, new_root, slides = _write_rehost_tree(tmp_path)
+    _flip_one_patch(new_root, slides[1], 9)
+    dev = _deviation_file(tmp_path, slides[1], 10, 9)
+    record = build_extraction_map(pins_dir=pins, pinned_processed=pinned_root, new_processed=new_root,
+                                  grid_deviations=dev)
+    assert [d["slide_id"] for d in record["grid_deviations"]] == [slides[1]]
+    assert record["grid_deviations"][0]["fields"] == ["patch_count", "accepted_count", "rejected_count"]
+    assert record["grid_deviations_sha256"] is not None
+    reg = _json.loads((pins / "cohort_extractions_dev_rehosted_v1.json").read_text())
+    assert [r["patch_count"] for r in reg["slides"]] == [10, 9, 10]
+
+
+def test_deviation_needs_the_record(tmp_path: Path) -> None:
+    from wsi_ai.datasets.dev_subset import DevSubsetError, build_extraction_map
+
+    pins, pinned_root, new_root, slides = _write_rehost_tree(tmp_path)
+    _flip_one_patch(new_root, slides[1], 9)
+    with pytest.raises(DevSubsetError, match="R1: 1 recomputed grid"):
+        build_extraction_map(pins_dir=pins, pinned_processed=pinned_root, new_processed=new_root)
+
+
+@pytest.mark.parametrize("case", ["other_slide", "other_counts", "geometry_too", "delta_2"])
+def test_deviation_is_narrow(tmp_path: Path, case: str) -> None:
+    import json as _json
+
+    from wsi_ai.datasets.dev_subset import DevSubsetError, build_extraction_map
+
+    pins, pinned_root, new_root, slides = _write_rehost_tree(tmp_path)
+    _flip_one_patch(new_root, slides[1], 8 if case == "delta_2" else 9)
+    if case == "geometry_too":
+        (path,) = list((new_root / slides[1]).glob("ext_*/patch_manifest.json"))
+        m = _json.loads(path.read_text()); m["stride"] = {"x": 506, "y": 507}; path.write_text(_json.dumps(m))
+    dev = {
+        "other_slide": _deviation_file(tmp_path, slides[0], 10, 9),
+        "other_counts": _deviation_file(tmp_path, slides[1], 10, 11),
+        "geometry_too": _deviation_file(tmp_path, slides[1], 10, 9),
+        "delta_2": _deviation_file(tmp_path, slides[1], 10, 8),   # recorded, but beyond max_abs_count_delta 1
+    }[case]
+    with pytest.raises(DevSubsetError, match="R1: 1 recomputed grid"):
+        build_extraction_map(pins_dir=pins, pinned_processed=pinned_root, new_processed=new_root, grid_deviations=dev)
+
+
+def test_malformed_deviation_record_fails(tmp_path: Path) -> None:
+    from wsi_ai.datasets.dev_subset import DevSubsetError, load_grid_deviations
+
+    bad = _deviation_file(tmp_path, "slide_0000000000000001", 10, 9, limit=0)
+    with pytest.raises(DevSubsetError, match="R1"):
+        load_grid_deviations(bad)
+    assert load_grid_deviations(None) == {}
+
+
+def test_committed_k04_deviation_record_is_the_single_recorded_slide() -> None:
+    from wsi_ai.datasets.dev_subset import load_grid_deviations
+
+    rec = load_grid_deviations(REPO / "experiments" / "datasets" / "tcga_nsclc" / "k04_grid_deviations_v1.json")
+    assert list(rec) == ["slide_e85cdfdb20aa1bf1"]
+    assert rec["slide_e85cdfdb20aa1bf1"]["pinned"]["patch_count"] == 2555
+    assert rec["slide_e85cdfdb20aa1bf1"]["recomputed"]["patch_count"] == 2554
