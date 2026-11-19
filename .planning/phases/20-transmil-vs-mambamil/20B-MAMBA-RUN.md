@@ -65,5 +65,22 @@ weights (the acceptance record is `LICENSE_ACCEPTED.json`).
 
 ## Runs
 
-- **K-20B probe (resource-only, 2026-11-19):** `wsi-k20b-probe`, cells 1-4 of K-20B on synthetic tensors: `mamba-ssm` wheels,
-  kernel parity, the 19-S3 review item-2 N ladder and full-bag inference. Memory/time only; result below when it completes.
+- **K-20B probe (resource-only, 2026-11-19): `wsi-k20b-probe` v3 COMPLETE**, bundle `d026fa9`, Tesla T4 (14.56 GiB), synthetic
+  tensors only (no feature, label or slide). v1 built the sm_75 wheels (causal-conv1d 370 s, mamba-ssm 380 s; re-hosted as the
+  private dataset `wsi-wheels-t4`) and stopped on a pytest-output check; v2 stopped on an in-process `import wsi_ai`; both fixed
+  (`81c46a8`, `d026fa9`). v3: saved wheels installed, contract tests and kernel-vs-reference parity passed (atol 2e-3), every
+  Mamba case ran on the CUDA scan. Results file: `k20b/k20b_probe_results.json` of v3.
+
+  One train step (forward, backward, AdamW), peak reserved GiB (19-S3 review item 2; T1 absent, TV3's):
+
+  | N | P1 | P1-cls | M1 | M1-uni | M1-pe |
+  |---|---|---|---|---|---|
+  | 8192 | 0.137 | 0.137 | 0.455 | 0.303 | 0.459 |
+  | 4096 | 0.086 | 0.082 | 0.268 | 0.188 | 0.271 |
+  | 2048 | 0.047 | 0.047 | 0.162 | 0.113 | 0.162 |
+
+  First N with no OOM and >= 2 GiB free for every model present: **8192** (the current recipe value), with >= 14.1 GiB free.
+  This is a measurement for the 19-S3 decision, not an adopted N; T1 still has to be measured.
+  Full-bag inference at 28,345 patches (eval mode): P1 0.221 GiB / 0.009 s, P1-cls 0.221 / 0.011, M1 0.730 / 0.068,
+  M1-uni 0.674 / 0.043, M1-pe 0.758 / 0.069. (The first M1 train step took 6.0 s: one-time CUDA warm-up; later steps
+  0.02-0.04 s. Timings are single steps, not the R4 seconds/slide method, which is still to be pinned.)
