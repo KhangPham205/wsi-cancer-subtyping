@@ -9,14 +9,13 @@
   "enable_internet": "true",
   "machine_shape": "NvidiaTeslaT4",
   "dataset_sources": [
-    "honolulu0630/wsi-code",
+    "honolulu0630/wsi-code-20b",
     "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-feat-phikon2-dev",
     "honolulu0630/wsi-wheels-t4"
   ],
   "competition_sources": [],
-  "kernel_sources": [
-    "honolulu0630/wsi-k04-extract"
-  ],
+  "kernel_sources": [],
   "model_sources": [],
   "docker_image_pinning_type": "original"
 }
