@@ -162,8 +162,10 @@ def _headline(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
-    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
-    metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags), device, ctx.task.class_names)
+    metrics, preds, _ = evaluate_bags(
+        model, FeatureBagDataset(bags, with_coords=bool(getattr(model, "requires_coords", False))),
+        device, ctx.task.class_names,
+    )
     return metrics, preds
 
 
@@ -302,9 +304,18 @@ def run_training(
     if overrides:
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
-    # with_coords defaults to False (v1 ABMIL/dual-path ignore coords; 19-S2b wires requires_coords).
-    train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed)
-    val_ds = FeatureBagDataset(bags["val"])
+    with_coords = False
+    if ctx.architecture == "context_mil":
+        from wsi_ai.models.context_mil import ContextMILConfig
+        from wsi_ai.models.mixers import mixer_class
+
+        model_config = ContextMILConfig.from_dict(model_config).to_dict()
+        with_coords = bool(mixer_class(model_config["mixer"]).requires_coords)
+    train_ds = FeatureBagDataset(
+        bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed,
+        with_coords=with_coords,
+    )
+    val_ds = FeatureBagDataset(bags["val"], with_coords=with_coords)
     log(
         f"Training {ctx.architecture} on {len(train_ds)} slides (val {len(val_ds)}), "
         f"embedding_dim={embedding_dim}, classes={task.class_names}"
@@ -351,6 +362,15 @@ def run_training(
             training["refit"] = {
                 **dict(refit_meta), "best_epoch": result.best_epoch, "stopped_early": result.stopped_early,
             }
+    context_flags = {}
+    if ctx.architecture == "context_mil":
+        context_flags = {
+            "requires_coords": result.model.requires_coords,
+            "coord_unit": "grid",
+            "ordering": result.model.ordering,
+            "supports_exact_contribution": result.model.supports_exact_contribution,
+            "permutation_invariant": result.model.permutation_invariant,
+        }
     contract = CheckpointContract(
         model_id=model_id,
         model_version=ctx.model_version,
@@ -366,6 +386,7 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
+        **context_flags,
     )
     errors = contract.validate()
     if errors:

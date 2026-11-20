@@ -32,7 +32,8 @@ cells = [
         No feature or label dataset is needed: both suites use synthetic bags.
 
         Run all cells. The notebook checks bundle ancestry, installs the AI
-        package, runs the shared `ContextMIL` contract and T1 mixer tests, and
+        package, runs the shared `ContextMIL` contract, T1 mixer tests and a
+        one-epoch synthetic T1 training smoke test, and
         saves `t1-contract/pytest.log` and `t1-contract/run_summary.json`.
         The log is engineering evidence, not classification performance.
         """
@@ -95,7 +96,7 @@ cells = [
     ),
     code(
         """
-        # 3. Run synthetic suites and retain the complete log for review.
+        # 3. Run synthetic suites and a one-epoch T1 training smoke test.
         OUT = Path('/kaggle/working/t1-contract')
         OUT.mkdir(parents=True, exist_ok=True)
         TMP = Path('/tmp/t1-contract-pytest-tmp')
@@ -108,6 +109,7 @@ cells = [
             result = subprocess.run([
                 sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rfE',
                 'tests/test_context_mil_contract.py', 'tests/test_transmil_mixer.py',
+                'tests/test_training_runner.py::test_transmil_training_uses_grid_coords_and_saves_contract_12',
             ], cwd=CODE / 'src/ai', env=test_env, stdout=log, stderr=subprocess.STDOUT)
         log_text = log_path.read_text(encoding='utf-8')
         # The editable install adds a .pth file that this running kernel has
