@@ -84,3 +84,24 @@ weights (the acceptance record is `LICENSE_ACCEPTED.json`).
   Full-bag inference at 28,345 patches (eval mode): P1 0.221 GiB / 0.009 s, P1-cls 0.221 / 0.011, M1 0.730 / 0.068,
   M1-uni 0.674 / 0.043, M1-pe 0.758 / 0.069. (The first M1 train step took 6.0 s: one-time CUDA warm-up; later steps
   0.02-0.04 s. Timings are single steps, not the R4 seconds/slide method, which is still to be pinned.)
+
+- **K-20B M1 run 1 (2026-11-20): `wsi-k20b-mamba-cv` v1 COMPLETE**, bundle `e845cad`, inputs `wsi-feat-phikon2-dev` v1 (K-04 120/120),
+  2x Tesla T4, 0.29 h wall for setup + pilot + CV + analysis. Every number below is a **CV model-selection estimate on the 120
+  development slides** and a **protocol deviation** (19-S3 unsigned; dev-subset re-pin; the Mamba adapter on the shared base not
+  yet reviewed by TV3); no held-out slide was used (`test_access_count` 0); output identifier scan clean.
+
+  | Step | Result |
+  |---|---|
+  | lr pilot (repeat 0, 5 folds per lr) | mean fold ROC-AUC 1e-4: 0.817 · 5e-4: 0.849 -> **lr 5e-4** (difference > 0.005) |
+  | **M1 CV 5x3 at 5e-4 (15/15 units)** | **ROC-AUC 0.854 +/- 0.060, corrected 95 % CI [0.781, 0.927]** (corrected repeated-CV t, ratio 0.25) |
+  | per-unit ROC-AUC | 0.708 - 0.951; repeat means 0.849 / 0.858 / 0.856 |
+  | balanced accuracy / macro-F1 | 0.728 [0.626, 0.830] / 0.719 [0.615, 0.824] |
+  | calibration (uncalibrated) | Brier 0.182, ECE (5 eq.-mass bins) 0.164, NLL 0.601 |
+  | pooled out-of-fold ROC-AUC per repeat | 0.807 / 0.847 / 0.796 |
+  | training | early stopping in 15/15 units; best epoch median 1 (range 1-4); epoch 8.5 s (median) |
+
+  Reading notes: (1) the model reaches its best validation loss after 1-2 epochs and then overfits (unit r0f0: train loss
+  0.67 -> 0.03 by epoch 7 while val loss rises from 0.31); the early-stopped weights are used. A refit by protocol v3 would use
+  E = lower median best epoch = 1. (2) Pooled OOF AUC is lower than the mean fold AUC because it ranks slides scored by different
+  fold models together. (3) V4's CV estimate (0.824 +/- 0.054 [0.759, 0.889]) is context only: no paired comparison has been run,
+  and the pre-registered comparison for M1 is against P1-cls (not yet run) under the signed 19-S3 rules.
