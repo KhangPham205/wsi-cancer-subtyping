@@ -1,0 +1,46 @@
+# Dev-only Phase 19/20 protocol binding. Proposed until 19-S3 is signed by both.
+# The signed-protocol path refuses this draft. TV3's 2026-11-20 dev-only T1
+# deviation is an explicit runner mode and does not turn this into approval.
+schema: phase19-context-protocol/1
+status: proposed
+decision: 19-S3
+owners: [HungPham-VNU, "thành viên 3"]
+approvals:
+  HungPham-VNU: null  # final resource/split/image binding still needs confirmation
+  TV3: null
+training_defaults: train_phase19_defaults.yaml
+training_defaults_sha256: a226adc6da710f00aab30e209308cd3568beb8c1f09695ce37fb0c4f5dcfa212
+feature_cache:
+  kaggle_ref: honolulu0630/wsi-feat-phikon2-dev
+  kaggle_version: 1
+  manifest: k04/k04_manifest.json
+  manifest_sha256: 0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920
+  grid_deviation_record: 19-05-K04-GRID-DEVIATION.md
+split:
+  source: tv2-dev-only-handoff
+  equivalence_proof: dev-subset-proof/1.0
+  require_proof_checks: [P1, P2, P3, P4]
+  cv_split_sha256: null  # fill from mounted handoff and verify before any labelled pilot
+  held_out_rows_on_kaggle: 0
+environment:
+  gpu_type: Tesla T4
+  kaggle_image: null  # same image for P1/P1-cls/T1/M1, chosen before any labelled pilot
+training:
+  max_instances_train: 8192
+  train_sampler: seeded_uniform_without_replacement_same_rows_for_features_and_coords
+  validation_bag: full
+  inference_bag: full
+  optimizer: AdamW
+  dropout: 0.25
+  shared_learning_rate: null  # selected by P1-cls repeat-0 folds after signature
+  learning_rate_grid: [1.0e-4, 5.0e-4]
+  learning_rate_tie_tolerance_auc: 0.005
+  learning_rate_tie_break: lower
+variants:
+  P1: {architecture: abmil, encoder: phikon_v2, gated: true}
+  P1-cls: {architecture: context_mil, mixer: identity, encoder: phikon_v2}
+  T1: {architecture: context_mil, mixer: transmil, encoder: phikon_v2, tile_size: 128}
+  M1: {architecture: context_mil, mixer: mamba, encoder: phikon_v2}
+comparisons: [P1_vs_V4, T1_vs_P1-cls, M1_vs_P1-cls, T1_vs_M1]
+multiple_testing: holm
+held_out_second_access: candidate_non_V4_and_team_deploys_candidate
