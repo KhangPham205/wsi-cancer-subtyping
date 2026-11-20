@@ -178,5 +178,5 @@ promoting ADR-75. An agent must not fill either person's new approval.
 
 | Revised-draft approver | Acceptance of R1–R7 and the run-binding resolution | Date |
 |---|---|---|
-| HungPham-VNU | | |
+| HungPham-VNU | Đồng ý R1–R7 và cách giải các run binding của bản sửa 2026-11-15 (TV3, commit `674a932`); recorded at the user's explicit request in chat ("Sign that for me") | 2026-11-20 |
 | thành viên 3 | | |
