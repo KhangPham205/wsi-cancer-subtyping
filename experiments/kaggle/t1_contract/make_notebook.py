@@ -110,6 +110,9 @@ cells = [
                 'tests/test_context_mil_contract.py', 'tests/test_transmil_mixer.py',
             ], cwd=CODE / 'src/ai', env=test_env, stdout=log, stderr=subprocess.STDOUT)
         log_text = log_path.read_text(encoding='utf-8')
+        # The editable install adds a .pth file that this running kernel has
+        # not reloaded; the fresh pytest subprocess already sees that path.
+        sys.path.insert(0, str(CODE / 'src/ai'))
         from wsi_ai.privacy import GDC_UUID, TCGA_BARCODE, assert_committed_json_clean
 
         assert not GDC_UUID.search(log_text) and not TCGA_BARCODE.search(log_text), (
