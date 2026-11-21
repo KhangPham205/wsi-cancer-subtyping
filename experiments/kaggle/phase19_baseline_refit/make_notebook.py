@@ -24,12 +24,12 @@ cells[0]["source"] = [
     "The frozen 19-S3 protocol and shared LR binding are required. Temperature is fitted only on the\n",
     "completed 5×3 development OOF logits, then transferred to the final-epoch refit checkpoint.\n",
     "The Phase 7/9 canonical lower-median E and chance-level guard are used; no held-out data is mounted.\n",
-    "Attach `dinhtri950/wsi-code-t1-contract`, `honolulu0630/wsi-cohort-meta`,\n",
+    "Attach `dinhtri950/wsi-code-phase19-refit`, `honolulu0630/wsi-cohort-meta`,\n",
     "`honolulu0630/wsi-feat-phikon2-dev` version 1, and the saved output of\n",
     "`dinhtri950/wsi-phase19-baselines-cv`. Select T4 x2 and the original pinned image.\n",
 ]
 first = "".join(cells[1]["source"])
-first = first.replace('REQUIRED_COMMIT = "118fd07e"', 'REQUIRED_COMMIT = "ccf9b10b"')
+first = first.replace('REQUIRED_COMMIT = "118fd07e"', 'REQUIRED_COMMIT = "3e7eaa5e"')
 first = first.replace('phase19-p1cls-pilot', 'phase19-baseline-refit')
 cells[1]["source"] = first.splitlines(True)
 
