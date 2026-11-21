@@ -46,7 +46,7 @@ metadata = {"id": "dinhtri950/wsi-phase20a-t1-orig-cv",
             "title": "wsi-phase20a-t1-orig-cv", "code_file": "phase20a_t1_orig_cv.ipynb",
             "language": "python", "kernel_type": "notebook", "is_private": "true",
             "enable_gpu": "true", "enable_internet": "true", "machine_shape": "NvidiaTeslaT4",
-            "dataset_sources": ["dinhtri950/wsi-code-t1-contract", "honolulu0630/wsi-cohort-meta",
+            "dataset_sources": ["dinhtri950/wsi-code-t1-orig", "honolulu0630/wsi-cohort-meta",
                                 "honolulu0630/wsi-feat-phikon2-dev"],
             "competition_sources": [], "kernel_sources": [], "model_sources": [],
             "docker_image_pinning_type": "original"}

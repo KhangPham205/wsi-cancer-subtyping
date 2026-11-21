@@ -9,7 +9,7 @@
   "enable_internet": "true",
   "machine_shape": "NvidiaTeslaT4",
   "dataset_sources": [
-    "dinhtri950/wsi-code-t1-contract",
+    "dinhtri950/wsi-code-t1-orig",
     "honolulu0630/wsi-cohort-meta",
     "honolulu0630/wsi-feat-phikon2-dev"
   ],

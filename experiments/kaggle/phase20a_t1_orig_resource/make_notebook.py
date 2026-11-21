@@ -27,6 +27,12 @@ first = "".join(cells[1]["source"])
 first = first.replace('REQUIRED_COMMIT = "497ef5e9"', 'REQUIRED_COMMIT = "96bf771d"')
 first = first.replace('phase20a-signed-t1-cv', 'phase20a-t1-orig-resource')
 cells[1]["source"] = first.splitlines(True)
+inputs = "".join(cells[3]["source"])
+inputs = inputs.replace('shutil.copy2(f"{PINS}/dev_subset_proof.json", OUT)',
+                        '# Proof remains under /tmp; only resource counts are published.')
+inputs = inputs.replace('shutil.copy2(EMAP, OUT)',
+                        '# Extraction map remains under /tmp.')
+cells[3]["source"] = inputs.splitlines(True)
 cells += [
     code("""
     # 4. Synthetic contract check before any labelled resource work.
@@ -110,7 +116,7 @@ metadata = {"id": "dinhtri950/wsi-phase20a-t1-orig-resource",
             "title": "wsi-phase20a-t1-orig-resource", "code_file": "phase20a_t1_orig_resource.ipynb",
             "language": "python", "kernel_type": "notebook", "is_private": "true",
             "enable_gpu": "true", "enable_internet": "true", "machine_shape": "NvidiaTeslaT4",
-            "dataset_sources": ["dinhtri950/wsi-code-t1-contract", "honolulu0630/wsi-cohort-meta",
+            "dataset_sources": ["dinhtri950/wsi-code-t1-orig", "honolulu0630/wsi-cohort-meta",
                                 "honolulu0630/wsi-feat-phikon2-dev"],
             "competition_sources": [], "kernel_sources": [], "model_sources": [],
             "docker_image_pinning_type": "original"}
