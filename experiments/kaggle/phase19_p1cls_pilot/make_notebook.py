@@ -64,10 +64,11 @@ cells = [
                               f"{CODE}/src/ai[ml]"], capture_output=True, text=True)
     print(install.stderr[-1500:])
     assert install.returncode == 0, "wsi_ai[ml] install failed"
-    import importlib, torch, wsi_ai
-    importlib.invalidate_caches()
+    import importlib, torch
     if f"{CODE}/src/ai" not in sys.path:
         sys.path.insert(0, f"{CODE}/src/ai")
+    importlib.invalidate_caches()
+    import wsi_ai
     assert wsi_ai.__file__.startswith(CODE), wsi_ai.__file__
     EXPECTED_IMAGE = "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf"
     IMAGE = os.environ.get("KAGGLE_DOCKER_IMAGE")
