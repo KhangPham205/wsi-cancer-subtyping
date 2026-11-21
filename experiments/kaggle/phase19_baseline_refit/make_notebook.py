@@ -29,7 +29,7 @@ cells[0]["source"] = [
     "`dinhtri950/wsi-phase19-baselines-cv`. Select T4 x2 and the original pinned image.\n",
 ]
 first = "".join(cells[1]["source"])
-first = first.replace('REQUIRED_COMMIT = "118fd07e"', 'REQUIRED_COMMIT = "13cecc00"')
+first = first.replace('REQUIRED_COMMIT = "118fd07e"', 'REQUIRED_COMMIT = "ccf9b10b"')
 first = first.replace('phase19-p1cls-pilot', 'phase19-baseline-refit')
 cells[1]["source"] = first.splitlines(True)
 
