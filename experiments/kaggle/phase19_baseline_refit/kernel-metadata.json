@@ -1,0 +1,20 @@
+{
+  "id": "dinhtri950/wsi-phase19-baseline-refit",
+  "title": "wsi-phase19-baseline-refit",
+  "code_file": "phase19_baseline_refit.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "dinhtri950/wsi-code-t1-contract",
+    "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-feat-phikon2-dev"
+  ],
+  "kernel_sources": ["dinhtri950/wsi-phase19-baselines-cv"],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}

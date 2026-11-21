@@ -45,6 +45,8 @@ REPO = Path(__file__).resolve().parents[1]
 DEFAULTS = REPO / "experiments" / "configs" / "train_phase19_defaults.yaml"
 RUN_SCHEMA = "context-cv-run/1.0"
 VARIANTS: dict[str, dict[str, Any]] = {
+    "P1": {"architecture": "abmil", "model": {"gated": True}},
+    "P1-cls": {"architecture": "context_mil", "model": {"mixer": "identity", "mixer_config": {}, "max_full_bag": 32768}},
     "T1": {"architecture": "context_mil", "model": {"mixer": "transmil", "mixer_config": {"tile_size": 128}, "max_full_bag": 32768}},
 }
 LR_GRID = (1e-4, 5e-4)
@@ -99,9 +101,110 @@ def load_phase19_protocol(path: Path, inputs: dict[str, Any], *, cache_manifest:
         if pilot_arm:
             if lr not in LR_GRID:
                 raise RunError(EXIT_CONFIG, "pilot_lr", "P1-cls pilot uses the fixed learning-rate grid")
-        elif shared_lr not in LR_GRID or lr != shared_lr:
-            raise RunError(EXIT_CONFIG, "shared_lr_pending", "Use the P1-cls-selected shared learning rate")
+        elif shared_lr is not None and (shared_lr not in LR_GRID or lr != shared_lr):
+            raise RunError(EXIT_CONFIG, "shared_lr_protocol", "The protocol's frozen learning rate differs from this run")
     return protocol, hashlib.sha256(raw).hexdigest()
+
+
+def _pilot_evidence(run_dir: Path) -> tuple[dict[float, float], dict[str, str], str]:
+    """Verify the ten P1-cls repeat-0 units and hash their reports/OOF records without exposing IDs."""
+    import statistics
+
+    means: dict[float, float] = {}
+    arms: dict[str, str] = {}
+    evidence: list[str] = []
+    for lr in LR_GRID:
+        vdir = run_dir / "P1-cls" / _lr_tag(lr)
+        _oof, reports = _completed(vdir)
+        by_fold = {int(r["unit"]["fold"]): r for r in reports if int(r["unit"]["repeat"]) == 0}
+        if set(by_fold) != set(range(5)):
+            raise RunError(EXIT_CONFIG, "pilot_incomplete", f"P1-cls {lr:g}: expected five repeat-0 folds")
+        fold_scores = []
+        for fold in range(5):
+            unit = vdir / f"r0f{fold}"
+            report_path, oof_path = unit / "report.json", unit / "oof.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            score = report["metrics"]["outer_val"]["macro_auroc"]
+            if not isinstance(score, (int, float)) or not 0 <= float(score) <= 1:
+                raise RunError(EXIT_INTEGRITY, "pilot_metric", "P1-cls pilot fold has an invalid AUROC")
+            fold_scores.append(float(score))
+            evidence.append(f"{lr:.0e}/r0f{fold}:{_sha(report_path)}:{_sha(oof_path)}")
+        means[lr] = statistics.fmean(fold_scores)
+        arms[f"{lr:g}"] = hashlib.sha256("\n".join(evidence[-5:]).encode()).hexdigest()
+    low, high = LR_GRID
+    chosen = low if abs(means[high] - means[low]) <= LR_TIE or means[low] >= means[high] else high
+    return means, arms, hashlib.sha256("\n".join(evidence).encode()).hexdigest()
+
+
+def _make_binding(run_dir: Path, protocol: dict[str, Any], protocol_sha: str, cache_manifest: Path,
+                  split_sha: str) -> dict[str, Any]:
+    means, arm_hashes, evidence_sha = _pilot_evidence(run_dir)
+    low, high = LR_GRID
+    selected = low if abs(means[high] - means[low]) <= LR_TIE or means[low] >= means[high] else high
+    return {
+        "schema": "phase19-lr-binding/1",
+        "status": "frozen",
+        "selection": "P1-cls repeat-0 pilot; higher mean fold AUROC; absolute difference <= 0.005 selects 1e-4",
+        "pilot_variant": "P1-cls",
+        "mean_fold_auroc": {f"{lr:g}": means[lr] for lr in LR_GRID},
+        "pilot_arm_sha256": arm_hashes,
+        "pilot_evidence_sha256": evidence_sha,
+        "selected_learning_rate": selected,
+        "protocol_sha256": protocol_sha,
+        "training_defaults_sha256": _sha(DEFAULTS),
+        "split_sha256": split_sha,
+        "cache_manifest_sha256": _sha(cache_manifest),
+        "cache_kaggle_version": (protocol.get("feature_cache") or {}).get("kaggle_version"),
+        "kaggle_image": (protocol.get("environment") or {}).get("kaggle_image"),
+    }
+
+
+def _verify_binding(path: Path | None, *, protocol_sha: str, inputs: dict[str, Any], cache_manifest: Path,
+                    variant: str, lr: float) -> tuple[dict[str, Any], str]:
+    if path is None or not path.is_file():
+        raise RunError(EXIT_CONFIG, "binding_missing", "A committed P1-cls learning-rate binding is required for CV")
+    try:
+        binding = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise RunError(EXIT_CONFIG, "binding_unreadable", "The Phase 19 run binding cannot be read") from None
+    if binding.get("schema") != "phase19-lr-binding/1" or binding.get("status") != "frozen":
+        raise RunError(EXIT_CONFIG, "binding_schema", "The Phase 19 run binding is not frozen")
+    expected = {
+        "protocol_sha256": protocol_sha,
+        "training_defaults_sha256": _sha(DEFAULTS),
+        "split_sha256": inputs["split_sha256"],
+        "cache_manifest_sha256": _sha(cache_manifest),
+    }
+    if any(binding.get(key) != value for key, value in expected.items()):
+        raise RunError(EXIT_INTEGRITY, "binding_pin_mismatch", "Run binding pins differ from this signed run")
+    if binding.get("cache_kaggle_version") != 1 or not binding.get("kaggle_image"):
+        raise RunError(EXIT_INTEGRITY, "binding_cache", "Binding does not pin K-04 version 1 and the Kaggle image")
+    if binding.get("pilot_variant") != "P1-cls" or binding.get("selected_learning_rate") not in LR_GRID:
+        raise RunError(EXIT_INTEGRITY, "binding_selection", "Binding does not record the registered P1-cls selector")
+    means = binding.get("mean_fold_auroc")
+    if not isinstance(means, dict):
+        raise RunError(EXIT_INTEGRITY, "binding_means", "Binding is missing the two pilot-arm means")
+    try:
+        low_mean, high_mean = float(means["0.0001"]), float(means["0.0005"])
+    except (KeyError, TypeError, ValueError):
+        raise RunError(EXIT_INTEGRITY, "binding_means", "Binding pilot means do not match the registered grid") from None
+    low, high = LR_GRID
+    selected = low if abs(high_mean - low_mean) <= LR_TIE or low_mean >= high_mean else high
+    if float(binding["selected_learning_rate"]) != selected:
+        raise RunError(EXIT_INTEGRITY, "binding_selection", "Selected learning rate does not follow the signed tie rule")
+    if any(not isinstance(v, str) or len(v) != 64 for v in binding.get("pilot_arm_sha256", {}).values()):
+        raise RunError(EXIT_INTEGRITY, "binding_evidence", "Binding pilot-arm digests are malformed")
+    if float(binding["selected_learning_rate"]) != float(lr):
+        raise RunError(EXIT_CONFIG, "binding_learning_rate", "Run learning rate differs from the frozen P1-cls binding")
+    if variant not in VARIANTS or not binding.get("pilot_evidence_sha256"):
+        raise RunError(EXIT_INTEGRITY, "binding_evidence", "Run binding is missing its pilot evidence digest")
+    try:
+        rel = path.resolve().relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        raise RunError(EXIT_INTEGRITY, "binding_untracked", "Run binding must be stored inside the code bundle") from None
+    if not _git("ls-files", "--error-unmatch", rel) or _git("status", "--porcelain", "--", rel):
+        raise RunError(EXIT_INTEGRITY, "binding_untracked", "Run binding must be committed and clean before CV")
+    return binding, _sha(path)
 
 
 def _lr_tag(lr: float) -> str:
@@ -233,6 +336,7 @@ def _context(inputs: dict[str, Any], args: argparse.Namespace):
                "extraction_map_sha256": inputs["extraction_map_sha256"],
                "training_defaults_sha256": _sha(DEFAULTS),
                "protocol_sha256": _sha(args.protocol), "cache_manifest_sha256": _sha(args.cache_manifest),
+               "run_binding_sha256": getattr(args, "run_binding_sha256", None),
                "deviation_authorization": (
                    "TV3 2026-11-20: Chạy ngay, ghi sai lệch như M1" if args.allow_unsigned_deviation else None
                ),
@@ -283,8 +387,22 @@ def cmd_train(args: argparse.Namespace) -> int:
         if (protocol.get("feature_cache") or {}).get("manifest_sha256") != _sha(args.cache_manifest):
             raise RunError(EXIT_INTEGRITY, "cache_changed", "The K-04 cache manifest differs from its pinned SHA")
     else:
-        load_phase19_protocol(args.protocol, inputs, cache_manifest=args.cache_manifest,
-                              variant=args.variant, lr=args.lr, units=args.units)
+        _protocol, protocol_sha = load_phase19_protocol(
+            args.protocol, inputs, cache_manifest=args.cache_manifest,
+            variant=args.variant, lr=args.lr, units=args.units,
+        )
+        is_selector_pilot = args.variant == "P1-cls" and args.units == "pilot"
+        if is_selector_pilot:
+            if args.binding is not None:
+                raise RunError(EXIT_CONFIG, "pilot_binding", "The P1-cls selector pilot must not use a prior binding")
+        else:
+            binding, binding_sha = _verify_binding(
+                args.binding, protocol_sha=protocol_sha, inputs=inputs, cache_manifest=args.cache_manifest,
+                variant=args.variant, lr=args.lr,
+            )
+            args.run_binding_sha256 = binding_sha
+            if binding.get("kaggle_image") != os.environ.get("KAGGLE_DOCKER_IMAGE"):
+                raise RunError(EXIT_INTEGRITY, "binding_image", "Run binding Kaggle image differs from this session")
     units = select_units(inputs["units"], args.units, args.shard)
     ctx, run_cfg, config_sha = _context(inputs, args)
     vdir = args.run_dir / args.variant / _lr_tag(args.lr)
@@ -388,58 +506,96 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_pilot(args: argparse.Namespace) -> int:
-    means = {}
+    if args.variant != "P1-cls":
+        raise RunError(EXIT_CONFIG, "pilot_variant", "The shared learning rate can only be selected by P1-cls")
+    inputs = load_inputs(args.pins_dir, args.split, args.extraction_map)
+    protocol, protocol_sha = load_phase19_protocol(
+        args.protocol, inputs, cache_manifest=args.cache_manifest,
+        variant="P1-cls", lr=LR_GRID[0], units="pilot",
+    )
+    means, arm_hashes, evidence_sha = _pilot_evidence(args.run_dir)
     for lr in LR_GRID:
-        _, reports = _completed(args.run_dir / args.variant / _lr_tag(lr))
-        r0 = [r for r in reports if r["unit"]["repeat"] == 0]
-        if len(r0) != 5:
-            raise RunError(EXIT_CONFIG, "pilot_incomplete", f"lr {lr:g}: {len(r0)}/5 repeat-0 units completed")
-        means[lr] = sum(float(r["metrics"]["outer_val"]["macro_auroc"]) for r in r0) / 5
+        config_path = args.run_dir / "P1-cls" / _lr_tag(lr) / "run_config.json"
+        run_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        if (run_cfg.get("protocol_sha256") != protocol_sha
+                or run_cfg.get("cache_manifest_sha256") != _sha(args.cache_manifest)
+                or run_cfg.get("split_sha256") != inputs["split_sha256"]
+                or run_cfg.get("training_defaults_sha256") != _sha(DEFAULTS)):
+            raise RunError(EXIT_INTEGRITY, "pilot_pin_mismatch", "P1-cls pilot arms do not share the registered pins")
     lo, hi = LR_GRID
     chosen = lo if abs(means[hi] - means[lo]) <= LR_TIE or means[lo] >= means[hi] else hi
-    rule_scope = ("shared P1-cls pilot under 19-S3" if args.variant == "P1-cls"
-                  else "T1-specific pilot is a recorded 19-S3 deviation")
-    record = {"schema": "context-cv-pilot/1.0", "variant": args.variant, "rule": "higher mean fold ROC-AUC on repeat 0; "
-              f"|delta| <= 0.005 takes 1e-4 ({rule_scope})",
-              "mean_fold_auroc": {f"{k:g}": v for k, v in means.items()}, "chosen_lr": chosen}
+    record = {"schema": "context-cv-pilot/1.0", "variant": "P1-cls",
+              "rule": "higher mean fold ROC-AUC on repeat 0; |delta| <= 0.005 takes 1e-4 (signed 19-S3)",
+              "mean_fold_auroc": {f"{k:g}": v for k, v in means.items()}, "chosen_lr": chosen,
+              "arm_sha256": arm_hashes, "pilot_evidence_sha256": evidence_sha,
+              "protocol_sha256": protocol_sha, "split_sha256": inputs["split_sha256"],
+              "cache_manifest_sha256": _sha(args.cache_manifest),
+              "training_defaults_sha256": _sha(DEFAULTS)}
     (args.run_dir / args.variant / "pilot.json").write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     _emit(record)
+    return EXIT_OK
+
+
+def cmd_bind(args: argparse.Namespace) -> int:
+    inputs = load_inputs(args.pins_dir, args.split, args.extraction_map)
+    protocol, protocol_sha = load_phase19_protocol(args.protocol, inputs, cache_manifest=args.cache_manifest)
+    binding = _make_binding(args.run_dir, protocol, protocol_sha, args.cache_manifest, inputs["split_sha256"])
+    for lr in LR_GRID:
+        config_path = args.run_dir / "P1-cls" / _lr_tag(lr) / "run_config.json"
+        run_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        if (run_cfg.get("protocol_sha256") != protocol_sha
+                or run_cfg.get("variant") != "P1-cls"
+                or float(run_cfg.get("learning_rate", -1)) != lr
+                or run_cfg.get("architecture") != "context_mil"
+                or run_cfg.get("cache_manifest_sha256") != binding["cache_manifest_sha256"]
+                or run_cfg.get("split_sha256") != inputs["split_sha256"]
+                or run_cfg.get("training_defaults_sha256") != _sha(DEFAULTS)):
+            raise RunError(EXIT_INTEGRITY, "pilot_pin_mismatch", "P1-cls pilot arms do not share the registered pins")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(binding, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    _emit({"status": "binding_ready", "selected_learning_rate": binding["selected_learning_rate"],
+           "pilot_evidence_sha256": binding["pilot_evidence_sha256"], "binding_sha256": _sha(args.out)})
     return EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("train", "analyze", "pilot"):
+    for name in ("train", "analyze", "pilot", "bind"):
         p = sub.add_parser(name)
         p.add_argument("--pins-dir", type=Path, required=True, help="derive_dev_pins.py --out-dir")
         p.add_argument("--split", type=Path, required=True, help="the handoff cv_split_v1.json the proof checked")
         p.add_argument("--extraction-map", type=Path, default=None,
                        help="map-extractions output: use the re-hosted (recomputed) extraction ids")
         p.add_argument("--run-dir", type=Path, required=True)
-        p.add_argument("--variant", choices=sorted(VARIANTS), required=True)
-        if name != "pilot":
+        if name != "bind":
+            p.add_argument("--variant", choices=sorted(VARIANTS), required=True)
+        if name not in ("pilot", "bind"):
             p.add_argument("--lr", type=float, required=True, choices=LR_GRID)
-        if name == "train":
+        if name in ("train", "pilot", "bind"):
             p.add_argument("--protocol", type=Path, required=True, help="signed protocol or recorded unsigned-deviation draft")
             p.add_argument("--cache-manifest", type=Path, required=True, help="mounted K-04 k04_manifest.json")
+        if name == "train":
             p.add_argument("--allow-unsigned-deviation", action="store_true",
                            help="TV3-authorized dev-only run before 19-S3; records the deviation in every run")
             p.add_argument("--processed-dir", type=Path, required=True, help="feature caches (wsi-feat-phikon2-dev)")
             p.add_argument("--encoder-id", default="phikon_v2")
             p.add_argument("--units", default="all", help="all | pilot (repeat 0) | r0f0,r1f2,...")
+            p.add_argument("--binding", type=Path, default=None, help="committed P1-cls selector binding for signed CV")
             p.add_argument("--shard", default=None, help="i/n: this process runs every n-th selected unit")
             p.add_argument("--device", default="auto")
             p.add_argument("--gpu-lease", choices=("auto", "on", "off"), default="auto")
             p.add_argument("--min-free-vram-gib", type=float, default=2.0)
             p.add_argument("--budget-h", type=float, default=None, help="stop before a new unit after this many hours")
+        if name == "bind":
+            p.add_argument("--out", type=Path, required=True, help="write the binding for review and commit before CV")
     args = ap.parse_args(argv)
-    for name in ("pins_dir", "split", "run_dir", "processed_dir", "extraction_map", "protocol", "cache_manifest"):
+    for name in ("pins_dir", "split", "run_dir", "processed_dir", "extraction_map", "protocol", "cache_manifest", "binding", "out"):
         v = getattr(args, name, None)
         if v is not None and not v.is_absolute():
             ap.error(f"--{name.replace('_', '-')} must be an absolute path")
     try:
-        return {"train": cmd_train, "analyze": cmd_analyze, "pilot": cmd_pilot}[args.cmd](args)
+        return {"train": cmd_train, "analyze": cmd_analyze, "pilot": cmd_pilot, "bind": cmd_bind}[args.cmd](args)
     except RunError as exc:
         _emit({"ok": False, "error": exc.error, "message": str(exc)})
         return exc.code

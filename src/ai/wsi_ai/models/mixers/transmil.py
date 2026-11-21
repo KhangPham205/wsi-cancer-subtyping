@@ -155,6 +155,7 @@ class TransMILMixer(nn.Module):
     """T1 mixer for the shared ContextMIL model: ``[N,D], [N,2] -> [N,D]``."""
 
     requires_coords = True
+    coord_unit = "grid"
     supports_exact_contribution = True
     permutation_invariant = True
     ordering = "row_major_grid"

@@ -366,7 +366,7 @@ def run_training(
     if ctx.architecture == "context_mil":
         context_flags = {
             "requires_coords": result.model.requires_coords,
-            "coord_unit": "grid",
+            "coord_unit": result.model.coord_unit,
             "ordering": result.model.ordering,
             "supports_exact_contribution": result.model.supports_exact_contribution,
             "permutation_invariant": result.model.permutation_invariant,
