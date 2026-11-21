@@ -399,10 +399,25 @@ print("code sha:", sha)  # ghi vào run manifest
 | 6 (08–14/12) | 20C-02, 20C-03 (backend) | 20C-01, 20C-03 (frontend) | **20C:** cùng chốt bảng và luật chọn |
 | 7 | 20C-04, ADR | 20C-04, báo cáo | User duyệt screenshot; 20C-05 nếu điều kiện thỏa |
 
-**Quota ước tính** (chỉnh lại sau K-02/K-03):
-- Trích đặc trưng: khoảng 1 tuần quota của Hung.
-- CV: một đơn vị ABMIL mất vài phút (epoch khoảng 2.2 s ở Phase 7). TransMIL/Mamba chậm hơn 5–20 lần.
-- Mỗi mô hình cần 10 đơn vị pilot + 15 đơn vị CV + refit, nên mỗi người cần khoảng 1–2 tuần quota cho mô hình của mình.
+**K-06 — dự toán quota sau các run T1/M1 (cập nhật 2026-11-21; cần Hung + TV3 rà soát):**
+
+Kaggle hiện mô tả quota GPU là 30 giờ mỗi tuần hoặc cao hơn tùy nhu cầu/tài nguyên; số giờ còn lại của từng tài khoản chỉ xem được trong giao diện tài khoản, nên không suy ra từ giới hạn công bố. [Tài liệu Kaggle về dùng GPU hiệu quả](https://www.kaggle.com/docs/efficient-gpu-usage) hướng dẫn theo dõi quota tại phần Settings của notebook, trang Notebooks hoặc cửa sổ session.
+
+| Run đo được | Cấu hình | GPU time phân bổ | Trạng thái / cách dùng |
+|---|---|---:|---|
+| T1 resource probe | 2 fold, 2×T4, 0.38 h wall toàn notebook | Không tách được chính xác GPU time từ elapsed; chỉ dùng fold `unit_seconds` để ước tính train | Resource-only; không phải kết quả mô hình |
+| T1 pilot + CV | 2×T4, 0.38 h wall; pilot 627 s, CV stage 572 s | khoảng 0.76 GPU-hour tổng theo wall × 2 | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
+| M1 pilot + CV | 2×T4, 0.29 h wall | khoảng 0.58 GPU-hour tổng theo wall × 2 | 19-S3 deviation; Hung cần xác nhận run log và quota accounting |
+
+**Dự trù confirmatory (đề xuất, chưa được hai người chốt):**
+
+- T1 đã đo trọn pilot + CV ở khoảng 0.76 GPU-hour; cấp trần **1.5 GPU-hour** cho lượt chạy lại T1, gồm khởi động, tải/đọc cache và dự phòng resume.
+- M1 đã chạy trọn pilot + CV ở khoảng 0.58 GPU-hour; cấp trần **1.5 GPU-hour** cho lượt chạy lại M1 cho cùng mức dự phòng.
+- P1 và P1-cls chưa có run thật trong tài khoản TV3; dành tạm **1.5 GPU-hour mỗi model** cho pilot/CV, sau đó thay dự toán bằng thời gian thực. Pilot chọn learning rate chung được thực hiện trên P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
+- Tổng trần ban đầu cho P1, P1-cls, T1, M1: **6 GPU-hour**. Đây là ngân sách lập kế hoạch, không phải quota đã xác nhận; refit/calibration hoặc lỗi làm lại có thể cần bổ sung. M-ablation, T1-orig và UNI chưa nằm trong trần này.
+- Trước khi bắt đầu mỗi tuần, Hung và TV3 ghi lại quota còn lại trên từng tài khoản từ Kaggle UI, chia người chạy từng notebook, và giữ tối thiểu 20% quota tuần làm đệm. Không bắt đầu lượt đầy đủ nếu quota hiển thị thấp hơn ngân sách đã phân.
+
+Mọi số AUC trong hai run T1/M1 hiện tại vẫn là protocol-deviation estimates; dự toán này chỉ đo tài nguyên. Không dùng kết quả T1/M1 cũ thay cho lượt confirmatory theo 19-S3.
 
 ```mermaid
 flowchart LR
