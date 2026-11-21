@@ -236,8 +236,8 @@ class CheckpointContract:
             errors.append("architecture 'context_mil' requires checkpoint format_version '1.2'.")
         cfg = self.model_config
         mixer = cfg.get("mixer")
-        if mixer not in ("identity", "transmil", "mamba"):
-            errors.append("model_config.mixer must be identity, transmil or mamba.")
+        if mixer not in ("identity", "transmil", "transmil_orig", "mamba"):
+            errors.append("model_config.mixer must be identity, transmil, transmil_orig or mamba.")
         if not isinstance(cfg.get("mixer_config"), dict):
             errors.append("model_config.mixer_config must be a mapping.")
         if not isinstance(cfg.get("max_full_bag"), int) or isinstance(cfg.get("max_full_bag"), bool) or cfg["max_full_bag"] < 1:

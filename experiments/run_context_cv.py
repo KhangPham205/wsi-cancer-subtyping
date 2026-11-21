@@ -48,6 +48,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "P1": {"architecture": "abmil", "model": {"gated": True}},
     "P1-cls": {"architecture": "context_mil", "model": {"mixer": "identity", "mixer_config": {}, "max_full_bag": 32768}},
     "T1": {"architecture": "context_mil", "model": {"mixer": "transmil", "mixer_config": {"tile_size": 128}, "max_full_bag": 32768}},
+    "T1-orig": {"architecture": "context_mil", "model": {"mixer": "transmil_orig", "mixer_config": {}, "max_full_bag": 32768}},
 }
 LR_GRID = (1e-4, 5e-4)
 LR_TIE = 0.005
@@ -96,6 +97,8 @@ def load_phase19_protocol(path: Path, inputs: dict[str, Any], *, cache_manifest:
         if not expected_image or os.environ.get("KAGGLE_DOCKER_IMAGE") != expected_image:
             raise RunError(EXIT_INTEGRITY, "image_changed", "Pinned Kaggle image is missing or differs")
     if variant is not None and lr is not None:
+        if variant == "T1-orig" and (protocol.get("variants") or {}).get("T1", {}).get("mixer") != "transmil":
+            raise RunError(EXIT_CONFIG, "supplementary_parent", "T1-orig requires the frozen T1 parent protocol")
         shared_lr = (protocol.get("training") or {}).get("shared_learning_rate")
         pilot_arm = variant == "P1-cls" and units == "pilot" and shared_lr is None
         if pilot_arm:
@@ -345,7 +348,8 @@ def _context(inputs: dict[str, Any], args: argparse.Namespace):
                    "T1 learning rate selected by its own repeat-0 pilot, not the proposed shared P1-cls pilot",
                    "TV2 dev-only handoff re-pinned through the P1-P4 dev-subset proof",
                ] if args.allow_unsigned_deviation else []),
-               "protocol_status": "unsigned_deviation" if args.allow_unsigned_deviation else "signed"}
+               "protocol_status": "unsigned_deviation" if args.allow_unsigned_deviation else "signed",
+               "comparison_scope": "supplementary_descriptive" if args.variant == "T1-orig" else "primary"}
     config_sha = hashlib.sha256(json.dumps(run_cfg, sort_keys=True).encode()).hexdigest()
     from wsi_ai.tasks.splits import test_set_sha256
 
