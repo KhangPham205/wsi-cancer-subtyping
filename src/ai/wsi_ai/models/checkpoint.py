@@ -256,6 +256,13 @@ class CheckpointContract:
                 errors.append("Identity mixer checkpoint flags do not match its runtime contract.")
             if cfg.get("mixer_config") != {}:
                 errors.append("Identity mixer model_config.mixer_config must be empty.")
+        if mixer == "transmil_orig":
+            actual = (self.requires_coords, self.coord_unit, self.ordering,
+                      self.supports_exact_contribution, self.permutation_invariant)
+            if actual != (False, "grid", "input_order_square", False, False):
+                errors.append("T1-orig checkpoint flags do not match its runtime contract.")
+            if cfg.get("mixer_config") != {}:
+                errors.append("T1-orig model_config.mixer_config must be empty.")
         return errors
 
     def _validate_v11(self) -> list[str]:
