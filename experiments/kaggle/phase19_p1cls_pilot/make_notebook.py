@@ -39,15 +39,15 @@ cells = [
     # 1. Clone the immutable code bundle and record its revision.
     import glob, hashlib, json, os, shutil, subprocess, sys, time
 
-    REQUIRED_COMMIT = "638d9429"
+    REQUIRED_COMMIT = "118fd07e"
     KIN, KWORK = "/kaggle/input", "/kaggle/working"
     OUT = f"{KWORK}/phase19-p1cls-pilot"
     CODE, W = "/tmp/wsi-code", "/tmp/wsi"
     RUN = f"{KWORK}/runs"
     T0 = time.time()
     os.makedirs(OUT, exist_ok=True)
-    bundles = sorted(glob.glob(f"{KIN}/**/wsi-code-*.bundle", recursive=True))
-    assert len(bundles) == 1, f"attach exactly one code bundle; found {len(bundles)}"
+    bundles = sorted(glob.glob(f"{KIN}/**/wsi-code-{REQUIRED_COMMIT}*.bundle", recursive=True))
+    assert len(bundles) == 1, f"expected exactly one bundle for {REQUIRED_COMMIT}; found {len(bundles)}"
     if not os.path.isdir(CODE):
         subprocess.run(["git", "clone", "-q", "--branch", "phase19-shared", bundles[0], CODE], check=True)
     SHA = subprocess.check_output(["git", "-C", CODE, "rev-parse", "HEAD"], text=True).strip()
