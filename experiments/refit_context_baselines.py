@@ -102,6 +102,7 @@ def main() -> int:
 
     run_args = SimpleNamespace(
         variant=args.variant, lr=lr, device=args.device, encoder_id="phikon_v2",
+        processed_dir=args.processed_dir,
         protocol=args.protocol, cache_manifest=args.cache_manifest,
         allow_unsigned_deviation=False, run_binding_sha256=binding_sha,
     )
