@@ -366,6 +366,13 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
+        requires_coords=(bool(result.model.requires_coords) if ctx.architecture == "context_mil" else None),
+        coord_unit=(str(result.model.coord_unit) if ctx.architecture == "context_mil" else None),
+        ordering=(str(result.model.ordering) if ctx.architecture == "context_mil" else None),
+        supports_exact_contribution=(
+            bool(result.model.supports_exact_contribution) if ctx.architecture == "context_mil" else None
+        ),
+        permutation_invariant=(bool(result.model.permutation_invariant) if ctx.architecture == "context_mil" else None),
     )
     errors = contract.validate()
     if errors:

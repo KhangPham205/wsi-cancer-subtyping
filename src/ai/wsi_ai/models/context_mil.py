@@ -85,6 +85,7 @@ class ContextMIL(nn.Module):
         self.mixer = mixer_class(config.mixer)(config.hidden_dim, config.mixer_config)
         self.head = ClassSpecificGatedAttention(config.hidden_dim, config.attention_dim, config.num_classes)
         self.requires_coords = bool(self.mixer.requires_coords)
+        self.coord_unit = str(self.mixer.coord_unit)
         self.supports_exact_contribution = bool(self.mixer.supports_exact_contribution)
         self.permutation_invariant = bool(self.mixer.permutation_invariant)
         self.ordering = str(self.mixer.ordering)

@@ -13,6 +13,7 @@ from wsi_ai.models.mixers import register_mixer
 
 class IdentityMixer(nn.Module):
     requires_coords = False
+    coord_unit = "grid"
     supports_exact_contribution = True
     permutation_invariant = True
     ordering = "identity"
