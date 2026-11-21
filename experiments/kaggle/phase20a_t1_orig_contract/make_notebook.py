@@ -22,7 +22,7 @@ body = textwrap.dedent("""
     check = subprocess.run([sys.executable, "-m", "pytest", "-q",
                             "tests/test_transmil_orig_mixer.py", "tests/test_context_mil_contract.py"],
                            cwd=f"{CODE}/src/ai", capture_output=True, text=True)
-    print(check.stdout[-2000:], check.stderr[-1200:])
+    print(check.stdout[-6000:], check.stderr[-1200:])
     assert check.returncode == 0, "synthetic contract failed"
     result = {"schema": "phase20a-t1-orig-contract/1", "synthetic": True,
               "code_sha": SHA, "bundle_sha256": BUNDLE_SHA, "status": "passed"}

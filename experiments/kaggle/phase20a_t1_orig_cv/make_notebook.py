@@ -17,7 +17,7 @@ cells[0]["source"] = [
     "The same 15 development folds, Phikon-v2 cache and LR `1e-4` are used.\n",
 ]
 first = "".join(cells[1]["source"])
-first = first.replace('REQUIRED_COMMIT = "497ef5e9"', 'REQUIRED_COMMIT = "96bf771d"')
+first = first.replace('REQUIRED_COMMIT = "497ef5e9"', 'REQUIRED_COMMIT = "e639c96b"')
 first = first.replace('phase20a-signed-t1-cv', 'phase20a-t1-orig-cv')
 cells[1]["source"] = first.splitlines(True)
 

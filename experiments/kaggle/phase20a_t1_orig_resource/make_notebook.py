@@ -24,7 +24,7 @@ cells[0]["source"] = [
     "no AUC or checkpoint. T1-orig is supplementary and descriptive per ADR-75.\n",
 ]
 first = "".join(cells[1]["source"])
-first = first.replace('REQUIRED_COMMIT = "497ef5e9"', 'REQUIRED_COMMIT = "96bf771d"')
+first = first.replace('REQUIRED_COMMIT = "497ef5e9"', 'REQUIRED_COMMIT = "e639c96b"')
 first = first.replace('phase20a-signed-t1-cv', 'phase20a-t1-orig-resource')
 cells[1]["source"] = first.splitlines(True)
 inputs = "".join(cells[3]["source"])
