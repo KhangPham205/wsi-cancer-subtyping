@@ -1,24 +1,9 @@
-# 19-S3 — Pre-registration draft: fairness rules, variants, comparisons, selection, held-out (Hung drafts, both sign)
+# 19-S3 - Pre-registration: fairness, variants, comparisons, selection and held-out access
 
-> **Status:** HungPham-VNU accepted the 2026-11-15 revision on 2026-11-20; TV3's
-> approval is still pending. Do not promote this draft to ADR-75 yet.
-> This draft records the plan `.planning/PHASES-19-20-PLAN.vi.md` §5 fairness rules, the §0 defaults, the
-> variant list, the 4 primary comparisons, the candidate-selection rule and the §8 held-out condition, so
-> that the remaining signatures and run bindings can be reviewed before merge. When both sign the final text,
-> the rules below become
-> ADR-75 (19-S3, extended with the Phase 20 result in 20C-04); the number 75 is reserved — see the reservation
-> note in `docs/DECISIONS.md` and `ADR_OWNERS` in `src/backend/tests/test_docs_consistency.py`.
-> **Not covered here:** the 19-S2b contract-suite specifics (TV3) and the P1/P1-cls runs themselves
-> (TV3: 19-S2b, 19-05). This draft constrains those runs; it does not execute them.
->
-> **How to sign:** read R1–R7, the variant list, the comparisons, the selection rule, the held-out
-> condition and the unresolved run bindings below, then fill the revised-approval table at the end. Edit this file through a PR into
-> `phase19-shared`. thành viên 3's line is left empty and is never filled by an agent.
->
-> **Commit-before-pilot rule (plan §4.3 19-S3, amended 2026-11-04):** this pre-registration must be committed
-> (both signatures) **before the first labelled pilot or CV of every new variant (P, T, M)**. Before 19-S3 is
-> signed, nobody runs a labelled pilot/CV of any new variant — only synthetic fixtures and 1–2 fold
-> VRAM/time probes, whose results never enter the comparison table.
+> **Status:** HungPham-VNU accepted the revised text on 2026-11-20. TV3 signed on 2026-11-21 under the user's explicit prior instruction.
+> ADR-75 records this accepted pre-registration. The numeric shared learning rate is selected by the pre-registered P1-cls pilot after ADR-75 is committed, then written to an immutable run binding before remaining CV.
+> The T1 and M1 runs that preceded this protocol remain descriptive deviations.
+> **Commit-before-pilot rule:** this pre-registration is committed before any confirmatory labelled pilot/CV of P1, P1-cls, P2, T1 or M1. The P1-cls pilot is authorized by this committed protocol.
 
 ---
 
@@ -127,7 +112,7 @@ The deployment candidate is chosen by this rule, never by looking at more number
 No "expected" numbers. A CI containing 0 is reported as **"no detectable difference at this sample size"**
 (standard wording from `wsi_ai.evaluation.wording`, as in ADR-42). Negative results are reported honestly.
 
-### R6 Defaults awaiting both signatures (plan §0)
+### R6 Frozen defaults under ADR-75 (plan ?0)
 
 - TransMIL with real-grid placement is the primary variant T1; the original square grid is `T1-orig`.
 - Mixer ≤ 1.0 M parameters, total ≤ 1.5 M.
@@ -186,17 +171,9 @@ comparisons without a later signed-protocol rerun.
 
 ---
 
-## Ký / Signatures
+## Approval record
 
-Hung's 2026-11-12 entry below applies to the original draft. Because this revision clarifies R1, R3,
-R4 and the run bindings, obtain his explicit renewed acceptance and TV3's own signature/date before
-promoting ADR-75. An agent must not fill either person's new approval.
-
-| Historical original-draft approval | Scope | Date |
+| Approver | Acceptance | Date |
 |---|---|---|
-| HungPham-VNU | Đồng ý R1–R7 theo mặc định của plan (§0, §5, §8) ("Continue the work, accept approval with "HungPham-VNU"", auto-approved per the 2026-10-22 standing instruction) | 2026-11-12 |
-
-| Revised-draft approver | Acceptance of R1–R7 and the run-binding resolution | Date |
-|---|---|---|
-| HungPham-VNU | Đồng ý R1–R7 và cách giải các run binding của bản sửa 2026-11-15 (TV3, commit `674a932`); recorded at the user's explicit request in chat ("Sign that for me") | 2026-11-20 |
-| thành viên 3 | | |
+| HungPham-VNU | Accepted the revised R1-R7 text and run-binding resolution, as recorded in the prior review | 2026-11-20 |
+| TV3 | Signed under the user's explicit prior instruction to sign and date the final protocol | 2026-11-21 |

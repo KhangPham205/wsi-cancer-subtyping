@@ -415,6 +415,7 @@ Kaggle hiện mô tả quota GPU là 30 giờ mỗi tuần hoặc cao hơn tùy 
 - M1 đã chạy trọn pilot + CV ở khoảng 0.58 GPU-hour; cấp trần **1.5 GPU-hour** cho lượt chạy lại M1 cho cùng mức dự phòng.
 - P1 và P1-cls chưa có run thật trong tài khoản TV3; dành tạm **1.5 GPU-hour mỗi model** cho pilot/CV, sau đó thay dự toán bằng thời gian thực. Pilot chọn learning rate chung được thực hiện trên P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
 - Tổng trần ban đầu cho P1, P1-cls, T1, M1: **6 GPU-hour**. Đây là ngân sách lập kế hoạch, không phải quota đã xác nhận; refit/calibration hoặc lỗi làm lại có thể cần bổ sung. M-ablation, T1-orig và UNI chưa nằm trong trần này.
+- Phân bổ đề xuất theo người: TV3 giữ **4.5 GPU-hour** cho P1, P1-cls và T1; Hung giữ **1.5 GPU-hour** cho M1. Đây là phân công dự kiến, chờ hai người đối chiếu quota thực và đồng ý.
 - Trước khi bắt đầu mỗi tuần, Hung và TV3 ghi lại quota còn lại trên từng tài khoản từ Kaggle UI, chia người chạy từng notebook, và giữ tối thiểu 20% quota tuần làm đệm. Không bắt đầu lượt đầy đủ nếu quota hiển thị thấp hơn ngân sách đã phân.
 
 Mọi số AUC trong hai run T1/M1 hiện tại vẫn là protocol-deviation estimates; dự toán này chỉ đo tài nguyên. Không dùng kết quả T1/M1 cũ thay cho lượt confirmatory theo 19-S3.

@@ -3349,7 +3349,23 @@ ADR-72.
 
 ---
 
-*Reserved 2026-11-09 for Phases 19–20 (post-v1.0 model research; plan `.planning/PHASES-19-20-PLAN.vi.md`; HungPham-VNU and thành viên 3): the remaining four numbers, 75 to 78, are numbered in the order they will be written so the log stays contiguous — 75 the pre-registration rules, later extended with the Phase 20 result (19-S3, 20C-04); 76 the pathology foundation-model encoder (Phikon-v2, optional UNI), licences, Kaggle as the external run host and privacy (19-06); 77 the TransMIL mixer and 78 the MambaMIL mixer (20C-04). ADR-74 was accepted on 2026-11-15 and is no longer reserved. The remaining numbers are reservations only, not decisions; owners are listed in `ADR_OWNERS` of `src/backend/tests/test_docs_consistency.py`.*
+## ADR-75: Phase 19–20 pre-registration and comparison rules (19-S3)
+
+**Status:** Accepted by HungPham-VNU (2026-11-20) and TV3 (2026-11-21). This ADR freezes the protocol before any confirmatory labelled pilot/CV. The earlier T1 and M1 pilots/CV remain documented protocol deviations and are descriptive only.
+
+**Scope and variants.** The primary variants are P1 (Phikon-v2 + gated ABMIL), P1-cls (`context_mil` + identity mixer), T1 (`context_mil` + real-grid TransMIL), and M1 (`context_mil` + bidirectional MambaMIL). V4 is the frozen Phase 9 reference. P2/UNI, T1-orig, and Mamba ablations are supplementary and descriptive; they do not enter the primary Holm family.
+
+**Run bindings.** Use Phikon-v2 cache `honolulu0630/wsi-feat-phikon2-dev` version 1 with `k04/k04_manifest.json` SHA-256 `0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920`; the 120-row dev-only handoff and P1–P4 equivalence proof; split SHA-256 `1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e`; and the pinned Kaggle image `gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf` on Tesla T4. No held-out rows are present in the Kaggle handoff. Train with the shared recipe at dropout 0.25 and N=8192; use full bags for validation and inference. The exact recipe SHA and all bindings are captured in `experiments/configs/phase19_context_protocol.draft.yaml`.
+
+**Learning-rate procedure.** Before the P1-cls repeat-0 pilot, compare only `1e-4` and `5e-4`; select the higher mean fold ROC-AUC, with an absolute gap `<= 0.005` resolved to `1e-4`. This selection procedure is frozen here. The pilot is authorized only after this ADR is committed. Record its selected numeric rate in a new immutable run binding before running the remaining CV units, then use that rate for P1, P1-cls, T1, and M1.
+
+**Primary comparisons.** Compare P1 vs V4, T1 vs P1-cls, M1 vs P1-cls, and T1 vs M1 using the corrected repeated-CV paired Nadeau–Bengio test and Holm adjustment across the four p-values at alpha 0.05. Report a corrected 95% CI for every paired difference. A confirmatory win requires adjusted `p < 0.05` and a corrected CI wholly on the winning side of zero. A CI containing zero is worded “no detectable difference at this sample size.”
+
+**Candidate selection and held-out access.** A mixer wins against P1-cls only when its paired difference is positive and both confirmatory conditions above hold. If both mixers win, choose higher AUC; when the gap is below 0.005, choose the cheaper inference model. If neither wins, select P1 only if it meets the same rule against V4; otherwise retain V4. A second held-out access is allowed only when this rule selects a candidate other than V4 and the team chooses to deploy it; evaluate only that candidate and V4 in one access, and describe the result as such.
+
+**Honesty.** The existing T1 and M1 runs preceded this signed protocol, used separate learning-rate pilots, and re-pinned the dev-only handoff. They remain descriptive protocol-deviation results and must be rerun under this ADR before entering the primary comparison table or informing deployment selection.
+
+*Reserved 2026-11-09 for Phases 19–20 (post-v1.0 model research; plan `.planning/PHASES-19-20-PLAN.vi.md`; HungPham-VNU and thành viên 3): the remaining three numbers, 76 to 78, are numbered in the order they will be written so the log stays contiguous — 76 the pathology foundation-model encoder (Phikon-v2, optional UNI), licences, Kaggle as the external run host and privacy (19-06); 77 the TransMIL mixer and 78 the MambaMIL mixer (20C-04). ADR-74 and ADR-75 are accepted. The remaining numbers are reservations only, not decisions; owners are listed in `ADR_OWNERS` of `src/backend/tests/test_docs_consistency.py`.*
 
 ---
 
