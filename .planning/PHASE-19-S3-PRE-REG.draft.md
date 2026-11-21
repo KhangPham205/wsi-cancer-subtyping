@@ -1,8 +1,7 @@
 # 19-S3 — Pre-registration draft: fairness rules, variants, comparisons, selection, held-out (Hung drafts, both sign)
 
-> **Status:** TV3 review revision prepared 2026-11-15; **awaiting both people's acceptance of this revision**.
-> HungPham-VNU's 2026-11-12 signature at the end records approval of the earlier draft, not approval of
-> the clarifications added here. The TV3 line remains empty. Do not promote this draft to ADR-75 yet.
+> **Status:** HungPham-VNU accepted the 2026-11-15 revision on 2026-11-20; TV3's
+> approval is still pending. Do not promote this draft to ADR-75 yet.
 > This draft records the plan `.planning/PHASES-19-20-PLAN.vi.md` §5 fairness rules, the §0 defaults, the
 > variant list, the 4 primary comparisons, the candidate-selection rule and the §8 held-out condition, so
 > that the remaining signatures and run bindings can be reviewed before merge. When both sign the final text,
@@ -42,30 +41,32 @@ on a tie, which is cheaper and easier to explain?
 | Tuning | Tune only the learning rate over {1e-4, 5e-4}, pilot on repeat 0; if the absolute gap is ≤ 0.005 AUC, take the lower lr (the inclusive Phase 7 `select_learning_rate` rule) |
 | Training | Shared AdamW optimizer and training recipe, with architecture-specific model keys explicitly pinned; CV uses early stopping as in Phases 7/9; refit uses E = lower median best-epoch (protocol v3, ADR-38) |
 
-The proposed shared training recipe keeps Phase 7's seed 1337, 100-epoch ceiling, AdamW with
+The shared training recipe in `experiments/configs/train_phase19_defaults.yaml` keeps Phase 7's seed 1337, 100-epoch ceiling, AdamW with
 weight decay 5e-4, inverse-frequency class weighting, one bag per optimizer step, validation-loss
 selection, five-epoch early-stopping patience and reduce-on-plateau scheduler; it changes model
-dropout to 0.25. `max_instances_train` remains an explicit pending decision, not an inherited 8192.
+dropout to 0.25. The measured resource rule below selects `max_instances_train: 8192` for all new models.
 The existing `experiments/configs/train_paper_defaults.yaml` and V0 config carry dropout 0.35; they
 remain Phase 7/9 records and are **not** the new-model recipe. `ABMILConfig` and `ContextMILConfig`
 both default to 0.25, but P1 and every mixer config must set 0.25 explicitly. The new recipe
 and its sha-bound protocol must be
-committed before a labelled pilot. The current real-cohort `run_cv.py` pre-registration guard compares
+committed before a labelled pilot. The protocol fixes the learning-rate grid and selection rule before the P1-cls pilot; the selected numeric rate is written into the immutable run binding after that predeclared pilot and before the remaining CV units. The P1-cls repeat-0 pilot is authorized by the committed protocol, and its labels are used only for this predeclared rate choice. The current real-cohort `run_cv.py` pre-registration guard compares
 every model key to its defaults file and binds the frozen split to the protocol that created it; it does
 not yet accept a Phase 19 recipe with architecture-specific mixer keys on the old split. Resolve this
 with a documented, tested Phase 19 protocol/split-equivalence path before claiming a real preflight pass.
 
-**Proposed operational choices for both signatures (not yet measured or approved):**
+**Operational bindings for TV3 review (the resource facts are measured; the signed protocol is still pending):**
 
-1. K-04 publishes `k04_manifest.json` after `--verify-only` reports 120/120. Verify every
-   listed cache file on the mounted dataset and use the SHA-256 of the manifest's exact
-   bytes plus the Kaggle dataset version as the cache-set pin. Do not fill the current
-   `phase19_dev_pins.yaml` null with a guessed digest.
-2. Test training N values in the fixed order 8192, 4096, 2048 using synthetic worst-case
-   bags and full train steps for P1, P1-cls, T1 and M1 on the pinned T4 image. Choose the
-   first N where every model avoids OOM and peak reserved CUDA memory leaves at least
-   2 GiB free. If none passes, stop before labelled training. Record the chosen N before
-   the first labelled pilot. Full-bag validation/inference must pass separately.
+1. K-04 passed `--verify-only` 120/120. The cache-set pin is Kaggle dataset
+   `honolulu0630/wsi-feat-phikon2-dev` version 1 plus SHA-256
+   `0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920`
+   of the exact `k04/k04_manifest.json` bytes. The run verifies this pair and every listed cache file.
+2. The fixed N ladder is 8192, 4096, 2048. Hung's synthetic K-20B probe v3 passed
+   P1, P1-cls and M1 at N=8192; TV3's synthetic T1 full-model probe v1 passed
+   forward/backward/AdamW at N=8192, with 1066 MiB peak reserved on T4 and
+   13,846 MiB remaining. T1 full-bag inference at 28,345 patches also passed.
+   By the predeclared first-passing-N rule, bind `max_instances_train: 8192` for
+   every new model. Validation/inference use full bags; final labelled runs
+   must use the same pinned Kaggle image and GPU type.
 3. Use **one learning rate for all new models**, selected only by P1-cls on the five
    repeat-0 folds from {1e-4, 5e-4}; if the absolute mean-AUC gap is ≤ 0.005, take
    1e-4. This follows the shared-rate Phase 9 comparison pattern. Report that it may
@@ -104,6 +105,12 @@ winning side of zero, as `wsi_ai.evaluation.wording.comparison_wording` already 
 test/CI is not a win. Supplementary cells (P2, T1-orig, M ablations, cross-encoder "phụ" cells in
 plan §1) are descriptive only and never enter the Holm family.
 
+The K-20B M1 CV run recorded on 2026-11-20 happened before TV3 signed this
+pre-registration and selected its learning rate from M1 rather than P1-cls.
+It remains a descriptive protocol-deviation result. For the four confirmatory
+comparisons above, M1 must be rerun after this protocol is committed, using
+the same P1-cls-selected learning rate and run bindings as T1 and P1-cls.
+
 ### R4 Candidate-selection rule
 
 The deployment candidate is chosen by this rule, never by looking at more numbers:
@@ -138,20 +145,33 @@ If opened: TV2 runs on their machine with `--new-test-access --reason "<reason>"
 candidate plus V4 as the reference in a single access**; results are descriptive only (ADR-58) and labelled
 "test accessed 2 time(s)". If not opened, the model card records held-out as "not evaluated".
 
-### Run bindings still required before the first labelled pilot
+### Run bindings required before any confirmatory pilot/CV
 
 These are input and implementation gates, not results to choose from. A signed ADR-75 must name the
-rule for resolving each gate; the run config/protocol must record the final values before any labelled
-pilot or CV. Do not use a partial synthetic K-05 run as evidence for a real run.
+rule for resolving each gate. The required code, cache, split proof, image and recipe are now bound
+below for review. The two existing T1/M1 labelled pilot/CV runs predate the final signature and remain
+explicit protocol deviations; they do not satisfy confirmatory work. Do not use a partial synthetic
+K-05 run as evidence for a real run.
 
 | Gate | Current evidence | Required record before labelled pilot |
 |---|---|---|
-| Feature cache | `experiments/configs/phase19_dev_pins.yaml` still has `sha256: null`, `status: pending_19_05`; no verified K-04 dataset hash in this checkout | Hung supplies K-04 `--verify-only` N/N result and exact dataset version; verify the per-file manifest and pin its exact-byte SHA-256 for P1/P1-cls/T1/M1 |
-| Training bag | `FeatureBagDataset` already takes a seeded uniform sample without replacement, with the same kept rows for features and coordinates; Phase 7's N is 8192, not yet a Phase 19 decision | Apply the proposed fixed N ladder on synthetic resource probes, then pin its selected `max_instances_train` and the sampler rule for all new models; validation/inference remain full-bag |
-| New-model recipe | Phase 7 defaults use 0.35 dropout, while this decision uses 0.25; the real `run_cv.py` guard currently requires every architecture's model keys to equal its defaults file | Commit a Phase 19 recipe/config and protocol binding for P1 and `context_mil`; prove real `--preflight` accepts both without weakening V0/V4 checks |
-| Frozen split | Current `run_cv.py` binds the split to the protocol sha that froze it | Preserve the existing fold/test membership with a tested equivalence record or another explicitly approved binding; never silently regenerate folds or spend the held-out lock |
-| Learning rate | The original draft fixed only the grid and tie rule | Both people confirm the proposed shared rate selected by P1-cls repeat-0 folds and record its exact config/protocol representation before the labelled pilot |
-| Inference cost | R4 uses seconds/slide as its tie-breaker | Pin the same T4 image, full-bag input and timing method for T1/M1 before inspecting their CV results |
+| Feature cache | K-04 `--verify-only` passed 120/120; private `honolulu0630/wsi-feat-phikon2-dev` version 1 and exact-byte `k04/k04_manifest.json` SHA-256 `0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920` are pinned in `experiments/configs/phase19_dev_pins.yaml` | Every confirmatory run checks this version and manifest digest before reading features; keep the accepted slide-110 grid deviation visible |
+| Training bag | The fixed synthetic T4 ladder passed at N=8192 for P1, P1-cls and M1 (Hung's K-20B probe v3); TV3's T1 full-model probe v1 passed one forward/backward/AdamW step at N=8192; two real dev folds peaked at 5,392 MiB reserved. `FeatureBagDataset` samples the same seeded indices for embeddings and coordinates | Bind `max_instances_train: 8192` for all new models; validation/inference remain full-bag. The probes measure resources, not accuracy |
+| New-model recipe | `experiments/configs/train_phase19_defaults.yaml` states the Phase 19/20 shared recipe with dropout 0.25 and N=8192; Phase 7/9 defaults remain unchanged | Commit the new recipe and its SHA-bound run protocol/config for P1 and `context_mil`; prove the real-data preflight accepts both without weakening V0/V4 checks |
+| Frozen split | The TV2 dev-only handoff excludes all 30 held-out rows. `wsi_ai.datasets.dev_subset` proves its 120 rows and all 15 fold units plus refit match the frozen split (P1-P4); exact split SHA is recorded in the protocol draft. Hung used this path for M1 and TV3 for T1 as recorded deviations | The signed Phase 19 protocol binds this proof and unchanged fold membership; never regenerate folds silently or spend the held-out lock |
+| Learning rate | Grid `{1e-4, 5e-4}` and lower-rate tie rule at absolute mean-AUC gap `<=0.005` are fixed here | Both people approve this selection procedure before the P1-cls repeat-0 pilot; record the resulting shared numeric rate in a new immutable run binding before the remaining CV units. Use that rate for P1, P1-cls, T1 and M1 |
+| Inference cost | R4 uses seconds/slide as its tie-breaker | Both approve the same T4 image, full-bag input and timing method for T1/M1 before confirmatory CV |
+
+`experiments/configs/phase19_context_protocol.draft.yaml` binds the measured
+cache version, recipe SHA, N=8192, dev-only split SHA and common Kaggle image,
+with `status: proposed`. The shared numeric learning rate remains null until
+the predeclared P1-cls pilot is run after ADR-75 is committed. The normal signed-protocol path refuses this draft and any
+missing pin. TV3 explicitly authorized a dev-only T1 run on 2026-11-20 with
+the instruction "Chạy ngay, ghi sai lệch như M1". That authorization is not
+a signature on R1–R7: the T1 runner's explicit deviation path records the
+unsigned draft, T1-specific learning-rate pilot and dev-only split re-pin.
+Its CV outputs are descriptive and cannot enter the four confirmatory
+comparisons without a later signed-protocol rerun.
 
 ---
 
