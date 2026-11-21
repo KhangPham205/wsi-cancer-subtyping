@@ -263,6 +263,8 @@ def _context(inputs: dict[str, Any], args: argparse.Namespace):
 
 
 def cmd_train(args: argparse.Namespace) -> int:
+    import torch
+
     from wsi_ai.runtime.gpu_session import gpu_session
     from wsi_ai.training.runner import CVUnitSpec, run_cv_unit
 
@@ -314,7 +316,22 @@ def cmd_train(args: argparse.Namespace) -> int:
                               inner_val_ids=u["inner_val"], outer_val_ids=u["outer_val"], seed=u["seed"],
                               learning_rate=args.lr, model_id=f"cv_{args.variant.lower().replace('-', '_')}_r{u['repeat']}f{u['fold']}",
                               unit_dir=unit_dir)
+            measure_cuda = args.device.startswith("cuda") and torch.cuda.is_available()
+            if measure_cuda:
+                torch.cuda.synchronize()
+                torch.cuda.reset_peak_memory_stats()
             result = run_cv_unit(spec, ctx, log=lambda m: None)
+            resource = {"schema": "context-cv-resource/1.0", "variant": args.variant,
+                        "unit": f"r{u['repeat']}f{u['fold']}", "unit_seconds": result.unit_seconds,
+                        "epoch_seconds": result.epoch_seconds, "epochs_completed": len(result.report["history"]),
+                        "max_instances_train": ctx.training_config.max_instances_train}
+            if measure_cuda:
+                torch.cuda.synchronize()
+                resource.update({"gpu_name": torch.cuda.get_device_name(),
+                                 "peak_allocated_mib": round(torch.cuda.max_memory_allocated() / 2**20, 1),
+                                 "peak_reserved_mib": round(torch.cuda.max_memory_reserved() / 2**20, 1),
+                                 "total_mib": round(torch.cuda.get_device_properties(0).total_memory / 2**20, 1)})
+            (unit_dir / "resource.json").write_text(json.dumps(resource, indent=1, sort_keys=True) + "\n")
             (unit_dir / "oof.json").write_text(json.dumps(result.oof_rows, indent=1, sort_keys=True) + "\n")
             done += 1
             m = result.report["metrics"]["outer_val"] or {}
