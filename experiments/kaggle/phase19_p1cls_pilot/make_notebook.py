@@ -49,7 +49,7 @@ cells = [
     bundles = sorted(glob.glob(f"{KIN}/**/wsi-code-*.bundle", recursive=True))
     assert len(bundles) == 1, f"attach exactly one code bundle; found {len(bundles)}"
     if not os.path.isdir(CODE):
-        subprocess.run(["git", "clone", "-q", bundles[0], CODE], check=True)
+        subprocess.run(["git", "clone", "-q", "--branch", "phase19-shared", bundles[0], CODE], check=True)
     SHA = subprocess.check_output(["git", "-C", CODE, "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(["git", "-C", CODE, "merge-base", "--is-ancestor", REQUIRED_COMMIT, SHA], check=True)
     assert not subprocess.check_output(["git", "-C", CODE, "status", "--porcelain"], text=True).strip()
@@ -210,4 +210,6 @@ notebook = {
     "nbformat": 4,
     "nbformat_minor": 5,
 }
+for index, cell in enumerate(cells, start=1):
+    cell["id"] = f"p1cls-pilot-{index}"
 (HERE / "phase19_p1cls_pilot.ipynb").write_text(json.dumps(notebook, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
