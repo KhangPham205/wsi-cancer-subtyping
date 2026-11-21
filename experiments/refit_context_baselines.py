@@ -126,7 +126,8 @@ def main() -> int:
         output = run_refit(
             ctx, split, model_id=f"refit_{args.variant.lower().replace('-', '_')}", learning_rate=lr,
             seed=int(refit["seed"]), calibration=calibration, out_dir=args.out_dir,
-            training_cv={"n_units": 15, "config_sha256": config_sha, "source_sha256": sha(config_path)},
+            training_cv={"n_units": 15, "cv_split_sha256": inputs["split_sha256"],
+                         "config_sha256": config_sha, "source_sha256": sha(config_path)},
             refit_rule=rule, refit_epochs=epoch_count, epochs_source=source,
             log=lambda message: None,
         )
