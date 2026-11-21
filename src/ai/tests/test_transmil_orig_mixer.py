@@ -19,13 +19,13 @@ def test_t1_orig_shared_head_flags_and_checkpoint_shape():
     assert not model.permutation_invariant
     assert model.ordering == "input_order_square"
     bag = torch.randn(5, 8)
+    model.load_state_dict(model.state_dict(), strict=True)
     output = model(bag, return_contributions=True)
     assert output.logits.shape == (2,)
     assert output.class_attention.shape == (5, 2)
     assert output.attention.shape == (5,)
     assert torch.isfinite(output.logits).all()
     assert torch.allclose(output.class_contribution.sum(0), output.logits, atol=1e-5)
-    model.load_state_dict(model.state_dict(), strict=True)
     output.logits.sum().backward()
     assert model.mixer.cls_token.grad is not None
     assert torch.isfinite(model.mixer.cls_token.grad).all()

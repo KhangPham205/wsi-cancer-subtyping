@@ -108,6 +108,7 @@ def test_identity_full_bag_errors_and_gradients():
 def test_missing_coordinates_never_falls_back_to_input_order(monkeypatch):
     class CoordinateRequiredMixer(torch.nn.Module):
         requires_coords = True
+        coord_unit = "grid"
         supports_exact_contribution = True
         permutation_invariant = True
         ordering = "grid"
