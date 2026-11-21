@@ -401,22 +401,22 @@ print("code sha:", sha)  # ghi vào run manifest
 
 **K-06 — dự toán quota sau các run T1/M1 (cập nhật 2026-11-21; cần Hung + TV3 rà soát):**
 
-Kaggle hiện mô tả quota GPU là 30 giờ mỗi tuần hoặc cao hơn tùy nhu cầu/tài nguyên; số giờ còn lại của từng tài khoản chỉ xem được trong giao diện tài khoản, nên không suy ra từ giới hạn công bố. [Tài liệu Kaggle về dùng GPU hiệu quả](https://www.kaggle.com/docs/efficient-gpu-usage) hướng dẫn theo dõi quota tại phần Settings của notebook, trang Notebooks hoặc cửa sổ session.
+Theo bạn, mỗi tài khoản có 30 giờ/tuần với accelerator T4×2; Kaggle cũng mô tả quota GPU chuẩn là 30 giờ/tuần, đôi khi cao hơn tùy nhu cầu/tài nguyên. Số dư thực tế xem trong Kaggle UI. Ta dùng **giờ chạy notebook (wall time)** để lập ngân sách phiên; do chưa có ảnh quota trước/sau các run, chưa kết luận mức trừ quota thực tế của T4×2. Ghi lại số dư trước và sau phiên đầu để hiệu chỉnh. [Tài liệu Kaggle về dùng GPU hiệu quả](https://www.kaggle.com/docs/efficient-gpu-usage).
 
 | Run đo được | Cấu hình | GPU time phân bổ | Trạng thái / cách dùng |
 |---|---|---:|---|
-| T1 resource probe | 2 fold, 2×T4, 0.38 h wall toàn notebook | Không tách được chính xác GPU time từ elapsed; chỉ dùng fold `unit_seconds` để ước tính train | Resource-only; không phải kết quả mô hình |
-| T1 pilot + CV | 2×T4, 0.38 h wall; pilot 627 s, CV stage 572 s | khoảng 0.76 GPU-hour tổng theo wall × 2 | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
-| M1 pilot + CV | 2×T4, 0.29 h wall | khoảng 0.58 GPU-hour tổng theo wall × 2 | 19-S3 deviation; Hung cần xác nhận run log và quota accounting |
+| T1 resource probe | 2 fold, 2×T4, 0.38 h wall toàn notebook | 0.38 giờ chạy notebook | Resource-only; không phải kết quả mô hình |
+| T1 pilot + CV | 2×T4, 0.38 h wall; pilot 627 s, CV stage 572 s | khoảng 0.38 giờ chạy notebook | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
+| M1 pilot + CV | 2×T4, 0.29 h wall | khoảng 0.29 giờ chạy notebook | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
 
 **Dự trù confirmatory (đề xuất, chưa được hai người chốt):**
 
-- T1 đã đo trọn pilot + CV ở khoảng 0.76 GPU-hour; cấp trần **1.5 GPU-hour** cho lượt chạy lại T1, gồm khởi động, tải/đọc cache và dự phòng resume.
-- M1 đã chạy trọn pilot + CV ở khoảng 0.58 GPU-hour; cấp trần **1.5 GPU-hour** cho lượt chạy lại M1 cho cùng mức dự phòng.
-- P1 và P1-cls chưa có run thật trong tài khoản TV3; dành tạm **1.5 GPU-hour mỗi model** cho pilot/CV, sau đó thay dự toán bằng thời gian thực. Pilot chọn learning rate chung được thực hiện trên P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
-- Tổng trần ban đầu cho P1, P1-cls, T1, M1: **6 GPU-hour**. Đây là ngân sách lập kế hoạch, không phải quota đã xác nhận; refit/calibration hoặc lỗi làm lại có thể cần bổ sung. M-ablation, T1-orig và UNI chưa nằm trong trần này.
-- Phân bổ đề xuất theo người: TV3 giữ **4.5 GPU-hour** cho P1, P1-cls và T1; Hung giữ **1.5 GPU-hour** cho M1. Đây là phân công dự kiến, chờ hai người đối chiếu quota thực và đồng ý.
-- Trước khi bắt đầu mỗi tuần, Hung và TV3 ghi lại quota còn lại trên từng tài khoản từ Kaggle UI, chia người chạy từng notebook, và giữ tối thiểu 20% quota tuần làm đệm. Không bắt đầu lượt đầy đủ nếu quota hiển thị thấp hơn ngân sách đã phân.
+- T1 đã đo trọn pilot + CV trong khoảng 0.38 giờ chạy notebook; cấp trần **1.5 giờ chạy notebook** cho lượt chạy lại T1, gồm khởi động, tải/đọc cache và dự phòng resume.
+- M1 đã chạy trọn pilot + CV trong khoảng 0.29 giờ chạy notebook; cấp trần **1.5 giờ chạy notebook** cho lượt chạy lại M1 cho cùng mức dự phòng.
+- P1 và P1-cls chưa có run thật trong tài khoản TV3; dành tạm **1.5 giờ chạy notebook mỗi model** cho pilot/CV, sau đó thay dự toán bằng thời gian thực. Pilot chọn learning rate chung được thực hiện trên P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
+- Tổng trần ban đầu cho P1, P1-cls, T1, M1: **6 giờ chạy notebook GPU**. Refit/calibration hoặc lỗi làm lại có thể cần bổ sung. M-ablation, T1-orig và UNI chưa nằm trong trần này.
+- Phân bổ đề xuất theo người: TV3 giữ **4.5 giờ chạy notebook** cho P1, P1-cls và T1; Hung giữ **1.5 giờ chạy notebook** cho M1. So với mức 30 giờ/tuần/tài khoản bạn cung cấp, phần việc dự kiến nằm trong giới hạn nếu quota chưa dùng cho tác vụ khác; số dư hiện tại và mức trừ thực tế của phiên T4×2 cần đối chiếu trong Kaggle UI. Hung cần xác nhận phần phân bổ M1.
+- Trước mỗi phiên, kiểm tra quota hiển thị trên Kaggle UI, ghi số dư trước/sau phiên đầu để biết cách T4×2 được trừ, và dừng phiên ngay khi xong. Không bắt đầu nếu số dư không đủ phần dự phòng cần thiết.
 
 Mọi số AUC trong hai run T1/M1 hiện tại vẫn là protocol-deviation estimates; dự toán này chỉ đo tài nguyên. Không dùng kết quả T1/M1 cũ thay cho lượt confirmatory theo 19-S3.
 
