@@ -408,12 +408,13 @@ Theo bạn, mỗi tài khoản có 30 giờ/tuần với accelerator T4×2; Kagg
 | T1 resource probe | 2 fold, 2×T4, 0.38 h wall toàn notebook | 0.38 giờ chạy notebook | Resource-only; không phải kết quả mô hình |
 | T1 pilot + CV | 2×T4, 0.38 h wall; pilot 627 s, CV stage 572 s | khoảng 0.38 giờ chạy notebook | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
 | M1 pilot + CV | 2×T4, 0.29 h wall | khoảng 0.29 giờ chạy notebook | 19-S3 deviation; dùng để dự toán, phải chạy lại cho confirmatory |
+| P1-cls LR selector pilot | 2×T4 song song, 0.199 h wall toàn notebook; train 526.3 s | khoảng 0.199 giờ chạy notebook | Signed 19-S3; 5 fold/repeat-0 cho mỗi LR, chọn `1e-4`; chỉ khóa LR, không phải CV estimate cuối |
 
 **Dự trù confirmatory (đề xuất, chưa được hai người chốt):**
 
 - T1 đã đo trọn pilot + CV trong khoảng 0.38 giờ chạy notebook; cấp trần **1.5 giờ chạy notebook** cho lượt chạy lại T1, gồm khởi động, tải/đọc cache và dự phòng resume.
 - M1 đã chạy trọn pilot + CV trong khoảng 0.29 giờ chạy notebook; cấp trần **1.5 giờ chạy notebook** cho lượt chạy lại M1 cho cùng mức dự phòng.
-- P1 và P1-cls chưa có run thật trong tài khoản TV3; dành tạm **1.5 giờ chạy notebook mỗi model** cho pilot/CV, sau đó thay dự toán bằng thời gian thực. Pilot chọn learning rate chung được thực hiện trên P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
+- P1-cls đã có pilot chọn LR thật; dành trần **1.5 giờ chạy notebook cho CV đầy đủ** của P1 và P1-cls (pilot P1-cls riêng đã dùng khoảng 0.199 giờ). Pilot chọn learning rate chung lấy từ P1-cls theo protocol; không cần pilot riêng cho P1/T1/M1.
 - Tổng trần ban đầu cho P1, P1-cls, T1, M1: **6 giờ chạy notebook GPU**. Refit/calibration hoặc lỗi làm lại có thể cần bổ sung. M-ablation, T1-orig và UNI chưa nằm trong trần này.
 - Phân bổ đề xuất theo người: TV3 giữ **4.5 giờ chạy notebook** cho P1, P1-cls và T1; Hung giữ **1.5 giờ chạy notebook** cho M1. So với mức 30 giờ/tuần/tài khoản bạn cung cấp, phần việc dự kiến nằm trong giới hạn nếu quota chưa dùng cho tác vụ khác; số dư hiện tại và mức trừ thực tế của phiên T4×2 cần đối chiếu trong Kaggle UI. Hung cần xác nhận phần phân bổ M1.
 - Trước mỗi phiên, kiểm tra quota hiển thị trên Kaggle UI, ghi số dư trước/sau phiên đầu để biết cách T4×2 được trừ, và dừng phiên ngay khi xong. Không bắt đầu nếu số dư không đủ phần dự phòng cần thiết.
