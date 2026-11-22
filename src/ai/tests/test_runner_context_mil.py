@@ -78,3 +78,28 @@ def test_context_mil_identity_stays_coordinate_free(tmp_path):
     assert c.format_version == "1.2" and c.validate() == []
     assert (c.requires_coords, c.ordering, c.supports_exact_contribution, c.permutation_invariant) == (
         False, "identity", True, True)
+
+
+def test_evaluation_takes_coordinates_from_the_model_not_the_context(tmp_path):
+    """TV3 review (20A): evaluate_ids accepts any model; a Mamba model scored in an identity context still gets coords."""
+    from wsi_ai.models.factory import build_model
+    from wsi_ai.training.runner import evaluate_ids
+
+    task, ds, processed, ids = build_world(tmp_path)
+    _with_strides(processed, ids)
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")], architecture="context_mil", model_overrides=dict(IDENTITY))
+    mamba = build_model("context_mil", {"in_dim": 16, "num_classes": 2, **MAMBA}).eval()
+    metrics, preds = evaluate_ids(ctx, mamba, ids[VAL])
+    assert metrics["n_samples"] == len(ids[VAL]) and len(preds) == len(ids[VAL])
+
+
+def test_training_refuses_datasets_that_disagree_with_the_model(tmp_path, monkeypatch):
+    from wsi_ai.training import runner
+
+    task, ds, processed, ids = build_world(tmp_path)
+    _with_strides(processed, ids)
+    monkeypatch.setattr(runner, "architecture_requires_coords", lambda *a, **k: True)   # wrong for an identity mixer
+    ctx = make_ctx(task, ds, processed, [selector("enc_a")], architecture="context_mil", model_overrides=dict(IDENTITY))
+    with pytest.raises(ValueError, match="with_coords=True"):
+        run_training(ctx, train_ids=ids[TRAIN], val_ids=ids[VAL], eval_sets={"val": ids[VAL]},
+                     out_dir=tmp_path / "run", model_id="ctx_mismatch", log=lambda s: None)

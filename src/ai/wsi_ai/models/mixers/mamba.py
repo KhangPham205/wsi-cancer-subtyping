@@ -195,6 +195,7 @@ class MambaMixer(nn.Module):
 
     name = "mamba"
     requires_coords = True
+    coord_unit = "grid"   # ContextMIL records the mixer's coord unit in the 1.2 checkpoint (19-05, 118fd07)
     supports_exact_contribution = True  # the shared head stays exact about the mixed tokens (19-S1 D6)
     permutation_invariant = True
 

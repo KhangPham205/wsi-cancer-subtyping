@@ -331,45 +331,87 @@ def _write_unit(
     (unit_dir / "oof.json").write_text("[]\n", encoding="utf-8")
 
 
-def _pilot_args(run_dir: Path) -> Any:
+def _pilot_args(run_dir: Path, variant: str) -> Any:
     from types import SimpleNamespace as NS
 
-    return NS(run_dir=run_dir, variant="M1")
+    return NS(run_dir=run_dir, variant=variant)
 
 
-def test_pilot_higher_mean_wins(tmp_path: Path) -> None:
-    run_dir = tmp_path / "runs"
-    lo, hi = run_context_cv.LR_GRID
-    for k in range(5):
-        _write_unit(run_dir, "M1", lo, 0, k, 0.70)
-        _write_unit(run_dir, "M1", hi, 0, k, 0.72)
-    assert cmd_pilot(_pilot_args(run_dir)) == 0
-    record = json.loads((run_dir / "M1" / "pilot.json").read_text(encoding="utf-8"))
-    assert record["chosen_lr"] == hi
-
-
-def test_pilot_small_gap_takes_1e_4(tmp_path: Path) -> None:
-    run_dir = tmp_path / "runs"
-    lo, hi = run_context_cv.LR_GRID
-    for k in range(5):
-        _write_unit(run_dir, "M1", lo, 0, k, 0.700)
-        _write_unit(run_dir, "M1", hi, 0, k, 0.703)  # delta 0.003 <= LR_TIE
-    assert cmd_pilot(_pilot_args(run_dir)) == 0
-    record = json.loads((run_dir / "M1" / "pilot.json").read_text(encoding="utf-8"))
-    assert record["chosen_lr"] == lo == 1e-4
-
-
-def test_pilot_incomplete_is_exit_2(tmp_path: Path) -> None:
-    run_dir = tmp_path / "runs"
-    lo, hi = run_context_cv.LR_GRID
-    for k in range(5):
-        _write_unit(run_dir, "M1", lo, 0, k, 0.70)
-    for k in range(4):
-        _write_unit(run_dir, "M1", hi, 0, k, 0.72)
+@pytest.mark.parametrize("variant", ["M1", "M1-uni", "M1-pe", "T1", "P1"])
+def test_pilot_is_p1_cls_only(tmp_path: Path, variant: str) -> None:
+    """ADR-75: the shared learning rate is chosen once, by the P1-cls repeat-0 pilot; no model-specific pilot."""
     with pytest.raises(RunError) as excinfo:
-        cmd_pilot(_pilot_args(run_dir))
-    assert excinfo.value.code == 2
-    assert excinfo.value.error == "pilot_incomplete"
+        cmd_pilot(_pilot_args(tmp_path / "runs", variant))
+    assert (excinfo.value.code, excinfo.value.error) == (2, "pilot_variant")
+
+
+def _binding(run_dir: Path, tmp_path: Path) -> dict[str, Any]:
+    manifest = tmp_path / "k04_manifest.json"
+    manifest.write_text("[]\n", encoding="utf-8")
+    protocol = {"feature_cache": {"kaggle_version": 1}, "environment": {"kaggle_image": "img@sha256:x"}}
+    return run_context_cv._make_binding(run_dir, protocol, "p" * 64, manifest, "s" * 64)
+
+
+def test_p1_cls_binding_higher_mean_wins(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runs"
+    lo, hi = run_context_cv.LR_GRID
+    for k in range(5):
+        _write_unit(run_dir, "P1-cls", lo, 0, k, 0.70)
+        _write_unit(run_dir, "P1-cls", hi, 0, k, 0.72)
+    assert _binding(run_dir, tmp_path)["selected_learning_rate"] == hi
+
+
+def test_p1_cls_binding_small_gap_takes_1e_4(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runs"
+    lo, hi = run_context_cv.LR_GRID
+    for k in range(5):
+        _write_unit(run_dir, "P1-cls", lo, 0, k, 0.700)
+        _write_unit(run_dir, "P1-cls", hi, 0, k, 0.703)  # delta 0.003 <= LR_TIE
+    assert _binding(run_dir, tmp_path)["selected_learning_rate"] == lo == 1e-4
+
+
+def test_p1_cls_binding_incomplete_is_exit_2(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runs"
+    lo, hi = run_context_cv.LR_GRID
+    for k in range(5):
+        _write_unit(run_dir, "P1-cls", lo, 0, k, 0.70)
+    for k in range(4):
+        _write_unit(run_dir, "P1-cls", hi, 0, k, 0.72)
+    with pytest.raises(RunError) as excinfo:
+        _binding(run_dir, tmp_path)
+    assert (excinfo.value.code, excinfo.value.error) == (2, "pilot_incomplete")
+
+
+# ---------------------------------------------------------------- Mamba variants on the shared runner
+@pytest.mark.parametrize(("variant", "direction", "pe"), [("M1", "bi", False), ("M1-uni", "uni", False), ("M1-pe", "bi", True)])
+def test_mamba_variants_build_on_the_shared_base(variant: str, direction: str, pe: bool) -> None:
+    from wsi_ai.models.factory import build_model
+
+    spec = run_context_cv.VARIANTS[variant]
+    assert spec["architecture"] == "context_mil" and spec["model"]["mixer"] == "mamba"
+    cfg = {"in_dim": 16, "num_classes": 2, "hidden_dim": 8, "attention_dim": 4, "dropout": 0.25,
+           **{k: v for k, v in spec["model"].items() if k != "mixer_config"},
+           "mixer_config": {**spec["model"]["mixer_config"], "scan_backend": "reference"}}
+    model = build_model("context_mil", cfg)
+    assert (model.requires_coords, model.coord_unit, model.ordering) == (True, "grid", "hilbert")
+    assert model.mixer.config.direction == direction and model.mixer.config.positional_encoding is pe
+
+
+@pytest.mark.parametrize(("variant", "expect"), [("M1", "kernel"), ("M1-pe", "kernel"), ("P1-cls", None), ("P1", None)])
+def test_scan_backend_reaches_only_the_mamba_mixer_config(tmp_path: Path, variant: str, expect: Any) -> None:
+    """Through the real _context: the scan path is recorded for Mamba variants only (and so enters the config sha)."""
+    from types import SimpleNamespace as NS
+
+    protocol, manifest = tmp_path / "protocol.yaml", tmp_path / "k04_manifest.json"
+    protocol.write_text("schema: x\n", encoding="utf-8"); manifest.write_text("[]\n", encoding="utf-8")
+    inputs = {"task": NS(), "dataset": NS(), "split_sha256": "s" * 64, "proof": {"derived": {}},
+              "extraction_map_sha256": None, "extraction_ids": {}, "split": {"extra": {"eval_protocol_sha256": "e" * 64}}}
+    args = NS(variant=variant, lr=1e-4, device="cpu", encoder_id="phikon_v2", processed_dir=tmp_path,
+              protocol=protocol, cache_manifest=manifest, allow_unsigned_deviation=False, scan_backend="kernel")
+    ctx, run_cfg, sha = run_context_cv._context(inputs, args)
+    got = (dict(ctx.model_overrides).get("mixer_config") or {}).get("scan_backend")
+    assert got == expect and run_cfg["model"] == dict(ctx.model_overrides)
+    assert ctx.architecture == run_context_cv.VARIANTS[variant]["architecture"]
 
 
 if __name__ == "__main__":

@@ -183,24 +183,12 @@ def architecture_requires_coords(architecture: str, model_config: Mapping[str, A
     return bool(getattr(getattr(importlib.import_module(module_name), attribute), "requires_coords", False))
 
 
-def _context_contract_flags(architecture: str, model) -> dict[str, Any]:
-    """The format-1.2 runtime-contract fields of a ``context_mil`` checkpoint, read from the trained model (ADR-74 D3).
-
-    Empty for every other architecture, so ABMIL/dual-path/stub contracts are unchanged (format 1.1).
-    """
-    from wsi_ai.models.checkpoint import CONTEXT_MIL_ARCHITECTURE
-
-    if architecture != CONTEXT_MIL_ARCHITECTURE:
-        return {}
-    return {"requires_coords": bool(model.requires_coords), "coord_unit": "grid", "ordering": str(model.ordering),
-            "supports_exact_contribution": bool(model.supports_exact_contribution),
-            "permutation_invariant": bool(model.permutation_invariant)}
-
-
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
-    with_coords = architecture_requires_coords(ctx.architecture, ctx.model_overrides)
+    # decided by the model being evaluated, not by the context: evaluate_ids accepts any model (TV3 review, 20A).
+    # v1 ABMIL/dual-path declare nothing -> False, so their datasets stay coordinate-free and byte-identical.
+    with_coords = bool(getattr(model, "requires_coords", False))
     metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags, with_coords=with_coords), device, ctx.task.class_names)
     return metrics, preds
 
@@ -353,6 +341,9 @@ def run_training(
         result = train_mil(model_config, train_ds, val_ds, cfg, task.class_names, log, architecture=ctx.architecture)
     except NonFiniteProbabilitiesError as exc:
         raise TrainingDivergedError("training") from exc
+    if bool(getattr(result.model, "requires_coords", False)) != with_coords:
+        raise ValueError(f"{ctx.architecture}: the training datasets were built with with_coords={with_coords}, "
+                         f"but the trained model declares requires_coords={bool(result.model.requires_coords)}.")
 
     # ---- evaluate each requested set once, after selection ------------------------------
     device = next(result.model.parameters()).device
@@ -406,7 +397,13 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
-        **_context_contract_flags(ctx.architecture, result.model),
+        requires_coords=(bool(result.model.requires_coords) if ctx.architecture == "context_mil" else None),
+        coord_unit=(str(result.model.coord_unit) if ctx.architecture == "context_mil" else None),
+        ordering=(str(result.model.ordering) if ctx.architecture == "context_mil" else None),
+        supports_exact_contribution=(
+            bool(result.model.supports_exact_contribution) if ctx.architecture == "context_mil" else None
+        ),
+        permutation_invariant=(bool(result.model.permutation_invariant) if ctx.architecture == "context_mil" else None),
     )
     errors = contract.validate()
     if errors:

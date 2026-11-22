@@ -1,0 +1,46 @@
+# Frozen Phase 19/20 pre-registration recorded as ADR-75.
+# Numeric shared learning rate is bound after the authorized P1-cls pilot.
+# T1 and M1 pre-registration deviations remain descriptive.
+schema: phase19-context-protocol/1
+status: frozen
+decision: 19-S3
+owners: [HungPham-VNU, "thành viên 3"]
+approvals:
+  HungPham-VNU: {accepted_revision: "2026-11-15", recorded: "2026-11-20"}
+  TV3: {accepted_revision: "2026-11-21", recorded: "2026-11-21", authorization: "explicit prior user instruction to sign and date the final protocol"}
+training_defaults: train_phase19_defaults.yaml
+training_defaults_sha256: a226adc6da710f00aab30e209308cd3568beb8c1f09695ce37fb0c4f5dcfa212
+feature_cache:
+  kaggle_ref: honolulu0630/wsi-feat-phikon2-dev
+  kaggle_version: 1
+  manifest: k04/k04_manifest.json
+  manifest_sha256: 0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920
+  grid_deviation_record: 19-05-K04-GRID-DEVIATION.md
+split:
+  source: tv2-dev-only-handoff
+  equivalence_proof: dev-subset-proof/1.0
+  require_proof_checks: [P1, P2, P3, P4]
+  cv_split_sha256: 1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e
+  held_out_rows_on_kaggle: 0
+environment:
+  gpu_type: Tesla T4
+  kaggle_image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf
+training:
+  max_instances_train: 8192
+  train_sampler: seeded_uniform_without_replacement_same_rows_for_features_and_coords
+  validation_bag: full
+  inference_bag: full
+  optimizer: AdamW
+  dropout: 0.25
+  shared_learning_rate: null  # pre-registered selection procedure; fill from P1-cls repeat-0 pilot after ADR-75 commit, before remaining CV
+  learning_rate_grid: [1.0e-4, 5.0e-4]
+  learning_rate_tie_tolerance_auc: 0.005
+  learning_rate_tie_break: lower
+variants:
+  P1: {architecture: abmil, encoder: phikon_v2, gated: true}
+  P1-cls: {architecture: context_mil, mixer: identity, encoder: phikon_v2}
+  T1: {architecture: context_mil, mixer: transmil, encoder: phikon_v2, tile_size: 128}
+  M1: {architecture: context_mil, mixer: mamba, encoder: phikon_v2}
+comparisons: [P1_vs_V4, T1_vs_P1-cls, M1_vs_P1-cls, T1_vs_M1]
+multiple_testing: holm
+held_out_second_access: candidate_non_V4_and_team_deploys_candidate
