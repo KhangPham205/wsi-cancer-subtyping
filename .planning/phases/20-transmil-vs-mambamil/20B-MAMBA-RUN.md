@@ -126,3 +126,38 @@ pipeline. `phase20b-mamba` now merges `phase19-shared` @ `f0acf86` (a merge, not
   notebook): same bundle/image/split/cache/binding checks, plus saved-wheel install with sha256 and the kernel parity test;
   M1 15 folds sharded over T4 x2 at lr 1e-4. Kaggle kernel `honolulu0630/wsi-k20b-mamba-cv` (its pinned image is the ADR-75
   image `...fc720c15...`, checked in the 2026-11-20 run's environment record). `k20b_mamba_cv.ipynb` is superseded.
+
+## M1 signed-protocol CV (ADR-75), Kaggle version 2, 2026-11-22
+
+Private Kaggle notebook `honolulu0630/wsi-k20b-mamba-cv` version 2 (`experiments/kaggle/phase20b_m1_cv/`) completed all 15
+development units (3 repeats x 5 folds). `run_config.json` records `protocol_status: signed` and no deviations. This is the M1
+run eligible for the primary ADR-75 comparisons; the 2026-11-20 run (lr 5e-4, 0.854) stays a descriptive protocol deviation.
+
+| Binding | Value |
+|---|---|
+| Code | `25fa18ae3012454cf2ac5a3271463c22616186c2` (`phase20b-mamba`) |
+| Protocol SHA-256 | `7f6d4242f1ba6e09d4c6ba3040990312f94801004727810262df6183ec3d7799` |
+| LR binding SHA-256 | `373ccf14eae2ccfbadc6f5854841882d68a72172c8dfde1a7ba1ae582dd3c996` (shared lr 1e-4, P1-cls pilot) |
+| Split SHA-256 | `1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e` |
+| K-04 cache manifest SHA-256 | `0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920` (dataset version 1) |
+| Kaggle image | `...@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf`, 2x Tesla T4, torch 2.11.0+cu130 |
+| Kernel | wheels sha256-checked, kernel-vs-reference parity passed; 26 passed, 1 skipped |
+
+| Metric (15 units, CV model-selection estimate) | Mean +/- SD | Corrected 95 % CI |
+|---|---|---|
+| **ROC-AUC** | **0.8417 +/- 0.0623** | **[0.7664, 0.9169]** |
+| Balanced accuracy | 0.7250 +/- 0.0784 | [0.6303, 0.8197] |
+| Macro-F1 | 0.7185 +/- 0.0853 | [0.6156, 0.8214] |
+| Brier (uncalibrated) | 0.2032 +/- 0.0575 | [0.1338, 0.2726] |
+| ECE, 5 equal-mass bins (uncalibrated) | 0.1914 +/- 0.0888 | [0.0843, 0.2986] |
+
+Per-unit ROC-AUC 0.743-0.972; repeat means 0.817 / 0.840 / 0.868. Early stopping in 15/15 units, best epoch median 2 (range 1-4),
+median epoch 8.9 s; notebook 912 s, training stage 642 s. `test_access_count` 0; output identifier scan clean.
+
+SHA-256 of the git-ignored run outputs (kept outside the repo; patient-level OOF files must stay uncommitted):
+`runs/M1/lr1e-4/summary.json` = `5ae10666f94a1e0a6817e56db2163f112c474f4a124b9b03fbf73ca5d3ecf59c`;
+`runs/M1/lr1e-4/run_config.json` = `b47470805d5f0a7c5654f236129978878690bd7c8228eb652945e40279f5fc11`;
+`phase20b-m1-cv/run_manifest.json` = `bd8e54c5a59fe25fcfd3102cb0e448803baf40ee8d85f5cb739082b49ae9abb2`.
+
+**Not claimed.** No paired comparison has been run, so nothing here says M1 is better or worse than P1-cls, T1 or V4. The 15 fold
+checkpoints are CV artefacts: M1 has no refit, no calibration and no model-registry entry, and the held-out set was not opened.
