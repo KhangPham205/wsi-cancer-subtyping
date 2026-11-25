@@ -17,7 +17,7 @@ ADR-74 fixes the shared `context_mil` projection, class-specific attention head,
 
 - The shared T1 contract, synthetic training path and full-model T4 resource probe passed; details are in `20A-TRANS-RUN.md`.
 - Signed T1 CV completed all 15 development folds: mean ROC-AUC 0.8421, corrected repeated-CV 95% CI [0.7571, 0.9272], held-out access 0. These are model-selection estimates, not proof of superiority over ABMIL or MambaMIL. The exact run hashes are in `20A-HANDOFF.md`.
-- The T1-orig synthetic Kaggle contract passed. Its two-fold resource probe completed on Tesla T4×2 with a maximum peak reserved of 5472 MiB and 10.34–10.67 s/epoch; this is a hardware feasibility result only. Its signed 15-fold CV evidence must be added after that run completes; until then, no performance conclusion for T1-orig is accepted.
+- The T1-orig synthetic Kaggle contract passed. Its two-fold resource probe completed on Tesla T4×2 with a maximum peak reserved of 5472 MiB and 10.34–10.67 s/epoch; this is a hardware feasibility result only. Signed T1-orig CV completed 15/15 development folds with mean ROC-AUC 0.8208 and corrected repeated-CV 95% CI [0.7423, 0.8994], held-out access 0. It is supplementary and descriptive; no paired inference against T1 is claimed.
 - Neither attention output should be called tumour localisation. T1-orig's map must be labelled approximate in every downstream result and UI.
 
 ## Consequences

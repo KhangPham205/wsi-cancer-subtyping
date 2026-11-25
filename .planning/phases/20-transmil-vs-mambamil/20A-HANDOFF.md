@@ -13,7 +13,9 @@ This record supplies the TransMIL inputs for the joint comparison. It does not s
 
 ## Supplementary T1-orig
 
-Square-grid T1-orig is descriptive, outside the four primary Holm comparisons. Its synthetic contract passed on Kaggle with code SHA `e639c96b4d71bf90c118b3a668026a205eaf7359` and bundle SHA-256 `9951eec8cabd3644f60e59337f0d7a5861dceb0a54be5f3d0c43984738ff8f98`. The two-fold resource probe completed on T4×2: maximum peak reserved 5472 MiB, 10.34–10.67 s/epoch; resource JSON SHA-256 `2a1247ea6169d19d2d82041d58e1dbe80a10498f782e34697a1627e4581d2c7a`. Its 15-fold CV record will be added when that run completes.
+Square-grid T1-orig is descriptive, outside the four primary Holm comparisons. Its synthetic contract passed on Kaggle with code SHA `e639c96b4d71bf90c118b3a668026a205eaf7359` and bundle SHA-256 `9951eec8cabd3644f60e59337f0d7a5861dceb0a54be5f3d0c43984738ff8f98`. The two-fold resource probe completed on T4×2: maximum peak reserved 5472 MiB, 10.34–10.67 s/epoch; resource JSON SHA-256 `2a1247ea6169d19d2d82041d58e1dbe80a10498f782e34697a1627e4581d2c7a`.
+
+The [signed T1-orig CV notebook, version 1](https://www.kaggle.com/code/dinhtri950/wsi-phase20a-t1-orig-cv) completed 15/15 development folds with the same signed protocol, binding, split, cache and image pins as T1. Mean ROC-AUC was 0.8208, corrected repeated-CV 95% CI [0.7423, 0.8994], held-out access 0. The checkpoint marks patch contribution approximate (`supports_exact_contribution=False`). Its run manifest SHA-256 is `894318fee9c15abf43e8e98b9af65e047c0f4e728a317cff746a68cc15a65419`; run config SHA-256 `64fdf1314da5c6f1d5202f23a0bb1303fd71c3e5eb29df87a21d1da8cd0c06be`; summary SHA-256 `e903f89139ca4a55734eb4bca4086fbd1aee5452e770f4153cae5c1049b430f7`. Its patient-level OOF rows stay under git-ignored `data/kaggle-output-phase20a-t1-orig-cv-v1/`.
 
 ## Integration checks for 20C
 
