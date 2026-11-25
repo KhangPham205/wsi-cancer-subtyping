@@ -13,11 +13,11 @@ This record supplies the TransMIL inputs for the joint comparison. It does not s
 
 ## Supplementary T1-orig
 
-Square-grid T1-orig is descriptive, outside the four primary Holm comparisons. Its synthetic contract passed on Kaggle with code SHA `e639c96b4d71bf90c118b3a668026a205eaf7359` and bundle SHA-256 `9951eec8cabd3644f60e59337f0d7a5861dceb0a54be5f3d0c43984738ff8f98`. Resource and 15-fold CV records will be added when the runs complete.
+Square-grid T1-orig is descriptive, outside the four primary Holm comparisons. Its synthetic contract passed on Kaggle with code SHA `e639c96b4d71bf90c118b3a668026a205eaf7359` and bundle SHA-256 `9951eec8cabd3644f60e59337f0d7a5861dceb0a54be5f3d0c43984738ff8f98`. The two-fold resource probe completed on T4×2: maximum peak reserved 5472 MiB, 10.34–10.67 s/epoch; resource JSON SHA-256 `2a1247ea6169d19d2d82041d58e1dbe80a10498f782e34697a1627e4581d2c7a`. Its 15-fold CV record will be added when that run completes.
 
 ## Integration checks for 20C
 
-1. Compare the actual `run_config.json` and manifests of P1, P1-cls, T1 and the new signed M1 by their protocol, binding, split, cache and image digests before computing paired statistics. The older T1 and M1 runs that selected model-specific learning rates are descriptive protocol deviations.
+1. Compare the actual `run_config.json` and manifests of P1, P1-cls, T1 and the new signed M1 by their protocol, binding, split, cache and image digests before computing paired statistics. `phase20b-mamba` commit `be17b30e` records a signed M1 run with mean CV ROC-AUC 0.8417, but its private raw output has not been independently checked here. The older T1 and M1 runs that selected model-specific learning rates are descriptive protocol deviations.
 2. Preserve `transmil_orig` registration and checkpoint flag checks when reconciling `phase20a-transmil` with `phase20b-mamba`; the 20B variant list does not yet include T1-orig.
 3. Use the shared `wsi_ai.evaluation.wording` and the four pre-registered Holm comparisons. Keep the supplementary T1-orig row separate. Do not spend the held-out lock as part of this handoff.
 4. ADR-77 and the final `docs/phase20-report.md` need the joint 20C integration; ADR-76 is still a draft, so do not consume ADR-77's contiguous number on the 20A branch alone.

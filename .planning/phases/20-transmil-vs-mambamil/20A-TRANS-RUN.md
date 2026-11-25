@@ -61,3 +61,14 @@ The observed 0.38 h wall on two provisioned T4s is about 0.76 T4-hours of alloca
 The 120-slide, 120-patient development CV model-selection estimate was mean ROC-AUC **0.8421** with corrected repeated-CV 95% CI **[0.7571, 0.9272]**. All 15 unit reports, OOF files, resource files and checkpoints were downloaded and checked for presence. The largest fold CUDA peak reserved was 5392 MiB; median unit time was 99.30 s. Notebook wall time was 1052.5 s on two T4s (about 0.585 allocated T4-hours), including setup and analysis. A local scan of the downloaded JSON/log files found no patient barcode or GDC UUID. The held-out split was not used. This run can enter the pre-registered comparisons after its peers have matching signed-run evidence; the earlier T1 run at model-selected `5e-4` remains descriptive only.
 
 The downloaded files are git-ignored under `data/kaggle-output-phase20a-signed-t1-cv-v3/`. SHA-256: `phase20a-signed-t1-cv/run_manifest.json` = `8aa6129c4536efbf860e6169b404a6733e021aff93a002baf63eb9e8d2d8d381`; `runs/T1/lr1e-4/run_config.json` = `cd266195dd5750a7085fd775fc65c0e90992546f94fe103410aae0f84f447265`; `runs/T1/lr1e-4/summary.json` = `d8af9e8ba0e34aa9b245b3fac76575c53b089ccfd5bb8192e253cc91e2ec8d48`.
+
+## T1-orig supplementary resource probe, Kaggle version 1
+
+[Private Kaggle notebook `wsi-phase20a-t1-orig-resource` version 1](https://www.kaggle.com/code/dinhtri950/wsi-phase20a-t1-orig-resource) completed two real development-fold resource measurements, `r0f0` and `r0f1`, on separate Tesla T4s. Code bundle HEAD was `e639c96b4d71bf90c118b3a668026a205eaf7359`, bundle SHA-256 `9951eec8cabd3644f60e59337f0d7a5861dceb0a54be5f3d0c43984738ff8f98`. Signed protocol, LR binding, split and K-04 cache manifest SHA-256 match the signed T1 run above. Kaggle image digest was `fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf`; PyTorch was `2.11.0+cu130`. The output declares `comparison_scope: supplementary_descriptive` and `test_access_count: 0`.
+
+| Unit | Completed epochs | Seconds/epoch | Unit seconds | Peak allocated MiB | Peak reserved MiB |
+|---|---:|---:|---:|---:|---:|
+| `r0f0` | 7 | 10.67 | 93.65 | 1434.3 | 3388 |
+| `r0f1` | 7 | 10.34 | 88.27 | 1434.2 | 5472 |
+
+Each T4 reported 14911.7 MiB total; the larger reserved peak left 9439.7 MiB unreserved on that card. Notebook wall time was 97.1 s. The published output contains resource figures only, with no AUC, OOF rows or checkpoints. The downloaded `phase20a-t1-orig-resource/resource.json` under git-ignored `data/kaggle-output-phase20a-t1-orig-resource-v1/` has SHA-256 `2a1247ea6169d19d2d82041d58e1dbe80a10498f782e34697a1627e4581d2c7a`.
