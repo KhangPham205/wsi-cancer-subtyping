@@ -329,6 +329,10 @@ def run_training(
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
     # coords only for a model that declares requires_coords (19-S1 D3); v1 ABMIL/dual-path stay coordinate-free.
+    if ctx.architecture == "context_mil":
+        from wsi_ai.models.context_mil import ContextMILConfig
+
+        model_config = ContextMILConfig.from_dict(model_config).to_dict()  # record defaults (e.g. max_full_bag), 20A
     with_coords = architecture_requires_coords(ctx.architecture, model_config)
     train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed,
                                  with_coords=with_coords)
@@ -382,6 +386,15 @@ def run_training(
             training["refit"] = {
                 **dict(refit_meta), "best_epoch": result.best_epoch, "stopped_early": result.stopped_early,
             }
+    context_flags = {}
+    if ctx.architecture == "context_mil":
+        context_flags = {
+            "requires_coords": result.model.requires_coords,
+            "coord_unit": result.model.coord_unit,
+            "ordering": result.model.ordering,
+            "supports_exact_contribution": result.model.supports_exact_contribution,
+            "permutation_invariant": result.model.permutation_invariant,
+        }
     contract = CheckpointContract(
         model_id=model_id,
         model_version=ctx.model_version,
@@ -397,13 +410,7 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
-        requires_coords=(bool(result.model.requires_coords) if ctx.architecture == "context_mil" else None),
-        coord_unit=(str(result.model.coord_unit) if ctx.architecture == "context_mil" else None),
-        ordering=(str(result.model.ordering) if ctx.architecture == "context_mil" else None),
-        supports_exact_contribution=(
-            bool(result.model.supports_exact_contribution) if ctx.architecture == "context_mil" else None
-        ),
-        permutation_invariant=(bool(result.model.permutation_invariant) if ctx.architecture == "context_mil" else None),
+        **context_flags,
     )
     errors = contract.validate()
     if errors:

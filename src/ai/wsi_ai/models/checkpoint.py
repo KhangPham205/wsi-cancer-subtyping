@@ -239,8 +239,8 @@ class CheckpointContract:
             errors.append("architecture 'context_mil' requires checkpoint format_version '1.2'.")
         cfg = self.model_config
         mixer = cfg.get("mixer")
-        if mixer not in ("identity", "transmil", "mamba"):
-            errors.append("model_config.mixer must be identity, transmil or mamba.")
+        if mixer not in ("identity", "transmil", "transmil_orig", "mamba"):
+            errors.append("model_config.mixer must be identity, transmil, transmil_orig or mamba.")
         if not isinstance(cfg.get("mixer_config"), dict):
             errors.append("model_config.mixer_config must be a mapping.")
         if not isinstance(cfg.get("max_full_bag"), int) or isinstance(cfg.get("max_full_bag"), bool) or cfg["max_full_bag"] < 1:
@@ -259,6 +259,13 @@ class CheckpointContract:
                 errors.append("Identity mixer checkpoint flags do not match its runtime contract.")
             if cfg.get("mixer_config") != {}:
                 errors.append("Identity mixer model_config.mixer_config must be empty.")
+        if mixer == "transmil_orig":
+            actual = (self.requires_coords, self.coord_unit, self.ordering,
+                      self.supports_exact_contribution, self.permutation_invariant)
+            if actual != (False, "grid", "input_order_square", False, False):
+                errors.append("T1-orig checkpoint flags do not match its runtime contract.")
+            if cfg.get("mixer_config") != {}:
+                errors.append("T1-orig model_config.mixer_config must be empty.")
         return errors
 
     def _validate_v11(self) -> list[str]:

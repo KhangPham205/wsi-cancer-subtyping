@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import importlib
 
-ALLOWED_MIXERS = ("identity", "transmil", "mamba")
+ALLOWED_MIXERS = ("identity", "transmil", "transmil_orig", "mamba")
 _REGISTRY: dict[str, type] = {}
 
 
