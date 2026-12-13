@@ -1069,3 +1069,108 @@ def test_job_info_priority_and_lane_fields(tmp_path, data_dir):
     assert settings.gpu_lease_wait_s == 1800.0
     assert settings.ai_max_concurrent_cpu_jobs == 1
     assert settings.gpu_lock_path is None
+
+
+# ------------------------------------------------------- 20D-D4 Task 3: experimental M1 next to deployed V4
+def write_experimental_m1_model_dir(models_dir: Path, *, model_id: str, created_at: str) -> Path:
+    """A trained-provenance context_mil/mamba/phikon registry entry with an experimental card (JSON only).
+
+    Synthetic summaries only; the registry and the card reader parse JSON, so no PyTorch is needed.
+    """
+    import json
+
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+    from wsi_ai.models import model_card as model_card_module
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.model_card import (
+        DEPLOYMENT_EXPERIMENTAL,
+        HELD_OUT_NOT_EVALUATED,
+        HELD_OUT_NOT_EVALUATED_STATUS,
+        LICENSE_NOTICE_OWKIN_NC,
+        SCOPE_STATEMENT_EN,
+    )
+
+    spec = ENCODER_SPECS["phikon_v2"]
+    encoder = {"role": "primary", "encoder_id": "phikon_v2", "encoder_version": spec.encoder_version,
+               "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": "9762f2843cec828d",
+               "embedding_dim": spec.embedding_dim, "license": spec.license}
+    contract = CheckpointContract(
+        model_id=model_id, model_version="0.0.1", architecture="context_mil",
+        model_config={"in_dim": 1024, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8,
+                      "dropout": 0.0, "mixer": "mamba",
+                      "mixer_config": {"direction": "bi", "positional_encoding": False,
+                                       "scan_backend": "kernel"},
+                      "max_full_bag": 4096},
+        task={"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+              "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=1024, format_version="1.2",
+        encoder={k: encoder[k] for k in ("encoder_id", "encoder_version", "encoder_weights_sha256",
+                                        "preprocessing_fingerprint")},
+        encoders=[encoder],
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"cv": {"n_units": 15, "cv_split_sha256": "d" * 64},
+                  "refit": {"train_n": 800, "inner_val_n": 100, "seed": 7, "rule": "fixed_epochs",
+                            "weights": "final_epoch", "epochs": 2}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED, weights_sha256=CARD_WEIGHTS_SHA,
+        calibration=dict(_CARD_CALIBRATION), created_at=created_at,
+        requires_coords=True, coord_unit="grid", ordering="hilbert",
+        supports_exact_contribution=True, permutation_invariant=True,
+    )
+    assert contract.validate() == []
+    encoders = model_card_module._encoders_block(contract, v11=True)
+    card = {
+        "schema": "model-card/1.1",
+        "model": {"model_id": model_id, "model_version": "0.0.1", "created_at": created_at,
+                  "weights_sha256": CARD_WEIGHTS_SHA, "weights_sha256_prefix": CARD_WEIGHTS_SHA[:12],
+                  "contract_sha256": "b" * 64, "variant": None, "architecture": "context_mil",
+                  "architecture_description": model_card_module.describe_architecture(contract),
+                  "fusion": None},
+        "encoders": encoders,
+        "task": {"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+                 "class_names": ["LUAD", "LUSC"], "class_display_names": None, "vi_status": "UNVERIFIED",
+                 "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None}},
+        "protocol": {"cv": dict(contract.training["cv"]), "refit": dict(contract.training["refit"]),
+                     "eval_protocol_sha256": "f" * 64, "lr": {"value": 1e-4}},
+        "cv_estimate": {"metric": "roc_auc", "mean": 0.84, "sd": 0.06, "ci95": [0.76, 0.91],
+                        "ci_method": "corrected_repeated_cv_t", "J": 15,
+                        "label": "model-selection estimate (CV, 15 units); not selected under ADR-75"},
+        "metrics": {"cv": {"roc_auc": {"mean": 0.84}}, "pooled_oof": {"roc_auc": 0.83}},
+        "held_out_test": {"status": HELD_OUT_NOT_EVALUATED_STATUS, "text": HELD_OUT_NOT_EVALUATED,
+                          "test_access_count": 0},
+        "calibration": {**dict(_CARD_CALIBRATION), "at_bound": False},
+        "confidence_bands": None,
+        "honesty_level": "TRAINED-ON-REAL",
+        "honesty_note": "CV model-selection estimate; held-out test not yet evaluated",
+        "limitations": ["Synthetic test assembly; carries no diagnostic meaning."],
+        "provenance": {"run_honesty_levels": {"cv": "TRAINED-ON-REAL", "refit": "TRAINED-ON-REAL"}},
+        "deployment": {"status": DEPLOYMENT_EXPERIMENTAL, "eval_protocol_sha256": "f" * 64},
+        "inference_overrides": {"mixer_config.scan_backend": "reference"},
+        "parity_note": "Reference scan matches the kernel within atol 2e-3 (K-03a).",
+        "license_notice": LICENSE_NOTICE_OWKIN_NC,
+    }
+    assert model_card_module.validate_model_card(card, contract=contract) == []
+    directory = models_dir / model_id
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+def test_models_expose_experimental_m1_beside_deployed_v4(client, settings):
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_new", created_at="2026-10-01T00:00:00Z")
+    # The M1 card is newer than the V4 claim: an experimental card must still never become the deployed claim.
+    write_experimental_m1_model_dir(settings.models_dir, model_id="tcga_nsclc_m1_context_mil_mamba_phikonv2_v1",
+                                    created_at="2026-12-01T00:00:00Z")
+    by_id = {m["model_id"]: m for m in client.get("/api/models").json()}
+    m1 = by_id["tcga_nsclc_m1_context_mil_mamba_phikonv2_v1"]
+    assert m1["status"] == "available" and m1["experimental"] is True and m1["deployed"] is False
+    assert m1["variant"] is None and m1["encoder_ids"] == ["phikon_v2"]
+    assert m1["inference_override_note"] == (
+        "Recorded inference override: mixer_config.scan_backend -> reference. "
+        "Reference scan matches the kernel within atol 2e-3 (K-03a)."
+    )
+    v4 = by_id["tcga_v4_new"]
+    assert v4["deployed"] is True and v4["experimental"] is False and v4["inference_override_note"] is None
+    assert [m for m in by_id.values() if m["deployed"]] == [v4]

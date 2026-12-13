@@ -114,6 +114,9 @@ class ModelInfo(BaseModel):
     deployed: bool = False
     refit_note: str | None = None  # 07-REVIEW WR-04: the refit limitation sentence of the validated card
     calibration_note: str | None = None  # 07-REVIEW WR-04: calibration.qualification of the validated card
+    # Phase 20D-D4: experimental registration — visible next to the deployed model, never the deployed claim.
+    experimental: bool = False
+    inference_override_note: str | None = None
 
 
 class JobInfo(BaseModel):

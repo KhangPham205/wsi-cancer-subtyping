@@ -739,7 +739,7 @@ def test_dual_path_card_lists_encoders_and_license_notice():
     hidden = copy.deepcopy(missing)
     hidden["encoders"][0]["license_requires_acceptance"] = False
     assert validate_model_card(hidden, contract=contract)  # the encoders no longer match the checkpoint contract
-    assert not model_card_module._license_notice_required(hidden["encoders"])
+    assert model_card_module._required_license_notice(hidden["encoders"], None) is None
 
 
 def test_deployment_requires_protocol_variant():

@@ -562,8 +562,9 @@ def build_model_card(
         },
     }
     if v11:
-        if _license_notice_required(encoders):
-            card["license_notice"] = LICENSE_NOTICE_NC
+        required = _required_license_notice(encoders, None)
+        if required is not None:
+            card["license_notice"] = required
         card["ablation"] = copy.deepcopy(dict(ablation)) if ablation is not None else None
         card["deployment"] = copy.deepcopy(dict(deployment)) if deployment is not None else None
     errors = validate_model_card(card, contract=contract)
@@ -598,8 +599,10 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
         "honesty_note": SYNTHETIC_HONESTY_NOTE,
         "limitations": list(SYNTHETIC_LIMITATIONS),
     }
-    if v11 and _license_notice_required(encoders):
-        card["license_notice"] = LICENSE_NOTICE_NC
+    if v11:
+        required = _required_license_notice(encoders, None)
+        if required is not None:
+            card["license_notice"] = required
     errors = validate_model_card(card, contract=contract)
     if errors:
         raise ValueError("Invalid model card: " + "; ".join(errors))

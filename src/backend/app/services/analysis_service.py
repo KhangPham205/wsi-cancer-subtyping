@@ -659,6 +659,25 @@ def _held_out_public_fields(block: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _inference_override_note(card: dict[str, Any]) -> str | None:
+    """The recorded inference override of an experimental card, plus its parity note (D2 option (a)).
+
+    Both halves come from the validated card only: ``{path} -> {value}`` sorted by path, then the card's
+    own ``parity_note``. ``None`` when the card records no overrides. The demo shows this string next to
+    the "reference (recorded override)" scan backend.
+    """
+    overrides = card.get("inference_overrides")
+    if not isinstance(overrides, dict) or not overrides:
+        return None
+    note = "Recorded inference override: " + ", ".join(
+        f"{path} -> {overrides[path]}" for path in sorted(overrides)
+    ) + "."
+    parity = card.get("parity_note")
+    if isinstance(parity, str) and parity.strip():
+        note += f" {parity.strip()}"
+    return note
+
+
 def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
     if card is None:
@@ -680,6 +699,9 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
         "scope_statement": scope.get("en") if isinstance(scope, dict) else None,
         # A claim only: list_models lets a single model keep it. Read from the validated card, never free text.
         "deployed": section("deployment").get("status") == model_card.DEPLOYMENT_DEPLOYED,
+        # Experimental models are shown next to the deployed one; the deployed claim ignores them by construction.
+        "experimental": section("deployment").get("status") == model_card.DEPLOYMENT_EXPERIMENTAL,
+        "inference_override_note": _inference_override_note(card),
         "refit_note": model_card.card_refit_note(card),
         "calibration_note": model_card.card_calibration_note(card),
     }
