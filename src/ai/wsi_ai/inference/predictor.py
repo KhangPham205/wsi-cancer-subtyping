@@ -39,6 +39,10 @@ class Prediction:
     class_contribution: np.ndarray | None = None
     # Encoder-specific per-patch statistics, e.g. ``channel_gate_mean`` [N, B] (empty when the model reports none).
     instance_stats: dict[str, np.ndarray] = field(default_factory=dict)
+    # Effective scan backend of the mixer that produced this prediction (e.g. ``"reference"`` when the card
+    # records the D2-option-(a) override); ``None`` for a model without a scan backend. Read-only metadata:
+    # setting it never changes the logits path.
+    scan_backend: str | None = None
 
     def contribution_residual_max(self) -> float | None:
         """float64 ``max_c |sum_i class_contribution[i, c] - logits[c]|``, or None without contributions."""
@@ -158,6 +162,8 @@ class MILPredictor:
         logits = out.logits.float()
         probs = torch.softmax(logits, dim=0).cpu().numpy()
         idx = int(probs.argmax())
+        mixer = getattr(self.model, "mixer", None)
+        scan_backend = getattr(mixer, "last_backend", None)
         return Prediction(
             probabilities=probs,
             predicted_index=idx,
@@ -168,4 +174,5 @@ class MILPredictor:
                 None if out.class_contribution is None else out.class_contribution.float().cpu().numpy()
             ),
             instance_stats={k: v.float().cpu().numpy() for k, v in (out.instance_stats or {}).items()},
+            scan_backend=scan_backend if isinstance(scan_backend, str) else None,
         )
