@@ -33,7 +33,7 @@ cells = [
 
     Refits M1 (Phikon-v2 features, shared `context_mil` base, Hilbert-ordered bidirectional
     Mamba mixer) from the signed 20B CV output at the frozen shared learning rate 1e-4
-    (`experiments/configs/phase19_run_binding.json`), then records kernel-backend logits on
+    (`experiments/configs/phase19_run_binding.json`), then records kernel vs reference-scan logits on
     3 development bags for the D2 parity check. No held-out slide is mounted; the refit
     train/inner-val sets partition the proven 120-slide development cohort.
 
@@ -203,7 +203,7 @@ cells = [
     print({"E": result["epochs"], "T": round(result["temperature"], 4)})
     """),
     code("""
-    # 6. Kernel-backend logits of the refit checkpoint on 3 development bags (D2 parity input; hashes/counts only).
+    # 6. D2 parity: kernel vs reference scan on the refit checkpoint, 3 development bags (no ids in output).
     import torch
     from pathlib import Path as _Path
     from wsi_ai.models.checkpoint import load_checkpoint
@@ -222,24 +222,40 @@ cells = [
         _Path(FEAT), inputs["dataset"], dev_ids, FeatureSelector(encoder_id="phikon_v2"),
         extraction_ids=inputs["extraction_ids"])
     assert not missing, f"dev bags missing: {len(missing)}"
-    picked = [b for b in sorted(bags, key=lambda b: b.patch_count) if b.patch_count >= 100][:3]
-    assert len(picked) == 3, "need three development bags with >= 100 patches"
+    # Smallest bag with >= 100 patches, the median bag and the largest bag (the memory-heavy case).
+    ordered = [b for b in sorted(bags, key=lambda b: b.patch_count) if b.patch_count >= 100]
+    picked = [ordered[0], ordered[len(ordered) // 2], ordered[-1]]
+    assert len({id(b) for b in picked}) == 3, "need three distinct development bags with >= 100 patches"
     ds = FeatureBagDataset(picked, with_coords=True)
+    # The same weights with the pure-PyTorch reference scan: what the demo laptop (no mamba_ssm) will run.
+    import copy as _copy
+    from wsi_ai.models.factory import build_model
+    ref_cfg = _copy.deepcopy(contract.model_config)
+    ref_cfg["mixer_config"]["scan_backend"] = "reference"
+    ref_model = build_model(contract.architecture, ref_cfg).to("cuda")
+    ref_model.load_state_dict(model.state_dict(), strict=True)
+    PARITY_ATOL = 2e-3  # the K-03a kernel vs reference tolerance
     parity = []
-    model.eval()
+    model.eval(); ref_model.eval()
     with torch.no_grad():
         for i in range(3):
             emb, coords, _label, _sid = ds[i]
-            logits = model(emb.to("cuda"), coords=coords.to("cuda")).logits.detach().cpu().to(torch.float32)
-            raw = logits.numpy().tobytes()
-            parity.append({"bag_index": i, "n_patches": int(emb.shape[0]), "n_classes": int(logits.numel()),
-                           "logits_r3": [round(float(v), 3) for v in logits.numpy().ravel()],
-                           "logit_sha256": hashlib.sha256(raw).hexdigest()})
-    parity_path = _Path(f"{OUT}/parity_kernel_logits.json")
-    parity_path.write_text(json.dumps({"schema": "phase20d-parity-logits/1", "scan_backend": "kernel",
+            emb, coords = emb.to("cuda"), coords.to("cuda")
+            k_logits = model(emb, coords=coords).logits.detach().cpu().to(torch.float32)
+            r_logits = ref_model(emb, coords=coords).logits.detach().cpu().to(torch.float32)
+            diff = float((k_logits - r_logits).abs().max())
+            parity.append({"bag_rank": ["smallest>=100", "median", "largest"][i], "n_patches": int(emb.shape[0]),
+                           "kernel_logits": [float(v) for v in k_logits.numpy().ravel()],
+                           "reference_logits": [float(v) for v in r_logits.numpy().ravel()],
+                           "max_abs_diff": diff,
+                           "same_argmax": bool(k_logits.argmax() == r_logits.argmax())})
+    worst = max(p["max_abs_diff"] for p in parity)
+    parity_path = _Path(f"{OUT}/parity_kernel_vs_reference.json")
+    parity_path.write_text(json.dumps({"schema": "phase20d-parity/1", "atol": PARITY_ATOL, "max_abs_diff": worst,
+                                       "passed": worst <= PARITY_ATOL and all(p["same_argmax"] for p in parity),
                                        "bags": parity}, indent=1, sort_keys=True) + "\\n", encoding="utf-8")
-    print({"n_bags": len(parity), "patch_counts": [p["n_patches"] for p in parity],
-           "logit_sha256": [p["logit_sha256"][:12] for p in parity]})
+    print({"n_bags": len(parity), "patch_counts": [p["n_patches"] for p in parity], "max_abs_diff": worst})
+    assert worst <= PARITY_ATOL and all(p["same_argmax"] for p in parity), "kernel vs reference parity failed"
     """),
     code("""
     # 7. Save a compact provenance record and scan exported files for real identifiers.
@@ -249,7 +265,7 @@ cells = [
                     "protocol_sha256": prior["protocol_sha256"], "split_sha256": SPLIT_SHA,
                     "cache_manifest_sha256": MANIFEST_SHA, "environment": ENV, "kernel": KERNEL,
                     "elapsed_seconds": round(time.time() - T0, 1), "variant": "M1",
-                    "parity_logits_sha256": hashlib.sha256(open(f"{OUT}/parity_kernel_logits.json", "rb").read()).hexdigest()})
+                    "parity_sha256": hashlib.sha256(open(f"{OUT}/parity_kernel_vs_reference.json", "rb").read()).hexdigest()})
     import csv
     from wsi_ai import privacy
     real_ids = set()
