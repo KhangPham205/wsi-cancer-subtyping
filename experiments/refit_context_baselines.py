@@ -27,9 +27,50 @@ def write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def validate_cv_output(cv_dir: Path, *, variant: str, expected: dict,
+                       repeats: int = 3, folds: int = 5) -> dict:
+    """Check the CV-output half of the refit against the frozen pins and return validated values.
+
+    Reads ``run_config.json``/``summary.json`` plus every ``r{repeat}f{fold}`` unit's
+    ``report.json``/``oof.json``: the config must match every frozen pin, the summary must
+    report a complete run (``repeats * folds`` units, zero test accesses, the same variant
+    and protocol), each unit's report/OOF rows must agree with their directory, and the OOF
+    rows must cover the same development slides in every repeat with no duplicates.
+    Returns ``{"best_epochs": [...], "rows": [...], "n_units": ...}``.
+    """
+    config = json.loads((cv_dir / "run_config.json").read_text(encoding="utf-8"))
+    summary = json.loads((cv_dir / "summary.json").read_text(encoding="utf-8"))
+    n_units = repeats * folds
+    if any(config.get(key) != value for key, value in expected.items()):
+        raise ValueError("CV run configuration does not match the frozen refit inputs")
+    if (summary.get("n_units_completed") != n_units or summary.get("n_units_expected") != n_units
+            or summary.get("test_access_count") != 0 or summary.get("variant") != variant
+            or summary.get("protocol_sha256") != expected["protocol_sha256"]):
+        raise ValueError("CV summary is incomplete or disagrees with the signed protocol")
+    best_epochs: list[int] = []
+    rows: list[dict] = []
+    for repeat in range(repeats):
+        for fold in range(folds):
+            unit = cv_dir / f"r{repeat}f{fold}"
+            report = json.loads((unit / "report.json").read_text(encoding="utf-8"))
+            oof = json.loads((unit / "oof.json").read_text(encoding="utf-8"))
+            if report["unit"]["repeat"] != repeat or report["unit"]["fold"] != fold:
+                raise ValueError("CV fold report does not match its directory")
+            if any(row["repeat"] != repeat or row["fold"] != fold for row in oof):
+                raise ValueError("CV OOF rows do not match their fold")
+            best_epochs.append(int(report["best_epoch"]))
+            rows.extend(oof)
+    per_repeat = [{row["slide_id"] for row in rows if row["repeat"] == r} for r in range(repeats)]
+    if (not rows or not per_repeat[0]
+            or any(slides != per_repeat[0] for slides in per_repeat)
+            or len(rows) != repeats * len(per_repeat[0])):
+        raise ValueError("CV OOF rows must cover the same development slides in each repeat")
+    return {"best_epochs": best_epochs, "rows": rows, "n_units": n_units}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=("P1", "P1-cls"), required=True)
+    parser.add_argument("--variant", choices=("M1", "P1", "P1-cls"), required=True)
     for name in ("pins-dir", "split", "extraction-map", "processed-dir", "cache-manifest",
                  "protocol", "binding", "cv-dir", "out-dir"):
         parser.add_argument(f"--{name}", type=Path, required=True)
@@ -57,36 +98,14 @@ def main() -> int:
     )
     config_path = args.cv_dir / "run_config.json"
     summary_path = args.cv_dir / "summary.json"
-    config = json.loads(config_path.read_text(encoding="utf-8"))
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
     expected = {
         "variant": args.variant, "learning_rate": lr, "protocol_sha256": protocol_sha,
         "split_sha256": inputs["split_sha256"], "cache_manifest_sha256": sha(args.cache_manifest),
         "run_binding_sha256": binding_sha, "training_defaults_sha256": sha(cv.DEFAULTS),
         "protocol_status": "signed",
     }
-    if any(config.get(key) != value for key, value in expected.items()):
-        raise ValueError("CV run configuration does not match the frozen refit inputs")
-    if (summary.get("n_units_completed") != 15 or summary.get("n_units_expected") != 15
-            or summary.get("test_access_count") != 0 or summary.get("variant") != args.variant
-            or summary.get("protocol_sha256") != protocol_sha):
-        raise ValueError("CV summary is incomplete or disagrees with the signed protocol")
-
-    rows: list[dict] = []
-    best_epochs: list[int] = []
-    for repeat in range(3):
-        for fold in range(5):
-            unit = args.cv_dir / f"r{repeat}f{fold}"
-            report = json.loads((unit / "report.json").read_text(encoding="utf-8"))
-            oof = json.loads((unit / "oof.json").read_text(encoding="utf-8"))
-            if report["unit"]["repeat"] != repeat or report["unit"]["fold"] != fold:
-                raise ValueError("CV fold report does not match its directory")
-            if any(row["repeat"] != repeat or row["fold"] != fold for row in oof):
-                raise ValueError("CV OOF rows do not match their fold")
-            best_epochs.append(int(report["best_epoch"]))
-            rows.extend(oof)
-    if len(rows) != 360 or len({(r["repeat"], r["slide_id"]) for r in rows}) != 360:
-        raise ValueError("CV OOF rows must cover 120 development slides in each of three repeats")
+    validated = validate_cv_output(args.cv_dir, variant=args.variant, expected=expected)
+    best_epochs, rows = validated["best_epochs"], validated["rows"]
     epoch_count = refit_epochs(best_epochs)
     temperature, reliability = fit_and_crossfit_temperature(rows)
     calibration = {
