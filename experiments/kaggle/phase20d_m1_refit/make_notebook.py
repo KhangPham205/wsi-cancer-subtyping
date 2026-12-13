@@ -50,7 +50,7 @@ cells = [
     # 1. Select and verify the exact immutable code bundle (created from the push-time branch).
     import glob, hashlib, json, os, shutil, subprocess, sys, time
 
-    REQUIRED_COMMIT = None           # MUST be set to the push-time bundle's short commit before pushing
+    REQUIRED_COMMIT = "22f3195"      # push-time bundle commit (honolulu0630/wsi-code-20d v1)
     KIN, KWORK = "/kaggle/input", "/kaggle/working"
     OUT, RUN = f"{KWORK}/phase20d-m1-refit", f"{KWORK}/runs"
     CODE, W = "/tmp/wsi-code", "/tmp/wsi"
