@@ -1,0 +1,20 @@
+sequenceDiagram
+  autonumber
+  participant J as Job CUDA (trích đặc trưng / suy luận)
+  participant L as GPU lease (flock)
+  participant O as Ollama
+  participant G as GPU 4 GB
+  Note over O,G: Qwen2.5-7B đang nằm trong VRAM (~2.7 GB)
+  J->>L: Xin lease (chờ tối đa 1 800 s)
+  alt GPU đang bận
+    L-->>J: GpuBusyError (gpu_busy) — không chuyển sang CPU âm thầm
+  else Được cấp
+    L-->>J: Cấp lease
+    J->>O: Giải phóng model (keep_alive = 0)
+    O->>G: Giải phóng VRAM (2 731 → 4 MiB, ~104 ms)
+    J->>G: Kiểm tra VRAM trống (nvidia-smi)
+    J->>G: Chạy encoder / mô hình MIL
+    J->>G: Giải phóng bộ nhớ CUDA
+    J->>L: Trả lease
+  end
+  Note over J,L: CLI chạy lô nhường lease cho job tương tác<br/>ở ranh giới mỗi slide

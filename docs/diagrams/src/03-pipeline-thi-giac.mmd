@@ -1,0 +1,22 @@
+flowchart TD
+  a["Slide WSI<br/>~100 000 × 100 000 px"] --> b["Ảnh thu nhỏ<br/>(thumbnail)"]
+  b --> c["Phát hiện mô<br/>HSV + ngưỡng Otsu<br/>+ hình thái học"]
+  c --> d["Chọn ROI"]
+  d --> e["Lưới patch<br/>theo độ phân giải thật (MPP)"]
+  e --> f["Manifest patch<br/>(tọa độ level-0)"]
+  f --> g["Đọc patch một lần<br/>(OpenSlide)"]
+  g --> h1["ConvNeXtV2-T<br/>768 chiều"]
+  g --> h2["Swin-T<br/>768 chiều"]
+  g --> h0["ResNet-50<br/>(baseline V0)"]
+  h1 --> i[("Cache đặc trưng HDF5<br/>feature_id = hash")]
+  h2 --> i
+  h0 --> i
+  i --> j["dual_path_abmil V4<br/>(xem diagram 04)"]
+  j --> k["Logit → softmax<br/>hiệu chỉnh nhiệt độ T"]
+  j --> l["Attention từng patch"]
+  k --> m["Kết quả suy luận<br/>inference_id = hash"]
+  l --> n["Heatmap PNG<br/>1 điểm ảnh / ô lưới"]
+  l --> o["Gallery top-k patch"]
+  m --> p["Tab Screening"]
+  n --> p
+  o --> p

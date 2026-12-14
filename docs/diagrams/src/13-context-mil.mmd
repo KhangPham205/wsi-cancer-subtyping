@@ -1,0 +1,15 @@
+flowchart TD
+  in["Bag N patch<br/>đặc trưng Phikon-v2 (1024 chiều)<br/>+ tọa độ ô lưới"] --> proj["Phần chiếu chung<br/>1024 → 256"]
+  proj --> mix{"Khối trộn ngữ cảnh (mixer)"}
+  mix -- "identity" --> id["Không trộn<br/>(tương đương ABMIL)"]
+  mix -- "transmil" --> tm["TransMIL<br/>2 lớp Nyström attention + PPEG<br/>trên lưới tọa độ thật"]
+  mix -- "mamba" --> mb1["Sắp patch theo đường cong Hilbert"]
+  mb1 --> mb2["Bi-Mamba<br/>quét xuôi + quét ngược<br/>residual + LayerNorm"]
+  mb2 --> mb3["Trả về thứ tự gốc"]
+  id --> att
+  tm --> att
+  mb3 --> att
+  att["Gated attention theo từng lớp<br/>(ClassSpecificGatedAttention)"] --> out["Logit LUAD / LUSC"]
+  att -. "heatmap theo từng lớp" .-> hm["Đóng góp của từng token"]
+
+  note["Dùng chung: phần chiếu, head attention, loss, quy trình train<br/>Ngân sách: mixer ≤ 1.0 M tham số, tổng ≤ 1.5 M<br/>Mamba đo được: 875 520 tham số, 0.064 s, 531 MiB trên bag 28 345 patch"]

@@ -1,0 +1,34 @@
+sequenceDiagram
+  autonumber
+  actor U as Người dùng
+  participant FE as Frontend
+  participant API as FastAPI
+  participant DB as SQLite (jobs, assistant)
+  participant W as Worker trợ lý
+  participant R as GraphRAG
+  participant O as Ollama (Qwen2.5-7B)
+  U->>FE: Bấm "Generate AI Insight"
+  FE->>API: POST /api/inference/{id}/insight
+  Note over API: Kiểm tra: bật trợ lý, kết quả còn mới,<br/>không phải mô hình tổng hợp, tính ins_ id
+  alt Đã có kết quả trong cache
+    API-->>FE: 200 + câu trả lời
+  else Chưa có
+    Note over API: Preflight trạng thái LLM và index
+    API->>DB: Tạo dòng insight + job insight_report
+    API-->>FE: 202 (đang xử lý)
+    DB->>W: Dispatcher khởi chạy worker (lane gpu)
+    W->>R: Truy hồi bằng chứng
+    R-->>W: EvidencePack
+    W->>O: Sinh văn bản (grounded input)
+    O-->>W: JSON có trích dẫn
+    Note over W: Rule engine, sửa hoặc dự phòng, render
+    W->>DB: Lưu kết quả + audit
+    loop Polling
+      FE->>API: GET /api/insights/{id}
+      API-->>FE: Trạng thái / kết quả
+    end
+  end
+  FE-->>U: AI Insight với chip trích dẫn
+  U->>FE: Bấm chip
+  FE->>API: GET /api/evidence/{index}/chunks/{chunk}
+  API-->>FE: Đoạn bằng chứng + giấy phép + ghi công

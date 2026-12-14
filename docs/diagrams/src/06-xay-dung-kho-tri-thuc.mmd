@@ -1,0 +1,17 @@
+flowchart TD
+  reg["Danh mục nguồn sources.yaml<br/>giấy phép · review · phê duyệt"] --> v["sources validate<br/>loại nguồn có điều khoản cấm"]
+  v --> f["Tải / nạp thủ công<br/>ghim sha256 (sources.lock.yaml)"]
+  f --> n["Chuẩn hóa<br/>HTML · JATS · PDF · DOCX"]
+  n --> r["Quy tắc chọn mục"]
+  r --> q["Cách ly đoạn giống chỉ thị<br/>(chống tiêm prompt)"]
+  q --> dose["Loại nội dung liều thuốc<br/>(3 lớp)"]
+  dose --> ch["Chia chunk theo mục<br/>+ metadata nguồn gốc"]
+  kg["Knowledge graph tự tuyển chọn<br/>mỗi cạnh có trích dẫn nguyên văn"] --> kv["kg validate · find-quote"]
+  ch --> emb["Embedding bge-m3<br/>(khóa digest, dưới GPU lease)"]
+  kv --> comp["Biên dịch kg.json"]
+  emb --> tmp["Ghi vào .tmp-idx_*"]
+  comp --> tmp
+  tmp --> au{"Audit:<br/>0 chunk liều thuốc · 0 lỗi registry<br/>KG resolve 100 % · cosine ≥ 0.999"}
+  au -- "đạt" --> pub["Đổi tên nguyên tử<br/>→ idx_&lt;hash&gt; (bất biến)"]
+  au -- "không đạt" --> fail["Hủy build"]
+  pub --> act["index activate<br/>→ active.json"]

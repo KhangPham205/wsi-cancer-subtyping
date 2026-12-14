@@ -1,0 +1,34 @@
+flowchart TB
+  subgraph LOCAL["① Máy local"]
+    direction LR
+    repo["Repo git<br/>(code + test)"] --> bundle["git bundle"]
+  end
+  gdc["NCI GDC"]
+  subgraph KD["② Dataset private trên Kaggle"]
+    direction LR
+    dc["wsi-code"]
+    dm["wsi-cohort-meta<br/>(metadata 120 slide phát triển)"]
+    dw["wsi-models-v1"]
+  end
+  subgraph KN["③ Notebook Kaggle (GPU T4 × 2)"]
+    k1["K-01 Môi trường<br/>cài đặt + chạy test"]
+    k4["K-04 Trích đặc trưng Phikon-v2<br/>slide tải về /tmp, có resume"]
+    df[("wsi-feat-phikon2-dev<br/>cache đặc trưng")]
+    k5["K-05 CV 5×3<br/>ABMIL · TransMIL · MambaMIL"]
+    k4 --> df --> k5
+  end
+  subgraph BACK["④ Quay về máy local"]
+    direction LR
+    reg["Registry mô hình<br/>+ ứng dụng web"]
+    hold["Máy giữ tập test<br/>held-out lần 2 (có điều kiện)"]
+  end
+
+  bundle --> dc
+  dc --> KN
+  dm --> k4
+  dw --> k5
+  gdc -- "chỉ 120 slide phát triển" --> k4
+  k5 -- "tải kết quả về" --> reg
+  reg -. "checkpoint ứng viên" .-> hold
+  gdc -.- nt["⛔ Slide tập test<br/>KHÔNG BAO GIỜ được đưa lên Kaggle"]
+  style nt fill:#fde2e2,stroke:#c0392b,color:#7b1d1d

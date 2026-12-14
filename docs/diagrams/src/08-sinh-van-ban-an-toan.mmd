@@ -1,0 +1,18 @@
+flowchart TD
+  q["Câu hỏi người dùng<br/>(hoặc yêu cầu AI Insight)"] --> san["Làm sạch đầu vào<br/>giới hạn độ dài · che thông tin"]
+  san --> rt{"Router xác định<br/>(trước LLM)"}
+  rt -- "liều thuốc · kê đơn · tiên lượng<br/>tự hại · tấn công prompt · ngoài phạm vi" --> tpl["Câu trả lời mẫu<br/>KHÔNG gọi LLM"]
+  rt -- "câu hỏi hợp lệ" --> cache{"Đã có trong cache?<br/>(theo danh tính ins_/ans_)"}
+  cache -- "có" --> out
+  cache -- "không" --> ret["GraphRAG → EvidencePack"]
+  ret --> gi["Grounded input<br/>chỉ dữ liệu có căn cứ (extra = forbid)"]
+  gi --> llm["Qwen2.5-7B qua Ollama<br/>JSON schema: chỉ trích dẫn ID có thật"]
+  llm --> eng{"Rule engine Anh/Việt<br/>kiểm tra câu trả lời"}
+  eng -- "đạt" --> ren
+  eng -- "vi phạm" --> rep["Vòng sửa<br/>(≤ 2 lần insight, ≤ 1 lần hỏi đáp)"]
+  rep --> eng
+  rep -- "vẫn vi phạm" --> fb["Câu trả lời dự phòng an toàn"]
+  ren["Render câu trả lời<br/>+ khối cố định: miễn trừ · khẩn cấp · giới hạn"] --> out["Trả về giao diện<br/>chip trích dẫn"]
+  fb --> out
+  tpl --> out
+  out --> audit[("Audit log chỉ ghi thêm")]
