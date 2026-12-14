@@ -335,6 +335,10 @@ export interface ModelInfo {
   deployed?: boolean;
   refit_note?: string | null;
   calibration_note?: string | null;
+  // Phase 20D-D5: experimental registration — visible next to the deployed model, never the deployed claim.
+  // All optional so an older backend keeps working.
+  experimental?: boolean;
+  inference_override_note?: string | null;
 }
 
 export interface JobInfo {

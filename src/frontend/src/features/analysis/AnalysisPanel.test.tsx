@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AnalysisPanel, PHASE7_UI_STRINGS, PHASE9_UI_STRINGS } from "./AnalysisPanel";
+import { AnalysisPanel, PHASE7_UI_STRINGS, PHASE9_UI_STRINGS, PHASE20D05_UI_STRINGS } from "./AnalysisPanel";
 import { en, I18nProvider, LANG_STORAGE_KEY } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { modelConfidence } from "../../services/api";
@@ -519,6 +519,52 @@ describe("AnalysisPanel", () => {
     expect((screen.getByTestId("analysis-model-select") as HTMLSelectElement).value).toBe("v0_model");
     rerender(<AnalysisPanel slideId="slide_a" refreshKey={0} />);
     expect((screen.getByTestId("analysis-model-select") as HTMLSelectElement).value).toBe("v0_model");
+  });
+
+  // Phase 20D-D5: the experimental M1 model is selectable, visibly experimental, and never the default.
+  const phikonEncoder = {
+    ...encoder,
+    encoder_id: "phikon_v2",
+    display_name: "Phikon-v2 (Owkin pathology foundation model)",
+  };
+  const m1Model: ModelInfo = {
+    model_id: "m1_model", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+    encoder_ids: ["phikon_v2"], provenance: "trained_on_labeled_data", deployed: false,
+    experimental: true,
+    inference_override_note:
+      "Recorded inference override: mixer_config.scan_backend -> reference. Reference logits agree within 2e-3.",
+  };
+
+  it("keeps the deployed default when an experimental model is listed", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder, phikonEncoder], models: [v0Model, v4Model, m1Model] }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    const select = (await screen.findByTestId("analysis-model-select")) as HTMLSelectElement;
+    expect(select.value).toBe("v4_model");
+    expect(screen.queryByTestId("analysis-model-experimental")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-model-override-note")).not.toBeInTheDocument();
+  });
+
+  it("marks the experimental model with its badge, ADR-75 note and override note", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder, phikonEncoder], models: [v0Model, v4Model, m1Model] }));
+    const { container } = render(<AnalysisPanel slideId="slide_a" />);
+    const select = (await screen.findByTestId("analysis-model-select")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "m1_model" } });
+    expect(await screen.findByTestId("analysis-model-experimental")).toBeInTheDocument();
+    expect(screen.getByTestId("analysis-model-experimental-badge")).toHaveTextContent(
+      PHASE20D05_UI_STRINGS.experimentalBadge,
+    );
+    expect(screen.getByTestId("analysis-model-experimental")).toHaveTextContent("not selected under ADR-75");
+    expect(screen.getByTestId("analysis-model-override-note")).toHaveTextContent(
+      "mixer_config.scan_backend -> reference",
+    );
+    // the panel requests the M1 encoder (phikon_v2), never the V4 encoders
+    expect(screen.getByTestId("analysis-encoder-row-phikon_v2")).toBeInTheDocument();
+
+    // Wording rule (D-34 as reconciled, P-2): the new strings carry no severity / diagnosis / detection wording.
+    for (const text of Object.values(PHASE20D05_UI_STRINGS)) {
+      expect(text.split("(not severity)").join("")).not.toMatch(FORBIDDEN_WORDING);
+    }
+    expect(container.textContent ?? "").not.toMatch(FORBIDDEN_WORDING);
   });
 
   it("renders the card qualifiers", async () => {

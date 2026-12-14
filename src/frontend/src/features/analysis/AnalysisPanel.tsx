@@ -58,6 +58,12 @@ export const PHASE9_UI_STRINGS = {
   qualifiersSummary: en["analysis.model.qualifiers_summary"],
 } as const;
 
+/** Strings Phase 20D-D5 adds to the panel; EN values from the catalogue, free of severity / diagnosis / detection wording. */
+export const PHASE20D05_UI_STRINGS = {
+  experimentalBadge: en["analysis.model.experimental_badge"],
+  experimentalNote: en["analysis.model.experimental_note"],
+} as const;
+
 /**
  * Phase 3 AI Analysis workspace.
  *
@@ -378,6 +384,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                     {t("analysis.model.synthetic")}
                   </p>
                 )}
+                {selectedModel?.experimental === true && <ModelExperimental model={selectedModel} />}
                 {selectedModel && <ModelCardLine model={selectedModel} />}
                 {activeInferenceJob ? (
                   <JobProgress job={activeInferenceJob} label={t("analysis.job.inference_running")} testId="analysis-inference-running" />
@@ -527,6 +534,32 @@ function confidenceText(p: number | undefined, backendDisplay: string | undefine
   } catch {
     return t("analysis.na");
   }
+}
+
+/**
+ * Honest experimental-model marker (20D-D5): the catalogue badge and the
+ * "not selected under ADR-75" note, plus the backend-owned recorded inference
+ * override note verbatim. Text nodes only; the badge is text, never colour alone.
+ * Renders nothing for a non-experimental model.
+ */
+function ModelExperimental({ model }: { model: ModelInfo }) {
+  const t = useT();
+  const note = model.inference_override_note;
+  return (
+    <>
+      <p className="processing-stat" data-testid="analysis-model-experimental">
+        <span className="analysis-badge" data-testid="analysis-model-experimental-badge">
+          {t("analysis.model.experimental_badge")}
+        </span>{" "}
+        {t("analysis.model.experimental_note")}
+      </p>
+      {typeof note === "string" && note.length > 0 && (
+        <p className="muted analysis-override" data-testid="analysis-model-override-note">
+          {note}
+        </p>
+      )}
+    </>
+  );
 }
 
 /**

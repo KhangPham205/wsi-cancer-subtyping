@@ -144,6 +144,9 @@ export const vi = {
   "analysis.model.held_out_not_evaluated": "Kiểm thử giữ lại: chưa đánh giá",
   "analysis.model.held_out_evaluated": "Kiểm thử giữ lại: đã đánh giá",
   "analysis.model.qualifiers_summary": "Về các con số này",
+  "analysis.model.experimental_badge": "Thử nghiệm",
+  "analysis.model.experimental_note":
+    "Mô hình thử nghiệm — chưa được chọn theo ADR-75; chỉ dùng để minh họa quy trình. Con số CV chỉ là ước lượng để chọn mô hình và chưa có kết quả kiểm thử giữ lại.",
   "analysis.job.inference_running": "Đang chạy suy luận",
   "analysis.job.patches": "{done} / {total} mảnh",
   "analysis.job.progress_aria": "{done} trên {total} mảnh",

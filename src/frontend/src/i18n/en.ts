@@ -143,6 +143,9 @@ export const en = {
   "analysis.model.held_out_not_evaluated": "Held-out test: not yet evaluated",
   "analysis.model.held_out_evaluated": "Held-out test: evaluated",
   "analysis.model.qualifiers_summary": "About these numbers",
+  "analysis.model.experimental_badge": "Experimental",
+  "analysis.model.experimental_note":
+    "Experimental model — not selected under ADR-75; shown for pipeline demonstration. The CV number is a model-selection estimate only and no held-out result exists.",
   "analysis.job.inference_running": "Inference running",
   "analysis.job.patches": "{done} / {total} patches",
   "analysis.job.progress_aria": "{done} of {total} patches",
