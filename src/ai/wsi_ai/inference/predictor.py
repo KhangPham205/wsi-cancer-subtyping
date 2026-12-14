@@ -158,7 +158,10 @@ class MILPredictor:
         flags: dict[str, bool] = {}
         if getattr(self.model, "supports_class_contribution", False):
             flags = {"return_contributions": return_contributions, "return_instance_stats": return_instance_stats}
-        out = self.model(x, instance_chunk_size=self.instance_chunk_size, coords=coords_tensor, **flags)
+        # A full-bag model (context MIL) scores every patch in one pass and bounds the bag with its own
+        # max_full_bag (BagTooLargeError above it); the chunked two-pass pooling is an ABMIL/dual-path path only.
+        chunk = None if getattr(self.model, "requires_full_bag", False) else self.instance_chunk_size
+        out = self.model(x, instance_chunk_size=chunk, coords=coords_tensor, **flags)
         logits = out.logits.float()
         probs = torch.softmax(logits, dim=0).cpu().numpy()
         idx = int(probs.argmax())

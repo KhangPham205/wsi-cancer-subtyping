@@ -75,6 +75,8 @@ class ClassSpecificGatedAttention(nn.Module):
 class ContextMIL(nn.Module):
     architecture = "context_mil"
     supports_class_contribution = True
+    #: The mixer sees every patch at once: callers must not chunk the bag (``max_full_bag`` bounds it instead).
+    requires_full_bag = True
 
     def __init__(self, config: ContextMILConfig) -> None:
         super().__init__()
