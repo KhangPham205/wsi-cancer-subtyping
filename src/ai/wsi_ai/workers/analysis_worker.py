@@ -193,12 +193,17 @@ def run_feature_extraction_job(spec: dict[str, Any], progress) -> dict[str, Any]
     if not missing:
         progress("cache_hit", manifest.patch_count, manifest.patch_count)
     else:
-        if (config.device or "auto").lower() == "auto" and any(parts[i][0].library == "timm" for i in missing):
+        # A ViT-L on the CPU is a perf cliff for the timm and the transformers
+        # encoders alike (R-26 spirit): refusing auto is honest, a silent CPU
+        # fallback is not. Phikon-v2 is the transformers-library encoder (20D-D5).
+        if (config.device or "auto").lower() == "auto" and any(
+            parts[i][0].library in ("timm", "transformers") for i in missing
+        ):
             import torch
 
-            if not torch.cuda.is_available():  # never a silent CPU fallback for the timm encoders (R-26)
+            if not torch.cuda.is_available():  # never a silent CPU fallback for these encoders (R-26)
                 raise DeviceUnavailableError(
-                    "CUDA is not available; set device=cpu explicitly to run the timm encoders on the CPU."
+                    "CUDA is not available; set device=cpu explicitly to run the timm/transformers encoders on the CPU."
                 )
         device = resolve_device(config.device)
         progress("loading_encoder", 0, manifest.patch_count)

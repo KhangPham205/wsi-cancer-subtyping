@@ -734,6 +734,203 @@ class TestPipeline:
         assert result["runtime"]["mil_inference_seconds"] >= 0
 
 
+class TestContextMILStandin:
+    """20D-D5: ``run_slide_inference`` for an M1-shaped stand-in.
+
+    A tiny synthetic ``context_mil``/mamba checkpoint (format 1.2, ``requires_coords``,
+    one synthetic part, recorded kernel → reference override) predicts end to end on a
+    precached synthetic cache: coords come from the manifest stride, the override applies
+    through the D4 registry path (a kernel scan would refuse on this host), and the
+    written artifacts verify ok. Random weights, synthetic bag: plumbing only, no
+    diagnostic meaning.
+    """
+
+    MODEL_ID = "synthetic_m1_standin"
+
+    def _part(self, syn):
+        spec, sha = syn.encoders["syn_enc_a"]
+        return {
+            "role": "primary",
+            "encoder_id": "syn_enc_a",
+            "encoder_version": spec.encoder_version,
+            "encoder_weights_sha256": sha,
+            "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
+            "embedding_dim": spec.embedding_dim,
+            "license": None,
+        }
+
+    def _contract(self, manifest, part):
+        from wsi_ai.models.context_mil import ContextMILConfig
+
+        config = ContextMILConfig(
+            in_dim=part["embedding_dim"], num_classes=2, hidden_dim=8, attention_dim=4, dropout=0.0,
+            mixer="mamba",
+            mixer_config={"direction": "bi", "positional_encoding": False, "scan_backend": "kernel"},
+            max_full_bag=4096,
+        )
+        return CheckpointContract(
+            model_id=self.MODEL_ID,
+            model_version="0.0.0-synthetic",
+            architecture="context_mil",
+            model_config=config.to_dict(),
+            embedding_dim=part["embedding_dim"],
+            format_version="1.2",
+            requires_coords=True,
+            coord_unit="grid",
+            ordering="hilbert",
+            supports_exact_contribution=True,
+            permutation_invariant=False,
+            task={"task_id": "synthetic_task", "task_name": "Synthetic plumbing test",
+                  "label_mapping": {"synthetic_a": 0, "synthetic_b": 1}, "num_classes": 2,
+                  "prediction_unit": "slide"},
+            encoder={k: part[k] for k in (
+                "encoder_id", "encoder_version", "encoder_weights_sha256", "preprocessing_fingerprint")},
+            encoders=[dict(part)],
+            patch_extraction=patch_signature(manifest.extraction_config),
+            feature_algorithm={"name": FEATURE_ALGORITHM, "version": FEATURE_ALGORITHM_VERSION},
+            training={"note": "randomly initialized synthetic stand-in; not trained"},
+            software=software_versions(),
+            provenance=PROVENANCE_SYNTHETIC,
+        )
+
+    def _card(self, contract):
+        from wsi_ai.models import model_card as model_card_module
+        from wsi_ai.models.model_card import (
+            DEPLOYMENT_EXPERIMENTAL,
+            HELD_OUT_NOT_EVALUATED,
+            HELD_OUT_NOT_EVALUATED_STATUS,
+            SCOPE_STATEMENT_EN,
+            validate_model_card,
+        )
+
+        card = {
+            "schema": "model-card/1.1",
+            "model": {
+                "model_id": contract.model_id,
+                "model_version": contract.model_version,
+                "created_at": "2026-12-14T00:00:00Z",
+                "weights_sha256": contract.weights_sha256,
+                "weights_sha256_prefix": contract.weights_sha256[:12],
+                "contract_sha256": "d" * 64,
+                "variant": None,
+                "architecture": contract.architecture,
+                "architecture_description": model_card_module.describe_architecture(contract),
+                "fusion": None,
+            },
+            "encoders": model_card_module._encoders_block(contract, v11=True),
+            "task": {
+                "task_id": "synthetic_task",
+                "task_name": "Synthetic plumbing test",
+                "class_names": contract.class_names,
+                "class_display_names": None,
+                "vi_status": "UNVERIFIED",
+                "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None},
+            },
+            "training_data": {"dataset": "synthetic"},
+            "protocol": {
+                "cv": {"note": "synthetic"},
+                "refit": {"rule": "fixed_epochs", "weights": "final", "epochs": 2},
+            },
+            "cv_estimate": {"metric": "roc_auc", "mean": 0.84, "ci95": [0.76, 0.91],
+                            "label": "model-selection estimate"},
+            "metrics": {},
+            "held_out_test": {
+                "status": HELD_OUT_NOT_EVALUATED_STATUS,
+                "text": HELD_OUT_NOT_EVALUATED,
+                "test_access_count": 0,
+            },
+            "calibration": {"method": "temperature", "temperature": 1.3, "at_bound": False},
+            "confidence_bands": None,
+            "bias_checks": {},
+            "shortcut_review": None,
+            "honesty_level": "SYNTHETIC-TESTED",
+            "honesty_note": "Synthetic M1 stand-in with random weights; its outputs carry no diagnostic meaning.",
+            "limitations": ["Synthetic M1 stand-in; carries no diagnostic meaning."],
+            "provenance": {"run_honesty_levels": {"cv": "SYNTHETIC-TESTED", "refit": "SYNTHETIC-TESTED"}},
+            "ablation": None,
+            "deployment": {"status": DEPLOYMENT_EXPERIMENTAL, "eval_protocol_sha256": "f" * 64},
+            "inference_overrides": {"mixer_config.scan_backend": "reference"},
+        }
+        assert validate_model_card(card, contract=contract) == []
+        return card
+
+    def test_standin_pipeline_uses_coords_override_and_verifies(
+        self, monkeypatch, tmp_path, manifest, slide_path, processed_dir
+    ):
+        import json as _json
+
+        from wsi_ai.features.feature_store import FeatureCacheIdentity, find_feature_cache
+        from wsi_ai.models.coords import MissingCoordinatesError, coords_for_cache
+        from wsi_ai.models.factory import build_model
+
+        syn = Synthetic(monkeypatch, tmp_path, ids=("syn_enc_a",))
+        syn.precache("syn_enc_a", manifest, slide_path, processed_dir)
+        part = self._part(syn)
+        contract = self._contract(manifest, part)
+        assert contract.validate() == []
+
+        torch.manual_seed(0)
+        models = tmp_path / "models"
+        save_checkpoint(models / contract.model_id, contract,
+                        build_model("context_mil", contract.model_config))
+        (models / contract.model_id / "model_card.json").write_text(
+            _json.dumps(self._card(contract), indent=1) + "\n", encoding="utf-8")
+
+        registry = ModelRegistry(models, allow_synthetic=True)
+        _, model = registry.load(self.MODEL_ID, device="cpu")
+        assert model.mixer.forward_block.scan_backend == "reference"
+        assert model.mixer.backward_block.scan_backend == "reference"
+
+        identity = FeatureCacheIdentity.build(
+            manifest,
+            encoder_id=part["encoder_id"],
+            encoder_version=part["encoder_version"],
+            encoder_weights_sha256=part["encoder_weights_sha256"],
+            preprocessing_fingerprint=part["preprocessing_fingerprint"],
+        )
+        entry = find_feature_cache(
+            processed_dir, identity,
+            expected_patch_count=manifest.patch_count, expected_dim=part["embedding_dim"],
+        )
+        assert entry is not None
+        coords = coords_for_cache(entry)
+        assert coords.shape == (manifest.patch_count, 2) and str(coords.dtype) == "int64"
+
+        n = manifest.patch_count
+        bag = np.random.default_rng(20_05).standard_normal((n, part["embedding_dim"])).astype(np.float32)
+        predictor = MILPredictor.from_registry(registry, self.MODEL_ID, "cpu")
+        with pytest.raises(MissingCoordinatesError):
+            predictor.predict(bag)
+        prediction = predictor.predict(bag, coords=coords)
+        assert prediction.scan_backend == "reference"
+        assert predictor.model.mixer.last_backend == "reference"
+        assert prediction.contribution_residual_max() is not None
+        assert prediction.contribution_residual_max() < 1e-3
+
+        result = run_slide_inference(SlideInferenceRequest(
+            slide_id=manifest.slide_id, slide_path=slide_path, extraction_dir=manifest.directory,
+            model_id=self.MODEL_ID, processed_dir=processed_dir, models_dir=models,
+            encoder_weights_dir=syn.weights_dir, extraction=CPU, allow_synthetic_models=True,
+        ))
+        assert result["status"] == "completed"
+        assert result["model_architecture"] == "context_mil"
+        assert result["patch_count"] == manifest.patch_count
+        assert result["has_class_contribution"] is True
+        assert result["class_contribution_residual_max"] < 1e-3
+        assert result["attention_schema_version"] == "1.1"
+
+        report = verify_inference_artifacts(
+            processed_dir, manifest.slide_id, result["inference_id"], expected_patch_count=manifest.patch_count
+        )
+        assert report["ok"] is True, report["problems"]
+        assert report["has_class_contribution"] is True and report["rows"] == manifest.patch_count
+        assert report["contribution_residual_max"] < 1e-3
+
+        with h5py.File(inference_dir(processed_dir, manifest.slide_id, result["inference_id"]) / INFERENCE_ATTENTION) as f:
+            assert f["attention"][()].sum() == pytest.approx(1.0, abs=1e-5)
+            assert f.attrs["schema_version"] == "1.1"
+
+
 # --------------------------------------------------------------------------- #
 # Phase 16 (16-06): batch_predict scores a checkpoint through the app prediction path
 # --------------------------------------------------------------------------- #

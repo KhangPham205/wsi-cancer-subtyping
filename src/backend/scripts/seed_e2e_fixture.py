@@ -13,7 +13,8 @@ Every slide is a synthetic pyramidal TIFF written with ``make_synthetic_wsi.make
 is a ``synthetic_test_fixture`` checkpoint, so the results are only visible to an API started with
 ``allow_synthetic_models`` and must never be reported as performance. The fixture JSON lists ids only, never
 paths: ``{slides: {name: {slide_id, extraction_id, inference_id, model_id, peak_patch_index, low_patch_index,
-patch_count}}}``. This is the one seeder (Phase 15 extends it, it does not fork it).
+patch_count}}}``. The ``m1ctx`` slide carries the M1-shaped ``context_mil`` model (format 1.2, ``requires_coords``,
+single ``phikon_v2`` entry, shape only). This is the one seeder (Phase 15 extends it, it does not fork it).
 """
 
 from __future__ import annotations
@@ -47,9 +48,10 @@ NOINFER = "noinfer"
 NOATTN = "noattn"
 NOCARD = "nocard"
 BADCARD = "badcard"
+M1CTX = "m1ctx"
 
 #: Slide names in seeding order; the fixture JSON key of a slide is its name, its file is ``<name>.tif``.
-SEEDED_SLIDES: tuple[str, ...] = (SAMPLE, DENSE, STALE, NOINFER, NOATTN, NOCARD, BADCARD)
+SEEDED_SLIDES: tuple[str, ...] = (SAMPLE, DENSE, STALE, NOINFER, NOATTN, NOCARD, BADCARD, M1CTX)
 
 #: Pyramid depth of every seeded slide (the viewer needs more than one level).
 PYRAMID_LEVELS = 4
@@ -69,6 +71,8 @@ MODEL_ID = "synthetic_fixture_abmil"
 DENSE_MODEL_ID = "synthetic_fixture_dense"
 NOCARD_MODEL_ID = "synthetic_fixture_nocard"
 BADCARD_MODEL_ID = "synthetic_fixture_badcard"
+#: The M1-shaped synthetic model (20D-D5): a format-1.2 ``context_mil`` contract, never loaded here.
+M1CTX_MODEL_ID = "synthetic_fixture_context_mil"
 
 #: The task id every seeded inference carries. This is the Phase 13 fixture
 #: task (the same ``FIXTURE_TASK_ID`` the backend assistant API tests seed
@@ -221,6 +225,19 @@ def _seed_badcard(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict
     return _entry(fixture)
 
 
+def _seed_m1ctx(data_dir: Path, processed_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """m1ctx.tif: a completed result from the M1-shaped synthetic model (20D-D5).
+
+    2048 px, footprint 128, 16 x 16 = 256 patches; the model contract is format 1.2
+    (``context_mil``, ``requires_coords``, single ``phikon_v2`` entry) with schema 1.1
+    contributions, so the select → predict → heatmap path is exercised for an M1-shaped model.
+    """
+    _, fixture = _seed_one(
+        M1CTX, data_dir, processed_dir, models_dir, model_id=M1CTX_MODEL_ID, architecture="context_mil"
+    )
+    return _entry(fixture)
+
+
 _SEEDERS: dict[str, Callable[[Path, Path, Path], dict[str, Any]]] = {
     SAMPLE: _seed_sample,
     DENSE: _seed_dense,
@@ -229,6 +246,7 @@ _SEEDERS: dict[str, Callable[[Path, Path, Path], dict[str, Any]]] = {
     NOATTN: _seed_noattn,
     NOCARD: _seed_nocard,
     BADCARD: _seed_badcard,
+    M1CTX: _seed_m1ctx,
 }
 
 

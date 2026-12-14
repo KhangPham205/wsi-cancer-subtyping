@@ -80,8 +80,8 @@ def test_seed_cli_forms_are_exclusive(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "--out" in capsys.readouterr().err
 
 
-# --------------------------------------------------------------------------- the seven seeded slides
-EXPECTED_SLIDES = ("sample", "dense", "stale", "noinfer", "noattn", "nocard", "badcard")
+# --------------------------------------------------------------------------- the eight seeded slides
+EXPECTED_SLIDES = ("sample", "dense", "stale", "noinfer", "noattn", "nocard", "badcard", "m1ctx")
 FIXTURE_KEYS = {
     "slide_id",
     "extraction_id",
@@ -117,10 +117,11 @@ def test_seed_root_creates_all_slides(seeded_root: Path, seeded_fixture: dict) -
     assert seeded_fixture["noinfer"]["model_id"] is None
     assert seeded_fixture["noinfer"]["extraction_id"].startswith("ext_")
     assert seeded_fixture["dense"]["patch_count"] >= 30000
-    for name in ("sample", "stale", "noattn", "nocard", "badcard"):
+    for name in ("sample", "stale", "noattn", "nocard", "badcard", "m1ctx"):
         assert seeded_fixture[name]["patch_count"] == 256, name
     assert seeded_fixture["nocard"]["model_id"] == "synthetic_fixture_nocard"
     assert seeded_fixture["badcard"]["model_id"] == "synthetic_fixture_badcard"
+    assert seeded_fixture["m1ctx"]["model_id"] == "synthetic_fixture_context_mil"
     ids = [entry["slide_id"] for entry in seeded_fixture.values()]
     assert len(set(ids)) == len(ids)
 
@@ -167,6 +168,39 @@ def test_seeded_rows_match_d36(seeded_root: Path, seeded_fixture: dict, tmp_path
         assert [e["extraction_id"] for e in extractions] == [seeded_fixture["noinfer"]["extraction_id"]]
 
 
+def test_seeded_m1ctx_model_flows_select_predict_verify(
+    seeded_root: Path, seeded_fixture: dict, tmp_path: Path
+) -> None:
+    """20D-D5: the seeded M1-shaped synthetic model flows select → predict → verified artifacts."""
+    entry = seeded_fixture["m1ctx"]
+    assert entry["model_id"] == "synthetic_fixture_context_mil"
+    with TestClient(create_app(seeded_settings(seeded_root, tmp_path))) as client:
+        # select: the model is listed with its single phikon_v2 encoder requirement.
+        status = client.get(f"/api/slides/{entry['slide_id']}/analysis-status")
+        assert status.status_code == 200, status.text
+        models = {m["model_id"]: m for m in status.json()["models"]}
+        assert models[entry["model_id"]]["encoder_ids"] == ["phikon_v2"]
+
+        # predict: the seeded completed inference is served with the context_mil shape.
+        response = client.get(f"/api/inference/{entry['inference_id']}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "completed"
+        assert body["result"]["model_architecture"] == "context_mil"
+        assert body["result"]["model_id"] == entry["model_id"]
+        assert body["result"]["encoder_ids"] == ["phikon_v2"]
+        assert body["result"]["has_class_contribution"] is True
+        assert body["result"]["attention_schema_version"] == "1.1"
+
+        # verify: heatmap and Screening read the written 1.1 artifacts.
+        response = client.get(f"/api/inference/{entry['inference_id']}/attention/summary")
+        assert response.status_code == 200, response.text
+        assert response.json()["patch_count"] == entry["patch_count"] == 256
+        response = client.get(f"/api/inference/{entry['inference_id']}/screening?lang=en")
+        assert response.status_code == 200, response.text
+        assert response.json()["inference_id"] == entry["inference_id"]
+
+
 def test_seed_is_deterministic_and_idempotent(tmp_path: Path) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
     assert seeder.main(["--root", str(first)]) == 0
@@ -174,7 +208,7 @@ def test_seed_is_deterministic_and_idempotent(tmp_path: Path) -> None:
     assert seeder.main(["--root", str(second)]) == 0  # re-seeding an existing root works
     one = json.loads((first / "fixture.json").read_text(encoding="utf-8"))
     two = json.loads((second / "fixture.json").read_text(encoding="utf-8"))
-    for name in ("sample", "nocard", "badcard", "noattn"):
+    for name in ("sample", "nocard", "badcard", "noattn", "m1ctx"):
         assert one["slides"][name]["inference_id"] == two["slides"][name]["inference_id"], name
         assert one["slides"][name]["peak_patch_index"] == two["slides"][name]["peak_patch_index"], name
 

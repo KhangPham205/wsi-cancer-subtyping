@@ -424,6 +424,35 @@ def test_worker_refuses_timm_encoder_on_cpu_fallback(synthetic, manifest, slide_
     assert run_job(auto)["cache_hits"] == [True, True]
 
 
+def test_worker_refuses_transformers_encoder_on_cpu_fallback(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    """20D-D5: a transformers-library encoder (Phikon-v2) on auto without CUDA refuses like timm (R-26 spirit)."""
+    from wsi_ai.runtime.device import DeviceUnavailableError
+
+    tr_id = "syn_enc_b"
+    synthetic.monkeypatch.setitem(
+        ENCODER_SPECS, tr_id, dataclasses.replace(ENCODER_SPECS[tr_id], library="transformers")
+    )
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+
+    auto = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", tr_id], extraction={
+        "batch_size": 8, "num_workers": 0, "device": "auto", "precision": "auto",
+    })
+    with pytest.raises(DeviceUnavailableError, match="set device=cpu explicitly") as excinfo:
+        run_job(auto)
+    assert classify_error(excinfo.value)[0] == "device_unavailable"
+    assert synthetic.loaded == []  # refused before anything is loaded
+
+    # A neither-timm-nor-transformers encoder may still use the documented auto fallback to the CPU.
+    non_tr = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a"], extraction=auto["extraction"])
+    assert run_job(non_tr)["cache_hits"] == [False]
+    synthetic.loaded.clear()
+
+    # An explicit cpu is allowed for the transformers encoder, and a cached transformers encoder is never refused.
+    explicit = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", tr_id])
+    assert run_job(explicit)["cache_hits"] == [True, False]
+    assert run_job(auto)["cache_hits"] == [True, True]
+
+
 def test_worker_relies_on_gpu_session_headroom(synthetic, manifest, slide_path, processed_dir, monkeypatch):
     import inspect
 
