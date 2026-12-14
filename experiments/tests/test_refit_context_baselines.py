@@ -117,3 +117,42 @@ def test_validate_cv_output_rejects_incomplete_coverage(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="same development slides"):
         refit.validate_cv_output(cv_dir, variant="M1", expected=_expected(),
                                  repeats=2, folds=2)
+
+
+# --- refit model config must equal the CV run's (2026-12-14: the first M1 refit recorded scan_backend "auto"
+# while the signed M1 CV recorded "kernel", because the refit script never passed --scan-backend) ---------------
+
+M1_CV_MODEL = {"attention_dim": 128, "dropout": 0.25, "hidden_dim": 256, "max_full_bag": 32768, "mixer": "mamba",
+               "mixer_config": {"direction": "bi", "positional_encoding": False, "scan_backend": "kernel"}}
+
+
+def test_refit_model_check_accepts_identical_config() -> None:
+    cfg = {"architecture": "context_mil", "model": json.loads(json.dumps(M1_CV_MODEL))}
+    refit.check_refit_model_matches_cv(cfg, {"architecture": "context_mil", "model": M1_CV_MODEL})
+
+
+def test_refit_model_check_rejects_other_scan_backend() -> None:
+    model = json.loads(json.dumps(M1_CV_MODEL))
+    model["mixer_config"]["scan_backend"] = "auto"
+    with pytest.raises(ValueError, match="refit model differs"):
+        refit.check_refit_model_matches_cv({"architecture": "context_mil", "model": model},
+                                           {"architecture": "context_mil", "model": M1_CV_MODEL})
+
+
+def test_refit_model_check_rejects_other_architecture() -> None:
+    with pytest.raises(ValueError, match="refit architecture differs"):
+        refit.check_refit_model_matches_cv({"architecture": "abmil", "model": M1_CV_MODEL},
+                                           {"architecture": "context_mil", "model": M1_CV_MODEL})
+
+
+def test_scan_backend_flag_is_exposed() -> None:
+    out = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, check=True).stdout
+    assert "--scan-backend" in out and "kernel" in out
+
+
+def test_real_m1_cv_config_records_kernel_scan() -> None:
+    real = Path(__file__).resolve().parents[2] / "data/kaggle-output-phase20b-m1-cv-v2/runs/M1/lr1e-4/run_config.json"
+    if not real.is_file():
+        pytest.skip("signed M1 CV output not on this host (git-ignored data/)")
+    cfg = json.loads(real.read_text(encoding="utf-8"))
+    assert cfg["model"]["mixer_config"]["scan_backend"] == "kernel"

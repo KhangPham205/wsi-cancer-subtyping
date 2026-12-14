@@ -68,6 +68,15 @@ def validate_cv_output(cv_dir: Path, *, variant: str, expected: dict,
     return {"best_epochs": best_epochs, "rows": rows, "n_units": n_units}
 
 
+def check_refit_model_matches_cv(run_config: dict, cv_config: dict) -> None:
+    """The refit must build exactly the model the CV run trained (architecture and full model config,
+    including a Mamba ``scan_backend``): a refit recorded with another config is a different run."""
+    for key in ("architecture", "model"):
+        if run_config.get(key) != cv_config.get(key):
+            raise ValueError(f"refit {key} differs from the CV run's recorded {key}: "
+                             f"{run_config.get(key)!r} != {cv_config.get(key)!r}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("M1", "P1", "P1-cls"), required=True)
@@ -75,6 +84,8 @@ def main() -> int:
                  "protocol", "binding", "cv-dir", "out-dir"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--scan-backend", choices=cv.SCAN_BACKENDS, default="auto",
+                        help="Mamba only: must equal the CV run's recorded scan backend (M1 CV used 'kernel')")
     args = parser.parse_args()
     for name in ("pins_dir", "split", "extraction_map", "processed_dir", "cache_manifest",
                  "protocol", "binding", "cv_dir", "out_dir"):
@@ -124,8 +135,11 @@ def main() -> int:
         processed_dir=args.processed_dir,
         protocol=args.protocol, cache_manifest=args.cache_manifest,
         allow_unsigned_deviation=False, run_binding_sha256=binding_sha,
+        scan_backend=args.scan_backend,
     )
     ctx, run_config, config_sha = cv._context(inputs, run_args)
+    cv_config = json.loads(config_path.read_text(encoding="utf-8"))
+    check_refit_model_matches_cv(run_config, cv_config)
     ctx = dataclasses.replace(ctx, processed_dir=args.processed_dir)
     split = SimpleNamespace(refit=SimpleNamespace(train=train, inner_val=inner))
     source = {
