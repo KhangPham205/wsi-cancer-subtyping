@@ -130,6 +130,12 @@ LIMITATIONS = (
     "The model outputs LUAD or LUSC for any slide, including non-lung tissue and other tumour types.",
 )
 _IMAGENET_LIMITATION = "The encoder is ImageNet-pretrained, not a pathology foundation model."
+_LR_REPEAT0_LIMITATION = "The learning rate was chosen on repeat 0 of the cross-validation."
+#: Phase 19/20 context-MIL models share one learning rate bound by the P1-cls repeat-0 pilot (ADR-75).
+_CONTEXT_MIL_LR_LIMITATION = (
+    "The learning rate (1e-4) was bound once by the shared P1-cls repeat-0 pilot (ADR-75) and reused for this model, "
+    "not tuned for it."
+)
 _TEMPERATURE_TRANSFER_LIMITATION = (
     "Transferring the temperature from cross-validation logits to the refit model is an approximation."
 )
@@ -278,6 +284,9 @@ def _limitations(contract: CheckpointContract, encoders: list[dict[str, Any]]) -
     out: list[str] = []
     for item in LIMITATIONS:
         if item == _IMAGENET_LIMITATION and not all_imagenet:
+            continue
+        if item == _LR_REPEAT0_LIMITATION and contract.architecture == "context_mil":
+            out.append(_CONTEXT_MIL_LR_LIMITATION)
             continue
         if item == _TEMPERATURE_TRANSFER_LIMITATION and refit_item is not None:
             out.append(refit_item)

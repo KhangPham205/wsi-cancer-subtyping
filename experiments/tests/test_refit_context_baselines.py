@@ -156,3 +156,8 @@ def test_real_m1_cv_config_records_kernel_scan() -> None:
         pytest.skip("signed M1 CV output not on this host (git-ignored data/)")
     cfg = json.loads(real.read_text(encoding="utf-8"))
     assert cfg["model"]["mixer_config"]["scan_backend"] == "kernel"
+
+
+def test_model_id_flag_is_exposed() -> None:
+    out = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, check=True).stdout
+    assert "--model-id" in out

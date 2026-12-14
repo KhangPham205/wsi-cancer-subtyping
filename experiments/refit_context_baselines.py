@@ -86,6 +86,8 @@ def main() -> int:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--scan-backend", choices=cv.SCAN_BACKENDS, default="auto",
                         help="Mamba only: must equal the CV run's recorded scan backend (M1 CV used 'kernel')")
+    parser.add_argument("--model-id", default=None,
+                        help="registry model id of the refit checkpoint (default refit_<variant>)")
     args = parser.parse_args()
     for name in ("pins_dir", "split", "extraction_map", "processed_dir", "cache_manifest",
                  "protocol", "binding", "cv_dir", "out_dir"):
@@ -157,7 +159,7 @@ def main() -> int:
                      purpose="refit", wait_s=60.0, min_free_bytes=2 * 1024**3) as session:
         ctx = dataclasses.replace(ctx, lease=session.lease)
         output = run_refit(
-            ctx, split, model_id=f"refit_{args.variant.lower().replace('-', '_')}", learning_rate=lr,
+            ctx, split, model_id=args.model_id or f"refit_{args.variant.lower().replace('-', '_')}", learning_rate=lr,
             seed=int(refit["seed"]), calibration=calibration, out_dir=args.out_dir,
             training_cv={"n_units": 15, "cv_split_sha256": inputs["split_sha256"],
                          "config_sha256": config_sha, "source_sha256": sha(config_path)},

@@ -560,8 +560,9 @@ M1_CV_LABEL = "model-selection estimate (CV, 15 units); not selected under ADR-7
 #: D2 option (a): the reference scan is the same model within the K-03a tolerance; the refit-logits parity
 #: record is produced when the D3 refit lands, so the card cites K-03a and names the pending record honestly.
 M1_PARITY_NOTE = (
-    "Reference scan matches the mamba_ssm kernel within atol 2e-3 (K-03a); "
-    "the 20D refit parity record lands with the D3 refit."
+    "Reference scan matches the mamba_ssm kernel within atol 2e-3: K-03a kernel parity test, and the 20D refit "
+    "parity record on this checkpoint's weights (3 development bags, smallest/median/largest, max abs logit "
+    "difference below 1e-5, same predicted class; .planning/phases/20-transmil-vs-mambamil/20B-MAMBA-RUN.md)."
 )
 
 
