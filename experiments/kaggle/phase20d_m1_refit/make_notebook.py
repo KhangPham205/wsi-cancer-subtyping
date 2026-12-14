@@ -83,7 +83,7 @@ cells = [
     importlib.invalidate_caches()
     import wsi_ai
     assert wsi_ai.__file__.startswith(CODE), wsi_ai.__file__
-    EXPECTED_IMAGE = "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a0075993642bca7fcf"
+    EXPECTED_IMAGE = "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf"
     IMAGE = os.environ.get("KAGGLE_DOCKER_IMAGE")
     assert IMAGE == EXPECTED_IMAGE, f"Kaggle image mismatch: {IMAGE}"
     assert torch.cuda.device_count() >= 1, "no CUDA GPU attached"
@@ -160,7 +160,7 @@ cells = [
     MANIFEST_SHA = hashlib.sha256(open(MANIFEST, "rb").read()).hexdigest()
     assert MANIFEST_SHA == "0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920"
     SPLIT_SHA = hashlib.sha256(open(SPLIT, "rb").read()).hexdigest()
-    assert SPLIT_SHA == "1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7a114a5b90c41689e"
+    assert SPLIT_SHA == "1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e"
     shutil.copy2(EMAP, OUT)
 
     CV_SUMMARIES = sorted(glob.glob(f"{KIN}/**/runs/M1/lr1e-4/summary.json", recursive=True))
