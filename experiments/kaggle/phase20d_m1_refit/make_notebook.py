@@ -50,7 +50,7 @@ cells = [
     # 1. Select and verify the exact immutable code bundle (created from the push-time branch).
     import glob, hashlib, json, os, shutil, subprocess, sys, time
 
-    REQUIRED_COMMIT = "ef8fcf9"      # push-time bundle commit (honolulu0630/wsi-code-20d v3)
+    REQUIRED_COMMIT = "71310ea"      # push-time bundle commit (honolulu0630/wsi-code-20d v4)
     KIN, KWORK = "/kaggle/input", "/kaggle/working"
     OUT, RUN = f"{KWORK}/phase20d-m1-refit", f"{KWORK}/runs"
     CODE, W = "/tmp/wsi-code", "/tmp/wsi"
@@ -184,6 +184,7 @@ cells = [
     code("""
     # 5. Refit M1 only, on one T4 (single-GPU command, --variant M1, --device cuda).
     REFIT = f"{CODE}/experiments/refit_context_baselines.py"
+    MODEL_ID = "tcga_nsclc_m1_context_mil_mamba_phikonv2_v1"   # registry id (20D-DEMO-PLAN D4)
     PROTOCOL = f"{CODE}/experiments/configs/phase19_context_protocol.draft.yaml"
     jobs_dir = "/tmp/wsi-refit-jobs-0"
     os.makedirs(jobs_dir, exist_ok=True)
@@ -192,7 +193,8 @@ cells = [
            "--extraction-map", EMAP, "--processed-dir", FEAT, "--cache-manifest", MANIFEST,
            "--protocol", PROTOCOL, "--binding", BINDING,
            "--cv-dir", f"{CV_ROOT}/M1/lr1e-4", "--out-dir", f"{OUT}/M1", "--device", "cuda",
-           "--scan-backend", "kernel"]  # must equal the signed M1 CV run (checked by the script)
+           "--scan-backend", "kernel",  # must equal the signed M1 CV run (checked by the script)
+           "--model-id", MODEL_ID]
     started = time.time()
     refit = subprocess.run(cmd, cwd=f"{CODE}/src/ai", env=env, capture_output=True, text=True)
     print(refit.stdout[-2500:], refit.stderr[-1500:])
@@ -213,7 +215,7 @@ cells = [
     import run_context_cv
     from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, resolve_bags
 
-    contract, model = load_checkpoint(_Path(f"{OUT}/M1/checkpoint/refit_m1"), device="cuda")
+    contract, model = load_checkpoint(_Path(f"{OUT}/M1/checkpoint/{MODEL_ID}"), device="cuda")
     assert contract.architecture == "context_mil", contract.architecture
     scan = ((contract.model_config or {}).get("mixer_config") or {}).get("scan_backend")
     assert scan == "kernel", f"refit checkpoint must run the kernel scan, got {scan}"
