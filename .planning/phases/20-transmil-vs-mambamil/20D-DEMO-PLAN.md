@@ -49,3 +49,19 @@ Notebook first (`experiments/notebooks/phase20/`), then code with tests. **[USER
 - The demo slides are development (training) slides: the prediction demonstrates the pipeline, not generalisation.
 - Phikon-v2 is non-commercial (Owkin licence), and so is every checkpoint trained on its features.
 - The reference scan is disclosed on the card (same model within 2e-3 of the kernel).
+
+## 5. Progress log
+
+- **2026-12-14, D4 real registration.** `refit_m1` registered from the verified Kaggle v3 refit (experimental, override
+  `mixer_config.scan_backend=reference`). The v4 refit with the descriptive id stayed queued for over 4 h and was not used.
+- **2026-12-14, D6.** Encoder weights and licences installed by the user (ResNet-50, ConvNeXtV2 cc-by-nc-4.0, Swin, Phikon-v2
+  owkin-phikon-v2-nc). V0 and V4 registered from the dev-only TV2 handoff (checksums OK, weights equal to the release freeze).
+  The handoff removed their `held_out_test` blocks, which the schema-1.2 card requires (the app then showed V4 as not deployed
+  and without a card). User decision: proceed without TV2. The blocks were rebuilt from committed Phase 16 records only
+  (`docs/vision-heldout-report.md`, the Phase 16 line of `AGENTS.md`, `16-01-SUMMARY.md`, `16-VERIFICATION.md`) with
+  `tools/reconstruct_v0v4_cards.py`: ROC-AUC at 4 decimals, other metrics at the report's 3 decimals, NLL/ECE and attention
+  checks omitted (no published interval), a `reconstruction_note` on each block. No test access, lock untouched. Both cards
+  validate; the API lists V4 as deployed with held-out ROC-AUC 0.8267 [0.6533, 0.9600]. `doctor.py --scope runtime` exit 0.
+- **2026-12-14, D7.** Two development slides (training split; LUAD `slide_00e926eeeac0623b`, LUSC `slide_00eeaaabb9d9ba87`)
+  downloaded from GDC with the cohort CLI, MD5-verified (2.68 GB), after copying the dev-only handoff metadata and the
+  user-approved 2026-11-13 summary stub into git-ignored `data/raw/tcga_nsclc/`.
