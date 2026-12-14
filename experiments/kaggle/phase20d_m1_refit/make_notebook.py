@@ -50,7 +50,7 @@ cells = [
     # 1. Select and verify the exact immutable code bundle (created from the push-time branch).
     import glob, hashlib, json, os, shutil, subprocess, sys, time
 
-    REQUIRED_COMMIT = "e6f8b14"      # push-time bundle commit (honolulu0630/wsi-code-20d v2)
+    REQUIRED_COMMIT = "ef8fcf9"      # push-time bundle commit (honolulu0630/wsi-code-20d v3)
     KIN, KWORK = "/kaggle/input", "/kaggle/working"
     OUT, RUN = f"{KWORK}/phase20d-m1-refit", f"{KWORK}/runs"
     CODE, W = "/tmp/wsi-code", "/tmp/wsi"
@@ -191,7 +191,8 @@ cells = [
     cmd = [sys.executable, REFIT, "--variant", "M1", "--pins-dir", PINS, "--split", SPLIT,
            "--extraction-map", EMAP, "--processed-dir", FEAT, "--cache-manifest", MANIFEST,
            "--protocol", PROTOCOL, "--binding", BINDING,
-           "--cv-dir", f"{CV_ROOT}/M1/lr1e-4", "--out-dir", f"{OUT}/M1", "--device", "cuda"]
+           "--cv-dir", f"{CV_ROOT}/M1/lr1e-4", "--out-dir", f"{OUT}/M1", "--device", "cuda",
+           "--scan-backend", "kernel"]  # must equal the signed M1 CV run (checked by the script)
     started = time.time()
     refit = subprocess.run(cmd, cwd=f"{CODE}/src/ai", env=env, capture_output=True, text=True)
     print(refit.stdout[-2500:], refit.stderr[-1500:])
@@ -240,7 +241,7 @@ cells = [
     with torch.no_grad():
         for i in range(3):
             emb, coords, _label, _sid = ds[i]
-            emb, coords = emb.to("cuda"), coords.to("cuda")
+            emb, coords = emb.to("cuda", dtype=torch.float32), coords.to("cuda")
             k_logits = model(emb, coords=coords).logits.detach().cpu().to(torch.float32)
             r_logits = ref_model(emb, coords=coords).logits.detach().cpu().to(torch.float32)
             diff = float((k_logits - r_logits).abs().max())
