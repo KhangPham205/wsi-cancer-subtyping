@@ -161,3 +161,29 @@ SHA-256 of the git-ignored run outputs (kept outside the repo; patient-level OOF
 
 **Not claimed.** No paired comparison has been run, so nothing here says M1 is better or worse than P1-cls, T1 or V4. The 15 fold
 checkpoints are CV artefacts: M1 has no refit, no calibration and no model-registry entry, and the held-out set was not opened.
+
+## 20D-D3 — M1 refit for the experimental demo (2026-12-14, HungPham-VNU, AI-assisted)
+
+Plan: `.planning/phases/20-transmil-vs-mambamil/20D-DEMO-PLAN.md` (Route 2, user decision 2026-12-13). Kaggle kernel
+`honolulu0630/wsi-phase20d-m1-refit` **version 3** (2× Tesla T4, pinned image `…@sha256:fc720c15…71cacf`), code bundle
+`honolulu0630/wsi-code-20d` v3 (`wsi-code-ef8fcf9.bundle`, SHA-256 `978a58e2…c02e`), inputs `wsi-cohort-meta`,
+`wsi-feat-phikon2-dev` v1, `wsi-wheels-t4`, prior output `wsi-k20b-mamba-cv`. Development data only; held-out never mounted.
+Output: git-ignored `data/kaggle-output-phase20d-m1-refit-v3/`.
+
+| Item | Value |
+|---|---|
+| Refit epochs | 2 (lower median of the 15 CV best epochs) |
+| Learning rate | 1e-4 (committed binding `373ccf14…`) |
+| Temperature (pooled M1 OOF logits) | 3.0487 (equals the local 20D-01 notebook) |
+| Chance-level guard | passed: train NLL 0.211 < 0.668, train balanced accuracy 0.92, inner-val AUROC 0.827 (sanity checks only, not a performance estimate) |
+| Checkpoint | format 1.2, `context_mil` + `mamba`, `scan_backend: "kernel"` (equal to the signed CV run's model config, enforced by the refit script) |
+| `checkpoint.json` SHA-256 | `85b8a4e0e603…` |
+| `model_weights.pt` SHA-256 | `4378eeaf3244…` |
+| Kernel vs reference scan, same weights | bags of 663 / 10 318 / 28 345 patches: max abs logit diff 1.19e-6 / 6.85e-7 / 2.86e-6, same argmax on all three (tolerance 2e-3) |
+| Wall time | 247.6 s notebook, 42.8 s refit |
+| Local verification | `~/.cache/wsi-gen/verify_m1_refit.py`: 29/29 checks (hashes, CV source pins, bundle, binding, protocol/split/cache pins, parity recomputed, no identifiers) |
+
+Earlier versions, not used: v1 failed at cell 1 (bundle without a HEAD ref); v2 completed the refit but recorded
+`scan_backend: "auto"` because the refit script did not pass the scan backend. That config differs from the signed CV run, and
+"auto" would fall back silently on a host without `mamba_ssm`, so v2 was rejected (kept in git-ignored `-v2/` as a record).
+Fixes: `ef8fcf9` (`--scan-backend`, model config must equal the CV run's), `684f943` (notebook), `2767c10`/`9ab20d9` (bundle and pins).
