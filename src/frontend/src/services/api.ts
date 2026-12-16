@@ -10,6 +10,8 @@ export interface SlideSummary {
   display_name: string;
   file_size_bytes: number;
   status: "ready" | "missing" | "unsupported" | "error";
+  // Phase 20E-01 U5: "development" for slides of the TCGA development cohort; absent otherwise.
+  cohort_partition?: "development" | null;
 }
 
 export interface SlideMetadata {
@@ -339,6 +341,12 @@ export interface ModelInfo {
   // All optional so an older backend keeps working.
   experimental?: boolean;
   inference_override_note?: string | null;
+  // Phase 20E-01 U1: readable model names derived by the backend from the card and contract.
+  // All optional so an older backend keeps working (the UI falls back to model_id).
+  display_label?: string | null;
+  variant_id?: string | null;
+  mixer?: string | null;
+  role?: "deployed" | "baseline" | "experimental" | null;
 }
 
 export interface JobInfo {
