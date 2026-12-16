@@ -18,7 +18,8 @@ import type { AnalysisSelection } from "../screening/screeningState";
 import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
 import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
 import { UnverifiedMark } from "../screening/UnverifiedMark";
-import type { Lang, TranslateFn } from "../../i18n";
+import type { Lang, MessageKey, TranslateFn } from "../../i18n";
+import { modelLabel } from "./modelLabels";
 
 interface AnalysisPanelProps {
   slideId: string | null;
@@ -370,9 +371,9 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                   data-testid="analysis-model-select"
                 >
                   {availableModels.map((m) => (
-                    <option key={m.model_id} value={m.model_id}>
+                    <option key={m.model_id} value={m.model_id} title={m.model_id}>
                       {t("analysis.model.option", {
-                        id: m.model_id,
+                        label: modelLabel(m),
                         task: m.task_name ?? m.task_id ?? "",
                         count: m.class_names.length,
                       })}
@@ -413,12 +414,31 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
               </details>
             )}
             {result && <PredictionView result={result} model={selectedModel} />}
+            {result && selectedExtraction && (
+              <OtherResults
+                results={(statusForSlide?.inference_results ?? []).filter(
+                  (r) =>
+                    r.extraction_id === selectedExtraction.extraction_id &&
+                    r.model_id !== selectedModel?.model_id,
+                )}
+                models={statusForSlide?.models ?? []}
+                onSelect={setModelId}
+              />
+            )}
           </section>
 
           {failedJob && (
-            <p className="error" data-testid="analysis-job-failed">
-              {t("analysis.job.failed", { code: failedJob.error_code ?? "", message: failedJob.error_message ?? "" })}
-            </p>
+            <div className="error analysis-job-failed" data-testid="analysis-job-failed" role="alert">
+              <p>{jobErrorMessage(failedJob, t)}</p>
+              <details className="analysis-details">
+                <summary>{t("analysis.job.error_details")}</summary>
+                <p className="screening-mono">
+                  <code>
+                    {failedJob.error_code ?? ""}: {failedJob.error_message ?? ""}
+                  </code>
+                </p>
+              </details>
+            </div>
           )}
           {actionError && <p className="error" data-testid="analysis-action-error">{actionError}</p>}
         </>
@@ -474,6 +494,8 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
   const done = job.progress_done ?? 0;
   const total = job.progress_total ?? 0;
   const pct = total > 0 ? Math.min(100, (100 * done) / total) : null;
+  const elapsedSeconds = jobElapsedSeconds(job);
+  const etaSeconds = elapsedSeconds !== null ? jobEtaSeconds(job, elapsedSeconds) : null;
   return (
     <div className="analysis-job" data-testid={testId}>
       <p className="processing-stat">
@@ -481,6 +503,16 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
         {job.stage ? ` · ${job.stage}` : ""}
         {total > 0 ? ` · ${t("analysis.job.patches", { done, total })}` : ""}
       </p>
+      {(elapsedSeconds !== null || etaSeconds !== null) && (
+        <p className="processing-stat muted" data-testid={`${testId}-timing`}>
+          {[
+            elapsedSeconds !== null ? t("analysis.job.elapsed", { elapsed: formatDuration(elapsedSeconds, t) }) : null,
+            etaSeconds !== null ? t("analysis.job.remaining", { eta: formatDuration(etaSeconds, t) }) : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" · ")}
+        </p>
+      )}
       {pct !== null && (
         <div className="analysis-progress" aria-label={t("analysis.job.progress_aria", { done, total })}>
           <div className="analysis-progress__fill" style={{ width: `${pct}%` }} />
@@ -488,6 +520,47 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
       )}
     </div>
   );
+}
+
+/** Seconds since the job started (`started_at`, else `created_at`); null when the timestamp is missing. */
+function jobElapsedSeconds(job: JobInfo): number | null {
+  const start = Date.parse(job.started_at ?? job.created_at);
+  if (Number.isNaN(start)) {
+    return null;
+  }
+  return Math.max(0, (Date.now() - start) / 1000);
+}
+
+/** Linear ETA from the finished fraction; null unless progress is genuinely partial. */
+function jobEtaSeconds(job: JobInfo, elapsedSeconds: number): number | null {
+  const done = job.progress_done ?? 0;
+  const total = job.progress_total ?? 0;
+  if (total <= 0 || done <= 0 || done >= total || elapsedSeconds <= 0) {
+    return null;
+  }
+  return (elapsedSeconds / done) * (total - done);
+}
+
+function formatDuration(totalSeconds: number, t: TranslateFn): string {
+  const whole = Math.max(0, Math.floor(totalSeconds));
+  if (whole < 60) {
+    return t("analysis.job.duration.s", { n: whole });
+  }
+  const minutes = Math.floor(whole / 60);
+  if (minutes < 60) {
+    return t("analysis.job.duration.min", { m: minutes, s: whole % 60 });
+  }
+  return t("analysis.job.duration.hour", { h: Math.floor(minutes / 60), m: minutes % 60 });
+}
+
+/** Friendly failed-job message keyed by `error_code`; the raw code and message stay in a `<details>`. */
+function jobErrorMessage(job: JobInfo, t: TranslateFn): string {
+  const code = job.error_code ?? "";
+  const key = `analysis.job.error.${code}`;
+  if (Object.prototype.hasOwnProperty.call(en, key)) {
+    return t(key as MessageKey);
+  }
+  return t("analysis.job.error_other", { code });
 }
 
 /**
@@ -554,9 +627,12 @@ function ModelExperimental({ model }: { model: ModelInfo }) {
         {t("analysis.model.experimental_note")}
       </p>
       {typeof note === "string" && note.length > 0 && (
-        <p className="muted analysis-override" data-testid="analysis-model-override-note">
-          {note}
-        </p>
+        <details className="analysis-details" data-testid="analysis-model-override-details">
+          <summary>{t("analysis.details.technical")}</summary>
+          <p className="muted analysis-override" data-testid="analysis-model-override-note">
+            {note}
+          </p>
+        </details>
       )}
     </>
   );
@@ -712,8 +788,64 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
   );
 }
 
-function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {
+/**
+ * Compact list of the same slide's inference results for the other models on the same patch extraction (20E-01 U7):
+ * the readable label, the predicted class and the model confidence through the same formatter. Clicking a row
+ * selects that model. Neutral wording only — models are never compared, so no better/worse/best string appears here
+ * or in the catalogue. Renders nothing when there is no other result.
+ */
+function OtherResults({
+  results,
+  models,
+  onSelect,
+}: {
+  results: InferenceResult[];
+  models: ModelInfo[];
+  onSelect: (modelId: string) => void;
+}) {
   const t = useT();
+  const [lang] = useLang();
+  if (results.length === 0) {
+    return null;
+  }
+  return (
+    <section className="processing-section" data-testid="analysis-other-results">
+      <h4>{t("analysis.other_results.title")}</h4>
+      <ul className="analysis-other-results">
+        {results.map((r) => {
+          const m = models.find((candidate) => candidate.model_id === r.model_id) ?? null;
+          const { value } = modelConfidence(r);
+          let confidence: string;
+          try {
+            confidence = formatPercent(value, lang);
+          } catch {
+            confidence = t("analysis.na");
+          }
+          return (
+            <li key={r.inference_id}>
+              <button
+                type="button"
+                className="analysis-other-result"
+                data-testid={`analysis-other-result-${r.model_id}`}
+                aria-label={t("analysis.other_results.use", { label: m ? modelLabel(m) : r.model_id })}
+                onClick={() => onSelect(r.model_id)}
+              >
+                <span className="analysis-other-result__label" title={r.model_id}>
+                  {m ? modelLabel(m) : r.model_id}
+                </span>
+                <span className="muted">
+                  {r.predicted_class} · {confidence}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {  const t = useT();
   // Calibrated-ness is decided only by modelConfidence() (R-30), never by ad-hoc field checks here.
   const { calibrated } = modelConfidence(result);
   return (
@@ -760,8 +892,9 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
         <dt>{t("analysis.result.task")}</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
         <dt>{t("analysis.result.model")}</dt>
-        <dd>
-          {result.model_id} v{result.model_version} ({result.model_architecture})
+        <dd data-testid="analysis-result-model">
+          <span title={result.model_id}>{model ? modelLabel(model) : result.model_id}</span>{" "}
+          <code className="muted">{result.model_id}</code> v{result.model_version} ({result.model_architecture})
         </dd>
         <dt>{t("analysis.result.provenance")}</dt>
         <dd>{result.model_provenance}</dd>

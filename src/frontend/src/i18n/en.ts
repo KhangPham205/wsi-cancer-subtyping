@@ -199,7 +199,6 @@ export const en = {
   "analysis.predict.failed": "Prediction request failed.",
   "analysis.other_results.title": "Results on this slide",
   "analysis.other_results.use": "Show {label}",
-  "analysis.other_results.empty": "No other results on this slide yet.",
   "analysis.result.predicted_class": "Predicted class:",
   "analysis.result.confidence_heading": "Model confidence (not severity)",
   "analysis.result.calibrated": "temperature-calibrated",

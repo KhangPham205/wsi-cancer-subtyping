@@ -195,7 +195,7 @@ describe("AnalysisPanel", () => {
     );
     render(<AnalysisPanel slideId="slide_a" />);
     expect(await screen.findByTestId("analysis-encoder-unavailable")).toHaveTextContent("not installed");
-    expect(screen.getByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("missing");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("not extracted yet");
     expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("unavailable");
     expect(screen.getByTestId("analysis-extract-features")).toBeDisabled();
     expect(screen.getByTestId("analysis-predict")).toBeDisabled();
@@ -215,7 +215,7 @@ describe("AnalysisPanel", () => {
     expect(await screen.findByTestId("analysis-features-missing")).toBeInTheDocument();
     expect(screen.queryByTestId("analysis-features-ready")).not.toBeInTheDocument();
     expect(screen.getByTestId("analysis-encoder-row-" + ids[0])).toHaveTextContent("cached");
-    expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("missing");
+    expect(screen.getByTestId("analysis-encoder-row-" + ids[1])).toHaveTextContent("not extracted yet");
     expect(screen.getByTestId("analysis-extract-features")).toBeInTheDocument();
     unmount();
 
@@ -327,7 +327,10 @@ describe("AnalysisPanel", () => {
     render(<AnalysisPanel slideId="slide_a" />);
     expect(await screen.findByTestId("analysis-synthetic-model")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("analysis-predict"));
-    expect(await screen.findByTestId("analysis-job-failed")).toHaveTextContent("incompatible_model");
+    const failed = await screen.findByTestId("analysis-job-failed");
+    expect(failed).toHaveTextContent("The model checkpoint does not match this data.");
+    expect(failed).toHaveTextContent("incompatible_model");
+    expect(failed).toHaveTextContent("patch output_width mismatch");
   });
   it("modelConfidence prefers calibrated probabilities and flags raw ones", () => {
     const calibrated = makeResult({ calibrated_class_probabilities: { alpha: 0.4, beta: 0.6 } });
@@ -768,6 +771,93 @@ describe("AnalysisPanel", () => {
     expect(fetched.filter((u) => u.includes("/slide_a/")).length).toBe(aCallsAtSwitch);
     expect(screen.queryByTestId("analysis-inference-running")).not.toBeInTheDocument();
     unmount();
+  });
+
+  // Phase 20E-01: readable model names, job timing, other-results list.
+  const labelledV4: ModelInfo = {
+    model_id: "v4_model", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+    encoder_ids: DUAL_IDS, provenance: "trained_on_labeled_data", deployed: true, fusion: "dual_path",
+    display_label: "V4 · ConvNeXt V2-Tiny + Swin-T (deployed)", variant_id: "V4", role: "deployed",
+  };
+  const labelledV0: ModelInfo = {
+    model_id: "v0_model", status: "available", class_names: ["alpha", "beta"], task_name: "Task X",
+    encoder_id: DUAL_IDS[0], provenance: "trained_on_labeled_data", deployed: false,
+    display_label: "V0 · ResNet-50 (baseline)", variant_id: "V0", role: "baseline",
+  };
+
+  it("shows readable labels in the model select with the raw id as title", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder], models: [labelledV0, labelledV4] }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    const select = await screen.findByTestId("analysis-model-select");
+    const options = within(select as HTMLElement).getAllByRole("option");
+    const option = options.find((o) => (o as HTMLOptionElement).value === "v4_model");
+    expect(option).toHaveTextContent("V4 · ConvNeXt V2-Tiny + Swin-T (deployed)");
+    expect(option).toHaveAttribute("title", "v4_model");
+  });
+
+  it("shows the readable label and the raw id in the prediction Model row", async () => {
+    mockFetch(() =>
+      status({
+        encoders: [encoder, swinEncoder],
+        models: [labelledV4],
+        feature_caches: [cacheFor(DUAL_IDS[0], "feat_a"), cacheFor(DUAL_IDS[1], "feat_b")],
+        inference_results: [makeResult({ model_id: "v4_model" })],
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    const row = await screen.findByTestId("analysis-result-model");
+    expect(row).toHaveTextContent("V4 · ConvNeXt V2-Tiny + Swin-T (deployed)");
+    expect(row).toHaveTextContent("v4_model");
+  });
+
+  it("collapses the experimental override note into Technical details", async () => {
+    mockFetch(() => status({ encoders: [encoder, swinEncoder, phikonEncoder], models: [v0Model, v4Model, m1Model] }));
+    render(<AnalysisPanel slideId="slide_a" />);
+    const select = (await screen.findByTestId("analysis-model-select")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "m1_model" } });
+    const details = await screen.findByTestId("analysis-model-override-details");
+    expect(details.tagName).toBe("DETAILS");
+    expect(details).toHaveTextContent("Technical details");
+    expect(screen.getByTestId("analysis-model-experimental")).toHaveTextContent("not selected under ADR-75");
+  });
+
+  it("shows elapsed time and a simple ETA while a job runs", async () => {
+    const started = new Date(Date.now() - 120_000).toISOString();
+    mockFetch(() =>
+      status({
+        active_jobs: [
+          job({ job_type: "feature_extraction", status: "running", progress_done: 20, progress_total: 40,
+                started_at: started }),
+        ],
+      }),
+    );
+    render(<AnalysisPanel slideId="slide_a" />);
+    const timing = await screen.findByTestId("analysis-feature-running-timing");
+    expect(timing.textContent).toMatch(/Elapsed 2 min \d+ s · about 2 min \d+ s left/);
+  });
+
+  it("lists other models' results on this slide and selects on click", async () => {
+    mockFetch(() =>
+      status({
+        encoders: [encoder, swinEncoder],
+        models: [labelledV0, labelledV4],
+        feature_caches: [cacheFor(DUAL_IDS[0], "feat_a"), cacheFor(DUAL_IDS[1], "feat_b")],
+        inference_results: [makeResult({ model_id: "v4_model" }), makeResult({ inference_id: "inf_2", model_id: "v0_model" })],
+      }),
+    );
+    const { container } = render(<AnalysisPanel slideId="slide_a" />);
+    const section = await screen.findByTestId("analysis-other-results");
+    expect(section).toHaveTextContent("Results on this slide");
+    const row = screen.getByTestId("analysis-other-result-v0_model");
+    expect(row).toHaveTextContent("V0 · ResNet-50 (baseline)");
+    expect(row).toHaveTextContent("beta");
+    expect(row).toHaveTextContent("75.0%");
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect((screen.getByTestId("analysis-model-select") as HTMLSelectElement).value).toBe("v0_model"),
+    );
+    // Neutral wording only: no comparison word anywhere in the new surfaces.
+    expect(container.textContent ?? "").not.toMatch(/\b(better|worse|best|outperform\w*|significant)\b/i);
   });
 });
 

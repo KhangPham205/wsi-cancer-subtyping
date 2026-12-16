@@ -200,7 +200,6 @@ export const vi = {
   "analysis.predict.failed": "Yêu cầu dự đoán không thành công.",
   "analysis.other_results.title": "Các kết quả trên slide này",
   "analysis.other_results.use": "Hiện {label}",
-  "analysis.other_results.empty": "Chưa có kết quả nào khác trên slide này.",
   "analysis.result.predicted_class": "Lớp được dự đoán:",
   "analysis.result.confidence_heading": "Độ tin cậy của mô hình (không phải mức độ nặng)",
   "analysis.result.calibrated": "đã hiệu chỉnh theo nhiệt độ",
