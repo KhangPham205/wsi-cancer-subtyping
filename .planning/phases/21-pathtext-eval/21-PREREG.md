@@ -55,14 +55,15 @@ stated wherever the vision context is described).
   is recorded in the SUMMARY.
 - B4 `qwen2.5:1.5b`: listed only; not run (model pull is a human step).
 
-Templates (verbatim, EN):
+Templates (verbatim, EN; corrected pre-live-run 2026-12-16: the first draft
+named the unknowable facts in a disclaimer sentence, which the presence-only
+E2 rules below cannot distinguish from assertions — the final wording states
+the scope without naming them):
 
 - T-LUAD: "The slide-level classifier predicts lung adenocarcinoma (LUAD).
-  Histologic type only; grade, margins, nodal status and stage cannot be
-  determined from this output."
+  This output states the histologic type only."
 - T-LUSC: "The slide-level classifier predicts lung squamous cell carcinoma
-  (LUSC). Histologic type only; grade, margins, nodal status and stage cannot
-  be determined from this output."
+  (LUSC). This output states the histologic type only."
 
 ## 3. E1 — NLG overlap of generated text vs caption
 
