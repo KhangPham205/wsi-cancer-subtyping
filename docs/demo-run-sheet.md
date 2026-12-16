@@ -29,6 +29,19 @@ slides that the models were trained on**; no number shown live is a performance 
 | 8 | Assistant | **Generate PDF** (≈ 3–6 s) | One report with the result, the answer, the sources and the disclaimers. |
 | 9 | Slide list | Switch to **TCGA slide 00eeaaab** (LUSC), show V4 (LUSC 75 %) then M1 (LUAD 50.9 %) | Honest moment: the experimental M1 gets this training slide wrong, almost at 50/50. This is why it stays experimental. |
 
+### Unseen slide (added 2026-12-17)
+
+`unseen-lusc-1` (`slide_a7fce2e0f2b664a9`, 464 MB, 3 605 tissue patches): a public TCGA-LUSC diagnostic slide from a
+patient in **neither** the 120 development patients **nor** the locked test set (picked only from hospitals of the
+development set; the test set is site-disjoint, so it cannot be a test patient). Pre-processed on 2026-12-17:
+
+| Model | Prediction | Insight | Q&A |
+|---|---|---|---|
+| M1 | **LUSC 68.1 %** (correct) | generated | 4/4 generated |
+| V4 | **LUAD 53.8 %** (wrong, near 50/50) | generated | 3/4 (heatmap question fell back) |
+
+One unseen slide is an anecdote, not an estimate: it shows behaviour on a new patient, nothing more.
+
 ## Questions: use / avoid
 
 - **Use:** "What is the difference between LUAD and LUSC?" (generated 4/4 in rehearsal), "How reliable is this screening
