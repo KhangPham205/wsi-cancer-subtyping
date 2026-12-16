@@ -740,9 +740,38 @@ def cmd_score(args: argparse.Namespace) -> int:
     raw_dir = Path(args.raw_dir) if args.raw_dir else _default_raw_dir()
     run_dir = Path(args.run_dir)
     records = _read_records(Path(args.records))
+    baselines = [b.strip() for b in args.baselines.split(",") if b.strip()]
+    if not baselines:
+        raise Refusal("baselines_required")
+    gen_texts: dict[str, dict[str, str]] = {}
+    for baseline in baselines:
+        gen_path = run_dir / f"generations_{baseline}.jsonl"
+        if not gen_path.is_file():
+            raise Refusal("generations_missing")
+        gen_texts[baseline] = _load_generations(gen_path)
+    if args.publish:
+        # Publish guard (fail fast, before any caption is read): full real
+        # run only — 120 dev patients, template+oracle present, no fake
+        # provider rows.
+        if len(records) != DEV_N_EXPECTED:
+            raise Refusal("publish_guard_n")
+        if {"template", "oracle"} - set(baselines):
+            raise Refusal("publish_guard_baselines")
+        for baseline in baselines:
+            gen_path = run_dir / f"generations_{baseline}.jsonl"
+            try:
+                content = gen_path.read_text(encoding="utf-8")
+            except OSError:
+                raise Refusal("generations_unreadable")
+            rows = [line for line in content.splitlines() if line.strip()]
+            if len(rows) != DEV_N_EXPECTED or len(gen_texts[baseline]) != DEV_N_EXPECTED:
+                raise Refusal("publish_guard_n")
+            if '"provider": "fake"' in content:
+                raise Refusal("publish_guard_fake_or_limited")
+    # Records carry no caption text (privacy); rejoin captions in memory via
+    # the dev patient ids re-derived from selection (never printed, never
+    # stored).
     captions_full = _load_captions(raw_dir)
-    # records carry no caption text (privacy); rejoin captions in memory via
-    # the dev patient ids re-derived from selection (never printed, never stored).
     sel_path = raw_dir / "tcga_nsclc" / "manifest" / "selection_v1.csv"
     try:
         sel_rows = list(csv.DictReader(sel_path.open(encoding="utf-8")))
@@ -754,19 +783,13 @@ def cmd_score(args: argparse.Namespace) -> int:
     for r in sel_rows:
         pid = r.get("patient_id", "")
         joined[patient_key(TASK_ID, pid)] = captions_full.get(pid, "")
-
-    baselines = [b.strip() for b in args.baselines.split(",") if b.strip()]
-    if not baselines:
-        raise Refusal("baselines_required")
     results: dict[str, dict[str, object]] = {}
     provenance: dict[str, dict[str, str]] = {}
     for baseline in baselines:
-        gen_path = run_dir / f"generations_{baseline}.jsonl"
-        if not gen_path.is_file():
-            raise Refusal("generations_missing")
-        texts = _load_generations(gen_path)
-        results[baseline] = _aggregate_with_lookup(records, texts, joined)
-        provenance[baseline] = {"generations_sha256": _sha256_file(gen_path)}
+        results[baseline] = _aggregate_with_lookup(records, gen_texts[baseline], joined)
+        provenance[baseline] = {
+            "generations_sha256": _sha256_file(run_dir / f"generations_{baseline}.jsonl")
+        }
 
     report = {
         "schema": "pathtext-score/1.0",
@@ -792,23 +815,6 @@ def cmd_score(args: argparse.Namespace) -> int:
     )
     if not args.publish:
         return 0
-    # publish guard: full real run only (120 dev patients, template+oracle,
-    # no limit, no fake provider rows).
-    if len(records) != DEV_N_EXPECTED:
-        raise Refusal("publish_guard_n")
-    if {"template", "oracle"} - set(baselines):
-        raise Refusal("publish_guard_baselines")
-    for baseline in baselines:
-        gen_path = run_dir / f"generations_{baseline}.jsonl"
-        try:
-            content = gen_path.read_text(encoding="utf-8")
-        except OSError:
-            raise Refusal("generations_unreadable")
-        rows = [line for line in content.splitlines() if line.strip()]
-        if len(rows) != DEV_N_EXPECTED:
-            raise Refusal("publish_guard_n")
-        if '"provider": "fake"' in content:
-            raise Refusal("publish_guard_fake_or_limited")
     prereg_path = REPO / ".planning" / "phases" / "21-pathtext-eval" / "21-PREREG.md"
     payload = {
         "schema": SCHEMA,
@@ -997,7 +1003,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "score":
             return cmd_score(args)
     except Refusal as exc:
-        sys.stderr.write(json.dumps({"error": "refused", "message": str(exc)}) + "\n")
+        # The reason is a stable snake_case code (counts only, never
+        # identifiers); surfacing it as ``error`` keeps refusals scriptable.
+        sys.stderr.write(json.dumps({"error": str(exc) or "refused", "message": str(exc)}) + "\n")
         return 2
     except BrokenPipeError:
         return 6
