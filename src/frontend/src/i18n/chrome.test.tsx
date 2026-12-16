@@ -143,7 +143,9 @@ describe("existing chrome: header and status bar", () => {
     renderApp("en");
     const header = document.querySelector("header.app__header") as HTMLElement;
     expect(within(header).getByRole("heading", { level: 1 })).toHaveTextContent(/^WSI Viewer$/);
-    expect(header.querySelector(".app__subtitle")?.textContent).toBe("Phase 3 · Tissue, Patches & AI Analysis");
+    expect(header.querySelector(".app__subtitle")?.textContent).toBe(
+      "Lung WSI · LUAD/LUSC subtyping with an evidence-cited assistant (research demo)",
+    );
     expect(screen.getByTestId("status-bar")).toHaveTextContent("No slide selected");
   });
 
@@ -162,7 +164,9 @@ describe("existing chrome: header and status bar", () => {
     fireEvent.click(screen.getByTestId("lang-toggle-vi"));
     const header = document.querySelector("header.app__header") as HTMLElement;
     expect(within(header).getByRole("heading", { level: 1 }).textContent).not.toBe("WSI Viewer");
-    expect(header.querySelector(".app__subtitle")?.textContent).not.toBe("Phase 3 · Tissue, Patches & AI Analysis");
+    expect(header.querySelector(".app__subtitle")?.textContent).not.toBe(
+      "Lung WSI · LUAD/LUSC subtyping with an evidence-cited assistant (research demo)",
+    );
     expect(screen.getByTestId("status-bar")).not.toHaveTextContent("No slide selected");
     expect(screen.getByTestId("status-bar")).toHaveTextContent("Chưa chọn slide");
   });
