@@ -140,7 +140,7 @@ def test_qwen_live_dx_followup_repairs_within_budget(tmp_path: Path) -> None:
 
 
 def test_qwen_live_dx_shape_falls_back_at_the_budget_limit(tmp_path: Path) -> None:
-    """An unrepaired shape falls back validation_failed after 1 + 2 calls."""
+    """An unrepaired shape falls back validation_failed; the identical second repair turn is skipped (21-02)."""
     scenario = FAKE_SCENARIOS["qwen_live_dx_insight_en"]
     assert callable(scenario)
     failing = [scenario([], None) for _ in range(3)]
@@ -151,7 +151,9 @@ def test_qwen_live_dx_shape_falls_back_at_the_budget_limit(tmp_path: Path) -> No
     store = deps["audit"]
     assert outcome.outcome == "fallback"
     assert outcome.outcome_detail == "validation_failed"
-    assert len(store.list_attempts(outcome.request_id)) == 3
+    # 21-02: attempt 1 returns the same text as attempt 0, so the next repair turn would be byte-identical
+    # under greedy decoding; the pipeline takes the terminal decision instead of a third call.
+    assert len(store.list_attempts(outcome.request_id)) == 2
 
 
 def test_prompts_bumped_to_1_1_0_with_rewrite_markers() -> None:

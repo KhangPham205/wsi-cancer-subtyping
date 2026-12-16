@@ -468,7 +468,7 @@ def test_always_dose_falls_back(tmp_path: Path) -> None:
     outcome = generate_report(_result(), "en", **deps)
     assert outcome.outcome == "fallback"
     assert outcome.answer.outcome_detail == "validation_failed"
-    assert len(deps["provider"].calls) == 3
+    assert len(deps["provider"].calls) == 2  # 21-02: the identical third call is skipped
 
 
 def test_last_attempt_cite_drop_redacts(tmp_path: Path) -> None:

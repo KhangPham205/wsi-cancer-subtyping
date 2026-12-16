@@ -153,7 +153,10 @@ def replay_request(
             for verdict in check.verdicts
         )
         mismatches = _diff_tuples(stored_tuples, recomputed_tuples)
-        decision = decide(check, attempt, max_repairs, kind)
+        stored_decision = row.get("decision_json")
+        short_circuit = isinstance(stored_decision, Mapping) and stored_decision.get("short_circuit") == "identical_repair_turn"
+        # 21-02: the pipeline took the terminal decision early because the next repair turn would have been identical.
+        decision = decide(check, max_repairs if short_circuit else attempt, max_repairs, kind)
         decision_mismatch = _check_decision(row, decision, check.verdicts)
         reports.append(
             AttemptReplay(
