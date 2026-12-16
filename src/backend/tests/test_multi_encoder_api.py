@@ -172,11 +172,13 @@ LICENCE_FIELDS = (
 def test_encoders_catalogue_lists_dual_specs_after_default(client):
     encoders = client.get("/api/encoders").json()
     assert [e["encoder_id"] for e in encoders] == [
-        "resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet",
+        "resnet50_trunc_imagenet", "convnextv2_tiny_in22k_imagenet", "swin_tiny_in22k_imagenet", "phikon_v2",
     ]
     for entry in encoders:
         assert set(LICENCE_FIELDS) <= set(entry), entry
-    resnet, convnext, swin = encoders
+    resnet, convnext, swin, phikon = encoders
+    # Phase 19: the Phikon-v2 spec is catalogued after the v1 specs, non-commercial, acceptance required
+    assert phikon["license_id"] == "owkin-phikon-v2-nc" and phikon["license_requires_acceptance"] is True
     assert resnet["library"] == "torchvision" and resnet["license_requires_acceptance"] is False
     assert convnext["library"] == "timm" and convnext["license_id"] == "cc-by-nc-4.0"
     assert convnext["license_requires_acceptance"] is True

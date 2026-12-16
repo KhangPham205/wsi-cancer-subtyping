@@ -494,6 +494,7 @@ def test_doctor_registers_every_d22_check_id() -> None:
         "weights.resnet50_trunc_imagenet",
         "weights.convnextv2_tiny_in22k_imagenet",
         "weights.swin_tiny_in22k_imagenet",
+        "weights.phikon_v2",  # Phase 19: one weights check per catalogued encoder spec
         "models.deployed",
         "models.baseline",
         "models.synthetic_hidden",
