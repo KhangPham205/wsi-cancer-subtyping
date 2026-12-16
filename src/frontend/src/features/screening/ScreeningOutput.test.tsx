@@ -9,6 +9,7 @@ import type { ScreeningOutputProps } from "./ScreeningOutput";
 import {
   MODEL_UNAVAILABLE_MESSAGE,
   calibratedScreening,
+  modelInfo,
   realScreening,
   safetyTextsFor,
   selectionFor,
@@ -360,6 +361,33 @@ describe("ScreeningOutput content rules", () => {
     }
   });
 
+  it("ready names the model that produced the result with its raw id", () => {
+    renderOutput(outputProps("ready"));
+    const line = screen.getByTestId("screening-model");
+    expect(line).toHaveTextContent("Model used for this result");
+    expect(line).toHaveTextContent("model_v0");
+    expect(screen.queryByTestId("screening-model-experimental")).not.toBeInTheDocument();
+  });
+
+  it("ready marks an experimental model so it is never mistaken for the deployed one", () => {
+    const props = outputProps("ready");
+    props.selection = {
+      ...props.selection,
+      model: {
+        ...modelInfo,
+        model_id: "refit_m1",
+        display_label: "M1 · Phikon-v2 + Mamba (experimental)",
+        variant_id: "M1",
+        experimental: true,
+      },
+    };
+    renderOutput(props);
+    const line = screen.getByTestId("screening-model");
+    expect(line).toHaveTextContent("M1 · Phikon-v2 + Mamba (experimental)");
+    expect(line).toHaveTextContent("refit_m1");
+    expect(screen.getByTestId("screening-model-experimental")).toHaveTextContent("Experimental");
+  });
+
   it("calibrated tag and raw details", () => {
     renderOutput(outputProps("ready", { screening: calibratedScreening() }));
     expect(screen.getByTestId("screening-confidence-tag")).toHaveTextContent("temperature-calibrated (T = 1.3)");
@@ -368,9 +396,11 @@ describe("ScreeningOutput content rules", () => {
     expect(details).toHaveTextContent("Raw softmax");
     expect(details).toHaveTextContent("93.0%");
     const note = screen.getByTestId("screening-calibration-note");
-    expect(note).toHaveAttribute("lang", "en");
-    expect(note).toHaveTextContent(String(v0CardView().calibration?.qualification));
+    expect(note.tagName).toBe("DETAILS");
     expect(note).toHaveTextContent("Calibration note");
+    expect(note).toHaveTextContent(String(v0CardView().calibration?.qualification));
+    expect(within(note).getByText("Calibration note").tagName).toBe("SUMMARY");
+    expect(within(note).getByText(String(v0CardView().calibration?.qualification))).toHaveAttribute("lang", "en");
   });
 
   it("calibrated without a temperature reads calibrated and without a qualification omits the note line", () => {

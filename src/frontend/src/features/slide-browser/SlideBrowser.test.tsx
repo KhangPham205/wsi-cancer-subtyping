@@ -40,4 +40,19 @@ describe("SlideBrowser", () => {
     fireEvent.click(screen.getByText("alpha"));
     expect(onSelect).toHaveBeenCalledWith("slide_1");
   });
+
+  it("tags development-cohort slides and tags nothing else", () => {
+    render(
+      <SlideBrowser
+        {...baseProps}
+        slides={[
+          { slide_id: "slide_dev", display_name: "dev", file_size_bytes: 10, status: "ready",
+            cohort_partition: "development" },
+          { slide_id: "slide_2", display_name: "plain", file_size_bytes: 10, status: "ready" },
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("slides-dev-cohort-slide_dev")).toHaveTextContent("development set");
+    expect(screen.queryByTestId("slides-dev-cohort-slide_2")).not.toBeInTheDocument();
+  });
 });

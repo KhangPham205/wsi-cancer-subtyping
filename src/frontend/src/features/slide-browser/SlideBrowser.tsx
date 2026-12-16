@@ -63,6 +63,11 @@ export function SlideBrowser({
                 <span className="slide-item__meta">
                   {formatBytes(s.file_size_bytes, lang)} · {s.status}
                 </span>
+                {s.cohort_partition === "development" && (
+                  <span className="slide-item__cohort" data-testid={`slides-dev-cohort-${s.slide_id}`}>
+                    {t("slides.dev_cohort")}
+                  </span>
+                )}
               </button>
             </li>
           ))}

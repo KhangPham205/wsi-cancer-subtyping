@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { en, formatNumber, formatPercent, safetyText, useLang, useT } from "../../i18n";
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import { ApiError } from "../../services/api";
-import type { ModelCardView, SafetyTextsPayload, ScreeningResponse } from "../../services/api";
+import type { ModelCardView, ModelInfo, SafetyTextsPayload, ScreeningResponse } from "../../services/api";
+import { modelLabel } from "../analysis/modelLabels";
 import type { AnalysisSelection, ScreeningStateName, ScreeningView } from "./screeningState";
 import { UnverifiedMark } from "./UnverifiedMark";
 
@@ -170,6 +171,30 @@ function CardStatusLine({ view, cardError, t }: { view: ScreeningView; cardError
   return null;
 }
 
+/**
+ * The model that produced the shown result (20E-01 U6): the readable label with the raw model id
+ * kept small next to it, plus the Experimental badge for an experimental model — so an M1 result is
+ * never mistaken for the deployed model. Renders nothing when the selection names no model.
+ * Text nodes only, neutral wording (never better/worse/best).
+ */
+function ModelLine({ model, t }: { model: ModelInfo | null; t: TranslateFn }) {
+  if (!model) {
+    return null;
+  }
+  return (
+    <p className="screening-model" data-testid="screening-model">
+      <span className="muted">{t("screening.model.used")}: </span>
+      <span title={model.model_id}>{modelLabel(model)}</span>{" "}
+      {model.experimental === true && (
+        <span className="analysis-badge" data-testid="screening-model-experimental">
+          {t("analysis.model.experimental_badge")}
+        </span>
+      )}{" "}
+      <code className="muted screening-model__id">{model.model_id}</code>
+    </p>
+  );
+}
+
 function ConfidenceBars({
   screening,
   values,
@@ -256,10 +281,12 @@ function ConfidenceBlock({
         </span>
       </p>
       {calibrated && typeof qualification === "string" && qualification.length > 0 && (
-        <p className="screening-caption screening-calibration-note" data-testid="screening-calibration-note" lang="en">
-          <span className="muted">{t("screening.calibration_note")}: </span>
-          {qualification}
-        </p>
+        <details className="analysis-details screening-calibration-details" data-testid="screening-calibration-note">
+          <summary>{t("screening.calibration_note")}</summary>
+          <p className="screening-caption" lang="en">
+            {qualification}
+          </p>
+        </details>
       )}
       <ConfidenceBars screening={screening} values={prediction.confidence} lang={lang} t={t} />
       {note !== null && (
@@ -282,13 +309,14 @@ interface ReadyCardProps {
   view: ScreeningView;
   screening: ScreeningResponse;
   card: ModelCardView | null;
+  model: ModelInfo | null;
   texts: SafetyTextsPayload | null;
   cardError: Error | null | undefined;
   lang: Lang;
   t: TranslateFn;
 }
 
-function ReadyCard({ view, screening, card, texts, cardError, lang, t }: ReadyCardProps) {
+function ReadyCard({ view, screening, card, model, texts, cardError, lang, t }: ReadyCardProps) {
   const { prediction } = screening;
   const headline = prediction.class_display_names[prediction.predicted_class] ?? prediction.predicted_class;
   const badge = honestyBadge(screening, view, t);
@@ -301,6 +329,7 @@ function ReadyCard({ view, screening, card, texts, cardError, lang, t }: ReadyCa
         {headline}
         {prediction.class_display_unverified && <UnverifiedMark />}
       </p>
+      <ModelLine model={model} t={t} />
       <div className="screening-honesty">
         <span
           className={`analysis-badge screening-badge screening-badge--${badge.modifier}`}
@@ -384,6 +413,7 @@ export function ScreeningOutput({ view, selection, screening, card, texts, scree
         view={view}
         screening={screening}
         card={card}
+        model={selection.model}
         texts={texts}
         cardError={cardError}
         lang={lang}
