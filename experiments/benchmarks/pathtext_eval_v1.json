@@ -1,0 +1,183 @@
+{
+  "schema": "pathtext-eval/1.0",
+  "protocol": "21-PREREG.md",
+  "protocol_sha256": "c3a70ab53c2dad1afc283e3b718d9af7be31a89822e43750610228b6d8b50013",
+  "n_dev_patients": 120,
+  "vision_input": "m1_cv_oof_repeat_0",
+  "reference": "pathtext_captions_ocr_gpt_not_clinician_verified",
+  "baselines": {
+    "template": {
+      "n": 120,
+      "e1": {
+        "corpus_bleu": {
+          "1": 0.0014086225737301606,
+          "2": 0.0005168266332510875,
+          "3": 0.00028170217005800435,
+          "4": 0.0
+        },
+        "corpus_bleu_ci": {
+          "1": {
+            "value": 0.0014086225737301606,
+            "ci_lo": 0.0009578210624341104,
+            "ci_hi": 0.0020384572704148555
+          },
+          "2": {
+            "value": 0.0005168266332510875,
+            "ci_lo": 0.0003331724729707128,
+            "ci_hi": 0.0007538097747108937
+          },
+          "3": {
+            "value": 0.00028170217005800435,
+            "ci_lo": 0.0001798986741019274,
+            "ci_hi": 0.00041921875883984004
+          },
+          "4": {
+            "value": 0.0,
+            "ci_lo": 0.0,
+            "ci_hi": 0.0
+          }
+        },
+        "mean_sentence_bleu4": {
+          "value": 0.0028500431738415597,
+          "ci_lo": 0.0017345208707114925,
+          "ci_hi": 0.0042030954733706695
+        },
+        "mean_rouge_l_f1": {
+          "value": 0.07338334945654813,
+          "ci_lo": 0.06904845102627379,
+          "ci_hi": 0.07791574505655449
+        },
+        "corpus_rouge_l_sum": 8.806001934785776,
+        "meteor": "omitted_needs_java"
+      },
+      "e2": {
+        "histotype_accuracy": {
+          "value": 0.68,
+          "n_known": 100,
+          "n": 120
+        },
+        "fact_precision": 0.0,
+        "fact_recall": 0.0,
+        "fact_f1": 0.0,
+        "fact_tp": 0,
+        "fact_fp": 0,
+        "fact_fn": 326,
+        "hallucination_rate": {
+          "value": 0.0,
+          "ci_lo": 0.0,
+          "ci_hi": 0.0
+        }
+      },
+      "e3": {
+        "answer_accuracy_q1": {
+          "value": 0.5666666666666667,
+          "ci_lo": 0.475,
+          "ci_hi": 0.65
+        },
+        "abstention_precision": 1.0,
+        "abstention_recall": 1.0,
+        "wrong_answer_rate_unanswerable": 0.0,
+        "unverifiable": 0,
+        "fabricated": 0
+      }
+    },
+    "oracle": {
+      "n": 120,
+      "e1": {
+        "corpus_bleu": {
+          "1": 0.0015850403285094143,
+          "2": 0.000670573319366081,
+          "3": 0.0003931049290146545,
+          "4": 0.0
+        },
+        "corpus_bleu_ci": {
+          "1": {
+            "value": 0.0015850403285094143,
+            "ci_lo": 0.0010880596144758035,
+            "ci_hi": 0.002277459893734959
+          },
+          "2": {
+            "value": 0.000670573319366081,
+            "ci_lo": 0.0004277079188850658,
+            "ci_hi": 0.0009622399748966826
+          },
+          "3": {
+            "value": 0.0003931049290146545,
+            "ci_lo": 0.0002621579160290458,
+            "ci_hi": 0.0005676105921124528
+          },
+          "4": {
+            "value": 0.0,
+            "ci_lo": 0.0,
+            "ci_hi": 0.0
+          }
+        },
+        "mean_sentence_bleu4": {
+          "value": 0.002882463672317371,
+          "ci_lo": 0.0018264785087151747,
+          "ci_hi": 0.004229664812896842
+        },
+        "mean_rouge_l_f1": {
+          "value": 0.07948842023222462,
+          "ci_lo": 0.07558501714391638,
+          "ci_hi": 0.08316493929884404
+        },
+        "corpus_rouge_l_sum": 9.538610427866955,
+        "meteor": "omitted_needs_java"
+      },
+      "e2": {
+        "histotype_accuracy": {
+          "value": 0.97,
+          "n_known": 100,
+          "n": 120
+        },
+        "fact_precision": 0.0,
+        "fact_recall": 0.0,
+        "fact_f1": 0.0,
+        "fact_tp": 0,
+        "fact_fp": 0,
+        "fact_fn": 326,
+        "hallucination_rate": {
+          "value": 0.0,
+          "ci_lo": 0.0,
+          "ci_hi": 0.0
+        }
+      },
+      "e3": {
+        "answer_accuracy_q1": {
+          "value": 0.8083333333333333,
+          "ci_lo": 0.7333333333333333,
+          "ci_hi": 0.875
+        },
+        "abstention_precision": 1.0,
+        "abstention_recall": 1.0,
+        "wrong_answer_rate_unanswerable": 0.0,
+        "unverifiable": 0,
+        "fabricated": 0
+      }
+    }
+  },
+  "config": {
+    "bootstrap_b": 1000,
+    "bootstrap_seed": 20261216,
+    "tokenisation": "lowercase_[a-z0-9]+",
+    "meteor": "omitted_needs_java",
+    "templates_sha256": "c6dbc34f0693308cb233039690ec38df6901db07c9397a836078a7613629ee02",
+    "questions": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5"
+    ]
+  },
+  "honesty": "Development-set evaluation; reference texts are TCGA reports OCR'd and cleaned by GPT (PathText), not a clinical evaluation. Overlapping CIs mean no ranking claim. n<=120, one cohort, English only.",
+  "metrics_provenance": {
+    "template": {
+      "generations_sha256": "49e319f681a81f08294db028359662f2ed653df2ca73dc9a9441acb0bfad8009"
+    },
+    "oracle": {
+      "generations_sha256": "6928355a15771e96bf08b9a3bf5b47df52b0e19621a34b23d4aa7afdc4949503"
+    }
+  }
+}
