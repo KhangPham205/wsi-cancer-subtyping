@@ -139,4 +139,34 @@ describe("Tabs", () => {
     expect(screen.getByTestId("right-tab-analysis")).toHaveClass("tabs__tab--compact");
     expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
   });
+
+  it("an external select request switches tabs without changing click behaviour", () => {
+    const { rerender } = render(
+      <Tabs tabs={TABS} storageKey={RIGHT_TAB_STORAGE_KEY} defaultId="processing" ariaLabel="Right column" />,
+    );
+    expect(screen.getByTestId("right-tab-processing")).toHaveAttribute("aria-selected", "true");
+    rerender(
+      <Tabs
+        tabs={TABS}
+        storageKey={RIGHT_TAB_STORAGE_KEY}
+        defaultId="processing"
+        ariaLabel="Right column"
+        selectRequest={{ id: "screening", nonce: 1 }}
+      />,
+    );
+    expect(screen.getByTestId("right-tab-screening")).toHaveAttribute("aria-selected", "true");
+    // A repeated render with the same nonce does not fight the user's own clicks.
+    fireEvent.click(screen.getByTestId("right-tab-analysis"));
+    expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
+    rerender(
+      <Tabs
+        tabs={TABS}
+        storageKey={RIGHT_TAB_STORAGE_KEY}
+        defaultId="processing"
+        ariaLabel="Right column"
+        selectRequest={{ id: "screening", nonce: 1 }}
+      />,
+    );
+    expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
+  });
 });

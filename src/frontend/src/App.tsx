@@ -10,6 +10,8 @@ import { ProcessingPanel } from "./features/processing/ProcessingPanel";
 import { AnalysisPanel } from "./features/analysis/AnalysisPanel";
 import { StatusBar } from "./components/StatusBar";
 import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./components/Tabs";
+import { WorkflowStepper } from "./features/workflow/WorkflowStepper";
+import type { WorkflowTabId } from "./features/workflow/WorkflowStepper";
 import { ScreeningTab } from "./features/screening/ScreeningTab";
 import { AssistantSection } from "./features/assistant/AssistantSection";
 import { EvidenceDrawer } from "./features/assistant/EvidenceDrawer";
@@ -126,6 +128,15 @@ export function App() {
     }));
   }, [screeningView.state, viewerHeatmap, heatmapHighlights]);
 
+  // 20E-01 U3: the workflow stepper above the right-panel tabs (driven by the lifted selection,
+  // no new polling). A step click sends a tab request with a fresh nonce; Tabs stays uncontrolled.
+  const [tabRequest, setTabRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const goToTab = useCallback((id: WorkflowTabId) => {
+    setTabRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+  const tissueDone =
+    maskMetadata !== null || (selection.status?.patch_extractions.length ?? 0) > 0;
+
   // Clear processing state on slide change.
   const handleSlideSelect = (id: string | null) => {
     setSelectedId(id);
@@ -183,10 +194,17 @@ export function App() {
           <EvidenceDrawer />
         </main>
         <div className="app__right">
+          <WorkflowStepper
+            selection={selection}
+            tissueDone={tissueDone}
+            reviewState={screeningView.state}
+            onGo={goToTab}
+          />
           <Tabs
             storageKey={RIGHT_TAB_STORAGE_KEY}
             defaultId="processing"
             ariaLabel={t("tabs.aria_label")}
+            selectRequest={tabRequest}
             tabs={[
               {
                 id: "processing",
