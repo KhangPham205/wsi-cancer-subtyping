@@ -11,6 +11,7 @@ matching OpenSlide's ``level_dimensions`` / ``level_downsamples`` ordering.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +39,10 @@ class SlideSummary(BaseModel):
     display_name: str
     file_size_bytes: int
     status: SlideStatus
+    # Phase 20E-01 U5: "development" when the slide file sits under the TCGA cohort tree and its
+    # slide_id is in the development selection manifest. None otherwise (and always None when the
+    # manifest is missing). The API never emits the manifest's GDC ids or file names.
+    cohort_partition: Literal["development"] | None = None
 
 
 class SlideMetadata(BaseModel):
