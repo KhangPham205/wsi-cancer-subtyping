@@ -720,7 +720,16 @@ def _load_generations(path: Path) -> dict[str, str]:
     return out
 
 
-_CITE_MARKER_RE = re.compile(r"\s*\((?:cites?|see)\s+[A-Z][0-9]+(?:\s*,\s*[A-Z][0-9]+)*\)", re.IGNORECASE)
+#: Citation keys of the frozen prompt set: ``M1`` (the model record) and ``E<n>`` (evidence). Amendment A3: they are
+#: removed in every form the pinned model produced ("(cites M1)", "(cites M1:E1:E2)", "cites: M1", "[E2]"), because
+#: the bare key ``M1`` collides with the TNM token ``M1`` in the pre-registered stage pattern.
+_CITE_KEY = r"(?:M1|E[0-9]{1,2})"
+_CITE_MARKER_RE = re.compile(
+    r"\s*\((?:cites?|see)?:?\s*" + _CITE_KEY + r"(?:\s*[,:;]\s*" + _CITE_KEY + r")*\)"
+    r"|\s*\bcites?:?\s*" + _CITE_KEY + r"(?:\s*[,:;]\s*" + _CITE_KEY + r")*"
+    r"|\s*\[" + _CITE_KEY + r"(?:\s*[,:;]\s*" + _CITE_KEY + r")*\]",
+    re.IGNORECASE,
+)
 
 
 def unwrap_generated_text(text: str) -> str:
@@ -733,6 +742,12 @@ def unwrap_generated_text(text: str) -> str:
             data = json.loads(stripped)
         except ValueError:
             data = None
+        if data is None:
+            # A3: the model sometimes emits near-JSON (raw newlines in strings, trailing text); keep the quoted values.
+            values = re.findall(r'"[^"\n]*"\s*:\s*"((?:[^"\\]|\\.)*)"', stripped, flags=re.DOTALL)
+            if values:
+                tail = stripped[stripped.rfind('"') + 1:].strip(" }\n\t")
+                stripped = " ".join(v.strip() for v in values) + (" " + tail if tail else "")
         if data is not None:
             leaves: list[str] = []
 
@@ -748,7 +763,11 @@ def unwrap_generated_text(text: str) -> str:
 
             walk(data)
             stripped = " ".join(leaf.strip() for leaf in leaves if leaf.strip())
-    return _CITE_MARKER_RE.sub("", stripped).strip()
+    stripped = _CITE_MARKER_RE.sub("", stripped)
+    # A3: the frozen system prompt defines M1 / E<n> as citation keys, so in a GENERATED text every standalone key token
+    # is a citation (never TNM); drop it. Captions never pass through this function.
+    stripped = re.sub(r"\s*\b" + _CITE_KEY + r"\b", "", stripped)
+    return re.sub(r"[ \t]{2,}", " ", stripped).strip()
 
 
 def _load_captions(raw_dir: Path) -> dict[str, str]:

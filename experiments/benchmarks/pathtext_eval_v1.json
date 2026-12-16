@@ -1,7 +1,7 @@
 {
   "schema": "pathtext-eval/1.0",
   "protocol": "21-PREREG.md",
-  "protocol_sha256": "c3a70ab53c2dad1afc283e3b718d9af7be31a89822e43750610228b6d8b50013",
+  "protocol_sha256": "b8f462b93518066e950bf2aab08576c17e5e0beb92788217cadde71950f08487",
   "n_dev_patients": 120,
   "vision_input": "m1_cv_oof_repeat_0",
   "reference": "pathtext_captions_ocr_gpt_not_clinician_verified",
@@ -155,6 +155,81 @@
         "unverifiable": 0,
         "fabricated": 0
       }
+    },
+    "llm": {
+      "n": 120,
+      "e1": {
+        "corpus_bleu": {
+          "1": 0.06915369616051878,
+          "2": 0.023915914153379337,
+          "3": 0.011305366894072232,
+          "4": 0.0
+        },
+        "corpus_bleu_ci": {
+          "1": {
+            "value": 0.06915369616051878,
+            "ci_lo": 0.059506089953658796,
+            "ci_hi": 0.08121776552743283
+          },
+          "2": {
+            "value": 0.023915914153379337,
+            "ci_lo": 0.019777591642792625,
+            "ci_hi": 0.02830667036548416
+          },
+          "3": {
+            "value": 0.011305366894072232,
+            "ci_lo": 0.009272201338254205,
+            "ci_hi": 0.013522895330945969
+          },
+          "4": {
+            "value": 0.0,
+            "ci_lo": 0.0,
+            "ci_hi": 0.0
+          }
+        },
+        "mean_sentence_bleu4": {
+          "value": 0.016626416773075046,
+          "ci_lo": 0.01468722213620144,
+          "ci_hi": 0.018754048899669806
+        },
+        "mean_rouge_l_f1": {
+          "value": 0.1327501925541569,
+          "ci_lo": 0.12813130857216526,
+          "ci_hi": 0.13732944997141397
+        },
+        "corpus_rouge_l_sum": 15.930023106498828,
+        "meteor": "omitted_needs_java"
+      },
+      "e2": {
+        "histotype_accuracy": {
+          "value": 0.13,
+          "n_known": 100,
+          "n": 120
+        },
+        "fact_precision": 1.0,
+        "fact_recall": 0.003067484662576687,
+        "fact_f1": 0.0061162079510703364,
+        "fact_tp": 1,
+        "fact_fp": 0,
+        "fact_fn": 325,
+        "hallucination_rate": {
+          "value": 0.008333333333333333,
+          "ci_lo": 0.0,
+          "ci_hi": 0.025
+        }
+      },
+      "e3": {
+        "answer_accuracy_q1": {
+          "value": 0.10833333333333334,
+          "ci_lo": 0.058333333333333334,
+          "ci_hi": 0.16666666666666666
+        },
+        "abstention_precision": 1.0,
+        "abstention_recall": 0.9979166666666667,
+        "wrong_answer_rate_unanswerable": 0.0020833333333333333,
+        "unverifiable": 1,
+        "fabricated": 0
+      }
     }
   },
   "config": {
@@ -178,6 +253,9 @@
     },
     "oracle": {
       "generations_sha256": "6928355a15771e96bf08b9a3bf5b47df52b0e19621a34b23d4aa7afdc4949503"
+    },
+    "llm": {
+      "generations_sha256": "f9b2737832c60973ecee62e39658701394d1bf83d6af9e8e52824fb7152b977e"
     }
   }
 }

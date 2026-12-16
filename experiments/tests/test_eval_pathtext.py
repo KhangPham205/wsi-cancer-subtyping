@@ -379,3 +379,15 @@ def test_unwrap_generated_text_amendment_a1():
     assert ep.unwrap_generated_text('["First part.", {"b": "Second part."}]') == "First part. Second part."
     assert ep.unwrap_generated_text("Invasive adenocarcinoma.") == "Invasive adenocarcinoma."
     assert ep.unwrap_generated_text("{not json") == "{not json"
+
+
+def test_unwrap_removes_cite_keys_amendment_a3():
+    """A3: in GENERATED text the frozen prompt's cite keys (M1, E<n>) never reach the fact rules (TNM 'M1' collision)."""
+    import eval_pathtext as ep
+
+    near_json = '{"pathology_description": "Predicted LUSC (cites M1:E1:E2).\nThe type is LUSC."\n cites: M1\n}'
+    out = ep.unwrap_generated_text(near_json)
+    assert "M1" not in out and "{" not in out and "LUSC" in out
+    trailing = ep.unwrap_generated_text("Lung adenocarcinoma is favoured, as indicated by M1. M1 E1 E1")
+    assert "M1" not in trailing and "E1" not in trailing
+    assert ep.extract_facts(trailing).get("stage") in (None, False, "unknown")

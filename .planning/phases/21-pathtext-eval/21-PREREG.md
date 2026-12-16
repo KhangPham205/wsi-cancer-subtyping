@@ -155,3 +155,10 @@ B1/B2 abstain on Q2–Q5 by construction (templates carry no fact patterns).
   margins, stage or treatment. B3's abstention numbers therefore mostly measure instruction-following, not the
   assistant's Q&A behaviour. The app's real Q&A path is measured separately and descriptively in
   `21-E3-APP-2026-12-16.md` (the five E3 questions through the live follow-up endpoint on the 4 real inference records).
+- **A3 (2026-12-16, after the first B3 score, before anything was committed).** The first B3 score reported a
+  "hallucination" rate of 0.51; 61 of its 61 stage hits were the citation key `M1` matching the TNM token `\bM1\b` of
+  the stage pattern, because A1 stripped only one citation form. The frozen system prompt defines `M1` / `E<n>` as
+  citation keys, so every standalone key token is now removed from GENERATED text before the fact rules run (captions
+  are never touched), and near-JSON generations are unwrapped to their quoted values. No rule, threshold or question
+  changed. The superseded score is not published. Also reported, unchanged: 106 of 120 B3 texts name BOTH LUAD and
+  LUSC (the model restates both probabilities), which the pre-registered histotype rule counts as no histotype call.
