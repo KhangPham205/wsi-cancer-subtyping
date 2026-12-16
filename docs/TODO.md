@@ -104,6 +104,26 @@ installed `[rag-build]` versions). Still open:
 Out of v1.0: browser upload, dataset management and history (milestone v2.0, `docs/PLAN.md`); the `gold.py` decision; a held-out RAG and
 safety evaluation; Phase 19 (core model improvements) and Phase 20 (dataset improvements), see the next section.
 
+## Phases 20D–21: demo with the new pipeline (December 2026, branch `phase21-demo-ready`)
+
+Direction: `.planning/HUONG-HOAN-THIEN-12-2026.vi.md` (user note, 2026-12-15). Status verified 2026-12-16.
+
+- [x] 20D: M1 (Phikon-v2 + bidirectional Mamba) refit on Kaggle (29/29 checks), registered **experimental** as
+      `refit_m1` beside V4; V0/V4 registered from the handoff with held-out blocks rebuilt from committed Phase 16 records
+- [x] 20D-08: full-bag context-MIL models are never chunked by `MILPredictor` (M1 failed on a 19 462-patch slide)
+- [x] 20E-01 UI polish: readable model labels, workflow stepper, collapsible technical notes, friendly job errors with
+      elapsed/ETA, "development set · seen in training" slide tag, Screening names the model, results-on-this-slide list
+- [x] W1-1 rehearsal on both TCGA slides × (M1, V4): `.planning/phases/21-pathtext-eval/21-REHEARSAL-2026-12-16.md`
+- [x] 21-02 assistant fix: multi-sentence Insight items no longer fall back on `R-STRUCT-01`; byte-identical repair
+      turns are skipped (no frozen file changed)
+- [x] W1-3 PathText gate passed (120/120 development patients have a caption); pre-registration `21-PREREG.md`;
+      harness `experiments/eval_pathtext.py`; template/oracle baselines published
+- [ ] W2-1 live B3 (pinned 7B) scored and published; E3 through the live app (descriptive)
+- [ ] W1-4 `qwen2.5:1.5b-instruct` profile — model pull is a human step; adding it to `llm_specs.py` needs U-7
+- [ ] Heatmap-meaning Q&A falls back on the frozen invariant `R-CITE-02` (prompt change, needs U-7)
+- [ ] Playwright suite not re-run on this branch (it binds the demo ports); run with the demo stopped
+- [x] Demo run sheet: `docs/demo-run-sheet.md`
+
 ## Deferred after the 2026-10-28 de-scope
 
 On 2026-10-28 the user reduced v1.0 to the end-to-end demo plus documentation. The plans below are retired from v1 scheduling (status
