@@ -10,7 +10,9 @@ slides that the models were trained on**; no number shown live is a performance 
    `OLLAMA_MODELS=$HOME/.local/ollama/models OLLAMA_HOST=127.0.0.1:11434 nohup ~/.local/ollama/bin/ollama serve > ~/.local/ollama/ollama.log 2>&1 &`
 2. `bash scripts/run_demo.sh` → doctor must say `fail 0`; open http://localhost:4173.
 3. Everything slow is already cached on disk for both TCGA slides: tissue mask, patches, Phikon-v2 features (M1),
-   ConvNeXtV2 + Swin features (V4), predictions, and one Insight per model. Live, only clicks that take seconds remain.
+   ConvNeXtV2 + Swin features (V4), predictions, and one Insight per model and slide (after the 21-02 fix: M1 LUSC
+   generated, M1 LUAD generated, V4 LUSC repaired, V4 LUAD **fallback** — see below). Live, only clicks that take
+   seconds remain.
 4. Warm the LLM once (ask any Q&A question on a slide) so the first live answer does not pay the model load.
 
 ## Click order (about 8 minutes)
@@ -23,7 +25,7 @@ slides that the models were trained on**; no number shown live is a performance 
 | 4 | AI Analysis | Choose **V4 · ConvNeXt V2-Tiny + Swin-T (deployed)**, press **Re-run prediction** (≈ 6 s) | Deployed model. Held-out ROC-AUC 0.827, 95 % CI 0.653–0.960, on 30 site-disjoint patients, test opened once. |
 | 5 | AI Analysis | Switch to **M1 · Phikon-v2 + Mamba (experimental)**, re-run (≈ 6 s) | New pipeline: pathology foundation model + Mamba context mixer. CV estimate 0.842 only; not selected under ADR-75; no held-out number. "Results on this slide" lists both models side by side, with no "better". |
 | 6 | Screening | Heatmap, top patches, model card | "Model used for this result" names the model. Attention is association, not localisation. |
-| 7 | Screening → Assistant | Open the cached **Insight**; ask **"What is the difference between LUAD and LUSC?"** live (≈ 27 s) | Answers cite retrieved sources (chips); safety rules and fallbacks are on. |
+| 7 | Screening → Assistant | With **M1** selected, open the cached **Insight**; ask **"What is the difference between LUAD and LUSC?"** live (≈ 27 s) | Answers cite retrieved sources (chips); safety rules and fallbacks are on. |
 | 8 | Assistant | **Generate PDF** (≈ 3–6 s) | One report with the result, the answer, the sources and the disclaimers. |
 | 9 | Slide list | Switch to **TCGA slide 00eeaaab** (LUSC), show V4 (LUSC 75 %) then M1 (LUAD 50.9 %) | Honest moment: the experimental M1 gets this training slide wrong, almost at 50/50. This is why it stays experimental. |
 
@@ -40,7 +42,11 @@ slides that the models were trained on**; no number shown live is a performance 
 
 ## If something goes wrong
 
-- Insight shows a fallback: say "the safety layer rejected the draft, so the app shows the safe fallback text instead
-  of an unchecked answer"; open the cached Insight of the other model.
+- **V4's Insight on the LUAD slide is a fallback, and that is a good thing to show if asked**: every draft cited
+  retrieved evidence on a "limitations" sentence (frozen rule R-CITE-02) and its summary overclaimed ("confirmed by …
+  EGFR and ALK rearrangements"); the safety layer kept that off screen. Say "the safety layer rejected the draft, so the
+  app shows the safe fallback text instead of an unchecked answer".
+- Q&A states the predicted class as a fact ("The histologic type … is LUAD") — say that it repeats the model output;
+  on the LUSC slide M1 is wrong, so do not ask M1 the histologic-type question there.
 - A job hangs: the stepper shows "running"; logs are in `data/logs/demo-*-api.log` and `data/jobs/logs/`.
 - Keep a screen recording of this run sheet as a backup.
