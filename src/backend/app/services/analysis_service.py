@@ -53,6 +53,7 @@ from wsi_ai.models.checkpoint import (
     PROVENANCE_SYNTHETIC,
     CheckpointError,
     check_patch_compatibility,
+    read_contract,
 )
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
@@ -129,6 +130,9 @@ class AnalysisService:
         # {model_id: ((model_card.json mtime_ns, checkpoint.json mtime_ns), card summary)}: analysis_status is
         # polled every second, so the card is re-read only when one of its two files changes (D-33).
         self._card_cache: dict[str, tuple[tuple[int | None, int | None], dict[str, Any]]] = {}
+        # {model_id: (checkpoint.json mtime_ns, contract details)}: same polling discipline for the
+        # display-label fields (20E-01), which also read the checkpoint contract.
+        self._contract_cache: dict[str, tuple[int | None, dict[str, Any]]] = {}
         # {inference_id: slide_id} filled after a successful lookup by require_fresh_inference (D-08); every hit
         # is re-validated by reading the result again, so a removed result falls back to the directory scan.
         self._inference_slide_cache: dict[str, str] = {}
@@ -182,6 +186,7 @@ class AnalysisService:
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
                 **card,
+                **self._display_fields(entry, card),
             ))
         return out
 
@@ -201,6 +206,91 @@ class AnalysisService:
         summary = _card_public_fields(load_model_card(directory)) if key[0] is not None else {}
         self._card_cache[model_id] = (key, summary)
         return summary
+
+    def _contract_details(self, model_id: str) -> dict[str, Any]:
+        """Named contract fields the display labels need (architecture, model_config, training, encoders).
+
+        ``{}`` when the checkpoint cannot be read (the labels then fall back to the card and the model id).
+        """
+        try:
+            directory = self.model_registry.resolve_dir(model_id)
+        except CheckpointError:
+            return {}
+        key = _mtime_ns(directory / CHECKPOINT_JSON)
+        cached = self._contract_cache.get(model_id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            contract = read_contract(directory)
+        except CheckpointError:
+            details: dict[str, Any] = {}
+        else:
+            details = {
+                "architecture": contract.architecture,
+                "model_config": dict(contract.model_config or {}),
+                "training": dict(contract.training or {}),
+                "encoders": [
+                    {"encoder_id": entry.get("encoder_id")} for entry in (contract.encoders or [])
+                ],
+            }
+        self._contract_cache[model_id] = (key, details)
+        return details
+
+    def _display_fields(self, entry: Any, card: dict[str, Any] | None) -> dict[str, Any]:
+        """Readable model names (20E-01 U1): variant_id, mixer, role and display_label.
+
+        Every value is derived from the validated card or the checkpoint contract, never from a
+        hard-coded id table: the variant is the card's ``deployment.variant_id``, else ``model.variant``,
+        else the refit ``epochs_source`` variant recorded by the card protocol or the checkpoint training
+        section (M1); the mixer is the contract ``model_config.mixer`` of a ``context_mil`` checkpoint;
+        encoder names are the encoder specs' display names cut at ``" ("``. Without a usable contract
+        (an invalid entry) every field is ``None`` and the frontend falls back to the model id; a valid
+        checkpoint without a card still names its encoders but carries no variant, mixer or role. ``role`` is
+        ``experimental`` for an experimental card, ``deployed`` for the deployed claim, ``baseline`` for
+        the ``release_v1.yaml`` baseline id, else ``None``.
+        """
+        blank = {"display_label": None, "variant_id": None, "mixer": None, "role": None}
+        if entry.status != "available":
+            return dict(blank)
+        card = card or {}
+
+        def section(value: Any) -> dict[str, Any]:
+            return value if isinstance(value, dict) else {}
+
+        contract = self._contract_details(entry.model_id)
+        variant = (
+            section(card.get("deployment")).get("variant_id")
+            or card.get("variant")  # _card_public_fields projects card model.variant as "variant"
+            or section(section(section(card.get("protocol")).get("refit")).get("epochs_source")).get("variant")
+            or section(section(section(contract.get("training")).get("refit")).get("epochs_source")).get("variant")
+        )
+        variant_id = variant if isinstance(variant, str) and variant else None
+        mixer_raw = section(contract.get("model_config")).get("mixer")
+        mixer = (
+            mixer_raw
+            if contract.get("architecture") == "context_mil" and isinstance(mixer_raw, str) and mixer_raw
+            else None
+        )
+        parts = [entry.get("encoder_id") for entry in (contract.get("encoders") or [])]
+        if not parts:
+            summary = entry.summary or {}
+            parts = list(summary.get("encoder_ids") or ([summary["encoder_id"]] if summary.get("encoder_id") else []))
+        names = [_short_encoder_name(str(part)) for part in parts if part]
+        if mixer is not None:
+            names.append(mixer[:1].upper() + mixer[1:])
+        short = variant_id or entry.model_id
+        if card.get("experimental") is True:
+            role: str | None = "experimental"
+        elif card.get("deployed") is True:
+            role = "deployed"
+        elif entry.model_id == _baseline_model_id():
+            role = "baseline"
+        else:
+            role = None
+        label = f"{short} · {' + '.join(names)}" if names else short
+        if role is not None:
+            label = f"{label} ({role})"
+        return {"display_label": label, "variant_id": variant_id, "mixer": mixer, "role": role}
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
@@ -607,6 +697,44 @@ def _mtime_ns(path: Path) -> int | None:
         return path.stat().st_mtime_ns
     except OSError:
         return None
+
+
+def _short_encoder_name(encoder_id: str) -> str:
+    """The encoder spec's display name cut at ``" ("`` (``ResNet-50``, ``Swin-T``); the id when unknown."""
+    spec = ENCODER_SPECS.get(encoder_id)
+    if spec is None:
+        return encoder_id
+    return spec.display_name.split(" (", 1)[0]
+
+
+_BASELINE_CACHE: dict[str, tuple[int | None, str | None]] = {}
+
+
+def _baseline_model_id() -> str | None:
+    """The ``release_v1.yaml`` baseline id (read-only use of the frozen file); ``None`` when unreadable."""
+    from wsi_ai.runtime.paths import experiments_configs_dir
+
+    path = experiments_configs_dir() / "release_v1.yaml"
+    key = str(path)
+    try:
+        mtime: int | None = path.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    cached = _BASELINE_CACHE.get(key)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    value: str | None = None
+    if mtime is not None:
+        try:
+            import yaml
+
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            raw = data.get("baseline_model_id") if isinstance(data, dict) else None
+            value = raw if isinstance(raw, str) and raw else None
+        except Exception:  # noqa: BLE001 - a broken release file must never break the model list
+            value = None
+    _BASELINE_CACHE[key] = (mtime, value)
+    return value
 
 
 def _newest_deployed_claim(entries: list[Any], cards: dict[str, dict[str, Any]]) -> str | None:

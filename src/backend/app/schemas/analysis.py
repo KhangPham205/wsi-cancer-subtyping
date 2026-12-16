@@ -117,6 +117,13 @@ class ModelInfo(BaseModel):
     # Phase 20D-D4: experimental registration — visible next to the deployed model, never the deployed claim.
     experimental: bool = False
     inference_override_note: str | None = None
+    # Phase 20E-01: readable model names, derived from the validated card and the checkpoint contract
+    # (see analysis_service._display_fields). All optional so older backends keep working; a frontend
+    # without them falls back to model_id.
+    display_label: str | None = None
+    variant_id: str | None = None
+    mixer: str | None = None
+    role: Literal["deployed", "baseline", "experimental"] | None = None
 
 
 class JobInfo(BaseModel):
