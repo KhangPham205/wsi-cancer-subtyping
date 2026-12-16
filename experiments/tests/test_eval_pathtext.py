@@ -368,3 +368,14 @@ def test_cli_score_publish_guard_rejects_truncated_run(tmp_path: Path) -> None:
     # and nothing is published.
     assert proc.returncode == 2
     assert json.loads(proc.stderr.strip())["error"] == "publish_guard_n"
+
+
+def test_unwrap_generated_text_amendment_a1():
+    """A1: JSON generations are scored on their string leaves, without inline citation markers (synthetic text)."""
+    import eval_pathtext as ep
+
+    wrapped = '{"pathology_description": "The slide is predicted LUSC (cites M1). LUAD is less likely (cite M1, E2)."}'
+    assert ep.unwrap_generated_text(wrapped) == "The slide is predicted LUSC. LUAD is less likely."
+    assert ep.unwrap_generated_text('["First part.", {"b": "Second part."}]') == "First part. Second part."
+    assert ep.unwrap_generated_text("Invasive adenocarcinoma.") == "Invasive adenocarcinoma."
+    assert ep.unwrap_generated_text("{not json") == "{not json"

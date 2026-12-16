@@ -613,21 +613,22 @@ def cmd_run(args: argparse.Namespace) -> int:
                     }
                 )
         else:
-            from wsi_ai.generation.llm_specs import LLMS, normalise_digest  # noqa: PLC0415 - lazy
-            from wsi_ai.generation.ollama_provider import OllamaProvider  # noqa: PLC0415 - lazy
-            from wsi_ai.generation.provider import ChatMessage, RunnerOptions, SamplingOptions  # noqa: PLC0415 - lazy
-            from wsi_ai.runtime.gpu_lease import DEFAULT_OLLAMA_HOST  # noqa: PLC0415 - lazy
+            from wsi_ai.generation.config import GenerationSettings  # noqa: PLC0415 - lazy
+            from wsi_ai.generation.llm_specs import LLM_SPECS, normalise_digest  # noqa: PLC0415 - lazy
+            from wsi_ai.generation.provider import (  # noqa: PLC0415 - lazy
+                ChatMessage,
+                RunnerOptions,
+                SamplingOptions,
+                make_provider,
+            )
 
-            spec = LLMS["qwen2.5:7b-instruct-q4_K_M"]
+            # The app's own provider factory: same pinned model, host, runner and timeouts as the assistant.
+            settings = GenerationSettings(provider="ollama")
+            spec = LLM_SPECS[settings.model]
             system = _frozen_system_prompt()
             prompt_sha = hashlib.sha256(system.encode("utf-8")).hexdigest()
-            ollama = OllamaProvider(
-                host=DEFAULT_OLLAMA_HOST,
-                model=spec.tag,
-                digest=spec.digest,
-                min_version="0.0.0",
-                runner=RunnerOptions(),
-            )
+            ollama = make_provider(settings)
+            runner = RunnerOptions(num_ctx=settings.num_ctx, num_batch=512, num_thread=settings.num_thread)
             try:
                 identity = ollama.verify_model()
             except Exception:
@@ -648,7 +649,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     result = ollama.chat(
                         [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)],
                         schema=None,
-                        runner=RunnerOptions(),
+                        runner=runner,
                         sampling=SamplingOptions(num_predict=256),
                     )
                 except Exception:
@@ -715,8 +716,39 @@ def _load_generations(path: Path) -> dict[str, str]:
         text = row.get("text") if isinstance(row, dict) else None
         if not isinstance(key, str) or not PATIENT_KEY_RE.fullmatch(key) or not isinstance(text, str):
             raise Refusal("generations_unreadable")
-        out[key] = text
+        out[key] = unwrap_generated_text(text)
     return out
+
+
+_CITE_MARKER_RE = re.compile(r"\s*\((?:cites?|see)\s+[A-Z][0-9]+(?:\s*,\s*[A-Z][0-9]+)*\)", re.IGNORECASE)
+
+
+def unwrap_generated_text(text: str) -> str:
+    """Amendment A1 (21-PREREG section 7): the frozen system prompt makes the pinned LLM answer in JSON, so a
+    generation that parses as JSON is scored on its string leaves joined in document order, and inline citation
+    markers such as "(cites M1)" are removed. Templates (plain text) pass through unchanged."""
+    stripped = text.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        if data is not None:
+            leaves: list[str] = []
+
+            def walk(node: object) -> None:
+                if isinstance(node, str):
+                    leaves.append(node)
+                elif isinstance(node, dict):
+                    for value in node.values():
+                        walk(value)
+                elif isinstance(node, list):
+                    for value in node:
+                        walk(value)
+
+            walk(data)
+            stripped = " ".join(leaf.strip() for leaf in leaves if leaf.strip())
+    return _CITE_MARKER_RE.sub("", stripped).strip()
 
 
 def _load_captions(raw_dir: Path) -> dict[str, str]:

@@ -145,4 +145,13 @@ B1/B2 abstain on Q2–Q5 by construction (templates carry no fact patterns).
 
 ## 7. Amendments
 
-None yet.
+- **A1 (2026-12-16, before any live B3 text was scored).** The live smoke run (2 patients) showed the frozen system
+  prompt makes the pinned 7B answer in JSON with inline "(cites M1)" markers. Scoring now unwraps a JSON generation to
+  its string leaves and strips citation markers (`unwrap_generated_text`); plain-text templates are unchanged. Also:
+  B3 is built with the app's own provider factory (`make_provider(GenerationSettings(provider="ollama"))`) instead of
+  a hand-built provider whose import was broken.
+- **A2 (same day, scope note, no metric change).** For B3, E3 is scored from the single generated description, as for
+  B1/B2 — no question is actually asked, and the B3 user prompt itself tells the model not to mention lymph nodes,
+  margins, stage or treatment. B3's abstention numbers therefore mostly measure instruction-following, not the
+  assistant's Q&A behaviour. The app's real Q&A path is measured separately and descriptively in
+  `21-E3-APP-2026-12-16.md` (the five E3 questions through the live follow-up endpoint on the 4 real inference records).
