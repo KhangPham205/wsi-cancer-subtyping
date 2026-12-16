@@ -118,10 +118,11 @@ Direction: `.planning/HUONG-HOAN-THIEN-12-2026.vi.md` (user note, 2026-12-15). S
       turns are skipped (no frozen file changed)
 - [x] W1-3 PathText gate passed (120/120 development patients have a caption); pre-registration `21-PREREG.md`;
       harness `experiments/eval_pathtext.py`; template/oracle baselines published
-- [ ] W2-1 live B3 (pinned 7B) scored and published; E3 through the live app (descriptive)
+- [x] W2-1 live B3 (pinned 7B) scored and published (`experiments/benchmarks/pathtext_eval_v1.json`, amendments A1–A3);
+      E3 through the live app, descriptive: `21-E3-APP-2026-12-16.md` (16/16 abstentions; Q1 states the prediction as fact)
 - [ ] W1-4 `qwen2.5:1.5b-instruct` profile — model pull is a human step; adding it to `llm_specs.py` needs U-7
 - [ ] Heatmap-meaning Q&A falls back on the frozen invariant `R-CITE-02` (prompt change, needs U-7)
-- [ ] Playwright suite not re-run on this branch (it binds the demo ports); run with the demo stopped
+- [x] Playwright 33/33 on `phase21-demo-ready` (2026-12-16, demo stopped for the run)
 - [x] Demo run sheet: `docs/demo-run-sheet.md`
 
 ## Deferred after the 2026-10-28 de-scope
