@@ -1,13 +1,16 @@
-"""Generate the M1 walkthrough notebook (lab layout: PHẦN 1..11, Vietnamese text).
+"""Generate the M1 walkthrough notebook (lab layout: PHẦN 0..11, Vietnamese text).
 
-A read-mostly companion to the two M1 runs: it re-checks the same pins as the signed CV notebook
-(``phase20b_m1_cv``) and the refit notebook (``phase20d_m1_refit``), then walks through every step of
-M1 on the real development data (data, Phikon-v2 features, grid coordinates, the 5x3 split, the
-Hilbert-ordered bidirectional Mamba mixer, the training recipe), reads the signed CV and refit outputs
-instead of re-training them, and ends with attention maps on a few development slides.
+One configuration cell (PHẦN 0) chooses the mode and the dataset; every later cell reads from it.
 
-Optional: ``RUN_REPLAY = True`` (cell 6.3) re-trains the single unit r0f0 into scratch to show the training
-loop; its numbers are a reproduction check only, never a new result. Nothing here touches a held-out slide.
+- ``MODE = "signed"`` (default): a read-mostly companion to the two M1 runs. It re-checks the same pins as the
+  signed CV notebook (``phase20b_m1_cv``) and the refit notebook (``phase20d_m1_refit``), walks through every step of
+  M1 on the 120 development slides, reads the signed CV and refit outputs instead of re-training them (optional:
+  ``RUN_REPLAY`` re-trains unit r0f0 into scratch as a reproduction check) and ends with attention maps.
+- ``MODE = "explore"``: trains M1 with the same architecture and recipe on another dataset described in ``DATASET``
+  (task config, label CSV, Phikon-v2 feature caches): a fresh patient-grouped 5x3 split, every unit through
+  ``wsi_ai.training.runner.run_cv_unit``, the corrected CV summary, then the same result and attention cells. It is
+  outside the signed protocol and every number it prints is labelled exploratory. Rows with ``split == test`` are
+  dropped before anything is read.
 """
 
 from __future__ import annotations
@@ -31,35 +34,90 @@ def code(source: str) -> dict:
     }
 
 
+def code_if(mode: str, title: str, source: str) -> dict:
+    """A code cell whose body runs only in ``mode``; the other mode prints that the cell is skipped."""
+    body = textwrap.indent(textwrap.dedent(source).strip(), "    ")
+    return code(f'{title}\nif MODE == "{mode}":\n{body}\nelse:\n    print("MODE = {{}}: bỏ qua ô này".format(MODE))')
+
+
+
 cells = [
     # ------------------------------------------------------------------------------------------------ intro
     markdown("""
-    # M1 — MambaMIL trên Phikon-v2: phân loại LUAD / LUSC (walkthrough theo từng bước)
+    # M1 — MambaMIL trên Phikon-v2 (walkthrough theo từng bước)
 
-    Notebook này trình bày lại **toàn bộ pipeline của M1** theo bố cục một bài lab: mỗi phần có *mục tiêu*,
-    *đầu vào/đầu ra* và một ô kiểm tra trên dữ liệu thật. Notebook **không huấn luyện lại** CV đã ký: kết quả được đọc từ
-    output của run đã ký (`wsi-k20b-mamba-cv` version 2) và run refit (`wsi-phase20d-m1-refit`; checkpoint đăng ký trong
-    app là version 3, ô 1.4 báo version nào đang được gắn), sau khi
-    kiểm tra lại các pin (code, protocol, split, cache, learning rate, image, kernel).
+    Notebook trình bày **toàn bộ pipeline của M1** theo bố cục một bài lab: mỗi phần có *mục tiêu*, *đầu vào/đầu ra*
+    và một ô kiểm tra trên dữ liệu thật. Có hai chế độ, chọn ở **PHẦN 0**:
+
+    | `MODE` | Dữ liệu | Huấn luyện | Kết quả |
+    |---|---|---|---|
+    | `"signed"` (mặc định) | 120 slide phát triển TCGA-NSCLC (LUAD/LUSC) | **không** train lại; đọc output của run CV đã ký (`wsi-k20b-mamba-cv` v2) và run refit (`wsi-phase20d-m1-refit`; checkpoint đăng ký trong app là v3) sau khi kiểm tra lại mọi pin | số đã ký (development CV) |
+    | `"explore"` | dataset bạn khai báo trong `DATASET` | train M1 (cùng kiến trúc, cùng công thức) trên split 5×3 mới | **thăm dò, ngoài protocol đã ký** |
 
     ### Sơ đồ quy trình
 
-    `120 slide phát triển (LUAD/LUSC)` → `Phikon-v2: embedding 1.024 chiều/patch (K-04, đã chạy trước)` →
-    `Tọa độ lưới (row, col)` → `5-fold × 3 repeats` → `M1: Linear 1.024→256 + ReLU + dropout` →
-    `Hilbert order` → `Mamba hai chiều (LN + residual)` → `Trả về thứ tự gốc` → `Gated attention theo lớp → logits` →
-    `CV 15/15` → `Refit 2 epoch + temperature` → `Attention map`
+    `Slide + nhãn` → `Phikon-v2: embedding 1.024 chiều/patch (trích trước)` → `Tọa độ lưới (row, col)` →
+    `5-fold × 3 repeats` → `M1: Linear 1.024→256 + ReLU + dropout` → `Hilbert order` → `Mamba hai chiều (LN + residual)` →
+    `Trả về thứ tự gốc` → `Gated attention theo lớp → logits` → `Kết quả CV` → (`Refit + temperature`) → `Attention map`
 
     ### Cài đặt Kaggle trước khi chạy
 
     1. **Accelerator: GPU T4 ×2**, **Internet: On**, *Environment → Pin to original environment* (image được kiểm tra ở 1.2).
-    2. *Add Input* — datasets riêng tư: `honolulu0630/wsi-code-20d` (git bundle), `honolulu0630/wsi-cohort-meta`,
-       `honolulu0630/wsi-feat-phikon2-dev` (version 1), `honolulu0630/wsi-wheels-t4`;
-       notebook outputs: `honolulu0630/wsi-k20b-mamba-cv` (CV đã ký) và `honolulu0630/wsi-phase20d-m1-refit` (refit).
+    2. *Add Input* — luôn cần: `honolulu0630/wsi-code-20d` (git bundle), `honolulu0630/wsi-wheels-t4`.
+       - `signed`: thêm `honolulu0630/wsi-cohort-meta`, `honolulu0630/wsi-feat-phikon2-dev` (version 1) và notebook outputs
+         `honolulu0630/wsi-k20b-mamba-cv`, `honolulu0630/wsi-phase20d-m1-refit` (chọn version 3 để khớp app).
+       - `explore`: thêm dataset chứa task config + label CSV và dataset feature Phikon-v2 của bạn (xem PHẦN 0).
     3. *Run All*, rồi *Save Version*. Kết quả nằm ở `/kaggle/working/m1-lab` (tab **Output**).
 
-    **Quy tắc:** tập held-out không có trên Kaggle (`test_access_count = 0`); log chỉ in số đếm, `slide_id` và
-    `patient_key`, không in barcode TCGA hay GDC id; trọng số Phikon-v2 không có trong notebook này (chỉ dùng embedding đã trích).
+    **Quy tắc:** không đưa tập held-out lên Kaggle (`test_access_count = 0`); log chỉ in số đếm, `slide_id` và `patient_key`,
+    không in barcode TCGA hay GDC id; trọng số Phikon-v2 không có trong notebook này (chỉ dùng embedding đã trích).
     Attention là **tín hiệu liên quan theo patch, không phải vị trí khối u**.
+    """),
+
+    # ------------------------------------------------------------------------------------------------ PHẦN 0
+    markdown("""
+    ---
+    ## PHẦN 0 — Cấu hình: chế độ chạy và dataset
+
+    **Đây là ô duy nhất cần sửa khi đổi dataset.** Các phần sau chỉ đọc `MODE`, `DATASET` (và `SIGNED`, không sửa).
+
+    Dataset cho `explore` cần:
+
+    | Thành phần | Yêu cầu |
+    |---|---|
+    | Task config (`.yaml`) | `task_id`, `task_name`, `label_mapping` (≥ 2 lớp), `dataset_manifest` (label CSV, tương đối với file yaml) |
+    | Label CSV | cột `slide_id`, `slide_ref`, `patient_id`, `class_label` (tuỳ chọn `split`; dòng `split = test` bị **bỏ**) |
+    | Feature Phikon-v2 | thư mục `processed` do `prepare_features.py --encoder-id phikon_v2` tạo: `slide_<id>/features/<feat_id>/` + `patch_manifest.json` (stride) cho mỗi slide trong CSV |
+
+    Đường dẫn nhận: đường dẫn tuyệt đối, đường dẫn trong code bundle (`experiments/...`), hoặc glob dưới `/kaggle/input`
+    (`"**/ten-dataset/..."`, phải khớp đúng một kết quả).
+    """),
+    code("""
+    # 0 — Chế độ và dataset (sửa ở đây)
+    MODE = "signed"          # "signed": kiểm tra lại run M1 đã ký | "explore": train M1 trên DATASET
+
+    DATASET = {              # chỉ dùng khi MODE = "explore"
+        "name": "my_dataset",
+        "task_config": "**/my-labels/task.yaml",        # task config (.yaml)
+        "label_csv": None,                              # None = dataset_manifest của task config; hoặc glob/đường dẫn
+        "features": "**/my-phikon2-features",           # thư mục processed chứa slide_<id>/features/...
+        "encoder_id": "phikon_v2",
+        "cv": {"n_folds": 5, "n_repeats": 3, "inner_val_fraction": 0.15, "seed": 1337},
+        "training": {"learning_rate": 1e-4},            # ghi đè công thức M1, vd. {"learning_rate": 1e-4, "epochs": 5} để chạy thử
+        "units": "all",                                 # "all" hoặc "r0f0,r0f1" để chạy thử vài lượt
+        "expected_n_slides": None,                      # tuỳ chọn: số slide mong đợi (sau khi bỏ dòng test)
+    }
+
+    SIGNED = {               # pin của run đã ký (MODE = "signed") — không sửa
+        "binding_sha256": "373ccf14eae2ccfbadc6f5854841882d68a72172c8dfde1a7ba1ae582dd3c996",
+        "protocol_sha256": "7f6d4242f1ba6e09d4c6ba3040990312f94801004727810262df6183ec3d7799",
+        "split_sha256": "1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e",
+        "cache_manifest_sha256": "0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920",
+        "registered_refit_weights": "4378eeaf3244912f36fe77caa839e63392bfb800fdde841c4a73588dd9a8458b",
+        "n_slides": 120, "roc_auc_mean": 0.8417, "roc_auc_ci95": [0.7664, 0.9169], "temperature": 3.0487,
+    }
+    assert MODE in ("signed", "explore"), MODE
+    print({"MODE": MODE, "dataset": "tcga_nsclc_luad_lusc_dev (đã ký)" if MODE == "signed" else DATASET["name"]})
     """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 1
@@ -70,7 +128,7 @@ cells = [
     **Mục tiêu:** dùng đúng code bundle, đúng image Kaggle đã pin, đúng CUDA wheels của Mamba, và chứng minh
     kernel CUDA cho cùng kết quả với bản scan tham chiếu bằng PyTorch.
 
-    **Đầu ra:** `SHA`, `ENV`, `KERNEL` (ghi vào manifest ở PHẦN 11).
+    **Đầu ra:** `SHA`, `ENV`, `KERNEL`, cấu hình M1 `CV_CONFIG` (ghi vào manifest ở PHẦN 10).
     """),
     markdown("""
     ### 1.1. Chọn và kiểm tra code bundle
@@ -99,6 +157,16 @@ cells = [
                 h.update(block)
         return h.hexdigest()
 
+    def resolve_input(spec, *, want_dir=False):
+        # Đường dẫn tuyệt đối, đường dẫn trong code bundle, hoặc glob dưới /kaggle/input (đúng một kết quả).
+        for candidate in (spec, os.path.join(CODE, spec)):
+            if os.path.isabs(candidate) and os.path.exists(candidate):
+                return candidate
+        hits = [p for p in sorted(glob.glob(os.path.join(KIN, spec), recursive=True))
+                if os.path.isdir(p) == want_dir]
+        assert len(hits) == 1, f"'{spec}' khớp {len(hits)} đường dẫn dưới {KIN} (cần đúng 1)"
+        return hits[0]
+
     bundles = sorted(glob.glob(f"{KIN}/**/wsi-code-*.bundle", recursive=True))
     assert len(bundles) == 1, f"cần đúng một code bundle; tìm thấy {len(bundles)}"
     if os.path.isdir(CODE):
@@ -119,8 +187,9 @@ cells = [
     markdown("""
     ### 1.2. Cài `wsi_ai` từ bundle và kiểm tra image / GPU
 
-    Image phải là image đã pin của protocol (digest `fc720c15…`). Nếu Kaggle báo tên registry khác nhưng cùng digest,
-    notebook vẫn chạy phần đọc kết quả, chỉ tắt bước huấn luyện lại 6.3 (runner yêu cầu đúng chuỗi image).
+    Image phải là image đã pin của protocol (digest `fc720c15…`), vì CUDA wheels của Mamba được build cho đúng PyTorch
+    của image đó. Nếu Kaggle báo tên registry khác nhưng cùng digest, notebook vẫn chạy, chỉ tắt bước chạy lại 6.3
+    (runner đã ký yêu cầu đúng chuỗi image).
     """),
     code("""
     # 1.2 — Cài đặt + image + GPU
@@ -128,6 +197,8 @@ cells = [
                               f"{CODE}/src/ai[ml]"], capture_output=True, text=True)
     print(install.stderr[-1500:])
     assert install.returncode == 0, "cài wsi_ai[ml] thất bại"
+    os.environ.setdefault("WSI_REPO_ROOT", CODE)
+    os.environ.setdefault("WSI_JOBS_DIR", "/tmp/wsi-jobs-lab"); os.makedirs(os.environ["WSI_JOBS_DIR"], exist_ok=True)
     import importlib, torch
     if f"{CODE}/src/ai" not in sys.path:
         sys.path.insert(0, f"{CODE}/src/ai")
@@ -184,62 +255,79 @@ cells = [
     print(KERNEL)
     """),
     markdown("""
-    ### 1.4. Tìm output của run CV đã ký và run refit
+    ### 1.4. Cấu hình M1 (và output của run đã ký)
 
-    Cả hai được gắn dưới dạng *notebook output*. Manifest của CV phải ghi đúng binding learning rate, protocol đã ký,
-    15/15 lượt và learning rate 1e-4.
+    - `signed`: tìm output CV đã ký và refit; manifest CV phải ghi đúng binding learning rate, protocol đã ký, 15/15 lượt,
+      learning rate 1e-4. Cấu hình M1 đọc từ `run_config.json` của run đã ký.
+    - `explore`: dựng cấu hình M1 từ cùng công thức (`train_phase19_defaults.yaml` + biến thể `M1` của CV runner), áp
+      `DATASET["training"]`. Kết quả sẽ ghi vào `/kaggle/working/m1-lab/explore_runs/`.
     """),
     code("""
-    # 1.4 — Output CV đã ký + refit
-    cv_summaries = sorted(glob.glob(f"{KIN}/**/runs/M1/lr1e-4/summary.json", recursive=True))
-    assert len(cv_summaries) == 1, f"cần đúng một output CV của M1; tìm thấy {len(cv_summaries)}"
-    CV_RUN_DIR = os.path.dirname(cv_summaries[0])
-    cv_manifests = sorted(glob.glob(f"{KIN}/**/phase20b-m1-cv/run_manifest.json", recursive=True))
-    assert len(cv_manifests) == 1
-    CV_MANIFEST = json.load(open(cv_manifests[0], encoding="utf-8"))
-    assert CV_MANIFEST["schema"] == "phase20b-m1-cv-run/1" and CV_MANIFEST["variant"] == "M1"
-    assert CV_MANIFEST["n_units_completed"] == CV_MANIFEST["n_units_expected"] == 15
-    assert CV_MANIFEST["binding_sha256"] == BINDING_SHA == "373ccf14eae2ccfbadc6f5854841882d68a72172c8dfde1a7ba1ae582dd3c996"
-    assert CV_MANIFEST["protocol_sha256"] == "7f6d4242f1ba6e09d4c6ba3040990312f94801004727810262df6183ec3d7799"
-    assert CV_MANIFEST["selected_learning_rate"] == 1e-4
-    CV_CONFIG = json.load(open(f"{CV_RUN_DIR}/run_config.json", encoding="utf-8"))
-    assert CV_CONFIG["protocol_status"] == "signed" and not CV_CONFIG["deviations"]
+    # 1.4 — Cấu hình M1
+    import run_context_cv as rcv
+    TEMPERATURE, REFIT_RESULT, REFIT_DIR, REFIT_IS_REGISTERED, CV_MANIFEST = 1.0, None, None, False, None
+    if MODE == "signed":
+        cv_summaries = sorted(glob.glob(f"{KIN}/**/runs/M1/lr1e-4/summary.json", recursive=True))
+        assert len(cv_summaries) == 1, f"cần đúng một output CV của M1; tìm thấy {len(cv_summaries)}"
+        CV_RUN_DIR = os.path.dirname(cv_summaries[0])
+        cv_manifests = sorted(glob.glob(f"{KIN}/**/phase20b-m1-cv/run_manifest.json", recursive=True))
+        assert len(cv_manifests) == 1
+        CV_MANIFEST = json.load(open(cv_manifests[0], encoding="utf-8"))
+        assert CV_MANIFEST["schema"] == "phase20b-m1-cv-run/1" and CV_MANIFEST["variant"] == "M1"
+        assert CV_MANIFEST["n_units_completed"] == CV_MANIFEST["n_units_expected"] == 15
+        assert CV_MANIFEST["binding_sha256"] == BINDING_SHA == SIGNED["binding_sha256"]
+        assert CV_MANIFEST["protocol_sha256"] == SIGNED["protocol_sha256"]
+        assert CV_MANIFEST["selected_learning_rate"] == 1e-4
+        CV_CONFIG = json.load(open(f"{CV_RUN_DIR}/run_config.json", encoding="utf-8"))
+        assert CV_CONFIG["protocol_status"] == "signed" and not CV_CONFIG["deviations"]
 
-    refit_results = sorted(glob.glob(f"{KIN}/**/phase20d-m1-refit/M1/refit_result.json", recursive=True))
-    assert len(refit_results) == 1, f"cần đúng một output refit; tìm thấy {len(refit_results)}"
-    REFIT_DIR = os.path.dirname(refit_results[0])
-    REFIT_RESULT = json.load(open(refit_results[0], encoding="utf-8"))
-    ckpts = sorted(glob.glob(f"{REFIT_DIR}/checkpoint/*/checkpoint.json"))
-    assert len(ckpts) == 1
-    REFIT_CKPT = os.path.dirname(ckpts[0])
-    assert sha256_file(f"{REFIT_CKPT}/model_weights.pt") == REFIT_RESULT["weights_sha256"]
-    # Checkpoint đăng ký trong app = refit version 3. Kaggle gắn version mới nhất của output nếu không chọn version.
-    REGISTERED_REFIT_WEIGHTS = "4378eeaf3244912f36fe77caa839e63392bfb800fdde841c4a73588dd9a8458b"
-    REFIT_IS_REGISTERED = REFIT_RESULT["weights_sha256"] == REGISTERED_REFIT_WEIGHTS
-    print({"cv_code_sha": CV_MANIFEST["code_sha"][:12], "cv_units": CV_MANIFEST["n_units_completed"],
-           "refit_status": REFIT_RESULT["status"], "refit_epochs": REFIT_RESULT["epochs"],
-           "refit_weights": REFIT_RESULT["weights_sha256"][:12], "refit = checkpoint đăng ký (v3)": REFIT_IS_REGISTERED})
-    if not REFIT_IS_REGISTERED:
-        print("Lưu ý: output refit được gắn KHÔNG phải version 3 (checkpoint đăng ký trong app). "
-              "Cùng công thức (2 epoch, cùng T), nhưng trọng số khác; chọn version 3 khi Add Input để khớp app.")
+        refit_results = sorted(glob.glob(f"{KIN}/**/phase20d-m1-refit/M1/refit_result.json", recursive=True))
+        assert len(refit_results) == 1, f"cần đúng một output refit; tìm thấy {len(refit_results)}"
+        REFIT_DIR = os.path.dirname(refit_results[0])
+        REFIT_RESULT = json.load(open(refit_results[0], encoding="utf-8"))
+        ckpts = sorted(glob.glob(f"{REFIT_DIR}/checkpoint/*/checkpoint.json"))
+        assert len(ckpts) == 1
+        REFIT_CKPT = os.path.dirname(ckpts[0])
+        assert sha256_file(f"{REFIT_CKPT}/model_weights.pt") == REFIT_RESULT["weights_sha256"]
+        # Checkpoint đăng ký trong app = refit version 3. Kaggle gắn version mới nhất của output nếu không chọn version.
+        REFIT_IS_REGISTERED = REFIT_RESULT["weights_sha256"] == SIGNED["registered_refit_weights"]
+        print({"cv_code_sha": CV_MANIFEST["code_sha"][:12], "cv_units": CV_MANIFEST["n_units_completed"],
+               "refit_status": REFIT_RESULT["status"], "refit_epochs": REFIT_RESULT["epochs"],
+               "refit_weights": REFIT_RESULT["weights_sha256"][:12], "refit = checkpoint đăng ký (v3)": REFIT_IS_REGISTERED})
+        if not REFIT_IS_REGISTERED:
+            print("Lưu ý: output refit được gắn KHÔNG phải version 3 (checkpoint đăng ký trong app). "
+                  "Cùng công thức (2 epoch, cùng T), nhưng trọng số khác; chọn version 3 khi Add Input để khớp app.")
+    else:
+        from wsi_ai.training.runner import load_training_defaults, merge_training_config
+        defaults = load_training_defaults(Path(f"{CODE}/experiments/configs/train_phase19_defaults.yaml"))
+        training, base_model = merge_training_config(defaults, {"training": {"device": DEVICE, **DATASET["training"]}})
+        model_cfg = {**base_model, **rcv.VARIANTS["M1"]["model"]}
+        model_cfg["mixer_config"] = {**model_cfg["mixer_config"], "scan_backend": SCAN}
+        CV_CONFIG = {"schema": "m1-lab-explore/1", "variant": "M1", "architecture": "context_mil",
+                     "dataset": DATASET["name"], "encoder_id": DATASET["encoder_id"], "model": model_cfg,
+                     "training": training, "learning_rate": training["learning_rate"],
+                     "protocol_status": "explore", "deviations": ["thăm dò: ngoài protocol 19-S3 đã ký, split mới"]}
+        CV_RUN_DIR = f"{OUT}/explore_runs/M1/{rcv._lr_tag(training['learning_rate'])}"
+        os.makedirs(CV_RUN_DIR, exist_ok=True)
+        print({"run_dir": CV_RUN_DIR, "learning_rate": training["learning_rate"], "epochs": training["epochs"]})
     """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 2
     markdown("""
     ---
-    ## PHẦN 2 — Dữ liệu: 120 slide phát triển
+    ## PHẦN 2 — Dữ liệu
 
-    **Dữ liệu:** M1 dùng **120 slide phát triển, tương ứng 120 bệnh nhân**, nhãn **LUAD / LUSC**. Tập held-out
+    **`signed`:** M1 dùng **120 slide phát triển, tương ứng 120 bệnh nhân**, nhãn **LUAD / LUSC**. Tập held-out
     (30 bệnh nhân) **không được đưa lên Kaggle**: bản handoff đã xoá mọi dòng held-out, nên `test_access_count = 0`.
+    `derive_dev_pins.py derive` kiểm tra P1–P4: mọi file khớp `SHA256SUMS` của handoff (P1); task config, split và registry
+    trỏ về cùng các file gốc (P2); 120 dòng dev, 0 dòng held-out (P3); chia lại 5×3 trên bảng 120 dòng tái tạo đúng 15 lượt
+    của split đã đóng băng (P4).
 
-    **Cách chứng minh:** `derive_dev_pins.py derive` kiểm tra P1–P4: mọi file khớp `SHA256SUMS` của handoff (P1); task config,
-    split và registry trỏ về cùng các file gốc (P2); 120 dòng dev, 0 dòng held-out (P3); chia lại 5×3 trên bảng 120 dòng
-    tái tạo đúng 15 lượt của split đã đóng băng (P4).
+    **`explore`:** đọc task config và label CSV trong `DATASET`; dòng có `split = test` bị bỏ trước khi đọc bất kỳ bag nào.
 
-    **Đầu ra:** `dev_subset_proof.json`, bảng số đếm theo lớp.
+    **Đầu ra:** `TASK`, `DATA` (các slide dùng được), bảng số đếm theo lớp.
     """),
-    code("""
-    # 2.1 — Dev-subset proof (P1–P4)
+    code_if("signed", "# 2.1 — Dev-subset proof (P1–P4)", """
     IN_META = sorted(glob.glob(f"{KIN}/**/cohort-meta/data", recursive=True))
     SUMS = sorted(glob.glob(f"{KIN}/**/handoff-SHA256SUMS.txt", recursive=True))
     assert len(IN_META) == len(SUMS) == 1, "thiếu hoặc trùng metadata cohort"
@@ -259,30 +347,45 @@ cells = [
     assert proof.returncode == 0, "dev-subset proof thất bại"
     shutil.copy2(f"{PINS}/dev_subset_proof.json", OUT)
     SPLIT_SHA = sha256_file(SPLIT)
-    assert SPLIT_SHA == "1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e"
+    assert SPLIT_SHA == SIGNED["split_sha256"]
     print({"split_sha256": SPLIT_SHA})
     """),
     code("""
-    # 2.2 — Bảng dữ liệu phát triển (chỉ số đếm)
+    # 2.2 — Task, nhãn và bảng dữ liệu (chỉ số đếm)
+    import dataclasses
     import numpy as np
     import pandas as pd
     from IPython.display import display
-    import run_context_cv as rcv
-    from wsi_ai.tasks.labels import patient_key
+    from wsi_ai.tasks.labels import load_labeled_dataset, patient_key
+    from wsi_ai.tasks.task_config import load_task_config
 
-    _inputs0 = rcv.load_inputs(Path(PINS), Path(SPLIT))
-    TASK = _inputs0["task"]
+    if MODE == "signed":
+        _inputs0 = rcv.load_inputs(Path(PINS), Path(SPLIT))
+        TASK, DATA = _inputs0["task"], _inputs0["dataset"]
+        LABEL_CSVS = [f"{W}/data/raw/tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv",
+                      f"{W}/data/raw/tcga_nsclc/manifest/selection_v1.csv"]
+        n_dropped = 0
+    else:
+        TASK = load_task_config(Path(resolve_input(DATASET["task_config"])))
+        label_csv = resolve_input(DATASET["label_csv"]) if DATASET["label_csv"] else str(TASK.dataset_manifest)
+        LABEL_CSVS = [label_csv]
+        full = load_labeled_dataset(Path(label_csv), TASK, data_dir=None, require_files=False)
+        n_dropped = sum(1 for s in full.samples if s.split == "test")
+        DATA = dataclasses.replace(full, samples=[s for s in full.samples if s.split != "test"])
     CLASS_NAMES = list(TASK.class_names)
-    samples = _inputs0["dataset"].samples
-    PKEY = {s.slide_id: patient_key(TASK.task_id, s.patient_id) for s in samples}
+    samples = DATA.samples
+    PKEY = {s.slide_id: patient_key(TASK.task_id, DATA.patient_group_id(s)) for s in samples}
     LABEL = {s.slide_id: s.label_index for s in samples}
-    n_test_rows = sum(1 for s in samples if s.split == "test")
     data_table = (pd.DataFrame({"class": [s.class_label for s in samples], "patient": [PKEY[s.slide_id] for s in samples]})
                   .groupby("class").agg(slides=("patient", "size"), patients=("patient", "nunique")))
     display(data_table)
-    assert len(samples) == 120 and len(set(PKEY.values())) == 120 and n_test_rows == 0
-    print({"classes": CLASS_NAMES, "dev_slides": len(samples), "dev_patients": len(set(PKEY.values())),
-           "held_out_rows_on_kaggle": n_test_rows})
+    assert all(s.split != "test" for s in samples)
+    if MODE == "signed":
+        assert len(samples) == SIGNED["n_slides"] and len(set(PKEY.values())) == 120 and n_dropped == 0
+    elif DATASET["expected_n_slides"] is not None:
+        assert len(samples) == DATASET["expected_n_slides"], f"{len(samples)} slide, cần {DATASET['expected_n_slides']}"
+    print({"task": TASK.task_id, "classes": CLASS_NAMES, "slides": len(samples), "patients": len(set(PKEY.values())),
+           "dòng split=test bị bỏ": n_dropped})
     """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 3
@@ -290,54 +393,64 @@ cells = [
     ---
     ## PHẦN 3 — Đặc trưng Phikon-v2 và tọa độ patch
 
-    **Trích xuất đặc trưng:** Phikon-v2 đã được chạy trước (Kaggle K-04) để tạo **embedding 1.024 chiều cho từng patch**
-    của 120 slide. M1 nhận các embedding này làm đầu vào; **encoder Phikon-v2 không được fine-tune**.
+    **Trích xuất đặc trưng:** Phikon-v2 đã được chạy trước (`signed`: Kaggle K-04) để tạo **embedding 1.024 chiều cho từng
+    patch**. M1 nhận các embedding này làm đầu vào; **encoder Phikon-v2 không được fine-tune**.
 
     **Tọa độ patch:** mỗi patch có tọa độ level-0 trong bảng patch của manifest; chia cho bước lưới (stride level-0) được
     **ô lưới nguyên `(row, col)`**. Hàng `i` của embedding và hàng `i` của tọa độ là **cùng một patch** (hợp đồng của cache).
 
-    **Đầu ra:** bảng thống kê số patch/bag, kiểm tra căn hàng feature ↔ tọa độ cho cả 120 slide.
+    **Đầu ra:** `BAGS` (một bag/slide), bảng thống kê số patch/bag, kiểm tra căn hàng feature ↔ tọa độ cho mọi slide.
     """),
     code("""
-    # 3.1 — Pin cache K-04 (manifest SHA, 120/120) và extraction map
-    def feature_root(path):
-        return os.path.isdir(path) and any(os.path.isdir(f"{slide}/features")
-                                            for slide in glob.glob(f"{path}/slide_*"))
-    feature_inputs = [p for p in sorted(glob.glob(f"{KIN}/**/wsi-feat-phikon2-dev*", recursive=True)) if feature_root(p)]
-    manifests = sorted(glob.glob(f"{KIN}/**/k04/k04_manifest.json", recursive=True))
-    coverages = sorted(glob.glob(f"{KIN}/**/k04/cohort_features_dev_v1.json", recursive=True))
-    maps = sorted(glob.glob(f"{KIN}/**/k04/extraction_map_v1.json", recursive=True))
-    assert len(feature_inputs) == len(manifests) == len(coverages) == len(maps) == 1
-    coverage = json.load(open(coverages[0], encoding="utf-8"))
-    assert coverage["summary"]["n_ok"] == coverage["summary"]["n_slides"] == 120
-    EMAP = f"{PINS}/extraction_map_v1.json"
-    shutil.copy2(maps[0], EMAP)
-    emap = json.load(open(EMAP, encoding="utf-8"))
-    assert emap["complete"] and emap["n_slides"] == 120
-    assert coverage["cohort_extractions_sha256"] == emap["rehosted_registry_sha256"]
+    # 3.1 — Nguồn feature (signed: pin cache K-04 + extraction map)
     FEAT = f"{W}/feat"
+    MANIFEST_SHA, EXTRACTION_IDS = None, None
+    if MODE == "signed":
+        ENCODER_ID = "phikon_v2"
+        def feature_root(path):
+            return os.path.isdir(path) and any(os.path.isdir(f"{slide}/features")
+                                                for slide in glob.glob(f"{path}/slide_*"))
+        feature_inputs = [p for p in sorted(glob.glob(f"{KIN}/**/wsi-feat-phikon2-dev*", recursive=True)) if feature_root(p)]
+        manifests = sorted(glob.glob(f"{KIN}/**/k04/k04_manifest.json", recursive=True))
+        coverages = sorted(glob.glob(f"{KIN}/**/k04/cohort_features_dev_v1.json", recursive=True))
+        maps = sorted(glob.glob(f"{KIN}/**/k04/extraction_map_v1.json", recursive=True))
+        assert len(feature_inputs) == len(manifests) == len(coverages) == len(maps) == 1
+        coverage = json.load(open(coverages[0], encoding="utf-8"))
+        assert coverage["summary"]["n_ok"] == coverage["summary"]["n_slides"] == 120
+        EMAP = f"{PINS}/extraction_map_v1.json"
+        shutil.copy2(maps[0], EMAP)
+        emap = json.load(open(EMAP, encoding="utf-8"))
+        assert emap["complete"] and emap["n_slides"] == 120
+        assert coverage["cohort_extractions_sha256"] == emap["rehosted_registry_sha256"]
+        FEAT_SRC = feature_inputs[0]
+        MANIFEST = manifests[0]
+        MANIFEST_SHA = sha256_file(MANIFEST)
+        assert MANIFEST_SHA == SIGNED["cache_manifest_sha256"]
+        assert CV_MANIFEST["split_sha256"] == SPLIT_SHA and CV_MANIFEST["cache_manifest_sha256"] == MANIFEST_SHA
+        INPUTS = rcv.load_inputs(Path(PINS), Path(SPLIT), Path(EMAP))
+        EXTRACTION_IDS = INPUTS["extraction_ids"]
+    else:
+        ENCODER_ID = DATASET["encoder_id"]
+        FEAT_SRC = resolve_input(DATASET["features"], want_dir=True)
+        assert glob.glob(f"{FEAT_SRC}/slide_*/features"), f"{FEAT_SRC} không có slide_<id>/features/"
     if not os.path.isdir(FEAT):
-        shutil.copytree(feature_inputs[0], FEAT)
-    MANIFEST = manifests[0]
-    MANIFEST_SHA = sha256_file(MANIFEST)
-    assert MANIFEST_SHA == "0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920"
-    assert CV_MANIFEST["split_sha256"] == SPLIT_SHA and CV_MANIFEST["cache_manifest_sha256"] == MANIFEST_SHA
-    print({"k04_version": 1, "manifest_sha256": MANIFEST_SHA, "coverage": coverage["summary"]["n_ok"]})
+        shutil.copytree(FEAT_SRC, FEAT)
+    print({"features": FEAT_SRC, "encoder_id": ENCODER_ID, "manifest_sha256": MANIFEST_SHA})
     """),
     code("""
-    # 3.2 — Bag của 120 slide và số patch mỗi bag
+    # 3.2 — Bag của mọi slide và số patch mỗi bag
     import torch
+    import matplotlib.pyplot as plt
     from wsi_ai.training.bag_dataset import FeatureBagDataset, FeatureSelector, resolve_bags
 
-    INPUTS = rcv.load_inputs(Path(PINS), Path(SPLIT), Path(EMAP))
-    DEV_IDS = sorted(INPUTS["dataset"].by_slide_id())
-    BAGS, missing, _notes = resolve_bags(Path(FEAT), INPUTS["dataset"], DEV_IDS, FeatureSelector(encoder_id="phikon_v2"),
-                                         extraction_ids=INPUTS["extraction_ids"])
-    assert not missing and len(BAGS) == 120, f"thiếu bag: {len(missing)}"
+    DEV_IDS = sorted(DATA.by_slide_id())
+    BAGS, missing, _notes = resolve_bags(Path(FEAT), DATA, DEV_IDS, FeatureSelector(encoder_id=ENCODER_ID),
+                                         extraction_ids=EXTRACTION_IDS)
+    assert not missing, f"{len(missing)} slide không có cache '{ENCODER_ID}' (ví dụ: {missing[:3]})"
     BAG_BY_ID = {b.slide_id: b for b in BAGS}
 
     def load_bag(bag, *, training=False, max_instances=None, seed=0, epoch=0):
-        # Một bag: (embedding [N, 1024], tọa độ lưới [N, 2] int64, nhãn, slide_id) — đúng đường đọc của runner.
+        # Một bag: (embedding [N, D], tọa độ lưới [N, 2] int64, nhãn, slide_id) — đúng đường đọc của runner.
         ds = FeatureBagDataset([bag], training=training, max_instances=max_instances, seed=seed, with_coords=True)
         ds.set_epoch(epoch)
         return ds[0]
@@ -347,18 +460,17 @@ cells = [
     bag_stats = pd.Series({"slides": len(counts), "tổng patch": int(counts.sum()), "min": int(counts.min()),
                            "median": int(np.median(counts)), "p90": int(np.percentile(counts, 90)),
                            "max": int(counts.max()), "max_full_bag": MAX_FULL_BAG})
-    display(bag_stats.to_frame("Phikon-v2 bags"))
-    assert counts.max() <= MAX_FULL_BAG, "một bag vượt max_full_bag"
+    display(bag_stats.to_frame(f"{ENCODER_ID} bags"))
+    assert counts.max() <= MAX_FULL_BAG, "một bag vượt max_full_bag (M1 không chia chunk)"
 
-    import matplotlib.pyplot as plt
     plt.figure(figsize=(7, 3))
     plt.hist(counts, bins=30)
     plt.axvline(MAX_FULL_BAG, color="r", ls="--", label=f"max_full_bag = {MAX_FULL_BAG:,}")
-    plt.xlabel("Số patch trong một bag"); plt.ylabel("Số slide"); plt.legend(); plt.title("Kích thước bag (120 slide phát triển)")
+    plt.xlabel("Số patch trong một bag"); plt.ylabel("Số slide"); plt.legend(); plt.title(f"Kích thước bag ({len(counts)} slide)")
     plt.tight_layout(); plt.savefig(f"{FIG}/bag_sizes.png", dpi=120); plt.show()
     """),
     code("""
-    # 3.3 — Feature và tọa độ giữ đúng hàng (cả 120 slide)
+    # 3.3 — Feature và tọa độ giữ đúng hàng (mọi slide)
     import h5py
     from wsi_ai.features.feature_store import FEATURES_H5, FeatureCacheEntry
     from wsi_ai.models.coords import coords_for_cache
@@ -374,8 +486,12 @@ cells = [
               and len(np.unique(cells, axis=0)) == len(cells))
         if not ok:
             problems.append(bag.slide_id)
-    assert not problems and dims == {1024}, f"{len(problems)} bag lệch hàng / trùng ô; dims={dims}"
-    print(f"120/120 bag: số hàng embedding == số hàng tọa độ, dim = 1024, mỗi ô lưới (row, col) chứa đúng một patch")
+    assert not problems and len(dims) == 1, f"{len(problems)} bag lệch hàng / trùng ô; dims={dims}"
+    IN_DIM = dims.pop()
+    if MODE == "signed" or ENCODER_ID == "phikon_v2":
+        assert IN_DIM == 1024, f"Phikon-v2 phải có 1.024 chiều, cache có {IN_DIM}"
+    print(f"{len(BAGS)}/{len(BAGS)} bag: số hàng embedding == số hàng tọa độ, dim = {IN_DIM}, "
+          "mỗi ô lưới (row, col) chứa đúng một patch")
 
     # Ví dụ: 5 hàng đầu của một bag (tọa độ level-0 → ô lưới)
     example = BAGS[0]
@@ -391,7 +507,7 @@ cells = [
     ---
     ## PHẦN 4 — Chia dữ liệu đánh giá: 5-fold × 3 repeats
 
-    M1 chạy **5-fold × 3 repeats** trên 120 slide phát triển = **15 lượt**. Mỗi lượt có ba vai trò, không giao nhau:
+    M1 chạy **5-fold × 3 repeats** = **15 lượt**. Mỗi lượt có ba vai trò, không giao nhau:
 
     | Vai trò | Dùng để |
     |---|---|
@@ -399,14 +515,29 @@ cells = [
     | **inner validation** | chọn epoch (early stopping, ReduceLROnPlateau) |
     | **outer validation** | đánh giá fold (ROC-AUC, balanced accuracy, macro-F1) |
 
-    Trong mỗi repeat, 5 tập outer validation phủ đúng 120 slide một lần. Đây **không phải** một lần chia
-    train/validation/test cố định: mỗi slide được đánh giá 3 lần, bởi 3 mô hình khác nhau, và chưa lần nào là held-out.
-    Split được đóng băng (SHA `1809edae…`) trước khi huấn luyện.
+    Trong mỗi repeat, các tập outer validation phủ mọi slide đúng một lần. Đây **không phải** một lần chia
+    train/validation/test cố định: mỗi slide được đánh giá một lần mỗi repeat, bởi các mô hình khác nhau.
+
+    - `signed`: split đã đóng băng (SHA `1809edae…`) trước khi huấn luyện.
+    - `explore`: split mới, chia theo bệnh nhân và giữ tỉ lệ lớp, bằng `make_cv_split` với `DATASET["cv"]`; lưu ở
+      `explore_split.json`.
     """),
     code("""
-    # 4.1 — 15 lượt và kiểm tra vai trò
+    # 4.1 — Các lượt và kiểm tra vai trò
+    if MODE == "signed":
+        UNIT_LIST = INPUTS["units"]
+    else:
+        from wsi_ai.tasks.splits import CVConfig, make_cv_split
+        cv_split = make_cv_split(DATA, CVConfig(test_strategy="none", **DATASET["cv"]))
+        UNIT_LIST = [{"repeat": f.repeat, "fold": f.fold, "seed": f.unit_seed, "train": sorted(f.train),
+                      "inner_val": sorted(f.inner_val), "outer_val": sorted(f.val)} for f in cv_split.folds]
+        split_text = json.dumps(UNIT_LIST, sort_keys=True)
+        SPLIT_SHA = hashlib.sha256(split_text.encode()).hexdigest()
+        open(f"{OUT}/explore_split.json", "w").write(split_text)
+        for w in cv_split.warnings:
+            print("cảnh báo split:", w)
     rows = []
-    for u in INPUTS["units"]:
+    for u in UNIT_LIST:
         roles = {r: set(u[r]) for r in ("train", "inner_val", "outer_val")}
         pk = {r: {PKEY[s] for s in ids} for r, ids in roles.items()}
         assert not (pk["train"] & pk["inner_val"] or pk["train"] & pk["outer_val"] or pk["inner_val"] & pk["outer_val"]), \\
@@ -414,13 +545,15 @@ cells = [
         outer_labels = [LABEL[s] for s in u["outer_val"]]
         rows.append({"unit": f"r{u['repeat']}f{u['fold']}", "seed": u["seed"], "train": len(u["train"]),
                      "inner_val": len(u["inner_val"]), "outer_val": len(u["outer_val"]),
-                     f"outer {CLASS_NAMES[0]}": outer_labels.count(0), f"outer {CLASS_NAMES[1]}": outer_labels.count(1)})
+                     **{f"outer {c}": outer_labels.count(k) for k, c in enumerate(CLASS_NAMES)}})
     UNITS = pd.DataFrame(rows).set_index("unit")
     display(UNITS)
-    for rep in sorted({u["repeat"] for u in INPUTS["units"]}):
-        outer = [s for u in INPUTS["units"] if u["repeat"] == rep for s in u["outer_val"]]
-        assert sorted(outer) == DEV_IDS, f"repeat {rep}: outer validation không phủ đúng 120 slide"
-    print("15 lượt; mỗi repeat: outer validation phủ 120/120 slide đúng một lần; không bệnh nhân nào ở hai vai trò")
+    N_REPEATS = len({u["repeat"] for u in UNIT_LIST}); N_FOLDS = len(UNIT_LIST) // N_REPEATS
+    for rep in range(N_REPEATS):
+        outer = [s for u in UNIT_LIST if u["repeat"] == rep for s in u["outer_val"]]
+        assert sorted(outer) == DEV_IDS, f"repeat {rep}: outer validation không phủ đúng mọi slide"
+    print(f"{len(UNIT_LIST)} lượt ({N_FOLDS}-fold × {N_REPEATS} repeats); mỗi repeat: outer validation phủ "
+          f"{len(DEV_IDS)}/{len(DEV_IDS)} slide đúng một lần; không bệnh nhân nào ở hai vai trò; split sha {SPLIT_SHA[:12]}")
     """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 5
@@ -436,16 +569,17 @@ cells = [
     | Sắp xếp patch | Hilbert order trên ô lưới `(row, col)` | hoán vị của `N` hàng |
     | Mamba mixer | `x + Mamba_fwd(LN(x)) + flip(Mamba_bwd(flip(LN(x))))`; `d_model=256, d_state=16, d_conv=4, expand=2`; **không** positional encoding Fourier | `[N, 256]` |
     | Trả về thứ tự gốc | hoán vị ngược | `[N, 256]` |
-    | Phân loại | gated attention **riêng cho LUAD và LUSC**: `a = softmax(W·(tanh(V·h) ⊙ σ(U·h)))`, logit lớp `k` = `Σᵢ aᵢₖ · (C·hᵢ)ₖ` | `[N, 2]` attention → `[2]` logits |
+    | Phân loại | gated attention **riêng cho từng lớp** (LUAD, LUSC): `a = softmax(W·(tanh(V·h) ⊙ σ(U·h)))`, logit lớp `k` = `Σᵢ aᵢₖ · (C·hᵢ)ₖ` | `[N, K]` attention → `[K]` logits |
 
     Mamba là mô hình chuỗi, nên thứ tự đưa vào quan trọng. **Hilbert order** giữ các patch gần nhau trên slide ở gần nhau
     trong chuỗi, tốt hơn thứ tự theo hàng (raster), vốn nhảy cả chiều rộng slide ở mỗi lần xuống dòng. Vì thứ tự chỉ phụ
     thuộc vào tọa độ, xáo trộn các hàng `(feature, tọa độ)` cùng nhau không đổi kết quả (kiểm tra ở 5.4).
 
-    Notebook dùng trọng số của **checkpoint refit** để minh hoạ (cấu hình trùng với run CV đã ký).
+    `signed`: dùng trọng số của **checkpoint refit** (cấu hình trùng với run CV đã ký). `explore`: mô hình **chưa huấn
+    luyện**, chỉ để minh hoạ kiến trúc và shape trước PHẦN 6.
     """),
     code("""
-    # 5.1 — Dựng M1 từ checkpoint refit, đếm tham số
+    # 5.1 — Dựng M1, đếm tham số
     import copy
     from wsi_ai.models.checkpoint import load_checkpoint
     from wsi_ai.models.factory import build_model
@@ -460,10 +594,14 @@ cells = [
         model.load_state_dict(base.state_dict(), strict=True)
         return contract, model.to(DEVICE).eval()
 
-    REFIT_CONTRACT, M1 = load_m1(REFIT_CKPT, scan=SCAN)
-    cfg = REFIT_CONTRACT.model_config
-    cv_model = {k: v for k, v in CV_CONFIG["model"].items()}
-    assert {k: cfg[k] for k in cv_model} == cv_model, "cấu hình refit khác run CV đã ký"
+    if MODE == "signed":
+        REFIT_CONTRACT, M1 = load_m1(REFIT_CKPT, scan=SCAN)
+        cfg = REFIT_CONTRACT.model_config
+        assert {k: cfg[k] for k in CV_CONFIG["model"]} == CV_CONFIG["model"], "cấu hình refit khác run CV đã ký"
+    else:
+        cfg = {**CV_CONFIG["model"], "in_dim": IN_DIM, "num_classes": len(CLASS_NAMES)}
+        M1 = build_model("context_mil", cfg).to(DEVICE).eval()
+        print("explore: mô hình chưa huấn luyện (chỉ minh hoạ kiến trúc và shape)")
     assert cfg["mixer"] == "mamba" and cfg["mixer_config"]["direction"] == "bi"
     assert cfg["mixer_config"]["positional_encoding"] is False and M1.mixer.position is None
     mc = M1.mixer.config
@@ -472,7 +610,7 @@ cells = [
     def n_params(module):
         return sum(p.numel() for p in module.parameters())
     display(pd.DataFrame({"tham số": {
-        "instance_encoder (Linear 1024→256)": n_params(M1.instance_encoder),
+        f"instance_encoder (Linear {IN_DIM}→256)": n_params(M1.instance_encoder),
         "mixer (LN + Mamba xuôi + Mamba ngược)": n_params(M1.mixer),
         "head (gated attention theo lớp + classifier)": n_params(M1.head),
         "tổng": n_params(M1)}}))
@@ -482,7 +620,7 @@ cells = [
     # 5.2 — Hilbert order so với raster trên một slide thật
     from wsi_ai.models.hilbert import hilbert_order
 
-    demo_bag = sorted(BAGS, key=lambda b: b.patch_count)[len(BAGS) // 4]     # một bag nhỏ-vừa, dễ nhìn
+    demo_bag = sorted(BAGS, key=lambda b: (b.patch_count, b.slide_id))[len(BAGS) // 4]   # một bag nhỏ-vừa, dễ nhìn
     _emb, demo_coords, _y, demo_sid = load_bag(demo_bag)
     cells = demo_coords.numpy()
     orders = {"raster (theo hàng)": np.lexsort((cells[:, 1], cells[:, 0])), "Hilbert": hilbert_order(cells)}
@@ -503,20 +641,21 @@ cells = [
     """),
     code("""
     # 5.3 — Một lượt forward trên full bag, từng bước
+    K = len(CLASS_NAMES)
     emb, coords, y, sid = load_bag(demo_bag)
     x, c = emb.to(DEVICE), coords.to(DEVICE)
     with torch.no_grad():
         h = M1.instance_encoder(x)                         # [N, 256]
         perm = torch.as_tensor(hilbert_order(coords.numpy()), device=DEVICE)
         mixed = M1.mixer(h, c)                             # Hilbert → Mamba 2 chiều → thứ tự gốc
-        logits, att, contrib = M1.head(mixed)              # att [N, 2]: một phân phối attention cho mỗi lớp
+        logits, att, contrib = M1.head(mixed)              # att [N, K]: một phân phối attention cho mỗi lớp
         full = M1(x, coords=c)
     assert torch.allclose(full.logits, logits, atol=1e-5)
-    assert torch.allclose(att.sum(0), torch.ones(2, device=DEVICE), atol=1e-4)
+    assert torch.allclose(att.sum(0), torch.ones(K, device=DEVICE), atol=1e-4)
     assert torch.allclose(contrib.sum(0), logits, atol=1e-4)
     display(pd.DataFrame([
-        {"bước": "embedding Phikon-v2", "shape": tuple(x.shape)},
-        {"bước": "chiếu 1024→256 + ReLU (+dropout khi train)", "shape": tuple(h.shape)},
+        {"bước": f"embedding {ENCODER_ID}", "shape": tuple(x.shape)},
+        {"bước": f"chiếu {IN_DIM}→256 + ReLU (+dropout khi train)", "shape": tuple(h.shape)},
         {"bước": "hoán vị Hilbert", "shape": tuple(perm.shape)},
         {"bước": "Mamba 2 chiều, trả về thứ tự gốc", "shape": tuple(mixed.shape)},
         {"bước": "attention theo lớp (mỗi cột tổng = 1)", "shape": tuple(att.shape)},
@@ -543,7 +682,8 @@ cells = [
         print("Chia chunk bị từ chối:", exc)
     largest = max(BAGS, key=lambda b: b.patch_count)
     emb_l, coords_l, _yl, _sid_l = load_bag(largest)
-    torch.cuda.reset_peak_memory_stats() if DEVICE == "cuda" else None
+    if DEVICE == "cuda":
+        torch.cuda.reset_peak_memory_stats()
     t_start = time.time()
     with torch.no_grad():
         out_l = M1(emb_l.to(DEVICE), coords=coords_l.to(DEVICE))
@@ -568,44 +708,48 @@ cells = [
     | Bag khi train | tối đa **8.192 patch, lấy không hoàn lại** (mẫu mới mỗi epoch); validation và inference dùng **toàn bộ bag** |
     | Batch | 1 bag; seed theo lượt (`unit_seed`) |
 
-    Tất cả đến từ `train_phase19_defaults.yaml` (SHA nằm trong protocol đã ký) và được ghi lại trong `run_config.json`.
+    Tất cả đến từ `train_phase19_defaults.yaml` (SHA nằm trong protocol đã ký). `explore` dùng cùng file này, chỉ ghi đè
+    những gì có trong `DATASET["training"]`.
     """),
     code("""
-    # 6.1 — Công thức huấn luyện của run đã ký
+    # 6.1 — Công thức huấn luyện
     tr = CV_CONFIG["training"]
     display(pd.Series({"learning_rate": tr["learning_rate"], "weight_decay": tr["weight_decay"], "epochs (tối đa)": tr["epochs"],
                        "selection_metric": tr["selection_metric"], "early_stopping_patience": tr["early_stopping_patience"],
                        "lr_scheduler": tr["lr_scheduler"], "class_weighting": tr["class_weighting"],
                        "max_instances_train": tr["max_instances_train"], "dropout": CV_CONFIG["model"]["dropout"],
-                       "lr binding": float(binding["selected_learning_rate"])}).to_frame("giá trị"))
-    assert tr["learning_rate"] == float(binding["selected_learning_rate"]) == 1e-4
-    assert tr["epochs"] == 100 and tr["selection_metric"] == "val_loss" and tr["class_weighting"] == "inverse_frequency"
-    assert tr["lr_scheduler"]["type"] == "reduce_on_plateau" and tr["max_instances_train"] == 8192
+                       "lr binding (run đã ký)": float(binding["selected_learning_rate"])}).to_frame("giá trị"))
+    assert tr["selection_metric"] == "val_loss" and tr["lr_scheduler"]["type"] == "reduce_on_plateau"
+    if MODE == "signed":
+        assert tr["learning_rate"] == float(binding["selected_learning_rate"]) == 1e-4
+        assert tr["epochs"] == 100 and tr["class_weighting"] == "inverse_frequency" and tr["max_instances_train"] == 8192
     """),
     code("""
-    # 6.2 — Lấy mẫu 8.192 patch không hoàn lại: feature và tọa độ đi cùng nhau
+    # 6.2 — Lấy mẫu tối đa max_instances_train patch không hoàn lại: feature và tọa độ đi cùng nhau
     MAX_TRAIN = int(tr["max_instances_train"])
     emb_full, coords_full, _y, big_sid = load_bag(largest)
+    n_keep = min(MAX_TRAIN, int(emb_full.shape[0]))
     row_of_cell = {tuple(cell): i for i, cell in enumerate(coords_full.numpy())}
     picked = []
     for epoch in (0, 1):
         emb_s, coords_s, _y, _sid = load_bag(largest, training=True, max_instances=MAX_TRAIN, seed=1337, epoch=epoch)
         idx = np.array([row_of_cell[tuple(cell)] for cell in coords_s.numpy()])
-        assert len(idx) == MAX_TRAIN == len(set(idx.tolist())), "lấy mẫu phải không hoàn lại"
+        assert len(idx) == n_keep == len(set(idx.tolist())), "lấy mẫu phải không hoàn lại"
         assert torch.equal(emb_s, emb_full[idx]), "feature và tọa độ bị lệch hàng sau khi lấy mẫu"
         picked.append(set(idx.tolist()))
-    print({"slide": big_sid, "bag đầy đủ": int(emb_full.shape[0]), "mẫu mỗi epoch": MAX_TRAIN,
+    print({"slide": big_sid, "bag đầy đủ": int(emb_full.shape[0]), "mẫu mỗi epoch": n_keep,
            "chung giữa epoch 0 và 1": len(picked[0] & picked[1])})
+    if emb_full.shape[0] <= MAX_TRAIN:
+        print("(bag lớn nhất không vượt max_instances_train: khi train dùng toàn bộ bag)")
     """),
     markdown("""
-    ### 6.3. (Tuỳ chọn) Chạy lại một lượt: r0f0
+    ### 6.3. (`signed`, tuỳ chọn) Chạy lại một lượt: r0f0
 
-    Để thấy vòng huấn luyện thật, ô dưới chạy lại **một** lượt (`r0f0`, ~2 phút trên T4) bằng đúng runner, protocol,
-    binding và cache của run đã ký, vào thư mục tạm. Đây chỉ là **kiểm tra tái lập**, không phải kết quả mới và không thay
-    số của run đã ký. Đặt `RUN_REPLAY = False` để bỏ qua.
+    Ô dưới chạy lại **một** lượt (`r0f0`, ~2 phút trên T4) bằng đúng runner, protocol, binding và cache của run đã ký, vào
+    thư mục tạm. Đây chỉ là **kiểm tra tái lập**, không phải kết quả mới và không thay số của run đã ký.
+    Đặt `RUN_REPLAY = False` để bỏ qua.
     """),
-    code("""
-    # 6.3 — Chạy lại lượt r0f0 (tuỳ chọn)
+    code_if("signed", "# 6.3 — Chạy lại lượt r0f0 (tuỳ chọn)", """
     RUN_REPLAY = True
     REPLAY = None
     if RUN_REPLAY and not IMAGE_EXACT:
@@ -638,61 +782,147 @@ cells = [
         ax.set_xlabel("epoch"); ax.set_title("r0f0: run đã ký và chạy lại"); ax.legend(fontsize=8)
         plt.tight_layout(); plt.savefig(f"{FIG}/replay_r0f0.png", dpi=120); plt.show()
     """),
+    markdown("""
+    ### 6.4. (`explore`) Huấn luyện M1 trên dataset mới
+
+    Mỗi lượt đi qua đúng hàm của CV runner (`run_cv_unit`): train trên *train*, chọn epoch trên *inner validation*, đánh giá
+    *outer validation*, ghi `report.json`, `oof.json`, `resource.json` và checkpoint vào `explore_runs/M1/<lr>/r<repeat>f<fold>/`
+    (cùng bố cục với run đã ký, nên PHẦN 7 và 9 đọc được như nhau). Lượt đã có `report.json` được bỏ qua (chạy tiếp được).
+    Cuối cùng tóm tắt bằng `summarize_cv` (CI 95 % repeated-CV đã hiệu chỉnh).
+
+    Thời gian tham khảo: 120 slide TCGA-NSCLC ≈ 80 giây/lượt trên một T4, ≈ 20 phút cho 15 lượt.
+    """),
+    code_if("explore", "# 6.4 — Huấn luyện M1 (explore)", """
+    from types import MappingProxyType
+    from wsi_ai.evaluation.cv_analysis import summarize_cv
+    from wsi_ai.runtime.gpu_session import gpu_session
+    from wsi_ai.tasks.splits import test_set_sha256
+    from wsi_ai.training.runner import CVContext, CVUnitSpec, run_cv_unit
+    from wsi_ai.training.trainer import TrainingConfig
+
+    config_sha = hashlib.sha256(json.dumps({**CV_CONFIG, "split_sha256": SPLIT_SHA}, sort_keys=True).encode()).hexdigest()
+    run_cfg_path = f"{CV_RUN_DIR}/run_config.json"
+    if os.path.exists(run_cfg_path):
+        assert json.load(open(run_cfg_path))["config_sha256"] == config_sha, "run dir chứa một cấu hình khác: xoá hoặc đổi tên"
+    else:
+        json.dump({**CV_CONFIG, "split_sha256": SPLIT_SHA, "config_sha256": config_sha}, open(run_cfg_path, "w"), indent=1, sort_keys=True)
+    ctx = CVContext(
+        task=TASK, dataset=DATA, processed_dir=Path(FEAT), selectors=(FeatureSelector(encoder_id=ENCODER_ID),),
+        training_config=TrainingConfig(**CV_CONFIG["training"]), architecture="context_mil",
+        model_overrides=MappingProxyType(CV_CONFIG["model"]), encoder_roles=("primary",),
+        cfg=MappingProxyType({"variant": "M1", "config_sha256": config_sha,
+                              "cv_provenance": {"cv_split_sha256": SPLIT_SHA, "test_set_sha256": test_set_sha256([]),
+                                                "eval_protocol_sha256": config_sha}}),
+        test_policy="evaluate",   # không có id held-out nào trong DATA (dòng split=test đã bị bỏ ở 2.2)
+    )
+    wanted = None if DATASET["units"] == "all" else {w.strip() for w in DATASET["units"].split(",")}
+    todo = [u for u in UNIT_LIST if wanted is None or f"r{u['repeat']}f{u['fold']}" in wanted]
+    started = time.time()
+    with gpu_session(device=DEVICE, mode="auto", holder_kind="cli", holder_id=f"m1-lab:{os.getpid()}",
+                     purpose="cv_training", wait_s=60.0, min_free_bytes=2 * 1024**3) as session:
+        ctx = dataclasses.replace(ctx, lease=session.lease)
+        for u in todo:
+            name = f"r{u['repeat']}f{u['fold']}"
+            unit_dir = Path(CV_RUN_DIR) / name
+            if (unit_dir / "report.json").is_file() and (unit_dir / "oof.json").is_file():
+                print(name, "đã có, bỏ qua"); continue
+            spec = CVUnitSpec(variant="M1", repeat=u["repeat"], fold=u["fold"], train_ids=u["train"],
+                              inner_val_ids=u["inner_val"], outer_val_ids=u["outer_val"], seed=u["seed"],
+                              learning_rate=CV_CONFIG["learning_rate"], model_id=f"cv_m1_{name}", unit_dir=unit_dir)
+            if DEVICE == "cuda":
+                torch.cuda.reset_peak_memory_stats()
+            result = run_cv_unit(spec, ctx, log=lambda m: None)
+            resource = {"unit": name, "unit_seconds": result.unit_seconds, "epoch_seconds": result.epoch_seconds,
+                        "epochs_completed": len(result.report["history"]),
+                        "peak_reserved_mib": round(torch.cuda.max_memory_reserved() / 2**20, 1) if DEVICE == "cuda" else None}
+            (unit_dir / "resource.json").write_text(json.dumps(resource, indent=1, sort_keys=True))
+            (unit_dir / "oof.json").write_text(json.dumps(result.oof_rows, indent=1, sort_keys=True))
+            m = result.report["metrics"]["outer_val"] or {}
+            print(f"{name}: outer ROC-AUC {m.get('macro_auroc')}, best epoch {result.best_epoch}, {result.unit_seconds:.0f} s")
+    print(f"huấn luyện xong: {round(time.time() - started)} s")
+
+    oof, reports = [], []
+    for unit_dir in sorted(p for p in Path(CV_RUN_DIR).glob("r*f*") if (p / "report.json").is_file()):
+        oof.extend(json.load(open(unit_dir / "oof.json")))
+        reports.append(json.load(open(unit_dir / "report.json")))
+    ratio = float(np.mean([len(u["outer_val"]) / (len(u["train"]) + len(u["inner_val"])) for u in UNIT_LIST]))
+    summary = summarize_cv(oof, class_names=CLASS_NAMES, ratio=ratio, variant="M1",
+                           label=f"M1 context_mil on {ENCODER_ID} ({DATASET['name']}, explore)",
+                           unit_reports=[{"repeat": r["unit"]["repeat"], "fold": r["unit"]["fold"], "best_epoch": r["best_epoch"],
+                                          "stopped_early": r["stopped_early"], "epoch_seconds": r["epoch_seconds"]} for r in reports])
+    summary.update({"n_units_completed": len(reports), "n_units_expected": len(UNIT_LIST),
+                    "honesty": f"Ước lượng CV thăm dò trên {DATASET['name']} ({len(DEV_IDS)} slide); ngoài protocol đã ký; "
+                               "không có slide held-out"})
+    json.dump(summary, open(f"{CV_RUN_DIR}/summary.json", "w"), indent=1, sort_keys=True, default=str)
+    print({"units": f"{len(reports)}/{len(UNIT_LIST)}", "summary": f"{CV_RUN_DIR}/summary.json"})
+    """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 7
     markdown("""
     ---
-    ## PHẦN 7 — Kết quả CV đã ký (15/15 lượt)
+    ## PHẦN 7 — Kết quả CV
 
-    **Môi trường chạy:** CV đã ký chạy trên Kaggle với **2× Tesla T4** và image được pin; notebook của run đã kiểm tra
-    code bundle, protocol, split, cache, learning-rate binding, CUDA wheels và parity giữa kernel với reference scan.
+    **`signed`:** CV đã ký chạy trên Kaggle với **2× Tesla T4** và image được pin; notebook của run đã kiểm tra code bundle,
+    protocol, split, cache, learning-rate binding, CUDA wheels và parity giữa kernel với reference scan. 15/15 lượt.
 
-    **Cách đọc:** mỗi số là **ước lượng trên development CV** (trung bình 15 lượt, CI 95 % theo repeated-CV đã hiệu
+    **`explore`:** kết quả của 6.4, **thăm dò, ngoài protocol đã ký**; không so sánh trực tiếp với số đã ký.
+
+    **Cách đọc:** mỗi số là **ước lượng trên development CV** (trung bình các lượt, CI 95 % theo repeated-CV đã hiệu
     chỉnh), **không phải kết quả held-out**.
     """),
     code("""
     # 7.1 — Bảng metric
     SUMMARY = json.load(open(f"{CV_RUN_DIR}/summary.json", encoding="utf-8"))
-    assert SUMMARY["variant"] == "M1" and SUMMARY["test_access_count"] == 0
-    assert SUMMARY["n_units_completed"] == SUMMARY["n_units_expected"] == 15
+    assert SUMMARY["test_access_count"] == 0
+    if MODE == "signed":
+        assert SUMMARY["variant"] == "M1" and SUMMARY["n_units_completed"] == SUMMARY["n_units_expected"] == 15
     names = {"roc_auc": "ROC-AUC", "balanced_accuracy": "Balanced accuracy", "macro_f1": "Macro-F1",
              "brier": "Brier (chưa hiệu chỉnh)", "ece_em5": "ECE, 5 bin cùng khối (chưa hiệu chỉnh)"}
     metric_rows = []
     for key, label in names.items():
-        m = SUMMARY["metrics"][key]
-        metric_rows.append({"metric": label, "mean": round(m["mean"], 4), "SD": round(m["sd"], 4),
-                            "CI 95 % (corrected)": f"[{m['ci95'][0]:.4f}; {m['ci95'][1]:.4f}]",
-                            "repeat means": " / ".join(f"{v:.3f}" for v in m["repeat_means"])})
+        m = SUMMARY["metrics"].get(key) or {}
+        if m.get("mean") is None:
+            continue
+        ci = m.get("ci95") or [float("nan"), float("nan")]
+        metric_rows.append({"metric": label, "mean": round(m["mean"], 4), "SD": round(m["sd"], 4) if m.get("sd") is not None else None,
+                            "CI 95 % (corrected)": f"[{ci[0]:.4f}; {ci[1]:.4f}]",
+                            "repeat means": " / ".join(f"{v:.3f}" for v in m.get("repeat_means") or [])})
     METRICS = pd.DataFrame(metric_rows).set_index("metric")
     display(METRICS)
     auc = SUMMARY["metrics"]["roc_auc"]
-    assert round(auc["mean"], 4) == 0.8417 and [round(v, 4) for v in auc["ci95"]] == [0.7664, 0.9169]
+    if MODE == "signed":
+        assert round(auc["mean"], 4) == SIGNED["roc_auc_mean"] and [round(v, 4) for v in auc["ci95"]] == SIGNED["roc_auc_ci95"]
+    print({"lượt hoàn thành": f"{SUMMARY['n_units_completed']}/{SUMMARY['n_units_expected']}"})
     print(SUMMARY["honesty"])
     """),
     code("""
     # 7.2 — ROC-AUC từng lượt, đường học và tài nguyên
     REPORTS = {}
     for unit in UNITS.index:
-        REPORTS[unit] = {"report": json.load(open(f"{CV_RUN_DIR}/{unit}/report.json", encoding="utf-8")),
-                         "resource": json.load(open(f"{CV_RUN_DIR}/{unit}/resource.json", encoding="utf-8"))}
+        if os.path.isfile(f"{CV_RUN_DIR}/{unit}/report.json"):
+            REPORTS[unit] = {"report": json.load(open(f"{CV_RUN_DIR}/{unit}/report.json", encoding="utf-8")),
+                             "resource": json.load(open(f"{CV_RUN_DIR}/{unit}/resource.json", encoding="utf-8"))}
     per_unit = pd.DataFrame({u: {"outer ROC-AUC": v["report"]["metrics"]["outer_val"]["macro_auroc"],
                                  "outer bACC": v["report"]["metrics"]["outer_val"]["balanced_accuracy"],
                                  "best epoch": v["report"]["best_epoch"], "epochs": len(v["report"]["history"]),
                                  "early stop": v["report"]["stopped_early"],
-                                 "giây/epoch": round(v["resource"]["epoch_seconds"], 1),
+                                 "giây/epoch": round(v["resource"]["epoch_seconds"] or 0, 1),
                                  "VRAM đỉnh (MiB)": v["resource"].get("peak_reserved_mib")} for u, v in REPORTS.items()}).T
     display(per_unit)
 
     fig, ax = plt.subplots(figsize=(10, 3.5))
-    colors = [f"C{int(u[1])}" for u in per_unit.index]
+    colors = [f"C{int(u[1:u.index('f')])}" for u in per_unit.index]
     ax.bar(per_unit.index, per_unit["outer ROC-AUC"].astype(float), color=colors)
     ax.axhline(auc["mean"], color="k", lw=1, label=f"mean {auc['mean']:.4f}")
-    ax.axhspan(*auc["ci95"], color="k", alpha=0.08, label="CI 95 % (corrected)")
-    ax.set_ylim(0.5, 1.0); ax.set_ylabel("outer-validation ROC-AUC"); ax.set_title("M1: 15 lượt (màu = repeat)")
+    if auc.get("ci95"):
+        ax.axhspan(*auc["ci95"], color="k", alpha=0.08, label="CI 95 % (corrected)")
+    ax.set_ylim(0.0, 1.0); ax.set_ylabel("outer-validation ROC-AUC"); ax.set_title(f"M1: {len(per_unit)} lượt (màu = repeat)")
     ax.legend(); plt.tight_layout(); plt.savefig(f"{FIG}/per_unit_auc.png", dpi=120); plt.show()
 
-    fig, axes = plt.subplots(3, 5, figsize=(15, 7), sharex=True, sharey=True)
-    for ax, (unit, v) in zip(axes.ravel(), REPORTS.items()):
+    fig, axes = plt.subplots(N_REPEATS, N_FOLDS, figsize=(3 * N_FOLDS, 2.4 * N_REPEATS), sharex=True, sharey=True, squeeze=False)
+    for unit, v in REPORTS.items():
+        rep, fold = int(unit[1:unit.index("f")]), int(unit[unit.index("f") + 1:])
+        ax = axes[rep, fold]
         hist = pd.DataFrame(v["report"]["history"])
         ax.plot(hist.epoch, hist.train_loss, label="train")
         ax.plot(hist.epoch, hist.val_loss, label="inner val")
@@ -705,53 +935,57 @@ cells = [
     code("""
     # 7.3 — Dự đoán out-of-fold gộp theo repeat (mỗi slide một lần mỗi repeat)
     from sklearn.metrics import confusion_matrix, roc_auc_score
-    oof = []
-    for unit in UNITS.index:
-        oof.extend(json.load(open(f"{CV_RUN_DIR}/{unit}/oof.json", encoding="utf-8")))
-    oof = pd.DataFrame([{"repeat": r["repeat"], "true": r["true_index"],
-                         "p_lusc": r["probabilities"][CLASS_NAMES[1]], "pred": int(np.argmax(r["logits"]))} for r in oof])
-    fig, axes = plt.subplots(1, 3, figsize=(11, 3.4))
+    oof_rows = []
+    for unit in REPORTS:
+        oof_rows.extend(json.load(open(f"{CV_RUN_DIR}/{unit}/oof.json", encoding="utf-8")))
+    oof = pd.DataFrame([{"repeat": r["repeat"], "true": r["true_index"], "pred": int(np.argmax(r["logits"])),
+                         **{f"p_{c}": r["probabilities"][c] for c in CLASS_NAMES}} for r in oof_rows])
+    reps = sorted(oof.repeat.unique())
+    fig, axes = plt.subplots(1, len(reps), figsize=(3.7 * len(reps), 3.4), squeeze=False)
     pooled = {}
-    for ax, (rep, g) in zip(axes, oof.groupby("repeat")):
-        assert len(g) == 120
-        cm = confusion_matrix(g.true, g.pred, labels=[0, 1])
-        pooled[f"repeat {rep}"] = round(roc_auc_score(g.true, g.p_lusc), 4)
+    for ax, rep in zip(axes[0], reps):
+        g = oof[oof.repeat == rep]
+        cm = confusion_matrix(g.true, g.pred, labels=list(range(K)))
+        if g.true.nunique() == K:
+            probs = g[[f"p_{c}" for c in CLASS_NAMES]].to_numpy()
+            pooled[f"repeat {rep}"] = round(roc_auc_score(g.true, probs[:, 1]) if K == 2
+                                            else roc_auc_score(g.true, probs, multi_class="ovr"), 4)
         ax.imshow(cm, cmap="Blues")
-        for i in range(2):
-            for j in range(2):
+        for i in range(K):
+            for j in range(K):
                 ax.text(j, i, cm[i, j], ha="center", va="center")
-        ax.set_xticks([0, 1], CLASS_NAMES); ax.set_yticks([0, 1], CLASS_NAMES)
-        ax.set_xlabel("dự đoán"); ax.set_ylabel("nhãn"); ax.set_title(f"repeat {rep}")
+        ax.set_xticks(range(K), CLASS_NAMES); ax.set_yticks(range(K), CLASS_NAMES)
+        ax.set_xlabel("dự đoán"); ax.set_ylabel("nhãn"); ax.set_title(f"repeat {rep} ({len(g)} slide)")
     plt.tight_layout(); plt.savefig(f"{FIG}/oof_confusion.png", dpi=120); plt.show()
     print("ROC-AUC OOF gộp mỗi repeat:", pooled)
-    print("(Thấp hơn trung bình theo fold vì xếp hạng chung các slide do 5 mô hình khác nhau chấm.)")
+    print("(Thường thấp hơn trung bình theo fold vì xếp hạng chung các slide do nhiều mô hình khác nhau chấm.)")
     """),
     markdown("""
-    ### 7.4. Lưu ý về kết luận
+    ### 7.4. Lưu ý về kết luận (run đã ký)
 
     - **Run cũ ROC-AUC 0,854** (2026-11-20) dùng learning rate **5e-4**, chọn bằng pilot riêng của M1 trước khi protocol được ký,
-      nên được ghi là **protocol deviation**; **không gộp** với run đã ký ở trên.
+      nên được ghi là **protocol deviation**; **không gộp** với run đã ký.
     - Hồ sơ hiện tại **chưa đủ dữ liệu cho các so sánh chính thức** (chưa có kiểm định cặp theo ADR-75), nên **chưa thể kết luận
       M1 tốt hơn hay kém hơn T1, P1-cls hoặc V4**. Các số của những model đó chỉ là bối cảnh.
     - Mọi số ở PHẦN 7 là **development CV**; held-out chưa được mở cho M1.
+    - Kết quả `explore` là thăm dò trên dataset khác; không gộp, không xếp hạng với số đã ký.
     """),
 
     # ------------------------------------------------------------------------------------------------ PHẦN 8
     markdown("""
     ---
-    ## PHẦN 8 — Refit cho demo và temperature calibration
+    ## PHẦN 8 — Refit cho demo và temperature calibration (`signed`)
 
     Sau CV, một checkpoint M1 được **refit** trên 120 slide phát triển với **2 epoch** (lower median của 15 best epoch) và
     learning rate 1e-4, để làm **demo thử nghiệm**. **Temperature calibration T = 3,0487** được fit trên **pooled OOF logits**
     của 15 mô hình CV rồi áp dụng cho mô hình refit (xấp xỉ). Một guard kiểm tra mô hình refit không ở mức may rủi.
 
-    **M1 vẫn ở trạng thái experimental; V4 tiếp tục là model deployed.**
+    **M1 vẫn ở trạng thái experimental; V4 tiếp tục là model deployed.** `explore` không refit (PHẦN 9 dùng các mô hình fold).
     """),
-    code("""
-    # 8.1 — Kết quả refit, guard, calibration, parity
+    code_if("signed", "# 8.1 — Kết quả refit, guard, calibration, parity", """
     assert REFIT_RESULT["status"] == "completed" and REFIT_RESULT["variant"] == "M1"
     assert REFIT_RESULT["epochs"] == 2 and REFIT_RESULT["learning_rate"] == 1e-4
-    assert round(REFIT_RESULT["temperature"], 4) == 3.0487 and REFIT_RESULT["guard"]["passed"]
+    assert round(REFIT_RESULT["temperature"], 4) == SIGNED["temperature"] and REFIT_RESULT["guard"]["passed"]
     assert REFIT_CONTRACT.model_config["mixer_config"]["scan_backend"] == "kernel"
     TEMPERATURE = float(REFIT_RESULT["temperature"])
     display(pd.DataFrame([{"kiểm tra": c["name"], "giá trị": round(c["value"], 4),
@@ -769,18 +1003,18 @@ cells = [
     # ------------------------------------------------------------------------------------------------ PHẦN 9
     markdown("""
     ---
-    ## PHẦN 9 — Attention map trên vài slide phát triển
+    ## PHẦN 9 — Attention map trên vài slide
 
     **Inference:** Mamba cần ngữ cảnh giữa các patch nên chạy trên **full bag**, không chia chunk (`max_full_bag = 32.768`;
-    bag phát triển lớn nhất có 28.345 patch).
+    bag phát triển lớn nhất của run đã ký có 28.345 patch).
 
-    Mỗi slide có **hai** bản đồ: attention của nhánh **LUAD** và của nhánh **LUSC** (mỗi nhánh là một phân phối trên các
-    patch). Màu là **thứ hạng attention trong cùng slide** (0 → 1), vẽ trên lưới `(row, col)` của patch (không cần ảnh WSI gốc).
+    Mỗi slide có **một bản đồ cho mỗi lớp** (mỗi nhánh attention là một phân phối trên các patch). Màu là **thứ hạng
+    attention trong cùng slide** (0 → 1), vẽ trên lưới `(row, col)` của patch (không cần ảnh WSI gốc).
 
-    - `HEATMAP_SOURCE = "refit"` (mặc định): mô hình refit đã **huấn luyện trên chính 120 slide này**, nên đây là bản đồ
-      **in-sample, chỉ để minh hoạ**. Xác suất dùng temperature T.
-    - `HEATMAP_SOURCE = "cv_fold"`: mỗi slide được chấm bởi mô hình của lượt `r0fk` mà slide đó nằm ở **outer validation**
-      (out-of-fold); xác suất chưa hiệu chỉnh.
+    - `HEATMAP_SOURCE = "refit"` (chỉ `signed`, mặc định): mô hình refit đã **huấn luyện trên chính các slide này**, nên đây
+      là bản đồ **in-sample, chỉ để minh hoạ**. Xác suất dùng temperature T.
+    - `HEATMAP_SOURCE = "cv_fold"` (luôn dùng ở `explore`): mỗi slide được chấm bởi mô hình của lượt `r0fk` mà slide đó nằm ở
+      **outer validation** (out-of-fold); xác suất chưa hiệu chỉnh.
 
     > **Attention là tín hiệu liên quan theo patch (association), không chứng minh vị trí khối u (not localisation).**
     """),
@@ -788,22 +1022,30 @@ cells = [
     # 9.1 — Chọn slide và tính attention trên full bag
     from scipy.stats import rankdata, spearmanr
 
-    HEATMAP_SOURCE = "refit"      # "refit" hoặc "cv_fold"
+    HEATMAP_SOURCE = "refit" if MODE == "signed" else "cv_fold"     # signed: có thể đổi sang "cv_fold"
     HEATMAP_PER_CLASS = 2
     HEATMAP_DIR = f"{OUT}/heatmaps"
     os.makedirs(HEATMAP_DIR, exist_ok=True)
 
+    def r0_unit(slide_id):
+        return next(u for u in UNIT_LIST if u["repeat"] == 0 and slide_id in u["outer_val"])
+
+    def has_model(bag):
+        if HEATMAP_SOURCE == "refit":
+            return True
+        return bool(glob.glob(f"{CV_RUN_DIR}/r0f{r0_unit(bag.slide_id)['fold']}/checkpoint/*/checkpoint.json"))
+
     chosen = []
-    for k in range(len(CLASS_NAMES)):
-        of_class = sorted((b for b in BAGS if b.label_index == k), key=lambda b: (b.patch_count, b.slide_id))
+    for k in range(K):
+        of_class = sorted((b for b in BAGS if b.label_index == k and has_model(b)), key=lambda b: (b.patch_count, b.slide_id))
         mid = len(of_class) // 2
         chosen += of_class[mid:mid + HEATMAP_PER_CLASS]
+    assert chosen, "không có slide nào có mô hình (explore: cần ít nhất một lượt repeat 0 đã train)"
 
     def model_for(slide_id):
         if HEATMAP_SOURCE == "refit":
             return M1, TEMPERATURE, "refit (in-sample)"
-        unit = next(u for u in INPUTS["units"] if u["repeat"] == 0 and slide_id in u["outer_val"])
-        name = f"r0f{unit['fold']}"
+        name = f"r0f{r0_unit(slide_id)['fold']}"
         ck = sorted(glob.glob(f"{CV_RUN_DIR}/{name}/checkpoint/*/checkpoint.json"))
         assert len(ck) == 1
         return load_m1(os.path.dirname(ck[0]), scan=SCAN)[1], 1.0, f"{name} (out-of-fold)"
@@ -815,14 +1057,16 @@ cells = [
         with torch.no_grad():
             out = model(emb.to(DEVICE), coords=coords.to(DEVICE))
         prob = torch.softmax(out.logits / temp, dim=0).cpu().numpy()
-        ATTN.append({"slide_id": sid, "true": CLASS_NAMES[y], "pred": CLASS_NAMES[int(prob.argmax())],
-                     f"p_{CLASS_NAMES[1]}": round(float(prob[1]), 4), "n_patches": int(emb.shape[0]), "model": source,
-                     "rank corr LUAD↔LUSC": round(float(spearmanr(out.class_attention[:, 0].cpu(), out.class_attention[:, 1].cpu())[0]), 3),
-                     "coords": coords.numpy(), "attention": out.class_attention.cpu().numpy()})
+        attention = out.class_attention.cpu().numpy()
+        pred = int(prob.argmax())
+        ATTN.append({"slide_id": sid, "true": CLASS_NAMES[y], "pred": CLASS_NAMES[pred], "p_pred": round(float(prob[pred]), 4),
+                     "n_patches": int(emb.shape[0]), "model": source,
+                     "rank corr nhánh 0↔1": round(float(spearmanr(attention[:, 0], attention[:, 1])[0]), 3),
+                     "coords": coords.numpy(), "attention": attention})
     display(pd.DataFrame([{k: v for k, v in a.items() if k not in ("coords", "attention")} for a in ATTN]))
     """),
     code("""
-    # 9.2 — Vẽ attention map (thứ hạng trong slide) cho LUAD và LUSC
+    # 9.2 — Vẽ attention map (thứ hạng trong slide) cho từng lớp
     def grid_image(cells, values):
         img = np.full((int(cells[:, 0].max()) + 1, int(cells[:, 1].max()) + 1), np.nan)
         img[cells[:, 0], cells[:, 1]] = values
@@ -832,17 +1076,17 @@ cells = [
     for a in ATTN:
         cells = a["coords"]
         aspect = (np.ptp(cells[:, 0]) + 1) / (np.ptp(cells[:, 1]) + 1)
-        fig, axes = plt.subplots(1, 3, figsize=(14, min(8, 4.2 * aspect + 1.6)))
+        fig, axes = plt.subplots(1, 1 + K, figsize=(4.7 * (1 + K), min(8, 4.2 * aspect + 1.6)))
         axes[0].imshow(grid_image(cells, np.ones(len(cells))), cmap="Greys", vmin=0, vmax=1.5)
         axes[0].set_title(f"Patch mô ({len(cells):,})")
-        for ax, k in zip(axes[1:], range(len(CLASS_NAMES))):
+        for ax, k in zip(axes[1:], range(K)):
             ranks = rankdata(a["attention"][:, k]) / len(cells)
             im = ax.imshow(grid_image(cells, ranks), cmap=cmap, vmin=0, vmax=1)
             ax.set_title(f"Attention nhánh {CLASS_NAMES[k]} (thứ hạng)")
         for ax in axes:
             ax.set_xticks([]); ax.set_yticks([])
         fig.colorbar(im, ax=axes[1:], shrink=0.8, label="thứ hạng attention trong slide")
-        fig.suptitle(f"{a['slide_id']} | nhãn {a['true']} | dự đoán {a['pred']} (p_{CLASS_NAMES[1]} = {a[f'p_{CLASS_NAMES[1]}']}) "
+        fig.suptitle(f"{a['slide_id']} | nhãn {a['true']} | dự đoán {a['pred']} (p = {a['p_pred']}) "
                      f"| {a['model']}\\nAttention = tín hiệu liên quan, không phải vị trí khối u", fontsize=10)
         path = f"{HEATMAP_DIR}/{a['slide_id']}_{HEATMAP_SOURCE}.png"
         plt.savefig(path, dpi=110, bbox_inches="tight"); plt.show()
@@ -854,8 +1098,8 @@ cells = [
     ---
     ## PHẦN 10 — Lưu kết quả và kiểm tra định danh
 
-    Ghi một manifest gọn (code, image, pin, SHA của output đã đọc) và quét mọi file trong `/kaggle/working` để chắc chắn
-    không có barcode TCGA hay GDC UUID thật.
+    Ghi một manifest gọn (chế độ, code, image, pin, SHA của output) và quét mọi file trong `/kaggle/working` để chắc chắn
+    không có barcode TCGA hay GDC UUID thật nào xuất hiện trong label CSV.
     """),
     code("""
     # 10.1 — Manifest + quét định danh
@@ -866,21 +1110,27 @@ cells = [
         f"{OUT}/heatmap_slides.csv", index=False)
     METRICS.to_csv(f"{OUT}/cv_metrics.csv")
     per_unit.to_csv(f"{OUT}/cv_per_unit.csv")
-    LAB = {"schema": "m1-lab-run/1", "code_sha": SHA, "bundle_sha256": BUNDLE_SHA, "binding_sha256": BINDING_SHA,
+    replay = globals().get("REPLAY")
+    LAB = {"schema": "m1-lab-run/2", "mode": MODE, "dataset": "tcga_nsclc_luad_lusc_dev" if MODE == "signed" else DATASET["name"],
+           "code_sha": SHA, "bundle_sha256": BUNDLE_SHA, "binding_sha256": BINDING_SHA,
            "environment": ENV, "kernel": KERNEL, "split_sha256": SPLIT_SHA, "cache_manifest_sha256": MANIFEST_SHA,
-           "cv_run_manifest": {k: CV_MANIFEST[k] for k in ("code_sha", "protocol_sha256", "n_units_completed")},
+           "model": CV_CONFIG["model"], "training": CV_CONFIG["training"],
+           "n_slides": len(DEV_IDS), "units_completed": SUMMARY["n_units_completed"],
            "cv_summary_sha256": sha256_file(f"{CV_RUN_DIR}/summary.json"),
-           "refit_weights_sha256": REFIT_RESULT["weights_sha256"], "refit_is_registered_v3": REFIT_IS_REGISTERED,
-           "temperature": TEMPERATURE,
-           "heatmap_source": HEATMAP_SOURCE, "replay_r0f0": None if REPLAY is None else {
-               "best_epoch": REPLAY["best_epoch"], "outer_auroc": REPLAY["metrics"]["outer_val"]["macro_auroc"]},
+           "roc_auc_mean": SUMMARY["metrics"]["roc_auc"].get("mean"), "roc_auc_ci95": SUMMARY["metrics"]["roc_auc"].get("ci95"),
+           "refit_weights_sha256": REFIT_RESULT["weights_sha256"] if REFIT_RESULT else None,
+           "refit_is_registered_v3": REFIT_IS_REGISTERED, "temperature": TEMPERATURE if MODE == "signed" else None,
+           "heatmap_source": HEATMAP_SOURCE,
+           "replay_r0f0": None if replay is None else {"best_epoch": replay["best_epoch"],
+                                                       "outer_auroc": replay["metrics"]["outer_val"]["macro_auroc"]},
            "test_access_count": 0, "elapsed_seconds": round(time.time() - T0, 1),
-           "honesty": "development CV estimate and in-sample illustrations; no held-out slide; attention is not localisation"}
-    json.dump(LAB, open(f"{OUT}/m1_lab_manifest.json", "w"), indent=1, sort_keys=True)
+           "honesty": ("development CV estimate (signed) and in-sample illustrations" if MODE == "signed"
+                       else "exploratory CV outside the signed protocol") + "; no held-out slide; attention is not localisation"}
+    json.dump(LAB, open(f"{OUT}/m1_lab_manifest.json", "w"), indent=1, sort_keys=True, default=str)
 
     real_ids = set()
-    for rel in ("tcga_nsclc/labels/tcga_nsclc_luad_lusc_v1.csv", "tcga_nsclc/manifest/selection_v1.csv"):
-        for row in csv.DictReader(open(f"{W}/data/raw/{rel}", encoding="utf-8")):
+    for path in LABEL_CSVS:
+        for row in csv.DictReader(open(path, encoding="utf-8")):
             for value in row.values():
                 if value:
                     real_ids.update(x.lower() for x in privacy.GDC_UUID.findall(value))
@@ -899,12 +1149,13 @@ cells = [
             if found & real_ids:
                 hits.append(os.path.relpath(path, KWORK))
     assert not hits, f"có định danh thật trong output: {hits}"
-    print(json.dumps({k: LAB[k] for k in ("code_sha", "split_sha256", "temperature", "elapsed_seconds")}, indent=1))
-    print(sorted(os.path.relpath(os.path.join(r, f), OUT) for r, _, fs in os.walk(OUT) for f in fs))
+    print(json.dumps({k: LAB[k] for k in ("mode", "dataset", "code_sha", "split_sha256", "units_completed", "elapsed_seconds")}, indent=1))
+    print(sorted(os.path.relpath(os.path.join(r, f), OUT) for r, _, fs in os.walk(OUT) for f in fs
+                 if not f.endswith((".pt", "checkpoint.json")))[:40])
     """),
     markdown("""
     ---
-    ## PHẦN 11 — Tóm tắt
+    ## PHẦN 11 — Tóm tắt (run đã ký)
 
     | Mục | M1 |
     |---|---|
@@ -923,11 +1174,12 @@ cells = [
 
     | Tệp | Nội dung |
     |---|---|
-    | `m1_lab_manifest.json` | code, image, pin, SHA của các output đã đọc, kết quả chạy lại r0f0 (nếu có) |
-    | `cv_metrics.csv`, `cv_per_unit.csv` | bảng metric và 15 lượt |
+    | `m1_lab_manifest.json` | chế độ, dataset, code, image, pin, SHA của output, kết quả chạy lại r0f0 (nếu có) |
+    | `cv_metrics.csv`, `cv_per_unit.csv` | bảng metric và từng lượt |
     | `figures/*.png` | kích thước bag, Hilbert vs raster, ROC-AUC từng lượt, đường học, confusion OOF, chạy lại r0f0 |
-    | `heatmaps/*.png`, `heatmap_slides.csv` | attention map LUAD/LUSC của các slide đã chọn |
-    | `dev_subset_proof.json` | chứng minh P1–P4 của tập phát triển |
+    | `heatmaps/*.png`, `heatmap_slides.csv` | attention map theo lớp của các slide đã chọn |
+    | `dev_subset_proof.json` (`signed`) | chứng minh P1–P4 của tập phát triển |
+    | `explore_split.json`, `explore_runs/` (`explore`) | split 5×3 mới; `report.json`, `oof.json`, checkpoint mỗi lượt, `summary.json` |
 
     ### Mã và hồ sơ tham khảo
 
