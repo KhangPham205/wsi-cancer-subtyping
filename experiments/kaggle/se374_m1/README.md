@@ -9,24 +9,23 @@ Edit `make_notebook.py`, then run `python make_notebook.py`; never edit the note
 ## Run it
 
 `kernel-metadata.json` attaches both datasets, selects GPU T4 x2 and pins the image the Mamba wheels were built for.
-Pushing starts the **pilot** and uses GPU quota:
+The defaults are the **full run** (about 8-10 h, all tissue patches, Phikon-v2 in fp16), so nothing needs editing. Pushing starts it and uses GPU quota:
 
     kaggle kernels push -p experiments/kaggle/se374_m1
 
-After the pilot, work in the Kaggle editor: change section 1, attach the earlier output, then Save & Run All. Do not push again
-for steps 2 and 3: the file still says `PILOT = True`, and a push may drop inputs you attached in the editor.
+For later steps work in the Kaggle editor; a push may drop inputs you attached there.
 
 | Step | Settings in section 1 | Attach (Add Input -> Your Work) |
 |---|---|---|
-| 1. Pilot, 4 slides | `PILOT = True` | nothing |
-| 2. Full run | `PILOT = False` | the pilot's output |
-| 2b. Only if it ran out of time | same | the latest output |
-| 3. Final test, once | `PILOT = False`, `RUN_TEST = True` | only the trained run's output |
+| Full run | none to change | nothing |
+| Only if it ran out of time | same | the latest output |
+| Final test, once | `RUN_TEST = True` | only the trained run's output |
+| Optional 4-slide check | `PILOT = True` | nothing |
 
-**With teammates:** everyone runs step 2 with `NUM_PARTS = 3` and their own `PART` (0, 1 or 2). One person then attaches the
-three outputs and runs with `NUM_PARTS = 1`; training starts because every slide is done. Extraction settings and dataset version must be identical;
-others are skipped with a warning. Teammates import the `.ipynb` into their own account (GPU T4 x2, Internet on, the image pinned in
-`kernel-metadata.json`), need read access to `wsi-wheels-t4`, and share their output with you as a private dataset.
+**Teammates** each do the full run on their own account: open the shared notebook, Copy & Edit, Save & Run All. They need read
+access to both private datasets. The seed is fixed, so everyone should get nearly the same model; agree on one model and run the
+final test once for the whole group. To share the extraction instead, use `NUM_PARTS = 3` with a different `PART` (0, 1, 2) each,
+then one person attaches the three outputs and runs with `NUM_PARTS = 1`.
 
 ## Results (`se374_run/`)
 

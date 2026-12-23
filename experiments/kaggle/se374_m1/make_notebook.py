@@ -30,8 +30,8 @@ Dựa trên `MambaMIL.ipynb`: cùng kiến trúc M1 và cùng công thức huấ
 
 | Muốn làm gì | Sửa ở mục 1 | Attach thêm |
 |---|---|---|
+| **Chạy đầy đủ (mặc định)** | không cần sửa | — |
 | Chạy thử 4 slide | `PILOT = True` | — |
-| Chạy đầy đủ | `PILOT = False` | output lần trước (nếu có) |
 | Chạy tiếp khi hết giờ | giữ nguyên | output của lần chạy trước |
 | Chấm test, **một lần duy nhất** | `RUN_TEST = True` | output của lần đã train xong |
 | Chia việc cho nhóm | `NUM_PARTS = 3`, mỗi người một `PART` | — (người gộp: `NUM_PARTS = 1` + output của mọi phần) |
@@ -40,15 +40,17 @@ Kết quả chỉ dùng cho nghiên cứu, không dùng để chẩn đoán.
 """)
 
 md(r"""
-## 1. Cấu hình — chỉ sửa ô này
+## 1. Cấu hình
+
+**Mặc định là chạy đầy đủ: không cần sửa gì, chỉ cần Save Version → Save & Run All** (ước tính 8–10 giờ, dùng toàn bộ mô).
 """)
 
 code(r'''
-PILOT = True                   # True: chạy thử 4 slide | False: chạy toàn bộ dataset
+PILOT = False                  # False: chạy toàn bộ dataset | True: chỉ chạy thử 4 slide
 RUN_TEST = False               # True: chỉ chấm tập test bằng model đã train (cần attach output đã train)
-MAX_PATCHES_PER_SLIDE = 3000   # số patch ngẫu nhiên tối đa mỗi slide | None: dùng tất cả
+MAX_PATCHES_PER_SLIDE = None   # None: dùng toàn bộ mô | số (vd 3000): lấy ngẫu nhiên tối đa từng ấy patch mỗi slide
 NUM_PARTS, PART = 1, 0         # chia việc: PART chạy từ 0 đến NUM_PARTS-1
-STOP_AFTER_HOURS = 9.5         # không bắt đầu lượt trích feature mới sau mốc này (session Kaggle ~12 giờ)
+STOP_AFTER_HOURS = 10.0        # không bắt đầu lượt trích feature mới sau mốc này (session Kaggle ~12 giờ)
 ''')
 
 md(r"""
@@ -75,12 +77,12 @@ MAX_NO_RESOLUTION = 6                       # dataset hiện có 3 slide thiếu
 EXTRACTION = {
     "trident_commit": "27f724762550092f4812fb788d0d671f979ac481",
     "segmenter": "grandqc", "magnification": 20, "patch_size": 256, "overlap": 0,
-    "encoder": "phikon_v2", "encoder_revision": "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd", "feature_dim": 1024,
+    "encoder": "phikon_v2", "encoder_revision": "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd", "feature_dim": 1024, "precision": "fp16",
     "max_patches_per_slide": MAX_PATCHES_PER_SLIDE, "sampling_seed": 42,
 }
 CLASSES = ["LUAD", "LUSC"]
 MODEL = {"input_dim": 1024, "num_classes": 2, "d_model": 256, "d_state": 16, "d_conv": 4, "expand": 2,
-         "attention_dim": 128, "dropout": 0.25, "max_full_bag": 65536}
+         "attention_dim": 128, "dropout": 0.25, "max_full_bag": 200_000}
 TRAIN = {"seed": 42, "epochs": 100, "lr": 1e-4, "weight_decay": 1e-4, "early_stop_patience": 5,
          "scheduler_patience": 2, "scheduler_factor": 0.5, "min_lr": 1e-6, "clip_norm": 5.0, "max_train_patches": 8192}
 
@@ -104,6 +106,7 @@ def banner(title, **values):
     print("=" * 78); print(title)
     for k, v in values.items(): print(f"  {k:<24}: {v}")
     print("=" * 78, flush=True)
+def step(text): print(f"[{hours():5.2f} h] {text}", flush=True)
 
 EXTRACTION_ID = digest(EXTRACTION)[:16]
 FEATURES = OUT / "features"
@@ -309,20 +312,45 @@ TRIDENT cần Python < 3.13, còn Mamba cần Python 3.13 của Kaggle, nên TRI
 """)
 
 code(r'''
+import re, struct
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def read_mpp(path):
+    """Micron/pixel ghi trong thư mục TIFF đầu tiên của file .svs (Aperio); 0 nếu không có."""
+    with open(path, "rb", buffering=0) as f:
+        head = f.read(16); e = {b"II": "<", b"MM": ">"}[head[:2]]; big = struct.unpack(e + "H", head[2:4])[0] == 43
+        count_t, count_n, off_t, entry_t, off_n = ("Q", 8, "Q", "HHQ", 8) if big else ("H", 2, "I", "HHI", 4)
+        f.seek(struct.unpack(e + off_t, head[8:16] if big else head[4:8])[0])
+        n, size = struct.unpack(e + count_t, f.read(count_n))[0], 20 if big else 12
+        table = f.read(n * size)
+        for i in range(n):
+            row = table[i * size:(i + 1) * size]; tag, _, length = struct.unpack(e + entry_t, row[:size - off_n])
+            if tag == 270:   # ImageDescription
+                f.seek(struct.unpack(e + off_t, row[size - off_n:])[0])
+                m = re.search(r"MPP\s*=\s*([\d.]+)", f.read(length).decode("latin1"))
+                return float(m[1]) if m else 0.0
+    return 0.0
+
 if not RUN_TEST:
     TRIDENT, TENV = TMP / "TRIDENT", TMP / "trident_env"
     TPY = TENV / "bin" / "python"
     def sh(*cmd, **kw):
-        r = subprocess.run(list(map(str, cmd)), capture_output=True, text=True, **kw)
+        r = subprocess.run(list(map(str, cmd)), capture_output=True, text=True, timeout=2400, **kw)
         assert r.returncode == 0, f"Lệnh lỗi: {' '.join(map(str, cmd))[:200]}\n{(r.stdout + r.stderr)[-2500:]}"
         return r.stdout
     INSTALLED = TMP / "trident_installed"
     if not INSTALLED.exists():
+        step("cài TRIDENT (Python 3.12 riêng)...")
         sh(sys.executable, "-m", "pip", "install", "-q", "uv")
         uv = [sys.executable, "-m", "uv"]
         shutil.rmtree(TRIDENT, ignore_errors=True); shutil.rmtree(TENV, ignore_errors=True)
         sh("git", "clone", "-q", "https://github.com/mahmoodlab/TRIDENT", TRIDENT)
         sh("git", "-C", TRIDENT, "checkout", "-q", EXTRACTION["trident_commit"])
+        # Phikon-v2 chạy fp16: nhanh hơn khoảng 3 lần, feature gần như không đổi (cosine > 0.9999 trên 300 patch thật).
+        source = TRIDENT / "trident" / "patch_encoder_models" / "load.py"; text = source.read_text()
+        at = text.index("precision = torch.float32", text.index("class Phikonv2InferenceEncoder"))
+        assert "class " not in text[text.index("class Phikonv2InferenceEncoder") + 6:at], "TRIDENT đã đổi cấu trúc"
+        source.write_text(text[:at] + text[at:].replace("torch.float32", "torch.float16", 1))
         sh(*uv, "venv", "-q", "--python", "3.12", TENV)
         sh(*uv, "pip", "install", "-q", "--python", TPY, "--exclude-newer", "2026-12-20", "torch==2.11.0", "torchvision==0.26.0", TRIDENT)
         INSTALLED.touch()
@@ -330,26 +358,27 @@ if not RUN_TEST:
     PHIKON = TMP / "phikon_v2"; PHIKON.mkdir(exist_ok=True)
     PINS = {"config.json": "31b069a93e6b68741aba703e9b44b01c2e0d00a251023fde2af8e6fd80bc77fc",
             "model.safetensors": "261ae680fa699b3b951597fd57aa19c02ef735805acb104b93af69b36d928569"}
-    import urllib.request
+    step("tải và kiểm tra Phikon-v2...")
     for name, sha in PINS.items():
         target = PHIKON / name
         if not target.exists() or sha_file(target) != sha:
-            urllib.request.urlretrieve(f"https://huggingface.co/owkin/phikon-v2/resolve/{EXTRACTION['encoder_revision']}/{name}", target)
+            sh("curl", "-fsSL", "--retry", 3, "--speed-limit", 10000, "--speed-time", 60, "-o", target,
+               f"https://huggingface.co/owkin/phikon-v2/resolve/{EXTRACTION['encoder_revision']}/{name}")
         assert sha_file(target) == sha, f"SHA-256 của {name} không khớp"
     # Đọc độ phân giải của mọi slide. Thiếu thông tin này thì không xác định được độ phóng đại 20x.
-    probe = r"""
-import json, sys, openslide
-out = {}
-for key, path in json.load(open(sys.argv[1])).items():
-    try:
-        p = openslide.OpenSlide(path).properties
-        out[key] = float(p.get("openslide.mpp-x") or 0)
-    except Exception as e: out[key] = -1.0
-json.dump(out, open(sys.argv[2], "w"))
-"""
-    (TMP / "probe.py").write_text(probe); save_json({k: str(p) for k, p in PATHS.items()}, TMP / "paths.json")
-    sh(TPY, TMP / "probe.py", TMP / "paths.json", TMP / "mpp.json")
-    SLIDES["mpp"] = SLIDES.key.map(json.loads((TMP / "mpp.json").read_text()))
+    # Tải sẵn model tìm vùng mô một lần: nếu để hai GPU cùng tải, một tiến trình sẽ lỗi.
+    step("tải model tìm vùng mô...")
+    sh(TPY, "-c", f"from trident.segmentation_models.load import segmentation_model_factory as f; f('{EXTRACTION['segmenter']}')", cwd=TMP)
+    # Chỉ đọc phần đầu file (vài lần đọc nhỏ, song song): mở cả slide bằng OpenSlide qua ổ mạng của Kaggle rất chậm.
+    step(f"đọc độ phân giải của {len(PATHS)} slide...")
+    mpp = {}
+    with ThreadPoolExecutor(16) as pool:
+        jobs = {pool.submit(read_mpp, p): k for k, p in PATHS.items()}
+        for i, job in enumerate(as_completed(jobs), 1):
+            try: mpp[jobs[job]] = job.result()
+            except Exception: mpp[jobs[job]] = -1.0
+            if i % 40 == 0 or i == len(jobs): step(f"  {i}/{len(jobs)}")
+    SLIDES["mpp"] = SLIDES.key.map(mpp)
     SLIDES["usable"] = SLIDES.mpp > 0
     banner("TRIDENT READY", setup_minutes=round(hours() * 60, 1), usable_slides=int(SLIDES.usable.sum()),
            excluded_no_resolution=int((~SLIDES.usable).sum()))
@@ -417,15 +446,32 @@ def collect(source, key):
     """Kiểm tra file feature rồi mới đưa vào output. Trả về lỗi, hoặc None nếu đạt."""
     try: read_bag(source)
     except Exception as exc: return f"{type(exc).__name__}: {exc}"
-    tmp = FEATURES / f".{key}.tmp"; shutil.copyfile(source, tmp); os.replace(tmp, FEATURES / f"{key}.h5")
+    tmp = FEATURES / f".{key}.tmp"
+    with h5py.File(source, "r") as a, h5py.File(tmp, "w") as b:   # lưu float16: một nửa dung lượng
+        for name, dtype in (("features", np.float16), ("coords", np.int64)):
+            b.create_dataset(name, data=a[name][()].astype(dtype))
+            for k, v in a[name].attrs.items(): b[name].attrs[k] = v
+    os.replace(tmp, FEATURES / f"{key}.h5")
+
+def stage_slides(keys, stage):
+    """Chép slide sang ổ cục bộ: đọc ngẫu nhiên từng patch qua ổ mạng rất chậm. Không đủ chỗ thì đọc trực tiếp."""
+    t, total = time.time(), sum(PATHS[k].stat().st_size for k in keys)
+    if shutil.disk_usage(stage).free < total + 10e9:
+        for k in keys: (stage / f"{k}.svs").symlink_to(PATHS[k])
+        return step("  ổ tạm không đủ chỗ: đọc slide trực tiếp từ dataset")
+    with ThreadPoolExecutor(4) as pool:
+        jobs = {k: pool.submit(shutil.copyfile, PATHS[k], stage / f"{k}.svs") for k in keys}
+    for k, job in jobs.items():
+        if job.exception(): print(f"  không chép được {k}: {type(job.exception()).__name__}"); (stage / f"{k}.svs").unlink(missing_ok=True)
+    step(f"  đã chép {len(keys)} slide, {total / 1e9:.1f} GB, {total / 1e6 / max(time.time() - t, 1e-3):.0f} MB/s")
 
 def extract(keys):
     work = Path(tempfile.mkdtemp(dir=TMP)); stage, job, log = work / "slides", work / "job", work / "log.txt"; stage.mkdir()
-    for k in keys: (stage / f"{k}.svs").symlink_to(PATHS[k])
+    stage_slides(keys, stage)
     coords_dir = job / f"{EXTRACTION['magnification']:g}x_{EXTRACTION['patch_size']}px_{EXTRACTION['overlap']}px_overlap"
     problems = {}
     for task in ("seg", "coords", "feat"):
-        result = trident(task, stage, job, log)
+        result = trident(task, stage, job, log); step(f"  TRIDENT {task}: xong")
         if result != 0: print(f"  TRIDENT {task}: {result}\n" + log.read_text(errors="replace")[-1500:])
         if result == "timeout": break
         if task == "coords":
@@ -506,7 +552,7 @@ BAGS = {}
 def load_split(split, folder):
     rows = SLIDES[(SLIDES.split == split) & SLIDES.key.map(lambda k: (folder / f"{k}.h5").is_file())]
     for k in rows.key:
-        x, rc, total = read_bag(folder / f"{k}.h5"); BAGS[k] = (torch.from_numpy(x), torch.from_numpy(rc), total)
+        x, rc, total = read_bag(folder / f"{k}.h5"); BAGS[k] = (torch.from_numpy(x).half(), torch.from_numpy(rc), total)
     assert set(rows.label) == set(CLASSES), f"{split} thiếu một lớp"
     return rows.reset_index(drop=True)
 
@@ -544,7 +590,7 @@ def predict(model, rows):
     model.eval(); out = []
     with torch.no_grad():
         for k, label in zip(rows.key, rows.label):
-            x, rc, _ = BAGS[k]; logits, _ = model(x.to(DEVICE), rc.to(DEVICE)); y = CLASSES.index(label)
+            x, rc, _ = BAGS[k]; logits, _ = model(x.to(DEVICE).float(), rc.to(DEVICE)); y = CLASSES.index(label)
             out.append((k, y, float(logits.softmax(0)[1]), float(F.cross_entropy(logits[None], torch.tensor([y], device=DEVICE)))))
     return pd.DataFrame(out, columns=["key", "y", "p_LUSC", "loss"])
 
@@ -565,7 +611,7 @@ def train_model():
             if len(x) > c["max_train_patches"]:
                 take = torch.from_numpy(rng.choice(len(x), c["max_train_patches"], replace=False)); x, rc = x[take], rc[take]
             y = int(y_train[i]); opt.zero_grad(set_to_none=True)
-            loss = weights[y] * F.cross_entropy(model(x.to(DEVICE), rc.to(DEVICE))[0][None], torch.tensor([y], device=DEVICE))
+            loss = weights[y] * F.cross_entropy(model(x.to(DEVICE).float(), rc.to(DEVICE))[0][None], torch.tensor([y], device=DEVICE))
             loss.backward(); nn.utils.clip_grad_norm_(model.parameters(), c["clip_norm"], error_if_nonfinite=True); opt.step()
             total += float(loss.detach())
         val = predict(model, VAL_SET); m = metrics(val.y, val.p_LUSC); val_loss = float(val.loss.mean()); sched.step(val_loss)
@@ -642,7 +688,7 @@ if READY:
     fig, axes = plt.subplots(1, len(shown), figsize=(4.4 * len(shown), 4.6), squeeze=False)
     for ax, row in zip(axes[0], shown.itertuples()):
         x, rc, _ = BAGS[row.key]
-        with torch.no_grad(): att = model(x.to(DEVICE), rc.to(DEVICE))[1].cpu().numpy()
+        with torch.no_grad(): att = model(x.to(DEVICE).float(), rc.to(DEVICE))[1].cpu().numpy()
         k = int(row.p_LUSC >= 0.5); rank = att[:, k].argsort().argsort() / max(len(att) - 1, 1)
         ax.scatter(rc[:, 1], rc[:, 0], c=rank, s=5, cmap="inferno"); ax.invert_yaxis(); ax.set_aspect("equal"); ax.set_xticks([]); ax.set_yticks([])
         ax.set_title(f"{row.key} | thật {CLASSES[row.y]}\ndự đoán {CLASSES[k]} (p LUSC = {row.p_LUSC:.2f})", fontsize=10)
