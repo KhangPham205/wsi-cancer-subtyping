@@ -1,0 +1,17 @@
+{
+  "id": "honolulu0630/se374-mambamil-end-to-end",
+  "title": "se374-mambamil-end-to-end",
+  "code_file": "se374_m1.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": ["dinhtri950/dataset-se374", "honolulu0630/wsi-wheels-t4"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "docker_image": "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf",
+  "docker_image_pinning_type": "original"
+}
