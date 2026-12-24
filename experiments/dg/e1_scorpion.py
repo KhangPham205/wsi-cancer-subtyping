@@ -19,7 +19,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from wsi_ai.runtime import paths as wsi_paths
 
@@ -42,7 +41,6 @@ def extract(zip_path: Path, out: Path, batch: int) -> None:
     md5 = hashlib.md5(zip_path.read_bytes()).hexdigest()
     assert md5 == "21e4c586c76a42f3a69b6a5361882a01", "SCORPION checksum mismatch"
     enc = load_encoder(EncoderConfig("phikon_v2", wsi_paths.repo_root() / "data/models/encoders"), "cuda")
-    enc.module.half()                        # the laptop GPU is shared; fp16 differs by < 1e-4 in cosine
     with zipfile.ZipFile(zip_path) as z:
         rows = index_archive(z)              # (member, slide, region, scanner)
         scanners = sorted({r[3] for r in rows}); keys = sorted({(r[1], r[2]) for r in rows})
@@ -52,7 +50,7 @@ def extract(zip_path: Path, out: Path, batch: int) -> None:
 
         def flush() -> None:
             with torch.inference_mode():
-                f = enc.module(torch.stack(buf).cuda().half()).float().cpu().numpy()
+                f = enc.encode_batch(torch.stack(buf)).cpu().numpy()      # full precision; module.half() corrupts the output
             for v, (a, b, c) in zip(f, where): X[a, b, c] = v
             buf.clear(); where.clear()
 
@@ -68,6 +66,14 @@ def extract(zip_path: Path, out: Path, batch: int) -> None:
             if n % 400 == 0: print(f"{n}/{len(rows)} patches, {time.time() - t:.0f} s", flush=True)
         if buf: flush()
     assert np.isfinite(X).all() and (np.abs(X).sum(-1) > 0).all()
+    # Independent check: re-encode random tiles on the CPU and compare with what will be saved.
+    enc.module.cpu(); worst = 1.0
+    with zipfile.ZipFile(zip_path) as z, torch.inference_mode():
+        for n in np.random.default_rng(SEED).choice(len(rows), 24, replace=False):
+            member, slide, region, scanner = rows[n]; im = Image.open(io.BytesIO(z.read(member))).convert("RGB")
+            f = enc.module(enc.preprocess_patch(im.crop((0, 0, TILE, TILE)))[None])[0]
+            worst = min(worst, float(F.cosine_similarity(f, torch.tensor(X[pos[slide, region], 0, scanners.index(scanner)]), dim=0)))
+    print("lowest cosine against the CPU:", worst); assert worst > 0.999, "GPU features do not match the CPU"
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, X=X, slide=np.array([k[0] for k in keys]), scanners=np.array(scanners), encoder=enc.weights_sha256)
     print("features", X.shape, scanners, "slides", len({k[0] for k in keys}))
@@ -120,7 +126,7 @@ class Generator(nn.Module):
     def forward(self, z, c):
         x = self.inp(z.view(len(z), self.chunks, -1)) + self.pos; c = self.cond(c).view(len(c), self.tokens, self.d)
         for b in self.blocks: x = b(x, c)
-        return z + self.head(x.flatten(1)).float()
+        return z + self.head(x.flatten(1))
 
 
 def pairs(scanners): return [(s, t) for s in scanners for t in scanners if s != t]
@@ -140,7 +146,6 @@ def pick(fits, score):
     best = max(fits, key=lambda f: score(f[1])); return best
 
 
-@sdpa_kernel(SDPBackend.MATH)      # the fused kernels gave NaN gradients with bfloat16 on the RTX 3050 Ti
 def fit_generator(sp, Xt, Xv, scanners, seed):
     """Best learning rate and step on the inner validation slides."""
     dev = Xt.device; val = pairs(scanners); best = (-1.0, None, None)
@@ -152,8 +157,8 @@ def fit_generator(sp, Xt, Xv, scanners, seed):
             net.train(); i = torch.randint(len(Xt), (BATCH,), generator=g)
             a = torch.randint(len(sc), (BATCH,), generator=g); b = (a + torch.randint(1, len(sc), (BATCH,), generator=g)) % len(sc)
             s, t = sc[a], sc[b]; hs, ht = Xt[i.to(dev), s.to(dev)], Xt[i.to(dev), t.to(dev)]; zs = sp.z(hs)
-            with torch.autocast("cuda", torch.bfloat16): both = net(torch.cat([zs, zs]), torch.cat([sp.c[t.to(dev)], sp.c[s.to(dev)]]))
-            out, same = both.float().chunk(2)
+            both = net(torch.cat([zs, zs]), torch.cat([sp.c[t.to(dev)], sp.c[s.to(dev)]]))
+            out, same = both.chunk(2)      # full precision: bfloat16 gave NaN gradients on the RTX 3050 Ti
             loss = F.mse_loss(out, sp.z(ht)) + W_ID * F.mse_loss(same, zs) + W_COS * (1 - fid(sp.raw(out), ht)).mean()
             opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0, error_if_nonfinite=True); opt.step()
             if step % EVAL_EVERY == 0:
@@ -168,8 +173,7 @@ def fit_generator(sp, Xt, Xv, scanners, seed):
 
 
 def apply_g(net, sp, h, t):
-    with torch.autocast("cuda", torch.bfloat16): z = net(sp.z(h), sp.c[t].expand(len(h), -1))
-    return sp.raw(z.float())
+    return sp.raw(net(sp.z(h), sp.c[t].expand(len(h), -1)))
 
 
 def fit_all(Xt, Xv, scanners, seed, paired):

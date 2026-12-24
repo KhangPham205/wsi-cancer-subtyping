@@ -48,7 +48,11 @@ c is the scanner descriptor: the mean and standard deviation statistics, project
 
 ## Deviations
 
-1. The first run (code `7a0520d7`) was discarded. The fused attention kernel gave NaN gradients in bfloat16 on the laptop GPU, so the
-   generator stopped learning early in some fits, and the run crashed in fold 0. Fix: the plain attention kernel, and an error on any
-   non-finite gradient. The per-method Fid of five fold-0 fits had been printed and seen before the fix. Nothing else was changed:
-   methods, grids, splits, metrics and decision rule are the same.
+1. Two early runs were discarded. Training in bfloat16 gave intermittent NaN gradients on the laptop GPU (seen with three attention
+   settings and two PyTorch versions; the cause inside the GPU stack was not found), so the generator stopped learning early in some
+   fits and run 1 (code `7a0520d7`) crashed in fold 0. Changing the attention kernel (`69a57f23`) only made it rarer. Fix: full
+   precision, 12 of 12 test runs clean, and an error on any non-finite gradient. The per-method Fid of five fold-0 fits of run 1 had
+   been printed and seen before the fix. Methods, grids, splits, metrics and decision rule are unchanged.
+2. The first feature file was also wrong and was discarded: converting the whole Phikon-v2 model to 16 bit (`module.half()`) corrupted
+   its output (mean cosine 0.93 against the CPU). Features are now extracted in full precision and checked against the CPU before
+   they are saved. All numbers seen before this point came from the wrong features and are not used.
