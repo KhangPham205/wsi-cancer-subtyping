@@ -23,7 +23,8 @@ import torch.nn.functional as F
 from wsi_ai.runtime import paths as wsi_paths
 
 HERE = Path(__file__).resolve().parent
-SEED, FOLDS, TILE = 42, 5, 512
+SEED, FOLDS = 42, 5
+TILES = {224: (144, 656), 512: (0, 512)}      # tile size: left/top offsets inside the 1024 px (800 um) patch
 LAMBDAS = (1.0, 10.0, 100.0, 1e3, 1e4)      # ridge grid, chosen on inner validation
 LRS = (3e-4, 1e-3)                          # generator grid, chosen on inner validation
 MAX_STEPS, EVAL_EVERY, PATIENCE, BATCH = 2000, 100, 5, 128
@@ -32,7 +33,7 @@ METHODS = ("identity", "mean_shift", "adain", "paired_affine", "cond_affine", "G
 
 
 # ---------------------------------------------------------------- features
-def extract(zip_path: Path, out: Path, batch: int) -> None:
+def extract(zip_path: Path, out: Path, batch: int, tile: int) -> None:
     from PIL import Image
 
     from scorpion_index import index_archive
@@ -59,8 +60,8 @@ def extract(zip_path: Path, out: Path, batch: int) -> None:
             im = Image.open(io.BytesIO(z.read(member))).convert("RGB")
             assert im.size == (1024, 1024), im.size
             for j in range(4):
-                x, y = (j % 2) * TILE, (j // 2) * TILE
-                buf.append(enc.preprocess_patch(im.crop((x, y, x + TILE, y + TILE))))
+                x, y = TILES[tile][j % 2], TILES[tile][j // 2]
+                buf.append(enc.preprocess_patch(im.crop((x, y, x + tile, y + tile))))
                 where.append((pos[slide, region], j, scanners.index(scanner)))
                 if len(buf) == batch: flush()
             if n % 400 == 0: print(f"{n}/{len(rows)} patches, {time.time() - t:.0f} s", flush=True)
@@ -71,11 +72,11 @@ def extract(zip_path: Path, out: Path, batch: int) -> None:
     with zipfile.ZipFile(zip_path) as z, torch.inference_mode():
         for n in np.random.default_rng(SEED).choice(len(rows), 24, replace=False):
             member, slide, region, scanner = rows[n]; im = Image.open(io.BytesIO(z.read(member))).convert("RGB")
-            f = enc.module(enc.preprocess_patch(im.crop((0, 0, TILE, TILE)))[None])[0]
+            f = enc.module(enc.preprocess_patch(im.crop((TILES[tile][0], TILES[tile][0], TILES[tile][0] + tile, TILES[tile][0] + tile)))[None])[0]
             worst = min(worst, float(F.cosine_similarity(f, torch.tensor(X[pos[slide, region], 0, scanners.index(scanner)]), dim=0)))
     print("lowest cosine against the CPU:", worst); assert worst > 0.999, "GPU features do not match the CPU"
     out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(out, X=X, slide=np.array([k[0] for k in keys]), scanners=np.array(scanners), encoder=enc.weights_sha256)
+    np.savez(out, X=X, slide=np.array([k[0] for k in keys]), scanners=np.array(scanners), encoder=enc.weights_sha256, tile=tile)
     print("features", X.shape, scanners, "slides", len({k[0] for k in keys}))
 
 
@@ -313,9 +314,9 @@ def main() -> None:
     base = wsi_paths.repo_root() / "data/dg/scorpion"; ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=("extract", "run", "report"))
     ap.add_argument("--zip", type=Path, default=base / "zip/SCORPION_dataset.zip"); ap.add_argument("--features", type=Path, default=base / "phikon_v2.npz")
     ap.add_argument("--raw", type=Path, default=base / "e1_raw.json"); ap.add_argument("--out", type=Path, default=HERE / "e1_results.json")
-    ap.add_argument("--batch", type=int, default=16); ap.add_argument("--folds", type=int, default=FOLDS); ap.add_argument("--held", type=int, nargs="*")
+    ap.add_argument("--tile", type=int, default=224, choices=tuple(TILES)); ap.add_argument("--batch", type=int, default=16); ap.add_argument("--folds", type=int, default=FOLDS); ap.add_argument("--held", type=int, nargs="*")
     a = ap.parse_args()
-    if a.cmd == "extract": extract(a.zip, a.features, a.batch)
+    if a.cmd == "extract": extract(a.zip, a.features, a.batch, a.tile)
     elif a.cmd == "run": run(a.features, a.raw, a.folds, a.held)
     else: report(a.raw, a.out)
 

@@ -56,3 +56,8 @@ c is the scanner descriptor: the mean and standard deviation statistics, project
 2. The first feature file was also wrong and was discarded: converting the whole Phikon-v2 model to 16 bit (`module.half()`) corrupted
    its output (mean cosine 0.93 against the CPU). Features are now extracted in full precision and checked against the CPU before
    they are saved. All numbers seen before this point came from the wrong features and are not used.
+3. Tile scale. The 512 px tiles were chosen on the wrong assumption that SCORPION is at 0.25 um/px. The SCORPION paper states 800 um per
+   1024 px, i.e. 0.78 um/px, so those tiles reached the encoder at about 1.8 um/px, far from the 0.5 um/px of our pipeline. The
+   **primary analysis now uses four 224 px tiles at the native 0.78 um/px** (centres of the four quadrants, no resampling). The change was
+   made and committed while the 512 px run was unfinished and before any of its scores was read; that run was stopped. The 512 px
+   version is repeated afterwards as a sensitivity analysis and reported whatever it shows. The decision rule applies to the primary one.
