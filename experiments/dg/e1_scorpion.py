@@ -19,6 +19,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from wsi_ai.runtime import paths as wsi_paths
 
@@ -139,6 +140,7 @@ def pick(fits, score):
     best = max(fits, key=lambda f: score(f[1])); return best
 
 
+@sdpa_kernel(SDPBackend.MATH)      # the fused kernels gave NaN gradients with bfloat16 on the RTX 3050 Ti
 def fit_generator(sp, Xt, Xv, scanners, seed):
     """Best learning rate and step on the inner validation slides."""
     dev = Xt.device; val = pairs(scanners); best = (-1.0, None, None)
@@ -153,10 +155,11 @@ def fit_generator(sp, Xt, Xv, scanners, seed):
             with torch.autocast("cuda", torch.bfloat16): both = net(torch.cat([zs, zs]), torch.cat([sp.c[t.to(dev)], sp.c[s.to(dev)]]))
             out, same = both.float().chunk(2)
             loss = F.mse_loss(out, sp.z(ht)) + W_ID * F.mse_loss(same, zs) + W_COS * (1 - fid(sp.raw(out), ht)).mean()
-            opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step()
+            opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0, error_if_nonfinite=True); opt.step()
             if step % EVAL_EVERY == 0:
                 net.eval()
                 with torch.no_grad(): v = float(torch.stack([fid(apply_g(net, sp, Xv[:, s], t), Xv[:, t]).mean() for s, t in val]).mean())
+                assert np.isfinite(v), "non-finite validation score"
                 if v > best[0]: best = (v, {k: p.detach().clone() for k, p in net.state_dict().items()}, {"lr": lr, "step": step})
                 if v > local + 1e-5: local, stale = v, 0
                 else: stale += 1

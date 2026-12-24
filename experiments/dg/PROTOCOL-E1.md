@@ -45,3 +45,10 @@ c is the scanner descriptor: the mean and standard deviation statistics, project
 - 95 % interval: bootstrap over the 48 slides (2,000 resamples).
 - **GO** if the interval is above 0. Otherwise **NO-GO**: fall back to Direction B (style swap), as the proposal states.
 - Results per scanner and per direction are always shown, also when they disagree with the average.
+
+## Deviations
+
+1. The first run (code `7a0520d7`) was discarded. The fused attention kernel gave NaN gradients in bfloat16 on the laptop GPU, so the
+   generator stopped learning early in some fits, and the run crashed in fold 0. Fix: the plain attention kernel, and an error on any
+   non-finite gradient. The per-method Fid of five fold-0 fits had been printed and seen before the fix. Nothing else was changed:
+   methods, grids, splits, metrics and decision rule are the same.
