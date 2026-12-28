@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { SlideBrowser } from "./SlideBrowser";
@@ -53,5 +53,51 @@ describe("SlideBrowser", () => {
     );
     expect(screen.getByTestId("slides-dev-cohort-slide_dev")).toHaveTextContent("development set");
     expect(screen.queryByTestId("slides-dev-cohort-slide_2")).not.toBeInTheDocument();
+  });
+
+  const three = [
+    { slide_id: "slide_1", display_name: "Phổi A", file_size_bytes: 10, status: "ready" as const,
+      analysis_state: "ready" as const, result_model_id: "refit_m1" },
+    { slide_id: "slide_2", display_name: "beta", file_size_bytes: 10, status: "ready" as const,
+      analysis_state: "running" as const, result_model_id: null },
+    { slide_id: "slide_3", display_name: "gamma", file_size_bytes: 10, status: "error" as const,
+      analysis_state: null, result_model_id: null },
+  ];
+
+  it("shows each slide's analysis state and links a ready one to its result", () => {
+    render(<SlideBrowser {...baseProps} slides={three} />);
+    expect(screen.getByTestId("slide-state-slide_1")).toHaveTextContent("Result ready");
+    expect(screen.getByRole("link", { name: "View result for Phổi A" })).toHaveAttribute(
+      "href", "/slides/slide_1/results?model=refit_m1");
+    expect(screen.getByTestId("slide-state-slide_2")).toHaveTextContent("Analysing");
+    expect(screen.queryByRole("link", { name: "View result for beta" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an unreadable slide in the list, says why, and does not link it", () => {
+    render(<SlideBrowser {...baseProps} slides={three} />);
+    expect(screen.getByText("The file could not be read")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /gamma/ })).not.toBeInTheDocument();
+  });
+
+  it("replaces a thumbnail that fails to load, and the slide still opens", () => {
+    const { container } = render(<SlideBrowser {...baseProps} slides={three.slice(1, 2)} />);
+    const img = container.querySelector("img")!;
+    expect(img).toHaveAttribute("src", "/api/slides/slide_2/thumbnail.jpg");
+    fireEvent.error(img);
+    expect(screen.getByText("No preview")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /beta/ })).toBeInTheDocument();
+  });
+
+  it("searches by name without needing accents, and can be cleared", () => {
+    render(<SlideBrowser {...baseProps} slides={three} />);
+    const search = screen.getByRole("searchbox", { name: "Search slides by name" });
+    fireEvent.change(search, { target: { value: "PHOI" } });
+    expect(screen.getByText("Phổi A")).toBeInTheDocument();
+    expect(screen.queryByText("beta")).not.toBeInTheDocument();
+    expect(screen.getByTestId("slides-count")).toHaveTextContent("1 of 3 slides");
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByTestId("slides-no-match")).toHaveTextContent("zzz");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("beta")).toBeInTheDocument();
   });
 });

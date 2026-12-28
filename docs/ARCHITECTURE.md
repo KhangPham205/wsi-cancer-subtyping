@@ -111,6 +111,7 @@ The CLIs are curator, operator and evaluation tools. None runs at application st
 | Dependencies | `api/deps.py` | `app.state` accessors the routes depend on (one per service) |
 | Schemas | `schemas/slides.py`, `tissue.py`, `analysis.py` | Pydantic contracts (no filesystem paths in Phase 3 schemas) |
 | Registry | `services/slide_registry.py` | Discovery, opaque `slide_id` (via `wsi_ai.slide_identity`), path safety |
+| ThumbnailService | `services/thumbnail_service.py` | Phase 22: library thumbnails through the reader handle, 16 MB in-memory cache keyed by slide and file version |
 | Manager | `services/slide_manager.py` | LRU OpenSlide pool, per-slide locks, version invalidation; Phase 10 (gap closure 10-33): a second, bounded explainability pool behind `lease_reader` (own OpenSlide handle and own lock under a separate pool lock, opened without the shared `OpenSlideCache`, `max_reader_slides` default 2, a handle leased across a file version change is retired and closed by its last release) |
 | TileService | `services/tile_service.py` | Deep Zoom tiles, ICC→sRGB |
 | TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
@@ -280,7 +281,7 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 | WSIViewer | `features/wsi-viewer/` | Single OSD viewer: tiles, tissue overlay, ROI, patch grid |
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
 | AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
-| SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
+| SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide cards (thumbnail, analysis state, search; refreshed every 5 s while a slide is being analysed), metadata, status |
 | Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Screening), controlled by the URL since Phase 22, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
 | i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
 | Screening | `features/screening/` | Phase 10: `ScreeningTab` composition (non-diagnostic banner, synthetic banner, `ScreeningOutput`, `OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`, collapsed `ModelCard`, `AboutData`, `assistantSlot`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference); `App.tsx` mounts `AssistantSection` (Phase 15; it contains the Phase 14 `AssistantStatusPanel`) through `assistantSlot` |
@@ -1013,8 +1014,9 @@ or removed without a row here.
 | Method | Path | Purpose | Response / errors |
 |--------|------|---------|-------------------|
 | `GET` | `/api/health` | Liveness: OpenSlide version, slide count, installed backend version, data-directory flag; never a path | 200 `{status, openslide_version, slides_count, app_version, data_dir_ok}` |
-| `GET` | `/api/slides` | List the discovered slides (opaque `slide_id`, display name, size; TCGA names are redacted) | 200 list of `{slide_id, display_name, file_size_bytes, status}`; the listing is cached against the top-level data directory's modification time |
+| `GET` | `/api/slides` | List the discovered slides (opaque `slide_id`, display name, size; TCGA names are redacted) | 200 list of `{slide_id, display_name, file_size_bytes, status, cohort_partition, analysis_state, result_model_id}`; `analysis_state` is `not_analysed`, `running`, `ready` (a result exists for the current file) or null when unknown, and the predicted class is never listed; the listing is cached against the top-level data directory's modification time |
 | `GET` | `/api/slides/{slide_id}` | Metadata of one slide (level-0 size, levels, MPP, objective power, vendor, `file_size_bytes`, `dzi_url`) | 200; 404 `slide_not_found`, 422 `slide_unsupported`, 500 `slide_corrupted` |
+| `GET` | `/api/slides/{slide_id}/thumbnail.jpg` | Library thumbnail, 512 px long side, rendered from the slide pyramid; the embedded label, macro and thumbnail images are never read | 200 JPEG with `ETag`, `Cache-Control: no-cache`; 304; 404 `slide_not_found`; 422 `thumbnail_unavailable` (no level of at most 64 megapixels), `slide_unsupported`; 500 `slide_corrupted` |
 | `GET` | `/api/slides/{slide_id}/slide.dzi` | Deep Zoom descriptor for OpenSeadragon | 200 XML with `ETag`, `X-Slide-Version`, `Cache-Control: public, max-age=300, must-revalidate`; 304 on a matching `If-None-Match`; 404 `slide_not_found` |
 | `GET` | `/api/slides/{slide_id}/slide_files/{level}/{tile}.jpeg` | One Deep Zoom tile (`{tile}` is `<column>_<row>`), ICC to sRGB | 200 JPEG with the same cache headers; 304; 404 `invalid_tile_coordinate`, `tile_out_of_bounds`, `slide_not_found` |
 | `POST` | `/api/slides/{slide_id}/tissue-mask` | Generate (or return the cached) tissue mask for the slide; an empty body means the default detection parameters | 200 mask metadata with `mask_id`; 422 `invalid_processing_config`; 404 `slide_not_found` |

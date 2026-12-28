@@ -70,6 +70,7 @@ body {
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
 }
+.app__header + .lang-review-notice { flex: none; border-left: 0; padding: 6px 16px; }
 .app__brand { font-size: var(--fs-md); font-weight: 600; color: var(--text); text-decoration: none; white-space: nowrap; }
 .app__header h1 { font-size: var(--fs-md); margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .app__header h1:focus, .page h1:focus { outline: none; }
@@ -107,49 +108,69 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
   min-height: 0;
 }
 
-/* ---- slide list ---- */
-.slide-browser { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px; }
-.slide-browser__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.slide-browser__head h2 { font-size: var(--fs-md); margin: 0; }
-.slide-browser > p { padding: 0 16px; }
-.icon-btn {
-  background: transparent;
-  border: 1px solid var(--border);
+/* ---- slide library ---- */
+.slide-browser__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 20px; }
+.slide-browser__search {
+  flex: 0 1 320px;
+  min-width: 0;
+  padding: 8px 12px;
+  font-size: var(--fs-base);
   color: var(--text);
-  border-radius: 4px;
-  cursor: pointer;
-  padding: 2px 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
-.icon-btn:disabled { opacity: 0.5; cursor: default; }
-.slide-browser__list { list-style: none; margin: 0; padding: 0; }
-.slide-browser__list li + li { border-top: 1px solid var(--border); }
-.slide-item {
+.slide-browser__search::placeholder { color: var(--muted); opacity: 1; }
+.slide-browser__error { margin-bottom: 20px; }
+.slide-browser__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 20px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.slide-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.slide-card:has(a.slide-item:hover) { border-color: var(--accent); }
+.slide-item { display: flex; flex-direction: column; color: var(--text); text-decoration: none; }
+a.slide-item:hover .slide-item__name { color: var(--accent); }
+a.slide-item:focus-visible { outline-offset: -2px; }
+.slide-item--unavailable { color: var(--muted); }
+.slide-item__thumb {
+  display: grid;
+  place-items: center;
+  height: 180px;
+  padding: 12px;
+  background: var(--glass);
+}
+.slide-item__thumb img { width: 100%; height: 156px; object-fit: contain; }
+/* The glass stays light in both themes, so text on it does too. */
+.slide-item__thumb .muted { color: #525c6e; font-size: var(--fs-sm); }
+.slide-item__name { padding: 12px 16px 0; font-weight: 600; overflow-wrap: anywhere; }
+.slide-item__meta { padding: 0 16px; color: var(--muted); font-size: var(--fs-sm); }
+.slide-card__tag { padding: 10px 16px 0; font-size: var(--fs-sm); }
+.slide-card__foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 16px;
-  padding: 14px 16px;
-  color: var(--text);
-  text-decoration: none;
-}
-a.slide-item:hover { background: var(--bg-elev2); }
-a.slide-item:hover .slide-item__name { color: var(--accent); }
-.slide-item--unavailable { color: var(--muted); }
-.slide-item__name { flex: 1 1 220px; font-weight: 600; overflow-wrap: anywhere; }
-.slide-item__meta { color: var(--muted); font-size: var(--fs-sm); }
-.slide-item__cohort {
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: auto;
+  padding: 10px 16px 14px;
   font-size: var(--fs-sm);
-  padding: 1px 8px;
-  color: var(--text);
-  background: var(--caution-bg);
-  border-radius: 4px;
 }
+.slide-item__cohort { white-space: nowrap; padding: 2px 8px; color: var(--text); background: var(--caution-bg); border-radius: 4px; }
+.slide-state { color: var(--muted); }
+.slide-state--running { color: var(--accent); font-weight: 600; }
+.slide-state--ready { color: var(--ok); font-weight: 600; }
+.slide-card__result { margin-left: auto; padding: 4px 0; color: var(--accent); font-weight: 600; }
 
 /* ---- main viewer ---- */
 .app__main { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; background: var(--glass); }

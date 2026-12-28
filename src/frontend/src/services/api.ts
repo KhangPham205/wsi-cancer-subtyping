@@ -12,6 +12,10 @@ export interface SlideSummary {
   status: "ready" | "missing" | "unsupported" | "error";
   // Phase 20E-01 U5: "development" for slides of the TCGA development cohort; absent otherwise.
   cohort_partition?: "development" | null;
+  // Phase 22: null or absent when the server could not tell. "ready": a result exists for the current slide file.
+  analysis_state?: "not_analysed" | "running" | "ready" | null;
+  // Model whose result to open: the deployed model if it has one, else the newest result.
+  result_model_id?: string | null;
 }
 
 export interface SlideMetadata {
@@ -75,6 +79,11 @@ export async function fetchSlides(): Promise<SlideSummary[]> {
 
 export async function fetchSlideMetadata(slideId: string): Promise<SlideMetadata> {
   return jsonOrThrow(await fetch(`${API_BASE}/slides/${encodeURIComponent(slideId)}`));
+}
+
+/** Library thumbnail, rendered by the server from the slide pyramid (never the embedded label photo). */
+export function buildThumbnailUrl(slideId: string): string {
+  return `${API_BASE}/slides/${encodeURIComponent(slideId)}/thumbnail.jpg`;
 }
 
 /** DZI URL for OpenSeadragon's tileSources. */

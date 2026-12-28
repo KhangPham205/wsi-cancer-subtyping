@@ -9,6 +9,7 @@
  * Every WSI_* directory variable of both backends is pointed under its own temp root, so neither a developer .env
  * value nor the repository's real data/ tree can leak in or be written (R-40). The fixture JSON path is exported as
  * WSI_E2E_FIXTURE_JSON and also written to test-results/e2e-fixture-path.txt as a fallback for workers. */
+import { connect } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,7 +102,22 @@ function startPreview(port: number, proxyTarget: string, procs: ChildProcess[]):
   );
 }
 
+/** Another server on a test port (for example the demo on :8000) would silently answer the tests with real data. */
+async function assertPortsFree(ports: number[]): Promise<void> {
+  for (const port of ports) {
+    for (const host of ["127.0.0.1", "::1"]) {
+      const taken = await new Promise<boolean>((res) => {
+        const socket = connect({ port, host });
+        socket.once("connect", () => (socket.destroy(), res(true)));
+        socket.once("error", () => res(false));
+      });
+      if (taken) throw new Error(`Port ${port} is in use. Stop that server before running the browser tests.`);
+    }
+  }
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
+  await assertPortsFree([8000, 8001, 8002, 8003, 4173, 4174, 4175, 4176]);
   const rootA = mkdtempSync(join(tmpdir(), "wsi-browser-"));
   const rootB = mkdtempSync(join(tmpdir(), "wsi-browser-seeded-"));
   const rootC = mkdtempSync(join(tmpdir(), "wsi-browser-llm-offline-"));

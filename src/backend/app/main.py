@@ -15,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRegistry
+from app.services.thumbnail_service import ThumbnailService
 from app.services.tile_service import TileService
 from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
@@ -66,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.registry = registry
         app.state.tile_service = tile_service
         app.state.manager = manager
+        app.state.thumbnail_service = ThumbnailService(manager)
         app.state.tissue_service = tissue_service
         app.state.patch_service = patch_service
 

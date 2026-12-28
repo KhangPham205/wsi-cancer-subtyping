@@ -43,6 +43,12 @@ class SlideSummary(BaseModel):
     # slide_id is in the development selection manifest. None otherwise (and always None when the
     # manifest is missing). The API never emits the manifest's GDC ids or file names.
     cohort_partition: Literal["development"] | None = None
+    # Phase 22: where the slide stands in the analysis. None when it could not be determined.
+    # "ready" means a result exists for the current slide file; the predicted class is deliberately not
+    # listed here, because it would appear without its scope statement.
+    analysis_state: Literal["not_analysed", "running", "ready"] | None = None
+    # Model whose result to open when "ready": the deployed model if it has one, else the newest result.
+    result_model_id: str | None = None
 
 
 class SlideMetadata(BaseModel):

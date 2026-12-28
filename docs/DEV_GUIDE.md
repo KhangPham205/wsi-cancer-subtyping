@@ -1447,6 +1447,7 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `test_double_refused` | job | Test doubles or fixture evidence in a run that does not allow them | Unset the test-double switches (section 10) |
 | `tile_out_of_bounds` | HTTP 404 | The requested tile lies outside the pyramid | A viewer bug or a stale URL; reload the slide |
 | `tissue_mask_not_found` | HTTP 404 | No tissue mask exists for this slide and settings | Run Processing: detect tissue first |
+| `thumbnail_unavailable` | HTTP 422 | The slide has no reduced-size level, so a thumbnail would need a very large read | None needed: the library shows a placeholder and the slide still opens |
 | `turn_in_progress` | HTTP 409; worker | A turn of this conversation is still running | Wait for it to finish |
 | `unknown_encoder` | HTTP 422 | The encoder id is not registered | Use an id from `/api/encoders` |
 | `unknown_job_kind` | job | The job kind is not registered | A version skew between app and worker; restart the backend |

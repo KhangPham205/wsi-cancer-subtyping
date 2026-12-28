@@ -10,6 +10,7 @@ a duplicate job detected before anything heavy starts.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -97,8 +98,11 @@ from app.schemas.analysis import (
     PredictionRequest,
     ProcessingStatus,
 )
+from app.schemas.slides import SlideSummary
 from app.services.job_service import JobService
 from app.services.slide_registry import SlideRecord, SlideRegistry
+
+logger = logging.getLogger(__name__)
 
 _SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
@@ -291,6 +295,38 @@ class AnalysisService:
         if role is not None:
             label = f"{label} ({role})"
         return {"display_label": label, "variant_id": variant_id, "mixer": mixer, "role": role}
+
+    # ------------------------------------------------------------------ library states (Phase 22)
+    def with_analysis_states(self, summaries: list[SlideSummary]) -> list[SlideSummary]:
+        """``summaries`` with ``analysis_state`` and ``result_model_id``; one bad slide never breaks the list."""
+        if not summaries:
+            return summaries
+        active = {j.slide_id for j in self.jobs.store.active_jobs((JOB_FEATURE_EXTRACTION, JOB_INFERENCE))}
+        models = {m.model_id: m.deployed for m in self.list_models() if m.status == "available"}
+        out = []
+        for summary in summaries:
+            try:
+                update = self._analysis_state(summary.slide_id, active, models)
+            except Exception as exc:  # the type only: a message could carry a file name
+                logger.warning("No analysis state for slide %s (%s).", summary.slide_id, type(exc).__name__)
+                update = {}
+            out.append(summary.model_copy(update=update))
+        return out
+
+    def _analysis_state(self, slide_id: str, active: set[str], models: dict[str, bool]) -> dict[str, Any]:
+        """A result counts only if it is for the current slide file, from an available model, and not a hidden
+        synthetic fixture (the same rules as :meth:`require_fresh_inference`)."""
+        current = str(self.registry.file_version(self.registry.resolve(slide_id).abs_path))
+        with_result = [
+            r["model_id"]
+            for r in list_inference_results(self.processed_dir, slide_id)  # newest first
+            if r.get("slide_version") == current
+            and r.get("model_id") in models
+            and (r.get("model_provenance") != PROVENANCE_SYNTHETIC or self.settings.allow_synthetic_models)
+        ]
+        model_id = next((m for m in with_result if models[m]), with_result[0] if with_result else None)
+        state = "running" if slide_id in active else "ready" if model_id else "not_analysed"
+        return {"analysis_state": state, "result_model_id": model_id}
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:

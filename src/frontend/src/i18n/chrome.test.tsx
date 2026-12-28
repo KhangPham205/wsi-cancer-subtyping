@@ -204,11 +204,10 @@ function inLang(lang: "en" | "vi", node: React.ReactElement) {
 describe("existing chrome: slide browser and metadata", () => {
   it("EN slide browser keeps the literal strings", () => {
     const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Slides$/);
-    const refresh = screen.getByRole("button", { name: "Refresh" });
-    expect(refresh).toHaveAttribute("title", "Refresh slide list");
+    expect(screen.getByRole("region", { name: "Slides" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     const empty = screen.getByTestId("slides-empty");
-    expect(empty.textContent).toBe("No slides found. Place .svs files in data/raw/ and restart the backend.");
+    expect(empty.textContent).toBe("No slides found. Place .svs files in data/raw/, then refresh this list.");
     expect(empty.querySelector("code")?.textContent).toBe("data/raw/");
     unmount();
     inLang("en", <SlideBrowser {...BROWSER_PROPS} loading slides={[]} />);
@@ -217,7 +216,7 @@ describe("existing chrome: slide browser and metadata", () => {
 
   it("slide browser and metadata follow the language", () => {
     const { unmount } = inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
-    expect(screen.getByRole("heading", { level: 2 }).textContent).not.toBe("Slides");
+    expect(screen.queryByRole("region", { name: "Slides" })).toBeNull();
     expect(screen.getByTestId("slides-empty").textContent).not.toContain("No slides found");
     expect(screen.getByTestId("slides-empty").querySelector("code")?.textContent).toBe("data/raw/");
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
@@ -229,10 +228,10 @@ describe("existing chrome: slide browser and metadata", () => {
   it("slide list items format the size in the UI language", () => {
     const slides = [{ slide_id: "s", display_name: "alpha", file_size_bytes: 1536, status: "ready" }] as never;
     const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
-    expect(screen.getByText("1.5 KB · ready")).toBeInTheDocument();
+    expect(screen.getByText("1.5 KB")).toBeInTheDocument();
     unmount();
     inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
-    expect(screen.getByText("1,5 KB · ready")).toBeInTheDocument();
+    expect(screen.getByText("1,5 KB")).toBeInTheDocument();
   });
 
   it("formatBytes keeps the old EN output, including values that would group", () => {

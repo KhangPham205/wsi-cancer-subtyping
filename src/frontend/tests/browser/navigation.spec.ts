@@ -68,3 +68,22 @@ test("the theme choice survives a reload", async ({ page }) => {
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
+
+test("the library shows thumbnails and states, filters by name, and opens a result", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("slides-list")).toBeVisible();
+  const cards = page.locator(".slide-card");
+  const total = await cards.count();
+  expect(total).toBeGreaterThan(1);
+  const image = cards.first().locator("img");
+  await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByTestId("library-page")).not.toContainText("%"); // no prediction without its scope statement
+
+  await page.getByTestId("slides-search").fill("sample");
+  await expect(page.getByTestId("slides-count")).toHaveText(new RegExp(`of ${total} slides`));
+  expect(await cards.count()).toBeLessThan(total);
+  const ready = cards.filter({ has: page.locator(".slide-item__name", { hasText: /^sample(\.tiff?)?$/ }) });
+  await ready.getByRole("link", { name: /^View result for/ }).click();
+  await expect(page).toHaveURL(/\/results\?model=/);
+  await expect(page.getByTestId("right-tab-screening")).toHaveAttribute("aria-selected", "true");
+});

@@ -61,6 +61,11 @@ class TissueMaskNotFoundError(WsiError):
     status_code = 404
 
 
+class ThumbnailUnavailableError(WsiError):
+    code = "thumbnail_unavailable"
+    status_code = 422
+
+
 class InvalidProcessingConfigError(WsiError):
     code = "invalid_processing_config"
     status_code = 422
