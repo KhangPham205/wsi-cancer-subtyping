@@ -24,8 +24,8 @@ slides that the models were trained on**; no number shown live is a performance 
 | 3 | Stepper (top right) | Point at Tissue → Patches → Features → Prediction → Review, all done | The pipeline; each step was run on this laptop. |
 | 4 | AI Analysis | Choose **V4 · ConvNeXt V2-Tiny + Swin-T (deployed)**, press **Re-run prediction** (≈ 6 s) | Deployed model. Held-out ROC-AUC 0.827, 95 % CI 0.653–0.960, on 30 site-disjoint patients, test opened once. |
 | 5 | AI Analysis | Switch to **M1 · Phikon-v2 + Mamba (experimental)**, re-run (≈ 6 s) | New pipeline: pathology foundation model + Mamba context mixer. CV estimate 0.842 only; not selected under ADR-75; no held-out number. "Results on this slide" lists both models side by side, with no "better". |
-| 6 | Screening | Heatmap, top patches, model card | "Model used for this result" names the model. Attention is association, not localisation. |
-| 7 | Screening → Assistant | With **M1** selected, open the cached **Insight**; ask **"What is the difference between LUAD and LUSC?"** live (≈ 27 s) | Answers cite retrieved sources (chips); safety rules and fallbacks are on. |
+| 6 | Results → Summary, Heatmap, Model | Heatmap, top patches, model card | "Model used for this result" names the model. Attention is association, not localisation. |
+| 7 | Results → Assistant | With **M1** selected, open the cached **Insight**; ask **"What is the difference between LUAD and LUSC?"** live (≈ 27 s) | Answers cite retrieved sources (chips); safety rules and fallbacks are on. |
 | 8 | Assistant | **Generate PDF** (≈ 3–6 s) | One report with the result, the answer, the sources and the disclaimers. |
 | 9 | Slide list | Switch to **TCGA slide 00eeaaab** (LUSC), show V4 (LUSC 75 %) then M1 (LUAD 50.9 %) | Honest moment: the experimental M1 gets this training slide wrong, almost at 50/50. This is why it stays experimental. |
 

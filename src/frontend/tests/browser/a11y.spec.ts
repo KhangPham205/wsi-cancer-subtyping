@@ -24,6 +24,7 @@ async function openAssistant(page: Page, slideName: string): Promise<void> {
   await slideItem(page, slideName).click();
   await page.getByTestId("right-tab-screening").click();
   await expect(page.getByTestId("screening-tab")).toBeVisible();
+  await page.getByTestId("results-tab-assistant").click();
   await expect(page.getByTestId("assistant-section")).toBeVisible();
 }
 
@@ -46,10 +47,10 @@ async function ensureInsight(page: Page): Promise<void> {
   await expect(answer).toBeVisible({ timeout: 90_000 });
 }
 
-async function scopedScan(page: Page, extraInclude?: string): Promise<void> {
+async function scopedScan(page: Page, extraInclude?: string, section = "assistant-section"): Promise<void> {
   let builder = new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-    .include('[data-testid="assistant-section"]')
+    .include(`[data-testid="${section}"]`)
     .exclude(".openseadragon-canvas");
   if (extraInclude !== undefined) {
     builder = builder.include(extraInclude);
@@ -83,9 +84,10 @@ test("chat with badges has zero violations", async ({ page }) => {
 
 test("report history has zero violations plus a logged full-page scan", async ({ page }) => {
   await openAssistant(page, "sample");
+  await page.getByTestId("results-tab-report").click();
   await page.getByTestId("report-create").click();
   await expect(page.getByTestId("report-download")).toBeVisible({ timeout: 90_000 });
-  await scopedScan(page);
+  await scopedScan(page, undefined, "report-section");
   const full = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude(".openseadragon-canvas")

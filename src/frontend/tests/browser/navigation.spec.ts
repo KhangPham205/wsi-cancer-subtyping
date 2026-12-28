@@ -48,8 +48,8 @@ test("an unknown slide id shows the not-found page and a way back", async ({ pag
 
 test("nothing overflows sideways at phone width, in the library or on a slide", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const path of ["", "/analysis", "/results"]) {
-    const base = page.url().replace(/\/(analysis|results)$/, "");
+  for (const path of ["", "/analysis", "/results", "/results/heatmap", "/results/assistant", "/results/report", "/results/model"]) {
+    const base = page.url().replace(/\/(analysis|results.*)$/, "");
     await page.goto(base + path);
     await expect(page.getByTestId("slide-heading")).toBeVisible();
     await page.waitForTimeout(1000);
@@ -86,4 +86,22 @@ test("the library shows thumbnails and states, filters by name, and opens a resu
   await ready.getByRole("link", { name: /^View result for/ }).click();
   await expect(page).toHaveURL(/\/results\?model=/);
   await expect(page.getByTestId("right-tab-screening")).toHaveAttribute("aria-selected", "true");
+});
+
+test("each results section restores from its address, keeps the banner, and the summary fits a laptop window", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByTestId("right-tab-screening").click();
+  await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  const column = await page.locator(".app__right").evaluate((el) => [el.scrollHeight, el.clientHeight]);
+  expect(column[0]).toBeLessThanOrEqual(column[1]);
+
+  await page.getByRole("button", { name: "See what the model weighted" }).click();
+  await expect(page).toHaveURL(/\/results\/heatmap$/);
+  await expect(page.getByTestId("results-tab-heatmap")).toBeFocused();
+  for (const section of ["heatmap", "assistant", "report", "model"]) {
+    await page.getByTestId(`results-tab-${section}`).click();
+    await page.reload();
+    await expect(page.getByTestId(`results-panel-${section}`)).toBeVisible();
+    await expect(page.getByTestId("screening-banner")).toContainText("not a diagnosis");
+  }
 });

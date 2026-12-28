@@ -77,7 +77,7 @@ The scripts install packages only. Data, encoder weights, the two Ollama models,
 model are user actions, listed with their checks in [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md) section 14; nothing is
 downloaded automatically. Open **http://127.0.0.1:4173**; the API documentation is at **http://127.0.0.1:8000/docs**.
 Flow: choose a slide, detect tissue or select an ROI, extract patches and features, choose a model and predict, then read
-the Screening tab (heatmap, patches, insight, Q&A, report). If a model is missing the app says so instead of predicting.
+the Results tab (summary, heatmap, assistant, report, model details). If a model is missing the app says so instead of predicting.
 
 ## Documentation
 

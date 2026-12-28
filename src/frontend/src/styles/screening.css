@@ -37,7 +37,7 @@
   font-size: 13px;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
   white-space: normal;
@@ -53,12 +53,10 @@
 
 /* ---- Screening tab surface, banners and the output card (UI-SPEC: typography 11/12/13/16, weights 400/600, spacing 4/8/16) ---- */
 .screening-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 16px;
+  --results-tabs: 38px;
   background: var(--bg-elev);
-  line-height: 1.4;
+  border-left: 1px solid var(--border);
+  line-height: 1.45;
 }
 .screening-panel h2,
 .screening-panel h3,
@@ -69,15 +67,16 @@
 
 .screening-banner {
   position: sticky;
-  top: 32px;
+  top: calc(32px + var(--results-tabs));
   z-index: 4;
-  padding: 8px 16px;
+  margin: 12px 20px 0;
+  padding: 8px 12px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
@@ -88,36 +87,69 @@
   color: var(--text);
   background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
   border: 1px solid var(--error);
-  border-left: 3px solid var(--error);
+  border: 1px solid var(--error);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
 
-.screening-assistant-slot {
-  margin-top: 24px;
-}
 
 .screening-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  background: var(--bg-elev2);
-  border-radius: 4px;
+  gap: 14px;
   overflow-wrap: anywhere;
 }
 .screening-card p,
 .screening-card ul {
   margin: 0;
 }
+/* ---- results sections (Phase 22 step 3) ---- */
+.screening-panel > .tabs > .tabs__list {
+  position: sticky;
+  top: 32px;
+  z-index: 5;
+  height: var(--results-tabs);
+  flex-basis: var(--results-tabs);
+  padding: 0 12px;
+}
+.screening-panel > .tabs > .tabs__list .tabs__tab { height: 100%; padding: 0 12px; font-size: var(--fs-base); }
+.screening-panel > .tabs > .tabs__panel { padding: 16px 20px 24px; }
+.screening-panel > .tabs > .tabs__panel > * + * { margin-top: 16px; }
+.screening-panel > .tabs > .screening-synthetic-banner { margin: 8px 20px 0; }
+.screening-card .screening-model { font-size: var(--fs-base); }
+.result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-actions .processing-btn { margin: 0; padding: 8px 16px; font-size: var(--fs-base); font-weight: 600; }
+.result-details { padding: 10px 0; font-size: var(--fs-base); border-top: 1px solid var(--border); }
+.result-details:last-child { border-bottom: 1px solid var(--border); }
+.result-details summary { cursor: pointer; font-weight: 600; }
+.result-details > :not(summary) { margin-top: 8px; }
+.link-btn {
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.score-split { display: flex; gap: 2px; height: 12px; overflow: hidden; border-radius: 4px; }
+.score-split__part { flex: 0 1 auto; background: var(--muted); }
+.score-split__part--top { background: var(--accent); }
+.score-list { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0; list-style: none; }
+.score-list__item { flex: 1 1 160px; min-width: 0; font-size: var(--fs-base); }
+.score-list__value { display: block; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.score-list__item--top .score-list__value { color: var(--accent); }
+
 .screening-label {
   font-size: 13px;
   color: var(--muted);
 }
 .screening-headline {
-  font-size: 16px;
+  margin: 0;
+  font-size: var(--fs-xl);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -180,10 +212,8 @@
 
 /* Scope text is safety content: full contrast, never muted. */
 .screening-scope {
-  padding-left: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -193,7 +223,7 @@
   gap: 8px;
 }
 .screening-confidence__head {
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .screening-confidence .analysis-probs,
 .screening-confidence .analysis-details {
@@ -203,10 +233,6 @@
   color: var(--text);
 }
 
-/* Value column widened from 48px so 100.0% and VI 100,0% fit. */
-.analysis-probs li {
-  grid-template-columns: 90px 1fr 56px;
-}
 
 /* ---- state rows (D-36): informational boxes reuse .analysis-unavailable; failures are .error role="alert" ---- */
 .screening-state {
@@ -221,7 +247,7 @@
   margin-top: 4px;
 }
 .screening-state--stale {
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
 }
 .screening-next-step {
   font-size: 13px;
@@ -333,7 +359,6 @@
   margin-top: 16px;
   padding-top: 8px;
   padding-left: 8px;
-  border-left: 2px solid var(--border);
 }
 .modelcard__statement p {
   margin: 0;
@@ -562,7 +587,7 @@
 .heatmap-near-uniform {
   padding: 4px 8px;
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   overflow-wrap: anywhere;
 }
 .heatmap-note {
@@ -757,7 +782,6 @@
   text-align: left;
   caption-side: top;
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 .heldout-table th,
@@ -801,7 +825,7 @@
 }
 .heldout-note--caution {
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
 }
 .heldout-caption {
   margin: 8px 0 0;
@@ -825,7 +849,7 @@
   color: var(--text);
   background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
   border: 1px solid var(--error);
-  border-left: 3px solid var(--error);
+  border: 1px solid var(--error);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
@@ -876,7 +900,6 @@
   padding-left: 8px;
   font-size: 13px;
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 /* Provenance: Caption, --mono, long run ids and prefixes wrap (no ellipsis, no clamp). */
@@ -918,7 +941,7 @@
   font-size: 13px;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   overflow-wrap: anywhere;
 }
 /* ---- assistant status panel (Phase 14, D-39 + UI-SPEC): quiet container, no card chrome ---- */
@@ -935,7 +958,7 @@
   white-space: normal;
 }
 .assistant-status__message--caution {
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   padding-left: 8px;
 }
 .assistant-status__loading,
@@ -963,4 +986,10 @@
 .assistant-status details.analysis-details summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Five section tabs fit a phone; a longer language scrolls sideways inside the strip only. */
+@media (max-width: 900px) {
+  .screening-panel > .tabs > .tabs__list { padding: 0 4px; }
+  .screening-panel > .tabs > .tabs__list .tabs__tab { flex: 1 0 auto; padding: 0 6px; font-size: var(--fs-sm); }
 }

@@ -71,6 +71,8 @@ class SlideMetadata(BaseModel):
     vendor: str | None = None
     file_size_bytes: int
     dzi_url: str
+    # Same meaning as SlideSummary.cohort_partition: a result on such a slide is not a test of the model.
+    cohort_partition: Literal["development"] | None = None
 
 
 class ErrorDetail(BaseModel):

@@ -620,8 +620,7 @@ single-flight lock. Preflight maps the cached snapshot to the locked table
 (disabled/unreachable/unsupported/missing/mismatch/index states to their 503
 codes; busy or cold to 202 queued), creates no job on failure, and runs only
 when a job must be submitted (router-terminal answers and valid cached
-artifacts skip it). The Screening tab mounts `AssistantStatusPanel` through
-its `assistantSlot` (5 s polling while mounted and visible).
+artifacts skip it). The Assistant section of the Results tab mounts `AssistantStatusPanel` (5 s polling while mounted and visible).
 
 Live runs (all human-gated; user reply "defer live", 2026-10-22 — run together
 later). Prerequisites: the pinned `qwen2.5:7b-instruct-q4_K_M` pull (about

@@ -21,6 +21,8 @@ export interface ModelCardProps {
   /** The card request failure; an invalid card carries up to three server messages. */
   errorDetail?: Error | null;
   texts: SafetyTextsPayload | null;
+  /** Open at first (the Model section shows it as its content). */
+  defaultOpen?: boolean;
 }
 
 const PREFIX_LENGTH = 12;
@@ -409,6 +411,10 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
           </ul>
         )}
       </Row>
+    </>
+  );
+  const technical = (
+    <>
       <Row label={t("modelcard.row.protocol")} testId="modelcard-row-protocol">
         {protocol.length > 0 ? <ScalarLines entries={protocol} /> : na}
       </Row>
@@ -447,6 +453,10 @@ function CardBody({ card, texts, lang, t }: { card: ModelCardView; texts: Safety
       )}
       {heldOutState.kind === "legacy" && <MetricsTable rows={metricRows(heldOut)} lang={lang} t={t} />}
       <CardStatement card={card} lang={lang} t={t} />
+      <details className="analysis-details" data-testid="modelcard-technical">
+        <summary>{t("analysis.details.technical")}</summary>
+        <dl className="metadata-grid modelcard__grid">{technical}</dl>
+      </details>
       <details className="analysis-details modelcard__label-source" lang="en" data-testid="modelcard-label-source">
         <summary>{t("modelcard.row.label_source")}</summary>
         <p>{nonEmpty(training?.label_source) ? safeText(training.label_source) : na}</p>
@@ -482,13 +492,13 @@ function StateBox({ status, errorDetail, t }: { status: CardStatus; errorDetail:
   );
 }
 
-export function ModelCard({ card, status, errorDetail, texts }: ModelCardProps) {
+export function ModelCard({ card, status, errorDetail, texts, defaultOpen = false }: ModelCardProps) {
   const t = useT();
   const [lang] = useLang();
   const showCard = status === "ok" && card !== null;
   const badge = honesty(card, status, t);
   return (
-    <details className="modelcard analysis-details" data-testid="modelcard">
+    <details className="modelcard analysis-details" data-testid="modelcard" open={defaultOpen}>
       <summary className="modelcard__summary">
         <span className="modelcard__title">{t("modelcard.title")}</span>{" "}
         <span

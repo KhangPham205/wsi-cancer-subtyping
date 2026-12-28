@@ -125,6 +125,26 @@ describe("URL routing", () => {
     expect(hoisted.viewerMounts).toBe(1);
   });
 
+  it("each results section has its own address, and Back returns to the previous section", async () => {
+    installBackend();
+    open("/slides/slide_a/results/report?model=model_other");
+    selected("screening");
+    expect(screen.getByTestId("results-tab-report")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByTestId("results-tab-model"));
+    expect(address).toBe("/slides/slide_a/results/model?model=model_other");
+    fireEvent.click(screen.getByTestId("results-tab-summary"));
+    expect(address).toBe("/slides/slide_a/results?model=model_other");
+    act(() => navigate(-2));
+    expect(screen.getByTestId("results-tab-report")).toHaveAttribute("aria-selected", "true");
+    expect(hoisted.viewerMounts).toBe(1);
+  });
+
+  it("a slide the models were trained on carries its tag beside the name", async () => {
+    installBackend(() => json({ ...META, cohort_partition: "development" }));
+    open("/slides/slide_a/results");
+    expect(await screen.findByTestId("slide-dev-cohort")).toHaveTextContent("seen in training");
+  });
+
   it("a link naming an unavailable model says so instead of silently showing another model", async () => {
     installBackend();
     open("/slides/slide_a/results?model=gone");
@@ -139,7 +159,7 @@ describe("URL routing", () => {
     fireEvent.click(screen.getByRole("link", { name: "Go to all slides" }));
     expect(await screen.findByTestId("library-page")).toBeInTheDocument();
     unmount();
-    for (const path of ["/slides/slide_a/nonsense", "/nowhere"]) {
+    for (const path of ["/slides/slide_a/nonsense", "/slides/slide_a/results/nonsense", "/slides/slide_a/results/summary", "/slides/slide_a/analysis/heatmap", "/nowhere"]) {
       const view = open(path);
       expect(screen.getByTestId("not-found-page")).toBeInTheDocument();
       view.unmount();

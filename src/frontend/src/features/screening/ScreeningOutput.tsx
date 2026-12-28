@@ -3,7 +3,8 @@ import { en, formatNumber, formatPercent, safetyText, useLang, useT } from "../.
 import type { Lang, MessageKey, TranslateFn } from "../../i18n";
 import { ApiError } from "../../services/api";
 import type { ModelCardView, ModelInfo, SafetyTextsPayload, ScreeningResponse } from "../../services/api";
-import { modelLabel } from "../analysis/modelLabels";
+import type { ResultSection } from "../../routes";
+import { modelLabel, modelShortId } from "../analysis/modelLabels";
 import type { AnalysisSelection, ScreeningStateName, ScreeningView } from "./screeningState";
 import { UnverifiedMark } from "./UnverifiedMark";
 
@@ -25,6 +26,8 @@ export interface ScreeningOutputProps {
   screeningError?: Error | null;
   /** The model-card request failure, for the (at most 3) server messages of an invalid card. */
   cardError?: Error | null;
+  /** Opens another results section; without it the summary shows no buttons. */
+  onSection?: (section: ResultSection) => void;
 }
 
 /** States that describe why there is no fresh result; they still show the scope note and class list once a model is known (D-37). */
@@ -172,10 +175,9 @@ function CardStatusLine({ view, cardError, t }: { view: ScreeningView; cardError
 }
 
 /**
- * The model that produced the shown result (20E-01 U6): the readable label with the raw model id
- * kept small next to it, plus the Experimental badge for an experimental model — so an M1 result is
- * never mistaken for the deployed model. Renders nothing when the selection names no model.
- * Text nodes only, neutral wording (never better/worse/best).
+ * The model that produced the shown result (20E-01 U6), short: its variant and role, plus the Experimental badge for an
+ * experimental model, so an M1 result is never mistaken for the deployed model. The full name and the raw id are in Technical
+ * details. Neutral wording only (never better/worse/best).
  */
 function ModelLine({ model, t }: { model: ModelInfo | null; t: TranslateFn }) {
   if (!model) {
@@ -184,13 +186,15 @@ function ModelLine({ model, t }: { model: ModelInfo | null; t: TranslateFn }) {
   return (
     <p className="screening-model" data-testid="screening-model">
       <span className="muted">{t("screening.model.used")}: </span>
-      <span title={model.model_id}>{modelLabel(model)}</span>{" "}
+      <span title={model.model_id}>
+        {modelShortId(model)}
+        {model.deployed === true && ` (${t("screening.model.deployed")})`}
+      </span>{" "}
       {model.experimental === true && (
         <span className="analysis-badge" data-testid="screening-model-experimental">
           {t("analysis.model.experimental_badge")}
         </span>
-      )}{" "}
-      <code className="muted screening-model__id">{model.model_id}</code>
+      )}
     </p>
   );
 }
@@ -231,20 +235,69 @@ function ConfidenceBars({
   );
 }
 
+/**
+ * Every class score on one bar, so a near-even result looks near-even. The bar is decoration: the list below it carries the
+ * names and the numbers. Class order is class_names order, never sorted by value (XAI-04 adjacency).
+ */
+function ConfidenceSplit({ screening, lang, t }: { screening: ScreeningResponse; lang: Lang; t: TranslateFn }) {
+  const { prediction } = screening;
+  const top = (name: string) => name === prediction.predicted_class;
+  return (
+    <>
+      <div className="score-split" aria-hidden="true">
+        {prediction.class_names.map((name) => (
+          <span
+            key={name}
+            className={top(name) ? "score-split__part score-split__part--top" : "score-split__part"}
+            style={{ width: barWidth(prediction.confidence[name]) }}
+          />
+        ))}
+      </div>
+      <ul className="score-list">
+        {prediction.class_names.map((name) => {
+          const display = prediction.class_display_names[name] ?? name;
+          return (
+            <li key={name} data-class={name} className={top(name) ? "score-list__item score-list__item--top" : "score-list__item"}>
+              <span className="score-list__value">{percentOrNull(prediction.confidence[name], lang) ?? t("modelcard.na")}</span>{" "}
+              <span className="score-list__name">{display}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function calibrationTag(screening: ScreeningResponse, lang: Lang, t: TranslateFn): string {
+  if (screening.prediction.confidence_kind !== "calibrated") {
+    return t("screening.tag.uncalibrated");
+  }
+  const temperature = screening.prediction.calibration?.temperature;
+  return typeof temperature === "number" && Number.isFinite(temperature)
+    ? t("screening.tag.calibrated_t", { t: formatNumber(temperature, lang, { significantDigits: 3 }) })
+    : t("screening.tag.calibrated");
+}
+
+function CalibrationTag({ screening, lang, t }: { screening: ScreeningResponse; lang: Lang; t: TranslateFn }) {
+  const modifier = screening.prediction.confidence_kind === "calibrated" ? "calibrated" : "uncalibrated";
+  return (
+    <span className={`analysis-badge screening-badge screening-badge--${modifier}`} data-testid="screening-confidence-tag">
+      {calibrationTag(screening, lang, t)}
+    </span>
+  );
+}
+
 function ConfidenceBlock({
   screening,
-  card,
   texts,
   lang,
   t,
 }: {
   screening: ScreeningResponse;
-  card: ModelCardView | null;
   texts: SafetyTextsPayload | null;
   lang: Lang;
   t: TranslateFn;
 }) {
-  const { prediction } = screening;
   const label = safetyText(texts, "confidence_label");
   if (label === null) {
     // Without the locked label a percentage would read as an unqualified result, so none is shown.
@@ -255,51 +308,20 @@ function ConfidenceBlock({
     );
   }
   const note = safetyText(texts, "confidence_note");
-  const calibrated = prediction.confidence_kind === "calibrated";
-  const temperature = prediction.calibration?.temperature;
-  let tag = t("screening.tag.uncalibrated");
-  let tagModifier = "uncalibrated";
-  if (calibrated) {
-    tagModifier = "calibrated";
-    tag =
-      typeof temperature === "number" && Number.isFinite(temperature)
-        ? t("screening.tag.calibrated_t", { t: formatNumber(temperature, lang, { significantDigits: 3 }) })
-        : t("screening.tag.calibrated");
-  }
-  const qualification = card?.calibration?.qualification;
-  const rawProbabilities = prediction.raw_probabilities;
   return (
     <section className="screening-confidence" data-testid="screening-confidence">
       <p className="screening-confidence__head">
         <strong>{label}</strong>
         {isUnverified(lang, texts, "confidence_label") && <UnverifiedMark />}{" "}
-        <span
-          className={`analysis-badge screening-badge screening-badge--${tagModifier}`}
-          data-testid="screening-confidence-tag"
-        >
-          {tag}
-        </span>
+        {/* An uncalibrated score is a caution, so it stays in view; "calibrated" is a detail (Technical details). */}
+        {screening.prediction.confidence_kind !== "calibrated" && <CalibrationTag screening={screening} lang={lang} t={t} />}
       </p>
-      {calibrated && typeof qualification === "string" && qualification.length > 0 && (
-        <details className="analysis-details screening-calibration-details" data-testid="screening-calibration-note">
-          <summary>{t("screening.calibration_note")}</summary>
-          <p className="screening-caption" lang="en">
-            {qualification}
-          </p>
-        </details>
-      )}
-      <ConfidenceBars screening={screening} values={prediction.confidence} lang={lang} t={t} />
+      <ConfidenceSplit screening={screening} lang={lang} t={t} />
       {note !== null && (
         <p className="screening-caption muted" data-testid="screening-confidence-note">
           {note}
           {isUnverified(lang, texts, "confidence_note") && <UnverifiedMark />}
         </p>
-      )}
-      {calibrated && rawProbabilities && (
-        <details className="analysis-details" data-testid="screening-raw-softmax">
-          <summary>{t("screening.raw_softmax")}</summary>
-          <ConfidenceBars screening={screening} values={rawProbabilities} lang={lang} t={t} />
-        </details>
       )}
     </section>
   );
@@ -314,44 +336,120 @@ interface ReadyCardProps {
   cardError: Error | null | undefined;
   lang: Lang;
   t: TranslateFn;
+  onSection?: (section: ResultSection) => void;
 }
 
-function ReadyCard({ view, screening, card, model, texts, cardError, lang, t }: ReadyCardProps) {
+/** "How reliable is this model?": the held-out result and, for a model trained on real slides, what that does not mean. */
+function Reliability({ screening, view, t, onSection }: Pick<ReadyCardProps, "screening" | "view" | "t" | "onSection">) {
+  const badge = honestyBadge(screening, view, t);
+  const heldOut = screening.model_card.summary?.held_out_test_text;
+  return (
+    <details className="result-details" data-testid="screening-reliability">
+      <summary>{t("results.reliability")}</summary>
+      {badge.modifier === "trained" && <HonestyLine badge={badge} t={t} />}
+      {typeof heldOut === "string" && heldOut.length > 0 && (
+        <p lang="en" data-testid="screening-held-out">
+          {heldOut}
+        </p>
+      )}
+      {onSection && (
+        <button type="button" className="link-btn" onClick={() => onSection("model")}>
+          {t("results.open_model")}
+        </button>
+      )}
+    </details>
+  );
+}
+
+function HonestyLine({ badge, t }: { badge: ReturnType<typeof honestyBadge>; t: TranslateFn }) {
+  return (
+    <p className="screening-honesty">
+      <span className={`analysis-badge screening-badge screening-badge--${badge.modifier}`} data-testid="screening-honesty-badge">
+        {badge.label}
+      </span>{" "}
+      <span>{t(badge.meaningKey)}</span>
+    </p>
+  );
+}
+
+function TechnicalDetails({ screening, card, model, lang, t }: Pick<ReadyCardProps, "screening" | "card" | "model" | "lang" | "t">) {
+  const { prediction } = screening;
+  const calibrated = prediction.confidence_kind === "calibrated";
+  const qualification = card?.calibration?.qualification;
+  const rawProbabilities = prediction.raw_probabilities;
+  const chipNames = prediction.class_names.map((name) => prediction.class_display_names[name] ?? name);
+  return (
+    <details className="result-details" data-testid="screening-technical">
+      <summary>{t("analysis.details.technical")}</summary>
+      {model && (
+        <p data-testid="screening-model-full">
+          {modelLabel(model)} <code>{model.model_id}</code>
+        </p>
+      )}
+      <ClassChips names={chipNames} label={t("screening.class_list")} unverified={prediction.class_display_unverified} />
+      {calibrated && (
+        <p>
+          <CalibrationTag screening={screening} lang={lang} t={t} />
+        </p>
+      )}
+      {calibrated && typeof qualification === "string" && qualification.length > 0 && (
+        <details className="analysis-details" data-testid="screening-calibration-note">
+          <summary>{t("screening.calibration_note")}</summary>
+          <p className="screening-caption" lang="en">
+            {qualification}
+          </p>
+        </details>
+      )}
+      {calibrated && rawProbabilities && (
+        <details className="analysis-details" data-testid="screening-raw-softmax">
+          <summary>{t("screening.raw_softmax")}</summary>
+          <ConfidenceBars screening={screening} values={rawProbabilities} lang={lang} t={t} />
+        </details>
+      )}
+    </details>
+  );
+}
+
+/**
+ * Answer, then its limits, then evidence, then detail. Anything that lowers trust in the answer (experimental, synthetic or
+ * undocumented model, uncalibrated score) stays in view; only routine detail is collapsed.
+ */
+function ReadyCard({ view, screening, card, model, texts, cardError, lang, t, onSection }: ReadyCardProps) {
   const { prediction } = screening;
   const headline = prediction.class_display_names[prediction.predicted_class] ?? prediction.predicted_class;
   const badge = honestyBadge(screening, view, t);
-  const heldOut = screening.model_card.summary?.held_out_test_text;
-  const chipNames = prediction.class_names.map((name) => prediction.class_display_names[name] ?? name);
   return (
     <div className="screening-card" data-testid="screening-output">
-      <p className="screening-label">{t("screening.predicted_subtype")}</p>
-      <p className="screening-headline" data-testid="screening-headline">
-        {headline}
-        {prediction.class_display_unverified && <UnverifiedMark />}
-      </p>
-      <ModelLine model={model} t={t} />
-      <div className="screening-honesty">
-        <span
-          className={`analysis-badge screening-badge screening-badge--${badge.modifier}`}
-          data-testid="screening-honesty-badge"
-        >
-          {badge.label}
-        </span>
-        <p className="screening-caption muted">{t(badge.meaningKey)}</p>
-        {typeof heldOut === "string" && heldOut.length > 0 && (
-          <p className="screening-caption muted" lang="en" data-testid="screening-held-out">
-            {heldOut}
-          </p>
-        )}
+      <div>
+        <p className="screening-label">{t("screening.predicted_subtype")}</p>
+        <h2 className="screening-headline" data-testid="screening-headline">
+          {headline}
+          {prediction.class_display_unverified && <UnverifiedMark />}
+        </h2>
+        <ModelLine model={model} t={t} />
       </div>
+      {badge.modifier !== "trained" && <HonestyLine badge={badge} t={t} />}
       <CardStatusLine view={view} cardError={cardError} t={t} />
-      <ClassChips names={chipNames} label={t("screening.class_list")} unverified={prediction.class_display_unverified} />
+      <ConfidenceBlock screening={screening} texts={texts} lang={lang} t={t} />
       <p className="screening-scope" data-testid="screening-scope">
         {screening.scope_text}
         {isUnverified(lang, texts, scopeKey(screening.scope_source)) && <UnverifiedMark />}
       </p>
-      <ConfidenceBlock screening={screening} card={card} texts={texts} lang={lang} t={t} />
-      <p className="analysis-disclaimer screening-caption muted" lang="en" data-testid="screening-disclaimer">
+      {onSection && (
+        <div className="result-actions">
+          <button type="button" className="processing-btn processing-btn--active" onClick={() => onSection("heatmap")}>
+            {t("results.see_heatmap")}
+          </button>
+          <button type="button" className="processing-btn" onClick={() => onSection("assistant")}>
+            {t("results.ask")}
+          </button>
+        </div>
+      )}
+      <div>
+        <Reliability screening={screening} view={view} t={t} onSection={onSection} />
+        <TechnicalDetails screening={screening} card={card} model={model} lang={lang} t={t} />
+      </div>
+      <p className="screening-caption muted" lang="en" data-testid="screening-disclaimer">
         {screening.disclaimer}
       </p>
     </div>
@@ -402,7 +500,7 @@ function PreInferenceContext({
   );
 }
 
-export function ScreeningOutput({ view, selection, screening, card, texts, screeningError, cardError }: ScreeningOutputProps) {
+export function ScreeningOutput({ view, selection, screening, card, texts, screeningError, cardError, onSection }: ScreeningOutputProps) {
   const t = useT();
   const [lang] = useLang();
   const state = view.state;
@@ -418,6 +516,7 @@ export function ScreeningOutput({ view, selection, screening, card, texts, scree
         cardError={cardError}
         lang={lang}
         t={t}
+        onSection={onSection}
       />
     );
   }

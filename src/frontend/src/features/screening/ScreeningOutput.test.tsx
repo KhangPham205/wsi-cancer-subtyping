@@ -361,11 +361,11 @@ describe("ScreeningOutput content rules", () => {
     }
   });
 
-  it("ready names the model that produced the result with its raw id", () => {
+  it("ready names the model that produced the result, with its raw id in Technical details", () => {
     renderOutput(outputProps("ready"));
     const line = screen.getByTestId("screening-model");
     expect(line).toHaveTextContent("Model used for this result");
-    expect(line).toHaveTextContent("model_v0");
+    expect(screen.getByTestId("screening-technical")).toHaveTextContent("model_v0");
     expect(screen.queryByTestId("screening-model-experimental")).not.toBeInTheDocument();
   });
 
@@ -383,8 +383,9 @@ describe("ScreeningOutput content rules", () => {
     };
     renderOutput(props);
     const line = screen.getByTestId("screening-model");
-    expect(line).toHaveTextContent("M1 · Phikon-v2 + Mamba (experimental)");
-    expect(line).toHaveTextContent("refit_m1");
+    expect(line).toHaveTextContent("M1");
+    expect(line).not.toHaveTextContent("deployed");
+    expect(screen.getByTestId("screening-model-full")).toHaveTextContent("M1 · Phikon-v2 + Mamba (experimental) refit_m1");
     expect(screen.getByTestId("screening-model-experimental")).toHaveTextContent("Experimental");
   });
 
@@ -434,8 +435,8 @@ describe("ScreeningOutput content rules", () => {
     renderOutput(outputProps("ready", { screening }));
     const rows = within(screen.getByTestId("screening-confidence")).getAllByRole("listitem");
     expect(rows.map((row) => row.getAttribute("data-class"))).toEqual(["LUAD", "LUSC"]);
-    expect(rows[0]).not.toHaveClass("analysis-probs__top");
-    expect(rows[1]).toHaveClass("analysis-probs__top");
+    expect(rows[0]).not.toHaveClass("score-list__item--top");
+    expect(rows[1]).toHaveClass("score-list__item--top");
     expect(screen.getByTestId("screening-headline")).toHaveTextContent("Lung squamous cell carcinoma (LUSC)");
   });
 
@@ -465,13 +466,12 @@ describe("ScreeningOutput content rules", () => {
     expect(rows[1]).not.toHaveTextContent("0.0%");
   });
 
-  it("long class names ellipsize only in the bar name, which carries the full name in title", () => {
+  it("long class names are shown in full beside their score", () => {
     const longName = "A very long class display name that would never fit in ninety pixels of bar label";
     const screening = syntheticScreening({ displayNames: { LUAD: longName, LUSC: "Short" } });
     renderOutput(outputProps("ready", { screening }));
     const name = within(screen.getByTestId("screening-confidence")).getAllByText(longName)[0];
-    expect(name).toHaveClass("analysis-probs__name");
-    expect(name).toHaveAttribute("title", longName);
+    expect(name).toHaveClass("score-list__name");
     expect(screen.getByTestId("screening-headline")).toHaveTextContent(longName);
   });
 
@@ -521,5 +521,28 @@ describe("ScreeningOutput content rules", () => {
     const { container } = renderOutput(outputProps("ready", { screening }));
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByTestId("screening-disclaimer")).toHaveTextContent("<img src=x onerror=alert(1)>");
+  });
+
+  it("what lowers trust stays in view; routine detail is collapsed", () => {
+    const inDetails = (id: string) => screen.getByTestId(id).closest("details") !== null;
+    const { unmount } = renderOutput(outputProps("ready")); // synthetic model, uncalibrated score
+    expect(inDetails("screening-honesty-badge")).toBe(false);
+    expect(inDetails("screening-confidence-tag")).toBe(false);
+    unmount();
+
+    const unknown = renderOutput(outputProps("ready", { card: null, cardError: new ApiError("none", "model_card_not_found", 404) }));
+    expect(inDetails("screening-honesty-badge")).toBe(false);
+    expect(inDetails("screening-card-missing")).toBe(false);
+    unknown.unmount();
+
+    renderOutput(outputProps("ready", { screening: { ...calibratedScreening(), honesty_level: "TRAINED-ON-REAL" }, card: v0CardView() }));
+    expect(inDetails("screening-honesty-badge")).toBe(true);
+    expect(inDetails("screening-confidence-tag")).toBe(true);
+    for (const id of ["screening-reliability", "screening-technical"]) {
+      expect(screen.getByTestId(id)).not.toHaveAttribute("open");
+    }
+    for (const id of ["screening-scope", "screening-confidence-note", "screening-disclaimer"]) {
+      expect(inDetails(id), id).toBe(false);
+    }
   });
 });

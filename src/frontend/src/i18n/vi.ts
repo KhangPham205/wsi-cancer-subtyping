@@ -8,7 +8,7 @@ export const vi = {
   // Tabs and language
   "tabs.processing": "Xử lý",
   "tabs.analysis": "Phân tích AI",
-  "tabs.screening": "Sàng lọc",
+  "tabs.screening": "Kết quả",
   "tabs.aria_label": "Các mục của bảng bên phải",
   "lang.label": "Ngôn ngữ",
   "lang.review_notice":
@@ -148,12 +148,12 @@ export const vi = {
   "analysis.select_slide": "Chọn một slide.",
   "analysis.loading": "Đang tải trạng thái phân tích…",
   "analysis.load_failed": "Không tải được trạng thái phân tích.",
-  "analysis.patch.title": "Dữ liệu mảnh (Phần 2)",
+  "analysis.patch.title": "Dữ liệu mảnh",
   "analysis.patch.none": "Chưa có dữ liệu mảnh đã lưu. Hãy chạy Xử lý → “Trích xuất & Lưu” trước.",
-  "analysis.patch.option": "{id} · {count} mảnh · {status}",
+  "analysis.patch.option": "{count} mảnh · {config} · {status}",
   "analysis.patch.ready": "Dữ liệu mảnh đã sẵn sàng: {count} mảnh · {config}",
   "analysis.patch.stale":
-    "Không có dữ liệu mảnh dùng được: các manifest đã lưu bị cũ hoặc rỗng. Hãy chạy lại Phần 2.",
+    "Không có dữ liệu mảnh dùng được: các mảnh đã lưu bị trống hoặc cũ hơn tệp slide. Hãy trích xuất lại ở phần Xử lý.",
   "analysis.patch.config_mpp": "{size} @ {mpp} µm/điểm ảnh",
   "analysis.patch.config_native": "{size} @ mức gốc {level} (hệ số thu nhỏ {downsample})",
   "analysis.features.title": "Đặc trưng",
@@ -170,7 +170,7 @@ export const vi = {
   "analysis.encoder.status.missing": "chưa trích xuất",
   "analysis.encoder.noncommercial": "Giấy phép phi thương mại: {licence}",
   "analysis.prediction.title": "Dự đoán ở cấp slide",
-  "analysis.model.option": "{label} · {task} ({count} lớp)",
+  "analysis.model.option": "{label}",
   "analysis.model.synthetic":
     "Mẫu kiểm thử tổng hợp — không phải bộ phân loại đã huấn luyện; đầu ra không có ý nghĩa.",
   "analysis.model.invalid_count": "{count} checkpoint không hợp lệ",
@@ -243,9 +243,24 @@ export const vi = {
   "analysis.result.pipeline": "Quy trình {version}",
   "analysis.na": "không có",
 
+  // Results sections (Phase 22 step 3)
+  "results.sections": "Các phần của kết quả",
+  "results.section.summary": "Tóm tắt",
+  "results.section.heatmap": "Bản đồ nhiệt",
+  "results.section.assistant": "Trợ lý",
+  "results.section.report": "Báo cáo",
+  "results.section.model": "Mô hình",
+  "results.see_heatmap": "Xem vùng mô hình chú ý",
+  "results.ask": "Đặt câu hỏi",
+  "results.reliability": "Mô hình này đáng tin đến đâu?",
+  "results.open_model": "Toàn bộ chi tiết mô hình",
+  "results.open_summary": "Tới phần tóm tắt",
+  "results.heatmap_none": "Slide này chưa có kết quả nên chưa có bản đồ nhiệt. Phần tóm tắt cho biết bước tiếp theo.",
+
   // Screening tab
   "screening.predicted_subtype": "Phân nhóm do mô hình dự đoán",
   "screening.model.used": "Mô hình đã dùng cho kết quả này",
+  "screening.model.deployed": "đang triển khai",
   "screening.class_list": "Các lớp đầu ra của mô hình",
   "screening.select_slide": "Chọn một slide",
   "screening.loading": "Đang tải kết quả sàng lọc…",
@@ -532,6 +547,7 @@ export const vi = {
   "report.ui.heading": "Báo cáo hỗ trợ sàng lọc bằng AI (PDF)",
   "report.ui.create": "Tạo Báo cáo hỗ trợ sàng lọc bằng AI (PDF)",
   "report.ui.language": "Ngôn ngữ báo cáo",
+  "report.ui.pages": "{count} trang",
   "report.ui.empty_history": "Chưa có báo cáo nào.",
   "report.ui.download": "Tải PDF",
   "report.ui.delete": "Xóa báo cáo",

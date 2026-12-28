@@ -13,7 +13,7 @@ import { Tabs } from "../components/Tabs";
 import { usePageHeading } from "../components/usePageHeading";
 import { WorkflowStepper } from "../features/workflow/WorkflowStepper";
 import { ScreeningTab } from "../features/screening/ScreeningTab";
-import { AssistantSection } from "../features/assistant/AssistantSection";
+import { AssistantProvider, AssistantSection, ReportSection } from "../features/assistant/AssistantSection";
 import { EvidenceDrawer } from "../features/assistant/EvidenceDrawer";
 import { EvidenceDrawerProvider } from "../features/assistant/EvidenceDrawerContext";
 import { safeStops } from "../features/screening/HeatmapControls";
@@ -21,7 +21,7 @@ import type { AnalysisSelection } from "../features/screening/screeningState";
 import { useScreeningTabData } from "../features/screening/useScreeningTabData";
 import { safetyText, useT } from "../i18n";
 import { LIBRARY_PATH, MODEL_PARAM, slidePath } from "../routes";
-import type { WorkspaceView } from "../routes";
+import type { ResultSection, WorkspaceView } from "../routes";
 import { NotFoundPage } from "./NotFoundPage";
 import type { TissueMaskMetadata, PatchGridPreviewResponse, ROISpec } from "../services/api";
 
@@ -43,7 +43,7 @@ function emptySelection(slideId: string): AnalysisSelection {
 }
 
 /** `/slides/:slideId/:view?`: one slide. Mounted with `key={slideId}`, so all state below belongs to that slide. */
-export function SlideWorkspace({ slideId, view }: { slideId: string; view: WorkspaceView }) {
+export function SlideWorkspace({ slideId, view, section }: { slideId: string; view: WorkspaceView; section: ResultSection }) {
   const t = useT();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,6 +54,11 @@ export function SlideWorkspace({ slideId, view }: { slideId: string; view: Works
   // The view and the chosen model live in the URL, so a reload, Back/Forward and a pasted link restore them.
   const goToView = useCallback(
     (next: string) => navigate({ pathname: slidePath(slideId, next as WorkspaceView), search: searchParams.toString() }),
+    [navigate, slideId, searchParams],
+  );
+  const goToSection = useCallback(
+    (next: ResultSection) =>
+      navigate({ pathname: slidePath(slideId, "screening", next), search: searchParams.toString() }),
     [navigate, slideId, searchParams],
   );
   const urlModelId = searchParams.get(MODEL_PARAM);
@@ -178,10 +183,21 @@ export function SlideWorkspace({ slideId, view }: { slideId: string; view: Works
         <h1 ref={headingRef} tabIndex={-1} data-testid="slide-heading">
           {slideName ?? (metaError ? slideId : t("workspace.opening"))}
         </h1>
+        {metadata?.cohort_partition === "development" && (
+          <span className="slide-item__cohort" data-testid="slide-dev-cohort">
+            {t("slides.dev_cohort")}
+          </span>
+        )}
       </AppHeader>
 
       <div className="app__body">
         <EvidenceDrawerProvider>
+        <AssistantProvider
+          inferenceId={selection.result?.inference_id ?? null}
+          slideId={slideId}
+          screening={screeningData.screening}
+          modelAvailable={selection.model?.status === "available"}
+        >
         <main className="app__main">
           <WSIViewer
             slideId={slideId}
@@ -202,12 +218,13 @@ export function SlideWorkspace({ slideId, view }: { slideId: string; view: Works
           <EvidenceDrawer />
         </main>
         <div className="app__right">
-          <WorkflowStepper
+          {/* The steps lead to a result; beside a finished one they only take room from it. */}
+          {!(view === "screening" && screeningView.state === "ready") && <WorkflowStepper
             selection={selection}
             tissueDone={tissueDone}
             reviewState={screeningView.state}
             onGo={goToView}
-          />
+          />}
           {linkedModelMissing && (
             <p className="link-notice" role="status" data-testid="linked-model-missing">
               {t("workspace.model_missing", { model: urlModelId ?? "" })}
@@ -268,20 +285,17 @@ export function SlideWorkspace({ slideId, view }: { slideId: string; view: Works
                     selection={selection}
                     data={screeningData}
                     onShowInViewer={handleShowInViewer}
-                    assistantSlot={
-                      <AssistantSection
-                        inferenceId={selection.result?.inference_id ?? null}
-                        slideId={slideId}
-                        screening={screeningData.screening}
-                        modelAvailable={selection.model?.status === "available"}
-                      />
-                    }
+                    section={section}
+                    onSection={goToSection}
+                    assistantSlot={<AssistantSection />}
+                    reportSlot={<ReportSection visible={view === "screening" && section === "report"} />}
                   />
                 ),
               },
             ]}
           />
         </div>
+        </AssistantProvider>
         </EvidenceDrawerProvider>
       </div>
 

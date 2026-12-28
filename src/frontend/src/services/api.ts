@@ -32,6 +32,8 @@ export interface SlideMetadata {
   vendor: string | null;
   file_size_bytes: number;
   dzi_url: string;
+  /** "development": the models were trained on this slide. */
+  cohort_partition?: "development" | null;
 }
 
 export interface HealthResponse {

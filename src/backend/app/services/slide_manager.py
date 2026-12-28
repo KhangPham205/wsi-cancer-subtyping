@@ -302,6 +302,7 @@ class SlideManager:
             vendor=props.get(_VENDOR),
             file_size_bytes=rec.file_size_bytes,
             dzi_url=f"/api/slides/{entry.slide_id}/slide.dzi",
+            cohort_partition=self.registry.cohort_partition(entry.slide_id),
         )
 
 

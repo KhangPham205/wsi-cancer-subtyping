@@ -127,3 +127,9 @@ def test_a_failing_lookup_leaves_the_slide_listed(client, wsi_path, monkeypatch)
 
     monkeypatch.setattr(client.app.state.analysis_service, "_analysis_state", boom)
     assert _states(client) == {"sample": (None, None)}
+
+
+def test_metadata_carries_the_training_tag(client, slide_id, monkeypatch) -> None:
+    assert client.get(f"/api/slides/{slide_id}").json()["cohort_partition"] is None
+    monkeypatch.setattr("app.services.slide_registry._dev_cohort_slide_ids", lambda _dir: frozenset({slide_id}))
+    assert client.get(f"/api/slides/{slide_id}").json()["cohort_partition"] == "development"

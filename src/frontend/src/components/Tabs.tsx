@@ -18,6 +18,8 @@ export interface TabsProps {
   /** Controlled selection (the workspace, where the URL decides): give both. Without them the tabs keep their own selection. */
   activeId?: string;
   onSelect?: (id: string) => void;
+  /** Shown between the tab list and the open panel, whichever tab is open. */
+  notice?: ReactNode;
 }
 
 /**
@@ -25,7 +27,7 @@ export interface TabsProps {
  * ArrowLeft/ArrowRight/Home/End with focus following selection. Every panel stays mounted and the inactive ones carry the
  * `hidden` attribute, so a child's polling and local state survive tab switches.
  */
-export function Tabs({ tabs, defaultId, variant = "main", ariaLabel, testIdPrefix = "right", activeId: controlledId, onSelect }: TabsProps) {
+export function Tabs({ tabs, defaultId, variant = "main", ariaLabel, testIdPrefix = "right", activeId: controlledId, onSelect, notice }: TabsProps) {
   const baseId = useId();
   const ids = tabs.map((tab) => tab.id);
   const fallbackId = ids.includes(defaultId) ? defaultId : (ids[0] ?? defaultId);
@@ -102,6 +104,7 @@ export function Tabs({ tabs, defaultId, variant = "main", ariaLabel, testIdPrefi
           );
         })}
       </div>
+      {notice}
       {tabs.map((tab) => (
         <div
           key={tab.id}

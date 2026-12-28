@@ -26,6 +26,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from app.errors import SlideNotFoundError
 from app.schemas.slides import SlideStatus, SlideSummary
@@ -177,14 +178,17 @@ class SlideRegistry:
 
     def _summary(self, rec: SlideRecord) -> SlideSummary:
         status = SlideStatus.READY if rec.abs_path.exists() else SlideStatus.MISSING
-        cohort = "development" if rec.slide_id in _dev_cohort_slide_ids(self.data_dir) else None
         return SlideSummary(
             slide_id=rec.slide_id,
             display_name=rec.display_name,
             file_size_bytes=rec.file_size_bytes,
             status=status,
-            cohort_partition=cohort,
+            cohort_partition=self.cohort_partition(rec.slide_id),
         )
+
+    def cohort_partition(self, slide_id: str) -> Literal["development"] | None:
+        """``development`` for a slide the models were trained on (20E-01 U5), else None."""
+        return "development" if slide_id in _dev_cohort_slide_ids(self.data_dir) else None
 
 
 class _SkipFile(Exception):

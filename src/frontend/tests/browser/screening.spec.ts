@@ -217,6 +217,7 @@ test("synthetic ready row: banner, class list, scope text, confidence label, car
   await expect(output).toContainText("Model-predicted subtype");
   await expect(tab.getByTestId("screening-headline")).not.toBeEmpty();
   const classList = tab.getByTestId("screening-class-list");
+  await tab.getByTestId("screening-technical").locator("summary").first().click();
   await expect(classList).toBeVisible();
   expect(await classList.locator("li").count()).toBeGreaterThanOrEqual(2);
   await expect(tab.getByTestId("screening-scope")).toContainText(/lung|NSCLC|LUAD|LUSC/i);
@@ -226,11 +227,10 @@ test("synthetic ready row: banner, class list, scope text, confidence label, car
   await expect(tab.getByTestId("screening-held-out")).toContainText("Held-out test: not yet evaluated");
   await expect(tab.getByTestId("screening-disclaimer")).toContainText("Not a clinical diagnosis");
 
-  // The model card details exists, collapsed, and opens to the honesty content.
+  // The Model section shows the card, open, with its honesty content.
+  await page.getByTestId("results-tab-model").click();
   const card = tab.getByTestId("modelcard");
   await expect(card).toBeVisible();
-  await expect(card).not.toHaveAttribute("open", "");
-  await card.locator("summary.modelcard__summary").click();
   await expect(tab.getByTestId("modelcard-honesty-badge")).toBeVisible();
   await expect(tab.getByTestId("modelcard-honesty-meaning")).toBeVisible();
 
@@ -242,6 +242,7 @@ test("heatmap toggle/opacity alpha at peak centre via getImageData", async ({ pa
   const sample = slideOf("sample");
   await openSeeded(page, "sample");
   await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("results-tab-heatmap").click();
 
   const summary = await attentionSummary(page, sample.inference_id as string);
   const peak = summary.top_k[0];
@@ -273,6 +274,7 @@ async function openSampleWithMap(page: Page) {
   const sample = slideOf("sample");
   await openSeeded(page, "sample");
   await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("results-tab-heatmap").click();
   const summary = await attentionSummary(page, sample.inference_id as string);
   const map = await calibrate(page);
   const peak = summary.top_k[0];
@@ -394,6 +396,7 @@ test("heatmap caption visible in viewer HUD after switching to Processing", asyn
 
 test("overview heatmap caption", async ({ page }) => {
   await openSeeded(page, "sample");
+  await page.getByTestId("results-tab-heatmap").click();
   const caption = page.getByTestId("overview-heatmap-caption");
   await expect(caption).toBeVisible({ timeout: 20_000 });
   await expect(caption).toContainText("association, not localisation");
@@ -408,6 +411,7 @@ test("About data shows the acknowledgement and citation", async ({ page }) => {
   expect(about.acknowledgement.length).toBeGreaterThan(0);
   expect(about.gdc_citation.length).toBeGreaterThan(0);
 
+  await page.getByTestId("results-tab-model").click();
   const section = page.getByTestId("about-data");
   await section.locator("summary").click();
   const ack = page.getByTestId("about-data-acknowledgement");
@@ -424,12 +428,12 @@ test("EN↔VI changes chrome, html lang and persists", async ({ page }) => {
   await openSeeded(page, "sample");
   await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByTestId("right-tab-screening")).toHaveText("Screening");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Results");
   await expect(page.getByTestId("unverified-marker")).toHaveCount(0);
 
   await page.getByTestId("lang-toggle-vi").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
-  await expect(page.getByTestId("right-tab-screening")).toHaveText("Sàng lọc");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Kết quả");
   await expect(page.getByTestId("right-tab-analysis")).toHaveText("Phân tích AI");
   await expect(page.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("lang-review-notice")).toBeVisible();
@@ -439,12 +443,12 @@ test("EN↔VI changes chrome, html lang and persists", async ({ page }) => {
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
-  await expect(page.getByTestId("right-tab-screening")).toHaveText("Sàng lọc");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Kết quả");
   await expect(page.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
 
   await page.getByTestId("lang-toggle-en").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByTestId("right-tab-screening")).toHaveText("Screening");
+  await expect(page.getByTestId("right-tab-screening")).toHaveText("Results");
 });
 
 interface ConfidenceCase {
@@ -512,7 +516,7 @@ test("stale, no-inference, card missing/invalid and heatmap-unavailable rows", a
   await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
   await expect(tab.getByTestId("screening-card-missing")).toContainText("No model card registered — performance unknown");
   await expect(tab.getByTestId("screening-honesty-badge")).toContainText("UNKNOWN");
-  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  await page.getByTestId("results-tab-model").click();
   await expect(tab.getByTestId("modelcard-missing")).toBeVisible();
 
   const badcard = slideOf("badcard");
@@ -520,12 +524,13 @@ test("stale, no-inference, card missing/invalid and heatmap-unavailable rows", a
   await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
   await expect(tab.getByTestId("screening-card-invalid")).toContainText("Model card could not be validated — performance unknown.");
   await expect(tab.getByTestId("screening-honesty-badge")).toContainText("UNKNOWN");
-  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  await page.getByTestId("results-tab-model").click();
   await expect(tab.getByTestId("modelcard-invalid")).toBeVisible();
 
   // noattn.tif: a result without attention.h5, so the output is shown and the heatmap is explicitly unavailable.
   await openSeeded(page, "noattn");
   await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("results-tab-heatmap").click();
   await expect(tab.getByTestId("heatmap-unavailable")).toContainText("Heatmap unavailable (");
   await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
   await expect(page.getByTestId("heatmap-caption")).toHaveCount(0);
@@ -633,6 +638,8 @@ test("loading/load_error, no_model, inference_running, screening_error and texts
   await expect(tab.getByTestId("heatmap-toggle")).toHaveCount(0);
   await expect(tab.getByTestId("screening-banner")).toBeVisible();
   await expect(tab.getByTestId("screening-banner")).not.toBeEmpty();
+  await page.getByTestId("results-tab-model").click();
+  await expect(tab.getByTestId("screening-banner")).toBeVisible();
   await expect(tab.getByTestId("about-data")).toBeVisible();
   // The unavailable row itself carries no percent (scoped to the row: the
   // assistant slot below may legitimately show percents from an insight
@@ -671,7 +678,7 @@ test("evaluated block on a synthetic card shows the synthetic box, never numbers
   const tab = page.getByTestId("screening-tab");
   await expect(tab.getByTestId("screening-output")).toBeVisible({ timeout: 20_000 });
 
-  await tab.getByTestId("modelcard").locator("summary.modelcard__summary").click();
+  await page.getByTestId("results-tab-model").click();
   const card = tab.getByTestId("modelcard");
   const synthetic = tab.getByTestId("modelcard-held-out-synthetic");
   await expect(synthetic).toBeVisible();

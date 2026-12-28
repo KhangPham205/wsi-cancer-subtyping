@@ -286,8 +286,12 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, mode
                   data-testid="analysis-extraction-select"
                 >
                   {extractions.map((e) => (
-                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"}>
-                      {t("analysis.patch.option", { id: e.extraction_id, count: e.patch_count, status: e.status })}
+                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"} title={e.extraction_id}>
+                      {t("analysis.patch.option", {
+                        count: e.patch_count,
+                        config: describePatchConfig(e, t),
+                        status: e.status,
+                      })}
                     </option>
                   ))}
                 </select>
@@ -340,12 +344,19 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, mode
                       <p className="processing-stat">
                         {t("analysis.features.ready", { count: cache.patch_count, dim: cache.embedding_dim })}
                       </p>
-                      <p className="processing-stat muted">
-                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
-                      </p>
                     </div>
                   ) : null,
                 )}
+                <details className="analysis-details">
+                  <summary>{t("analysis.details.technical")}</summary>
+                  {requiredCaches.map((cache) =>
+                    cache ? (
+                      <p key={cache.feature_id}>
+                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
+                      </p>
+                    ) : null,
+                  )}
+                </details>
               </div>
             ) : (
               selectedExtraction && (
@@ -898,6 +909,8 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
           display={result.class_probabilities_display}
         />
       )}
+      <details className="analysis-details" data-testid="analysis-result-technical">
+      <summary>{t("analysis.details.technical")}</summary>
       <dl className="metadata-grid analysis-meta">
         <dt>{t("analysis.result.task")}</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
@@ -928,6 +941,7 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
       <p className="muted analysis-pipeline" data-testid="analysis-pipeline-version">
         {t("analysis.result.pipeline", { version: result.pipeline_version })}
       </p>
+      </details>
       {model?.scope_statement && (
         <p className="muted analysis-scope" data-testid="analysis-scope-statement">
           {model.scope_statement}

@@ -2,14 +2,15 @@ import { Route, Routes, useParams } from "react-router-dom";
 import { LibraryPage } from "./pages/LibraryPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SlideWorkspace } from "./pages/SlideWorkspace";
-import { LIBRARY_PATH, WORKSPACE_ROUTE, viewFromSegment } from "./routes";
+import { LIBRARY_PATH, WORKSPACE_ROUTE, parseView } from "./routes";
 
 function WorkspaceRoute() {
-  const { slideId, view: segment } = useParams();
-  const view = viewFromSegment(segment);
-  if (!slideId || view === null) return <NotFoundPage kind="page" />;
+  const params = useParams();
+  const { slideId } = params;
+  const target = parseView(params.view, params.section);
+  if (!slideId || target === null) return <NotFoundPage kind="page" />;
   // Keyed by slide: every piece of per-slide state is discarded when the slide changes, so nothing can leak across slides.
-  return <SlideWorkspace key={slideId} slideId={slideId} view={view} />;
+  return <SlideWorkspace key={slideId} slideId={slideId} view={target.view} section={target.section} />;
 }
 
 /** The routes. The router itself is provided by main.tsx (or by a test). */

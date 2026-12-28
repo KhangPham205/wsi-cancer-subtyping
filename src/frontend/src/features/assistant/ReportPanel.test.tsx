@@ -397,4 +397,25 @@ describe("ReportPanel", () => {
     const select = (await screen.findByTestId("report-language")) as HTMLSelectElement;
     expect(select.value).toBe("vi");
   });
+
+  it("reads the questions again when its section is reopened, keeping what the user unticked", async () => {
+    const first = "qa_00000000000000a1";
+    const second = "qa_00000000000000a2";
+    let turns = [turnRow(1, first)];
+    stubReport({ conversation: () => json(conversationWith(turns)), history: () => json([]) });
+    const panel = (visible: boolean) => (
+      <I18nProvider>
+        <ReportPanel {...props()} visible={visible} />
+      </I18nProvider>
+    );
+    const { rerender } = render(panel(true));
+    fireEvent.click(await screen.findByTestId(`report-qa-${first}`));
+    expect(screen.getByTestId(`report-qa-${first}`)).not.toBeChecked();
+
+    turns = [turnRow(1, first), turnRow(2, second)]; // asked in the Assistant section meanwhile
+    rerender(panel(false));
+    rerender(panel(true));
+    expect(await screen.findByTestId(`report-qa-${second}`)).toBeChecked();
+    expect(screen.getByTestId(`report-qa-${first}`)).not.toBeChecked();
+  });
 });
