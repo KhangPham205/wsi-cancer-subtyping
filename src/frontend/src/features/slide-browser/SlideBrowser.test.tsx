@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render as rtlRender, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { SlideBrowser } from "./SlideBrowser";
+
+const render = (node: ReactElement) => rtlRender(<MemoryRouter>{node}</MemoryRouter>);
 
 const baseProps = {
   loading: false,
   error: null as string | null,
-  selectedId: null as string | null,
-  onSelect: vi.fn(),
   onRefresh: vi.fn(),
 };
 
@@ -26,19 +28,16 @@ describe("SlideBrowser", () => {
     expect(screen.getByTestId("slides-error")).toHaveTextContent("boom");
   });
 
-  it("renders slides and reports selection on click", () => {
-    const onSelect = vi.fn();
+  it("renders each readable slide as a link to its page", () => {
     render(
       <SlideBrowser
         {...baseProps}
-        onSelect={onSelect}
         slides={[
           { slide_id: "slide_1", display_name: "alpha", file_size_bytes: 10, status: "ready" },
         ]}
       />,
     );
-    fireEvent.click(screen.getByText("alpha"));
-    expect(onSelect).toHaveBeenCalledWith("slide_1");
+    expect(screen.getByRole("link", { name: /alpha/ })).toHaveAttribute("href", "/slides/slide_1");
   });
 
   it("tags development-cohort slides and tags nothing else", () => {

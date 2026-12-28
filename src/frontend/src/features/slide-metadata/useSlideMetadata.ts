@@ -5,14 +5,18 @@ export interface UseSlideMetadataResult {
   metadata: SlideMetadata | null;
   loading: boolean;
   error: string | null;
+  /** The server has no slide with this id (404), as opposed to a failed or refused request. */
+  notFound: boolean;
 }
 
 export function useSlideMetadata(slideId: string | null): UseSlideMetadataResult {
   const [metadata, setMetadata] = useState<SlideMetadata | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
+    setNotFound(false);
     if (!slideId) {
       setMetadata(null);
       setError(null);
@@ -28,8 +32,9 @@ export function useSlideMetadata(slideId: string | null): UseSlideMetadataResult
         if (!cancelled) setMetadata(m);
       })
       .catch((e: unknown) => {
-        if (!cancelled)
-          setError(e instanceof ApiError ? e.message : "Failed to load slide metadata.");
+        if (cancelled) return;
+        setError(e instanceof ApiError ? e.message : "Failed to load slide metadata.");
+        setNotFound(e instanceof ApiError && e.status === 404 && e.code === "slide_not_found");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -39,5 +44,5 @@ export function useSlideMetadata(slideId: string | null): UseSlideMetadataResult
     };
   }, [slideId]);
 
-  return { metadata, loading, error };
+  return { metadata, loading, error, notFound };
 }

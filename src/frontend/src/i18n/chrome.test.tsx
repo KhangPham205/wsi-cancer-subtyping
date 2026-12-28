@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
 import { StatusBar } from "../components/StatusBar";
+import { MemoryRouter } from "react-router-dom";
 import { App } from "../App";
 import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
 import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
@@ -116,7 +117,9 @@ function renderApp(lang: "en" | "vi") {
   window.localStorage.setItem(LANG_STORAGE_KEY, lang);
   return render(
     <I18nProvider>
-      <App />
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>
     </I18nProvider>,
   );
 }
@@ -134,40 +137,41 @@ afterEach(() => {
   document.documentElement.lang = "";
 });
 
-const SLIDES = [SLIDE] as never;
 const META = SLIDE_META as unknown as SlideMetadata;
 
 describe("existing chrome: header and status bar", () => {
-  it("EN header and status bar keep the literal strings", () => {
+  it("EN library header and heading", () => {
     installBackend();
     renderApp("en");
     const header = document.querySelector("header.app__header") as HTMLElement;
-    expect(within(header).getByRole("heading", { level: 1 })).toHaveTextContent(/^WSI Viewer$/);
-    expect(header.querySelector(".app__subtitle")?.textContent).toBe(
-      "Lung WSI · LUAD/LUSC subtyping with an evidence-cited assistant (research demo)",
-    );
-    expect(screen.getByTestId("status-bar")).toHaveTextContent("No slide selected");
+    expect(within(header).getByText("Lung slide review")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Choose a slide$/);
+    expect(document.title).toBe("Lung slide review");
   });
 
   it("StatusBar renders the EN literals for the slide and the zoom", () => {
     render(
       <I18nProvider>
-        <StatusBar selectedId="slide_a" slides={SLIDES} viewerError={null} zoom={1.5} />
+        <StatusBar slideName="sample.tif" viewerError={null} zoom={1.5} />
       </I18nProvider>,
     );
     expect(screen.getByTestId("status-bar").textContent).toBe("Slide: sample.tifZoom: 1.50×");
   });
 
-  it("VI toggle changes existing chrome (header and status bar)", () => {
+  it("VI toggle changes the library chrome", () => {
     installBackend();
     renderApp("en");
     fireEvent.click(screen.getByTestId("lang-toggle-vi"));
     const header = document.querySelector("header.app__header") as HTMLElement;
-    expect(within(header).getByRole("heading", { level: 1 }).textContent).not.toBe("WSI Viewer");
-    expect(header.querySelector(".app__subtitle")?.textContent).not.toBe(
-      "Lung WSI · LUAD/LUSC subtyping with an evidence-cited assistant (research demo)",
-    );
-    expect(screen.getByTestId("status-bar")).not.toHaveTextContent("No slide selected");
+    expect(within(header).queryByText("Lung slide review")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Chọn một slide");
+  });
+
+  it("StatusBar says when no slide is open, in both languages", () => {
+    const { unmount } = inLang("en", <StatusBar slideName={null} viewerError={null} zoom={null} />);
+    expect(screen.getByTestId("status-bar")).toHaveTextContent("No slide selected");
+    unmount();
+    inLang("vi", <StatusBar slideName={null} viewerError={null} zoom={null} />);
     expect(screen.getByTestId("status-bar")).toHaveTextContent("Chưa chọn slide");
   });
 
@@ -175,7 +179,7 @@ describe("existing chrome: header and status bar", () => {
     window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
     render(
       <I18nProvider>
-        <StatusBar selectedId="slide_a" slides={SLIDES} viewerError={null} zoom={1.5} />
+        <StatusBar slideName="sample.tif" viewerError={null} zoom={1.5} />
       </I18nProvider>,
     );
     const text = screen.getByTestId("status-bar").textContent ?? "";
@@ -186,11 +190,15 @@ describe("existing chrome: header and status bar", () => {
   });
 });
 
-const BROWSER_PROPS = { loading: false, error: null, selectedId: null, onSelect: vi.fn(), onRefresh: vi.fn() };
+const BROWSER_PROPS = { loading: false, error: null, onRefresh: vi.fn() };
 
 function inLang(lang: "en" | "vi", node: React.ReactElement) {
   window.localStorage.setItem(LANG_STORAGE_KEY, lang);
-  return render(<I18nProvider>{node}</I18nProvider>);
+  return render(
+    <I18nProvider>
+      <MemoryRouter>{node}</MemoryRouter>
+    </I18nProvider>,
+  );
 }
 
 describe("existing chrome: slide browser and metadata", () => {
@@ -279,7 +287,7 @@ describe("existing chrome: slide browser and metadata", () => {
   });
 
   it("the page title is neutral and the static lang stays en", () => {
-    expect(indexHtml).toContain("<title>WSI Viewer — Cancer Subtyping</title>");
+    expect(indexHtml).toContain("<title>Lung slide review</title>");
     expect(indexHtml).not.toMatch(/Phase \d/);
     expect(indexHtml).toContain('<html lang="en">');
   });

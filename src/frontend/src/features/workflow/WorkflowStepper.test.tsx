@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { WorkflowStepper } from "./WorkflowStepper";
-import type { WorkflowTabId } from "./WorkflowStepper";
+import type { WorkspaceView } from "../../routes";
 import type { AnalysisSelection, ScreeningStateName } from "../screening/screeningState";
 
 function selection(overrides: Partial<AnalysisSelection> = {}): AnalysisSelection {
@@ -90,8 +90,8 @@ describe("WorkflowStepper", () => {
         onGo={onGo}
       />,
     );
-    const calls: WorkflowTabId[] = [];
-    onGo.mockImplementation((tab: WorkflowTabId) => calls.push(tab));
+    const calls: WorkspaceView[] = [];
+    onGo.mockImplementation((tab: WorkspaceView) => calls.push(tab));
     fireEvent.click(within(screen.getByTestId("workflow-step-tissue")).getByRole("button"));
     fireEvent.click(within(screen.getByTestId("workflow-step-features")).getByRole("button"));
     fireEvent.click(within(screen.getByTestId("workflow-step-review")).getByRole("button"));

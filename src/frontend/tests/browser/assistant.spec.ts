@@ -213,6 +213,9 @@ test("pipeline-stale fault injection disables actions and keeps history", async 
   // dense) is the switch target: dense's 31k-patch manifest keeps its
   // screening on the no-inference row past this window, while the reset is
   // per-inference — any fresh-inference slide proves it.
+  await page.getByTestId("back-to-library").click();
   await slideItem(page, "noattn").click();
+  await page.getByTestId("right-tab-screening").click();
+  await expect(page.getByTestId("assistant-section")).toBeVisible();
   await expect(page.getByTestId("assistant-disabled-reason")).toHaveCount(0, { timeout: 30_000 });
 });

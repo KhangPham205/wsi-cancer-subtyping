@@ -273,13 +273,15 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| App | `App.tsx` | Layout, Phase 2/3 state, refresh wiring |
+| App and routes | `App.tsx`, `routes.ts` | Phase 22: `/` library, `/slides/:slideId` viewer and processing, `/slides/:slideId/analysis`, `/slides/:slideId/results`; `?model=` holds the chosen model. One route pattern serves every view, so a view change never remounts the viewer |
+| Pages | `pages/{LibraryPage,SlideWorkspace,NotFoundPage}.tsx` | Slide list; the per-slide workspace (mounted with `key={slideId}`, holds the Phase 2/3/10 shared state); unknown slide or address |
+| Header and theme | `components/{AppHeader,ThemeToggle}.tsx`, `theme.ts`, `styles/fonts.css` | Light by default, dark on request (`wsi.theme`); colours are tokens in `styles/global.css`; Be Vietnam Pro (SIL OFL 1.1) is bundled, no CDN |
 | API client | `services/api.ts` | Typed fetch wrappers for Phases 1–3 |
 | WSIViewer | `features/wsi-viewer/` | Single OSD viewer: tiles, tissue overlay, ROI, patch grid |
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
 | AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide list, metadata, status |
-| Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Screening), persisted and allowlisted active tab, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
+| Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Screening), controlled by the URL since Phase 22, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
 | i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
 | Screening | `features/screening/` | Phase 10: `ScreeningTab` composition (non-diagnostic banner, synthetic banner, `ScreeningOutput`, `OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`, collapsed `ModelCard`, `AboutData`, `assistantSlot`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference); `App.tsx` mounts `AssistantSection` (Phase 15; it contains the Phase 14 `AssistantStatusPanel`) through `assistantSlot` |
 | Assistant status | `features/assistant/`, `services/assistantApi.ts` | Phase 14: `types.ts` (1:1 `assistant-status/1` mirror, the Phase 15 seam), pure `statusModel.ts`, `AssistantStatusPanel` (5 s visible-only polling, verbatim backend text, caution bar, busy line, admin `<details>`), `getAssistantStatus` over the shared `jsonOrThrow`/`ApiError` |

@@ -1,13 +1,13 @@
+import { Link } from "react-router-dom";
 import { formatNumber, useLang, useT } from "../../i18n";
 import type { Lang } from "../../i18n";
+import { slidePath } from "../../routes";
 import { SlideSummary } from "../../services/api";
 
 interface SlideBrowserProps {
   slides: SlideSummary[];
   loading: boolean;
   error: string | null;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
   onRefresh: () => void;
 }
 
@@ -17,8 +17,6 @@ export function SlideBrowser({
   slides,
   loading,
   error,
-  selectedId,
-  onSelect,
   onRefresh,
 }: SlideBrowserProps) {
   const t = useT();
@@ -26,7 +24,7 @@ export function SlideBrowser({
   // The empty-state sentence carries the data folder as a {path} token that is rendered as <code> (never as HTML).
   const [emptyBefore, emptyAfter = ""] = t("slides.empty").split(PATH_TOKEN);
   return (
-    <aside className="slide-browser" data-testid="slide-browser">
+    <section className="slide-browser" data-testid="slide-browser">
       <header className="slide-browser__head">
         <h2>{t("slides.title")}</h2>
         <button
@@ -51,29 +49,37 @@ export function SlideBrowser({
         <ul className="slide-browser__list" data-testid="slides-list">
           {slides.map((s) => (
             <li key={s.slide_id}>
-              <button
-                className={
-                  "slide-item" + (s.slide_id === selectedId ? " slide-item--selected" : "")
-                }
-                onClick={() => onSelect(s.slide_id)}
-                disabled={s.status !== "ready"}
-                aria-current={s.slide_id === selectedId ? "true" : undefined}
-              >
-                <span className="slide-item__name">{s.display_name}</span>
-                <span className="slide-item__meta">
-                  {formatBytes(s.file_size_bytes, lang)} · {s.status}
-                </span>
-                {s.cohort_partition === "development" && (
-                  <span className="slide-item__cohort" data-testid={`slides-dev-cohort-${s.slide_id}`}>
-                    {t("slides.dev_cohort")}
-                  </span>
-                )}
-              </button>
+              {s.status === "ready" ? (
+                <Link className="slide-item" to={slidePath(s.slide_id)}>
+                  <SlideRow slide={s} lang={lang} />
+                </Link>
+              ) : (
+                <div className="slide-item slide-item--unavailable">
+                  <SlideRow slide={s} lang={lang} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
-    </aside>
+    </section>
+  );
+}
+
+function SlideRow({ slide, lang }: { slide: SlideSummary; lang: Lang }) {
+  const t = useT();
+  return (
+    <>
+      <span className="slide-item__name">{slide.display_name}</span>
+      {slide.cohort_partition === "development" && (
+        <span className="slide-item__cohort" data-testid={`slides-dev-cohort-${slide.slide_id}`}>
+          {t("slides.dev_cohort")}
+        </span>
+      )}
+      <span className="slide-item__meta">
+        {formatBytes(slide.file_size_bytes, lang)} · {slide.status}
+      </span>
+    </>
   );
 }
 

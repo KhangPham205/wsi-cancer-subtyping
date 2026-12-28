@@ -1,6 +1,6 @@
 # Phase 22 (draft): from demo tool to web app
 
-Status: **DRAFT for review, nothing implemented.** Base: `phase21-demo-ready` at `889beb37`. Written 2026-12-28.
+Status: **approved 2026-12-28; step 1 done, steps 2-5 open.** Base: `phase21-demo-ready` at `889beb37`. Written 2026-12-28.
 
 ## Goal
 
@@ -33,8 +33,9 @@ changing section does not reload tiles.
 
 ## UI/UX direction
 
-Basis: screenshots of the running app and the installed `frontend-design` skill. The `impeccable` skill could not be
-read (no network on 2026-12-28), so nothing here is attributed to it.
+Basis: screenshots of the running app and the installed `frontend-design` skill. The `impeccable` skill was
+read afterwards (text only, not installed); it adds: no label above a heading, no coloured bar on one side of a rounded
+box, drawn icons instead of symbol characters.
 
 - **Slide first.** Light, cool-neutral interface that matches the slide's own white background, so stained tissue is the
   strongest colour on screen. Dark theme as a switch.
@@ -62,7 +63,7 @@ Each step is its own commit and leaves the app working.
 
 - Add `react-router-dom` (the only new dependency).
 - Split `App.tsx` (281 lines, holds all shared state) into a library page and a slide workspace.
-- Move slide, model and results section into the URL.
+- Move slide, model and view into the URL (the five results sections join it in step 3).
 - Unknown slide or section shows a clear "not found" page with a link home.
 
 Done when: reload, Back/Forward and a pasted link all restore the same slide, model and section.

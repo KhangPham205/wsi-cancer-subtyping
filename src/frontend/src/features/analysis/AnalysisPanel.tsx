@@ -30,6 +30,9 @@ interface AnalysisPanelProps {
    * fetching or polling again. Called only when the reported content changes, never on an identical poll.
    */
   onSelectionChange?: (selection: AnalysisSelection) => void;
+  /** The model the user chose, when the parent holds that choice (the URL); give both props. null means "the default model". */
+  modelId?: string | null;
+  onModelChange?: (modelId: string) => void;
 }
 
 const POLL_MS = 1000;
@@ -73,7 +76,7 @@ export const PHASE20D05_UI_STRINGS = {
  * patch counts), and model-generated predictions. When a prerequisite is
  * missing it shows an explicit unavailable state — never an example result.
  */
-export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: AnalysisPanelProps) {
+export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, modelId: chosenModelId, onModelChange }: AnalysisPanelProps) {
   const t = useT();
   // The load-error fallback is chosen when the error happens; a ref keeps a language change from refetching the status.
   const tRef = useRef(t);
@@ -82,7 +85,12 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [extractionId, setExtractionId] = useState<string | null>(null);
-  const [modelId, setModelId] = useState<string | null>(null);
+  const [ownModelId, setOwnModelId] = useState<string | null>(null);
+  const modelId = chosenModelId !== undefined ? chosenModelId : ownModelId;
+  const chooseModel = (id: string) => {
+    setOwnModelId(id);
+    onModelChange?.(id);
+  };
   const [trackedJobIds, setTrackedJobIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [tick, setTick] = useState(0);
@@ -95,7 +103,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   useEffect(() => {
     setStatus(null);
     setExtractionId(null);
-    setModelId(null);
+    setOwnModelId(null);
     setTrackedJobIds([]);
     setActionError(null);
     setLoadError(null);
@@ -274,6 +282,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                   className="analysis-select"
                   value={selectedExtraction?.extraction_id ?? ""}
                   onChange={(e) => setExtractionId(e.target.value)}
+                  aria-label={t("analysis.patch.title")}
                   data-testid="analysis-extraction-select"
                 >
                   {extractions.map((e) => (
@@ -367,7 +376,8 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 <select
                   className="analysis-select"
                   value={selectedModel?.model_id ?? ""}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onChange={(e) => chooseModel(e.target.value)}
+                  aria-label={t("analysis.prediction.title")}
                   data-testid="analysis-model-select"
                 >
                   {availableModels.map((m) => (
@@ -422,7 +432,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                     r.model_id !== selectedModel?.model_id,
                 )}
                 models={statusForSlide?.models ?? []}
-                onSelect={setModelId}
+                onSelect={chooseModel}
               />
             )}
           </section>

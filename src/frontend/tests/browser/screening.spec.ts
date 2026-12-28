@@ -685,7 +685,7 @@ test("evaluated block on a synthetic card shows the synthetic box, never numbers
 
 test("right column resizes", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("slides-list")).toBeVisible();
+  await slideItem(page, "sample").click();
   const column = page.locator(".app__right");
   const before = await column.evaluate((el) => el.getBoundingClientRect().width);
   expect(before).toBeGreaterThanOrEqual(380);
@@ -695,7 +695,7 @@ test("right column resizes", async ({ page }) => {
     (el as HTMLElement).style.width = "520px";
   });
   const after = await column.evaluate((el) => el.getBoundingClientRect().width);
-  expect(after).toBeGreaterThan(before);
+  expect(after).not.toBeCloseTo(before, 0);
   expect(after).toBeCloseTo(520, 0);
 
   // The 50vw cap holds: an inline width above half the viewport is clamped, not honoured.
@@ -711,7 +711,7 @@ test("native resize grip is reachable by mouse (observation for the UAT, not ass
   // UI-SPEC open item: whether the native bottom-right grip of a flush-right `resize: horizontal` column can be dragged. Recorded
   // as an annotation for the 10-03 UAT and never asserted, so a browser difference cannot fail the suite.
   await page.goto("/");
-  await expect(page.getByTestId("slides-list")).toBeVisible();
+  await slideItem(page, "sample").click();
   const column = page.locator(".app__right");
   const box = await column.boundingBox();
   if (!box) {

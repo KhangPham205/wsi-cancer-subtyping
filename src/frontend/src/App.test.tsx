@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { App } from "./App";
 import { I18nProvider, LANG_STORAGE_KEY, resetSafetyTextsCache, safetyText } from "./i18n";
 import type { AnalysisSelection } from "./features/screening/screeningState";
@@ -117,14 +118,16 @@ function renderApp() {
   window.localStorage.setItem(LANG_STORAGE_KEY, "en");
   return render(
     <I18nProvider>
-      <App />
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>
     </I18nProvider>,
   );
 }
 
 async function openScreeningWithSlide() {
   fireEvent.click(await screen.findByText("sample.tif"));
-  fireEvent.click(screen.getByTestId("right-tab-screening"));
+  fireEvent.click(await screen.findByTestId("right-tab-screening"));
   await screen.findByTestId("screening-headline");
 }
 
@@ -144,9 +147,10 @@ afterEach(() => {
 });
 
 describe("App Screening wiring", () => {
-  it("adds the Screening tab as the third right-column tab", () => {
+  it("adds the Screening tab as the third right-column tab", async () => {
     installBackend();
     renderApp();
+    fireEvent.click(await screen.findByText("sample.tif"));
     const tabs = screen.getAllByRole("tab").map((tab) => tab.getAttribute("data-testid"));
     expect(tabs).toEqual(["right-tab-processing", "right-tab-analysis", "right-tab-screening"]);
     expect(screen.getByTestId("right-panel-screening")).toBeInTheDocument();
