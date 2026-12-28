@@ -525,6 +525,15 @@ export async function startPrediction(
   return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/predict`, request));
 }
 
+/** The whole analysis in one request: tissue and patches on the server, then one background job. */
+export async function startAnalysis(slideId: string, modelId: string): Promise<InferenceStatusResponse> {
+  return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/analyze`, { model_id: modelId }));
+}
+
+export async function cancelJob(jobId: string): Promise<JobInfo> {
+  return jsonOrThrow(await postJson(`${API_BASE}/jobs/${encodeURIComponent(jobId)}/cancel`, {}));
+}
+
 export async function fetchInference(inferenceId: string): Promise<InferenceStatusResponse> {
   return jsonOrThrow(await fetch(`${API_BASE}/inference/${encodeURIComponent(inferenceId)}`));
 }

@@ -6,8 +6,8 @@ import type { MessageKey } from "./en";
  */
 export const vi = {
   // Tabs and language
-  "tabs.processing": "Xử lý",
-  "tabs.analysis": "Phân tích AI",
+  "tabs.processing": "Phân tích",
+  "tabs.analysis": "Nâng cao",
   "tabs.screening": "Kết quả",
   "tabs.aria_label": "Các mục của bảng bên phải",
   "lang.label": "Ngôn ngữ",
@@ -144,16 +144,35 @@ export const vi = {
   "processing.preview.native_fallback": "Phương án dự phòng ở mức gốc (không có MPP mục tiêu)",
 
   // AI Analysis tab
-  "analysis.title": "Phân tích AI",
+  "analyze.title.idle": "Phân tích slide này",
+  "analyze.title.running": "Đang phân tích slide này",
+  "analyze.title.ready": "Slide này đã có kết quả",
+  "analyze.title.cancelled": "Đã hủy phân tích",
+  "analyze.title.failed": "Phân tích chưa hoàn tất",
+  "analyze.intro": "Ứng dụng tìm vùng mô, đọc từng mảnh nhỏ rồi dự đoán phân nhóm.",
+  "analyze.ready": "Mô hình đã chọn đã phân tích slide này.",
+  "analyze.leave": "Bạn có thể rời trang này. Việc phân tích vẫn tiếp tục.",
+  "analyze.model": "Mô hình",
+  "analyze.start": "Phân tích slide",
+  "analyze.retry": "Thử lại",
+  "analyze.cancel": "Hủy",
+  "analyze.cancelling": "Đang hủy…",
+  "analyze.view_result": "Xem kết quả",
+  "analyze.request_failed": "Yêu cầu không thành công. Hãy kiểm tra máy chủ rồi thử lại.",
+  "analyze.step.tissue": "Tìm mô và chia mảnh",
+  "analyze.step.patches": "Đọc các mảnh",
+  "analyze.step.predict": "Dự đoán phân nhóm",
+  "analyze.stage.queued": "đang chờ tới lượt",
+  "analyze.stage.waiting_gpu": "đang chờ GPU",
+  "analysis.title": "Đặc trưng và dự đoán",
   "analysis.select_slide": "Chọn một slide.",
   "analysis.loading": "Đang tải trạng thái phân tích…",
   "analysis.load_failed": "Không tải được trạng thái phân tích.",
   "analysis.patch.title": "Dữ liệu mảnh",
-  "analysis.patch.none": "Chưa có dữ liệu mảnh đã lưu. Hãy chạy Xử lý → “Trích xuất & Lưu” trước.",
+  "analysis.patch.none": "Chưa có dữ liệu mảnh đã lưu. Hãy bấm “Trích xuất & Lưu” ở phía trên trước.",
   "analysis.patch.option": "{count} mảnh · {config} · {status}",
   "analysis.patch.ready": "Dữ liệu mảnh đã sẵn sàng: {count} mảnh · {config}",
-  "analysis.patch.stale":
-    "Không có dữ liệu mảnh dùng được: các mảnh đã lưu bị trống hoặc cũ hơn tệp slide. Hãy trích xuất lại ở phần Xử lý.",
+  "analysis.patch.stale": "Không có dữ liệu mảnh dùng được: các mảnh đã lưu bị trống hoặc cũ hơn tệp slide. Hãy trích xuất lại ở phía trên.",
   "analysis.patch.config_mpp": "{size} @ {mpp} µm/điểm ảnh",
   "analysis.patch.config_native": "{size} @ mức gốc {level} (hệ số thu nhỏ {downsample})",
   "analysis.features.title": "Đặc trưng",
@@ -210,6 +229,7 @@ export const vi = {
   "analysis.job.error.empty_bag": "Không có mảnh dùng được cho dự đoán này. Hãy chạy lại bước xử lý.",
   "analysis.job.error.slide_unreadable": "Không đọc được tệp slide. Tải lại danh sách slide rồi thử lại.",
   "analysis.job.error.file_unavailable": "Thiếu tệp cần thiết trên máy chủ. Hãy chạy lại các bước trước.",
+  "analysis.job.error.cancelled": "Lượt phân tích đã bị hủy.",
   "analysis.job.error.interrupted": "Bước này đã bị gián đoạn. Hãy thử lại.",
   "analysis.job.error.worker_crashed":
     "Tiến trình worker đã dừng ngoài dự kiến. Hãy thử lại; nếu vẫn lỗi, kiểm tra nhật ký worker.",
@@ -266,13 +286,13 @@ export const vi = {
   "screening.loading": "Đang tải kết quả sàng lọc…",
   "screening.load_error":
     "Không tải được trạng thái phân tích ({code}). Hãy tải lại trang hoặc kiểm tra xem backend có đang chạy không.",
-  "screening.no_patch_data":
-    "Slide này chưa có dữ liệu mảnh đã lưu. Hãy tạo mảnh ở tab Xử lý, rồi chạy dự đoán ở tab Phân tích AI.",
-  "screening.no_inference": "Chưa có dự đoán. Hãy chạy một dự đoán ở tab Phân tích AI.",
-  "screening.extract_first": "Hãy trích xuất đặc trưng trước, ở tab Phân tích AI.",
-  "screening.stale": "Kết quả đã cũ — hãy chạy lại xử lý và dự đoán",
-  "screening.inference_queued": "Dự đoán đang chờ · {step}",
-  "screening.inference_running": "Dự đoán đang chạy · {step}",
+  "screening.no_patch_data": "Slide này chưa được phân tích.",
+  "screening.no_inference": "Mô hình này chưa có dự đoán cho slide này.",
+  "screening.go_analyze": "Tới phần Phân tích",
+  "screening.see_progress": "Xem tiến độ",
+  "screening.stale": "Kết quả đã cũ: tệp slide đã thay đổi sau khi phân tích. Hãy phân tích lại.",
+  "screening.inference_queued": "Lượt phân tích đang chờ tới lượt.",
+  "screening.inference_running": "Đang phân tích.",
   "screening.no_model": "Chưa có mô hình — cần huấn luyện hoặc checkpoint.",
   "screening.card_missing": "Chưa đăng ký thẻ mô hình — chưa rõ hiệu năng",
   "screening.card_invalid": "Không xác thực được thẻ mô hình — chưa rõ hiệu năng.",
@@ -459,14 +479,14 @@ export const vi = {
   // Backend error codes
   "error.unknown": "Đã xảy ra lỗi ({code}). Hãy thử lại.",
   "error.inference_not_found":
-    "Không tìm thấy dự đoán đã lưu cho slide này. Hãy chạy một dự đoán ở tab Phân tích AI.",
+    "Không tìm thấy dự đoán đã lưu cho slide này. Hãy phân tích slide trước.",
   "error.slide_not_found": "Không tìm thấy slide này. Hãy tải lại danh sách slide và chọn lại.",
   "error.model_unavailable": "Chưa có mô hình — cần huấn luyện hoặc checkpoint.",
   "error.patch_not_found":
     "Không tìm thấy mảnh đó trong dữ liệu mảnh đã lưu. Hãy chạy lại bước xử lý cho slide này.",
   "error.stale_inference": "Kết quả đã cũ — hãy chạy lại xử lý và dự đoán",
   "error.heatmap_unavailable":
-    "Không dựng được bản đồ nhiệt cho dự đoán này. Hãy chạy lại dự đoán ở tab Phân tích AI.",
+    "Không dựng được bản đồ nhiệt cho dự đoán này. Hãy phân tích lại slide.",
   "error.invalid_heatmap_params":
     "Các thiết lập bản đồ nhiệt đó không hợp lệ. Hãy đặt lại các điều khiển bản đồ nhiệt rồi thử lại.",
   "error.model_card_not_found": "Chưa đăng ký thẻ mô hình — chưa rõ hiệu năng",
@@ -484,7 +504,7 @@ export const vi = {
 
   // Lý do trợ lý không khả dụng (Giai đoạn 15, D-31/D-32; UNVERIFIED)
   "assistant.reason.model_unavailable": "Chưa có mô hình — cần huấn luyện hoặc checkpoint.",
-  "assistant.reason.no_inference": "Chưa chọn dự đoán nào. Hãy chạy một dự đoán ở tab Phân tích AI.",
+  "assistant.reason.no_inference": "Chưa có kết quả. Hãy phân tích slide trước.",
   "assistant.reason.inference_stale": "Kết quả này đã cũ — hãy chạy lại xử lý và dự đoán.",
   "assistant.reason.synthetic_refused": "Máy chủ này từ chối kết quả tổng hợp. Hãy chạy một dự đoán thật.",
   "assistant.reason.inference_pipeline_stale":

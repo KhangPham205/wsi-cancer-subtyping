@@ -19,7 +19,7 @@ const STATUS_KEY: Record<WorkflowStatus, MessageKey> = {
 };
 
 /**
- * Workflow stepper at the top of the right panel (20E-01 U3): Tissue → Patches → Features →
+ * Workflow stepper at the top of the Advanced tab (20E-01 U3): Tissue → Patches → Features →
  * Prediction → Review (Screening/assistant). Every state is derived from already-fetched data —
  * the lifted AnalysisPanel selection, the tissue mask the viewer already holds, and the screening
  * view — so there is no new polling loop. Clicking a step switches to the relevant tab.
@@ -47,13 +47,13 @@ export function WorkflowStepper({
   const steps: WorkflowStep[] = [
     {
       id: "tissue",
-      tab: "processing",
+      tab: "analysis",
       name: t("workflow.step.tissue"),
       status: tissueDone ? "done" : "todo",
     },
     {
       id: "patches",
-      tab: "processing",
+      tab: "analysis",
       name: t("workflow.step.patches"),
       status: hasReadyExtraction ? "done" : "todo",
     },

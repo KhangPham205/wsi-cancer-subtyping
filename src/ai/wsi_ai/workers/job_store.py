@@ -416,6 +416,22 @@ class JobStore:
                 (STATUS_FAILED, "failed", error_code, error_message, now, now, job_id, *ACTIVE_STATUSES),
             )
 
+    def cancel(self, job_id: str) -> tuple[JobRecord | None, bool]:
+        """Mark an active job ``failed/cancelled``; returns the job and whether this call cancelled it.
+
+        One transaction decides against a worker that is finishing: whichever writes first wins, because every other
+        transition also requires an active status. A stored ``failed`` needs no new status value or migration.
+        """
+        with self._transaction() as conn:
+            now = _now()
+            cursor = conn.execute(
+                "UPDATE jobs SET status = ?, stage = ?, error_code = ?, error_message = ?, finished_at = ?,"
+                " updated_at = ? WHERE job_id = ? AND status IN (?, ?)",
+                (STATUS_FAILED, "failed", "cancelled", "The job was cancelled.", now, now, job_id, *ACTIVE_STATUSES),
+            )
+            row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+            return (_row_to_record(row) if row else None), cursor.rowcount > 0
+
     def recover_interrupted(self, is_alive: Callable[[int | None], bool]) -> list[str]:
         """Fail ``running`` jobs whose worker process no longer exists."""
         recovered = []

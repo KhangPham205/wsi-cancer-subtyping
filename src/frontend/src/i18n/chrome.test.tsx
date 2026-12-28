@@ -338,7 +338,7 @@ describe("existing chrome: AI Analysis panel", () => {
     installAnalysisBackend();
     const { unmount } = inLang("en", <RealAnalysisPanel slideId="slide_a" />);
     const enPanel = await screen.findByTestId("analysis-prediction");
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^AI Analysis$/);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Features and prediction$/);
     expect(screen.getByTestId("analysis-confidence-heading")).toHaveTextContent("Model confidence (not severity) temperature-calibrated");
     expect(within(enPanel).getByText("87.4%")).toBeInTheDocument();
     expect(within(enPanel).getByText("12.6%")).toBeInTheDocument();

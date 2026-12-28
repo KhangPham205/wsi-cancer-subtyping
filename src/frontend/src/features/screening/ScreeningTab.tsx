@@ -38,6 +38,7 @@ export interface ScreeningTabProps {
   /** The open section (the URL decides). Without it the component keeps its own. */
   section?: ResultSection;
   onSection?: (section: ResultSection) => void;
+  onAnalyze?: () => void;
 }
 
 function isUnverified(lang: string, texts: SafetyTextsPayload | null, key: string): boolean {
@@ -52,6 +53,7 @@ export function ScreeningTab({
   reportSlot,
   section,
   onSection,
+  onAnalyze,
 }: ScreeningTabProps) {
   const t = useT();
   const [lang] = useLang();
@@ -118,6 +120,7 @@ export function ScreeningTab({
         screeningError={screeningError}
         cardError={cardError}
         onSection={jumpTo}
+        onAnalyze={onAnalyze}
       />
     ),
     heatmap:

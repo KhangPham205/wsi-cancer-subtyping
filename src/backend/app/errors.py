@@ -141,6 +141,11 @@ class JobNotFoundError(WsiError):
     status_code = 404
 
 
+class JobNotCancellableError(WsiError):
+    code = "job_not_cancellable"
+    status_code = 409
+
+
 # Phase 14 (14-02 D-34): assistant errors. The body stays {error:{code, detail}}.
 # 503 means an assistant dependency is not ready; 409 means a request-state
 # conflict. The Index*/InferencePipelineStale* names carry an HttpError suffix

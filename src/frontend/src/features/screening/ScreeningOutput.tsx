@@ -28,7 +28,11 @@ export interface ScreeningOutputProps {
   cardError?: Error | null;
   /** Opens another results section; without it the summary shows no buttons. */
   onSection?: (section: ResultSection) => void;
+  /** Opens the Analyze tab, offered when there is no current result. */
+  onAnalyze?: () => void;
 }
+
+const ANALYZE_STATES: ReadonlySet<ScreeningStateName> = new Set(["no_patch_data", "no_inference", "stale", "inference_running"]);
 
 /** States that describe why there is no fresh result; they still show the scope note and class list once a model is known (D-37). */
 const PRE_INFERENCE_STATES: ReadonlySet<ScreeningStateName> = new Set([
@@ -500,7 +504,7 @@ function PreInferenceContext({
   );
 }
 
-export function ScreeningOutput({ view, selection, screening, card, texts, screeningError, cardError, onSection }: ScreeningOutputProps) {
+export function ScreeningOutput({ view, selection, screening, card, texts, screeningError, cardError, onSection, onAnalyze }: ScreeningOutputProps) {
   const t = useT();
   const [lang] = useLang();
   const state = view.state;
@@ -565,7 +569,7 @@ export function ScreeningOutput({ view, selection, screening, card, texts, scree
   }
 
   const reasonKey = view.reasonKey;
-  let message: string | null = reasonKey ? t(reasonKey, view.step !== null ? { step: view.step } : undefined) : null;
+  let message: string | null = reasonKey ? t(reasonKey) : null;
   if (state === "no_model" && lang === "en") {
     const backend = selection.status?.model_unavailable_message;
     if (typeof backend === "string" && backend.length > 0) {
@@ -577,7 +581,11 @@ export function ScreeningOutput({ view, selection, screening, card, texts, scree
     <>
       <InfoRow state={state} stale={state === "stale"}>
         <p>{message}</p>
-        {state === "no_inference" && view.extractFirst && <p>{t("screening.extract_first")}</p>}
+        {onAnalyze && ANALYZE_STATES.has(state) && (
+          <button type="button" className="processing-btn processing-btn--active" onClick={onAnalyze} data-testid="screening-go-analyze">
+            {t(state === "inference_running" ? "screening.see_progress" : "screening.go_analyze")}
+          </button>
+        )}
       </InfoRow>
       {PRE_INFERENCE_STATES.has(state) && (
         <PreInferenceContext selection={selection} card={card} texts={texts} lang={lang} t={t} />

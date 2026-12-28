@@ -84,10 +84,6 @@ export interface ScreeningView {
   reasonKey: MessageKey | null;
   /** Backend heatmap reason code (for `heatmap.reason.<code>`) when `heatmap` is `unavailable`. */
   heatmapReason: string | null;
-  /** `no_inference` only: no feature cache exists yet, so the row also tells the user to extract features first. */
-  extractFirst: boolean;
-  /** `inference_running` only: the active job's progress label, the `{step}` of the message. */
-  step: string | null;
 }
 
 export interface ScreeningStateInput {
@@ -112,19 +108,6 @@ function isStaleInference(error: Error | null): boolean {
   return isApiError(error, "stale_inference", 409);
 }
 
-/** The progress label of an inference job, for `{step}` in "Prediction running · {step}". */
-export function jobStepLabel(job: JobInfo): string {
-  const parts: string[] = [];
-  if (job.stage) {
-    parts.push(job.stage);
-  }
-  const total = job.progress_total ?? 0;
-  if (total > 0) {
-    parts.push(`${job.progress_done ?? 0}/${total}`);
-  }
-  return parts.length > 0 ? parts.join(" ") : job.status;
-}
-
 function deriveCardStatus(selection: AnalysisSelection, card: ModelCardView | null, cardError: Error | null): CardStatus {
   if (!selection.model) {
     return "missing";
@@ -136,12 +119,7 @@ function deriveCardStatus(selection: AnalysisSelection, card: ModelCardView | nu
   return card ? "ok" : "loading";
 }
 
-function row(
-  state: ScreeningStateName,
-  reasonKey: MessageKey | null,
-  cardStatus: CardStatus,
-  extra: Partial<Pick<ScreeningView, "extractFirst" | "step">> = {},
-): ScreeningView {
+function row(state: ScreeningStateName, reasonKey: MessageKey | null, cardStatus: CardStatus): ScreeningView {
   return {
     state,
     synthetic: false,
@@ -149,8 +127,6 @@ function row(
     cardStatus,
     reasonKey,
     heatmapReason: null,
-    extractFirst: extra.extractFirst ?? false,
-    step: extra.step ?? null,
   };
 }
 
@@ -202,13 +178,12 @@ export function deriveScreeningState(input: ScreeningStateInput): ScreeningView 
       "inference_running",
       job.status === "queued" ? "screening.inference_queued" : "screening.inference_running",
       cardStatus,
-      { step: jobStepLabel(job) },
     );
   }
   // 8.
   const result = selection.result;
   if (!result) {
-    return row("no_inference", "screening.no_inference", cardStatus, { extractFirst: !selection.featureCacheReady });
+    return row("no_inference", "screening.no_inference", cardStatus);
   }
   // 9. Any screening failure that is not a stale 409.
   if (screeningError) {
@@ -240,7 +215,5 @@ export function deriveScreeningState(input: ScreeningStateInput): ScreeningView 
     cardStatus,
     reasonKey: null,
     heatmapReason,
-    extractFirst: false,
-    step: null,
   };
 }

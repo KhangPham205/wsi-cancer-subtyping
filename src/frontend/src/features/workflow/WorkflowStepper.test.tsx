@@ -95,7 +95,7 @@ describe("WorkflowStepper", () => {
     fireEvent.click(within(screen.getByTestId("workflow-step-tissue")).getByRole("button"));
     fireEvent.click(within(screen.getByTestId("workflow-step-features")).getByRole("button"));
     fireEvent.click(within(screen.getByTestId("workflow-step-review")).getByRole("button"));
-    expect(calls).toEqual(["processing", "analysis", "screening"]);
+    expect(calls).toEqual(["analysis", "analysis", "screening"]);
   });
 
   it("marks the review step current when everything is done", () => {

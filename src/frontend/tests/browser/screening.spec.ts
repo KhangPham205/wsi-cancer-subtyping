@@ -53,11 +53,11 @@ function slideItem(page: Page, name: string): Locator {
 }
 
 interface OpenOptions {
-  /** Choose this model in the AI Analysis tab before Screening opens (nocard and badcard results belong to their own model). */
+  /** Choose this model in the Advanced tab before Screening opens (nocard and badcard results belong to their own model). */
   modelId?: string;
 }
 
-/** Select the slide, optionally pick its model in AI Analysis, then open the Screening tab. */
+/** Select the slide, optionally pick its model in Advanced, then open the Screening tab. */
 async function openSeeded(page: Page, slideName: string, options: OpenOptions = {}): Promise<void> {
   await page.goto("/");
   await expect(page.getByTestId("slides-list")).toBeVisible();
@@ -369,7 +369,7 @@ test("tissue overlay and heatmap coexist", async ({ page }) => {
   await enableHeatmap(page);
   await expect.poll(() => overlayAlphaAt(page, peakClient), { timeout: 10_000 }).toBeGreaterThan(0);
 
-  await page.getByTestId("right-tab-processing").click();
+  await page.getByTestId("right-tab-analysis").click();
   await page.getByTestId("run-tissue-detection").click();
   await expect(page.getByTestId("tissue-mask-info")).toBeVisible({ timeout: 30_000 });
 
@@ -381,7 +381,7 @@ test("tissue overlay and heatmap coexist", async ({ page }) => {
   await expect(page.getByTestId("heatmap-caption")).toBeVisible();
 });
 
-test("heatmap caption visible in viewer HUD after switching to Processing", async ({ page }) => {
+test("heatmap caption visible in viewer HUD after switching to Analyze", async ({ page }) => {
   await openSampleWithMap(page);
   await enableHeatmap(page);
   const caption = page.getByTestId("heatmap-caption");
@@ -434,7 +434,7 @@ test("EN↔VI changes chrome, html lang and persists", async ({ page }) => {
   await page.getByTestId("lang-toggle-vi").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
   await expect(page.getByTestId("right-tab-screening")).toHaveText("Kết quả");
-  await expect(page.getByTestId("right-tab-analysis")).toHaveText("Phân tích AI");
+  await expect(page.getByTestId("right-tab-analysis")).toHaveText("Nâng cao");
   await expect(page.getByTestId("lang-toggle-vi")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("lang-review-notice")).toBeVisible();
   await expect(page.getByTestId("screening-tab")).toContainText("Phân nhóm do mô hình dự đoán", { timeout: 15_000 });
@@ -494,7 +494,7 @@ test("stale, no-inference, card missing/invalid and heatmap-unavailable rows", a
 
   // stale.tif: the slide file changed after the result, so every inference route answers 409 and the heatmap is hidden.
   await openSeeded(page, "stale");
-  await expect(tab.getByTestId("screening-state-stale")).toContainText("Result is stale — re-run processing and prediction", {
+  await expect(tab.getByTestId("screening-state-stale")).toContainText("Result is stale", {
     timeout: 20_000,
   });
   await expect(tab.getByTestId("screening-output")).toHaveCount(0);
@@ -610,7 +610,7 @@ test("loading/load_error, no_model, inference_running, screening_error and texts
     await route.fulfill({ response, json: { ...body, active_jobs: [...body.active_jobs, job] } });
   });
   await openSeeded(page, "noinfer");
-  await expect(tab.getByTestId("screening-state-inference_running")).toContainText("Prediction queued", { timeout: 20_000 });
+  await expect(tab.getByTestId("screening-state-inference_running")).toContainText("waiting for its turn", { timeout: 20_000 });
   await expect(tab.getByTestId("screening-output")).toHaveCount(0);
   await page.unroute("**/api/slides/*/analysis-status");
 

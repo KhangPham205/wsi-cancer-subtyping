@@ -6,6 +6,7 @@ import type { Level0Rect } from "../features/wsi-viewer/heatmapLayer";
 import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
 import { useSlideMetadata } from "../features/slide-metadata/useSlideMetadata";
 import { ProcessingPanel } from "../features/processing/ProcessingPanel";
+import { AnalyzeCard } from "../features/analysis/AnalyzeCard";
 import { AnalysisPanel } from "../features/analysis/AnalysisPanel";
 import { StatusBar } from "../components/StatusBar";
 import { AppHeader } from "../components/AppHeader";
@@ -83,8 +84,9 @@ export function SlideWorkspace({ slideId, view, section }: { slideId: string; vi
   const [patchGrid, setPatchGrid] = useState<PatchGridPreviewResponse | null>(null);
   const [showPatchGrid, setShowPatchGrid] = useState(false);
 
-  // Phase 3: bump to make the AI Analysis panel reload after Phase 2 persists patches.
+  // Bump to make the analysis status load again after new patches, a started job or a cancelled one.
   const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0);
+  const refreshAnalysis = useCallback(() => setAnalysisRefreshKey((k) => k + 1), []);
 
   // Phase 10 (D-33, D-34): the AnalysisPanel selection is lifted here once; the Screening tab and the viewer's heatmap layer
   // both read it, so there is no second polling loop. The gallery's "Show in viewer" request is a region plus a nonce.
@@ -218,13 +220,6 @@ export function SlideWorkspace({ slideId, view, section }: { slideId: string; vi
           <EvidenceDrawer />
         </main>
         <div className="app__right">
-          {/* The steps lead to a result; beside a finished one they only take room from it. */}
-          {!(view === "screening" && screeningView.state === "ready") && <WorkflowStepper
-            selection={selection}
-            tissueDone={tissueDone}
-            reviewState={screeningView.state}
-            onGo={goToView}
-          />}
           {linkedModelMissing && (
             <p className="link-notice" role="status" data-testid="linked-model-missing">
               {t("workspace.model_missing", { model: urlModelId ?? "" })}
@@ -240,7 +235,45 @@ export function SlideWorkspace({ slideId, view, section }: { slideId: string; vi
                 id: "processing",
                 label: t("tabs.processing"),
                 panel: (
+                  <div className="analyze-panel">
+                    <AnalyzeCard
+                      slideId={slideId}
+                      selection={selection}
+                      onModelChange={handleModelChange}
+                      onJobsChanged={refreshAnalysis}
+                      onViewResult={() => goToView("screening")}
+                    />
+                    <MetadataPanel metadata={metadata} loading={metaLoading} error={metaError} />
+                  </div>
+                ),
+              },
+              {
+                id: "screening",
+                label: t("tabs.screening"),
+                panel: (
+                  <ScreeningTab
+                    selection={selection}
+                    data={screeningData}
+                    onShowInViewer={handleShowInViewer}
+                    section={section}
+                    onSection={goToSection}
+                    onAnalyze={() => goToView("processing")}
+                    assistantSlot={<AssistantSection />}
+                    reportSlot={<ReportSection visible={view === "screening" && section === "report"} />}
+                  />
+                ),
+              },
+              {
+                id: "analysis",
+                label: t("tabs.analysis"),
+                panel: (
                   <>
+                    <WorkflowStepper
+                      selection={selection}
+                      tissueDone={tissueDone}
+                      reviewState={screeningView.state}
+                      onGo={goToView}
+                    />
                     <ProcessingPanel
                       slideId={slideId}
                       slideMetadata={slideMetaForProcessing}
@@ -258,38 +291,16 @@ export function SlideWorkspace({ slideId, view, section }: { slideId: string; vi
                       onPatchGridChange={setPatchGrid}
                       showPatchGrid={showPatchGrid}
                       onShowPatchGridChange={setShowPatchGrid}
-                      onExtractionSaved={() => setAnalysisRefreshKey((k) => k + 1)}
+                      onExtractionSaved={refreshAnalysis}
                     />
-                    <MetadataPanel metadata={metadata} loading={metaLoading} error={metaError} />
+                    <AnalysisPanel
+                      slideId={slideId}
+                      refreshKey={analysisRefreshKey}
+                      modelId={urlModelId}
+                      onModelChange={handleModelChange}
+                      onSelectionChange={setReportedSelection}
+                    />
                   </>
-                ),
-              },
-              {
-                id: "analysis",
-                label: t("tabs.analysis"),
-                panel: (
-                  <AnalysisPanel
-                    slideId={slideId}
-                    refreshKey={analysisRefreshKey}
-                    modelId={urlModelId}
-                    onModelChange={handleModelChange}
-                    onSelectionChange={setReportedSelection}
-                  />
-                ),
-              },
-              {
-                id: "screening",
-                label: t("tabs.screening"),
-                panel: (
-                  <ScreeningTab
-                    selection={selection}
-                    data={screeningData}
-                    onShowInViewer={handleShowInViewer}
-                    section={section}
-                    onSection={goToSection}
-                    assistantSlot={<AssistantSection />}
-                    reportSlot={<ReportSection visible={view === "screening" && section === "report"} />}
-                  />
                 ),
               },
             ]}

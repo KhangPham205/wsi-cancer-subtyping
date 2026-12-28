@@ -18,7 +18,8 @@ import type { AnalysisSelection } from "../screening/screeningState";
 import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
 import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
 import { UnverifiedMark } from "../screening/UnverifiedMark";
-import type { Lang, MessageKey, TranslateFn } from "../../i18n";
+import type { Lang, TranslateFn } from "../../i18n";
+import { formatDuration, jobElapsedSeconds, jobErrorMessage, jobEtaSeconds } from "./jobText";
 import { modelLabel } from "./modelLabels";
 
 interface AnalysisPanelProps {
@@ -69,7 +70,7 @@ export const PHASE20D05_UI_STRINGS = {
 } as const;
 
 /**
- * Phase 3 AI Analysis workspace.
+ * The manual feature-extraction and prediction controls (Phase 3), in the Advanced tab since Phase 22.
  *
  * Shows only real backend state: saved Phase 2 patch data, feature caches,
  * available trained checkpoints, background job progress (actual stage and
@@ -109,6 +110,9 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, mode
     setLoadError(null);
   }, [slideId]);
 
+  // New patches or a new analysis: go back to the default choice, which finds them.
+  useEffect(() => setExtractionId(null), [refreshKey]);
+
   // Load (and re-load) the aggregated analysis status.
   useEffect(() => {
     if (!slideId) return;
@@ -136,11 +140,6 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, mode
     return () => clearInterval(t);
   }, [hasActiveJobs]);
 
-  const extractions = statusForSlide?.patch_extractions ?? [];
-  const selectedExtraction: PatchExtractionSummary | null =
-    extractions.find((e) => e.extraction_id === extractionId) ??
-    extractions.find((e) => e.status === "ready") ??
-    null;
   const availableModels: ModelInfo[] = useMemo(
     () => (statusForSlide?.models ?? []).filter((m) => m.status === "available"),
     [statusForSlide],
@@ -151,6 +150,16 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, mode
     availableModels.find((m) => m.model_id === modelId) ??
     availableModels.find((m) => m.deployed) ??
     availableModels[0] ??
+    null;
+
+  const extractions = statusForSlide?.patch_extractions ?? [];
+  // The user's choice wins; else the patches of the selected model's newest result, so a finished analysis is what opens; else
+  // the first usable ones.
+  const resultExtractionId = statusForSlide?.inference_results.find((r) => r.model_id === selectedModel?.model_id)?.extraction_id;
+  const selectedExtraction: PatchExtractionSummary | null =
+    extractions.find((e) => e.extraction_id === extractionId) ??
+    extractions.find((e) => e.status === "ready" && e.extraction_id === resultExtractionId) ??
+    extractions.find((e) => e.status === "ready") ??
     null;
 
   // D-35: the encoders the selected model needs, never "whichever encoder is listed first".
@@ -541,47 +550,6 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
       )}
     </div>
   );
-}
-
-/** Seconds since the job started (`started_at`, else `created_at`); null when the timestamp is missing. */
-function jobElapsedSeconds(job: JobInfo): number | null {
-  const start = Date.parse(job.started_at ?? job.created_at);
-  if (Number.isNaN(start)) {
-    return null;
-  }
-  return Math.max(0, (Date.now() - start) / 1000);
-}
-
-/** Linear ETA from the finished fraction; null unless progress is genuinely partial. */
-function jobEtaSeconds(job: JobInfo, elapsedSeconds: number): number | null {
-  const done = job.progress_done ?? 0;
-  const total = job.progress_total ?? 0;
-  if (total <= 0 || done <= 0 || done >= total || elapsedSeconds <= 0) {
-    return null;
-  }
-  return (elapsedSeconds / done) * (total - done);
-}
-
-function formatDuration(totalSeconds: number, t: TranslateFn): string {
-  const whole = Math.max(0, Math.floor(totalSeconds));
-  if (whole < 60) {
-    return t("analysis.job.duration.s", { n: whole });
-  }
-  const minutes = Math.floor(whole / 60);
-  if (minutes < 60) {
-    return t("analysis.job.duration.min", { m: minutes, s: whole % 60 });
-  }
-  return t("analysis.job.duration.hour", { h: Math.floor(minutes / 60), m: minutes % 60 });
-}
-
-/** Friendly failed-job message keyed by `error_code`; the raw code and message stay in a `<details>`. */
-function jobErrorMessage(job: JobInfo, t: TranslateFn): string {
-  const code = job.error_code ?? "";
-  const key = `analysis.job.error.${code}`;
-  if (Object.prototype.hasOwnProperty.call(en, key)) {
-    return t(key as MessageKey);
-  }
-  return t("analysis.job.error_other", { code });
 }
 
 /**

@@ -314,21 +314,19 @@ describe("deriveScreeningState rows", () => {
     expect(view.cardStatus).toBe("missing");
   });
 
-  it("inference_running: queued job shows the step label", () => {
+  it("inference_running: a queued job says it waits", () => {
     const view = derive({
       selection: selection({ result: null, activeInferenceJob: job({ status: "queued", stage: "queued", progress_done: 0, progress_total: 0 }) }),
       screening: null,
     });
     expect(view.state).toBe("inference_running");
     expect(view.reasonKey).toBe("screening.inference_queued");
-    expect(view.step).toBe("queued");
   });
 
-  it("inference_running: running job shows stage and progress", () => {
+  it("inference_running: a running job", () => {
     const view = derive({ selection: selection({ result: null, activeInferenceJob: job() }), screening: null });
     expect(view.state).toBe("inference_running");
     expect(view.reasonKey).toBe("screening.inference_running");
-    expect(view.step).toBe("attention 10/40");
     expect(view.heatmap).toBe("hidden");
   });
 
@@ -336,13 +334,6 @@ describe("deriveScreeningState rows", () => {
     const view = derive({ selection: selection({ result: null }), screening: null });
     expect(view.state).toBe("no_inference");
     expect(view.reasonKey).toBe("screening.no_inference");
-    expect(view.extractFirst).toBe(false);
-  });
-
-  it("no_inference: extract features first when no feature cache exists", () => {
-    const view = derive({ selection: selection({ result: null, featureCacheReady: false }), screening: null });
-    expect(view.state).toBe("no_inference");
-    expect(view.extractFirst).toBe(true);
   });
 
   it("screening_error: any failure other than a stale 409", () => {

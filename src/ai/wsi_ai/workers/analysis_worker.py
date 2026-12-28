@@ -17,6 +17,7 @@ import argparse
 import importlib
 import logging
 import os
+import signal
 import sys
 import time
 import traceback
@@ -496,6 +497,15 @@ def _run_with_lease(store: JobStore, job: JobRecord, kind, progress, lock_path: 
             lease.release()
 
 
+class _Terminated(BaseException):
+    """SIGTERM (cancel or backend shutdown), raised so that every ``finally`` runs: temporary files go, the lease is released."""
+
+
+def _on_sigterm(_signum, _frame) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up below must not be interrupted by a second one
+    raise _Terminated()
+
+
 def _log_finished(code: int) -> None:
     logger.info("job_finished code=%d torch_loaded=%s", code, "torch" in sys.modules)
 
@@ -513,6 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Job %s is not claimed for execution (status=%s).", args.job_id, job and job.status)
         _log_finished(2)
         return 2
+    previous_handler = signal.signal(signal.SIGTERM, _on_sigterm)
     store.set_worker_pid(job.job_id, os.getpid())
     logger.info("Worker %d running %s job %s for %s", os.getpid(), job.job_type, job.job_id, job.slide_id)
     progress = ThrottledProgress(store, job.job_id)
@@ -530,6 +541,11 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("job_deferred job_id=%s reason=deferred to a higher-priority job", job.job_id)
         _log_finished(0)
         return 0
+    except _Terminated:
+        # Whoever sent the signal records why (``cancelled`` or ``interrupted``); the dispatcher covers an outside kill.
+        logger.info("Job %s was terminated.", job.job_id)
+        _log_finished(1)
+        return 1
     except BaseException as exc:  # noqa: BLE001 - every failure must be recorded
         torch_free = kind.torch_free if kind is not None else False
         code, message = classify_error(exc, torch_free=torch_free)
@@ -545,6 +561,7 @@ def main(argv: list[str] | None = None) -> int:
         _log_finished(1)
         return 1
     finally:
+        signal.signal(signal.SIGTERM, previous_handler)
         if "torch" in sys.modules:
             try:
                 from wsi_ai.runtime.device import release_cuda_memory

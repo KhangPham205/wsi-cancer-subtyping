@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import IO, Any, Mapping
 
@@ -48,6 +49,9 @@ DISPATCHER_SCHEMA = "job-dispatcher/1"
 DISPATCHER_FILENAME = "dispatcher.json"
 _HEARTBEAT_INTERVAL_S = 2.0
 
+#: Seconds a cancelled worker has to clean up after SIGTERM before its process group is killed.
+_CANCEL_GRACE_S = 10.0
+
 #: The only env switch that lets a worker open a synthetic-corpus index
 #: (R-32/R-46, D-18). It travels only through the worker process
 #: environment: set to ``"1"`` exactly when the backend's env-sourced
@@ -61,6 +65,13 @@ def _utc_now() -> str:
 
     # Second resolution (C strftime has no %f); the heartbeat window is seconds.
     return _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())
+
+
+def _signal(pid: int, signum: int, *, group: bool = False) -> None:
+    try:
+        (os.killpg if group else os.kill)(pid, signum)
+    except ProcessLookupError:
+        pass
 
 
 class JobService:
@@ -92,6 +103,7 @@ class JobService:
         self.worker_env = dict(worker_env or {})
         self._procs: dict[str, tuple[subprocess.Popen, IO[bytes], str]] = {}
         self._orphans: dict[str, tuple[int, str]] = {}
+        self._kill_at: dict[str, float] = {}  # cancelled workers: when to stop waiting for a clean exit
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -204,6 +216,40 @@ class JobService:
             self._wake.set()
         return record, created
 
+    def cancel(self, job_id: str) -> JobRecord | None:
+        """Cancel a queued or running job; a finished job is returned unchanged.
+
+        The store decides first, so a job that completed in the meantime stays completed. A worker still using the lane
+        keeps it until its process is gone (``_reap``), so the next job never competes with it for the GPU.
+        """
+        record, cancelled = self.store.cancel(job_id)
+        if cancelled:
+            self._terminate(job_id)
+            self._wake.set()
+        return record
+
+    def _terminate(self, job_id: str) -> None:
+        with self._lock:
+            tracked = self._procs.get(job_id)
+            if tracked is not None:
+                pid: int | None = tracked[0].pid if tracked[0].poll() is None else None
+            else:
+                pid = self._orphans[job_id][0] if job_id in self._orphans else None
+            if pid is None or job_id in self._kill_at:
+                return
+            self._kill_at[job_id] = time.monotonic() + _CANCEL_GRACE_S
+        _signal(pid, signal.SIGTERM)
+
+    def _kill_overdue(self) -> None:
+        now = time.monotonic()
+        for job_id, deadline in list(self._kill_at.items()):
+            tracked, orphan = self._procs.get(job_id), self._orphans.get(job_id)
+            if tracked is None and orphan is None:
+                del self._kill_at[job_id]
+            elif now >= deadline:
+                # Workers start their own session, so the group holds the data-loader processes too.
+                _signal(tracked[0].pid if tracked is not None else orphan[0], signal.SIGKILL, group=True)
+
     def get(self, job_id: str) -> JobRecord | None:
         return self.store.get(job_id)
 
@@ -266,6 +312,7 @@ class JobService:
                 if not pid_alive(pid):
                     del self._orphans[job_id]
                     self._fail_if_still_running(job_id, "The worker process ended without reporting a result.")
+            self._kill_overdue()
 
     def _fail_if_still_running(self, job_id: str, message: str) -> None:
         record = self.store.get(job_id)
@@ -324,4 +371,7 @@ class JobService:
         self.store.set_worker_pid(job.job_id, proc.pid)
         with self._lock:
             self._procs[job.job_id] = (proc, log, lane)
+        current = self.store.get(job.job_id)
+        if current is not None and current.error_code == "cancelled":  # cancelled between the claim and the launch
+            self._terminate(job.job_id)
         logger.info("Launched worker pid=%d for %s job %s on lane %s.", proc.pid, job.job_type, job.job_id, lane)

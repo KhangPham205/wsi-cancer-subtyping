@@ -74,6 +74,7 @@ from app.errors import (
     IncompatibleModelError,
     InferenceNotFoundError,
     InvalidPatchManifestError,
+    JobNotCancellableError,
     JobNotFoundError,
     ModelUnavailableError,
     PatchManifestNotFoundError,
@@ -99,10 +100,21 @@ from app.schemas.analysis import (
     ProcessingStatus,
 )
 from app.schemas.slides import SlideSummary
+from app.schemas.tissue import ExtractionResolutionMode, PatchExtractionParams, TissueDetectionParams
 from app.services.job_service import JobService
+from app.services.patch_service import PatchService
+from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRecord, SlideRegistry
+from app.services.tissue_service import TissueService
 
 logger = logging.getLogger(__name__)
+
+# Patches of the one-click analysis: the values the manual controls send (ProcessingPanel.tsx), so both reach the same
+# extraction id and one never repeats the other's work.
+ANALYZE_PATCHES_MPP = PatchExtractionParams(target_mpp_x=0.5, target_mpp_y=0.5, min_tissue_fraction=0.1)
+ANALYZE_PATCHES_NATIVE = PatchExtractionParams(
+    resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0, min_tissue_fraction=0.1
+)
 
 _SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
@@ -563,6 +575,61 @@ class AnalysisService:
         })
         return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
 
+    def analyze(
+        self,
+        slide_id: str,
+        model_id: str | None,
+        *,
+        manager: SlideManager,
+        tissue_service: TissueService,
+        patch_service: PatchService,
+    ) -> InferenceStatusResponse:
+        """One-click analysis: patches of the whole tissue (reused when saved), then one prediction job.
+
+        The ``inference`` job extracts whatever features are missing and predicts in the same worker process, so it is
+        the whole remaining work. Its dedup key makes a second click return the running job.
+        """
+        self.registry.resolve(slide_id)
+        if model_id is None:
+            model_id = next((m.model_id for m in self.list_models() if m.status == "available" and m.deployed), None)
+            if model_id is None:
+                raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE)
+        try:  # before any slide work, so a wrong model fails at once
+            contract = self.model_registry.load_contract(model_id)
+        except (ModelNotFoundError, CheckpointError) as exc:
+            raise ModelUnavailableError(str(exc)) from exc
+        for part in contract.encoders or []:
+            self._encoder(part["encoder_id"])
+
+        extraction_id = next(
+            (
+                e.extraction_id
+                for e in self.list_patch_extractions(slide_id)
+                if e.status == PatchDataStatus.READY
+                and e.roi is None
+                and e.tissue_mask_id is not None
+                and not check_patch_compatibility(contract, e.extraction_config)
+            ),
+            None,
+        )
+        if extraction_id is None:
+            mask = tissue_service.generate_mask(manager, slide_id, TissueDetectionParams())
+            has_mpp = self._has_mpp(manager, slide_id)
+            grid = patch_service.generate_grid_preview(
+                manager, tissue_service, slide_id, ANALYZE_PATCHES_MPP if has_mpp else ANALYZE_PATCHES_NATIVE,
+                None, mask.mask_id,
+            )
+            if grid.accepted_count == 0:
+                raise EmptyPatchManifestError("No tissue was found on this slide, so there is nothing to analyse.")
+            patch_service.persist_extraction(manager, slide_id, grid.extraction_id, mask.mask_id)
+            extraction_id = grid.extraction_id
+        return self.submit_prediction(slide_id, PredictionRequest(extraction_id=extraction_id, model_id=model_id))
+
+    @staticmethod
+    def _has_mpp(manager: SlideManager, slide_id: str) -> bool:
+        metadata = manager.get_metadata(slide_id)
+        return metadata.mpp_x is not None and metadata.mpp_y is not None
+
     def get_inference(self, inference_id: str) -> InferenceStatusResponse:
         if not INFERENCE_ID_PATTERN.match(inference_id):
             raise InferenceNotFoundError(f"Invalid inference id '{inference_id}'.")
@@ -666,6 +733,14 @@ class AnalysisService:
         if job is None:
             raise JobNotFoundError(f"Job '{job_id}' not found.")
         return _job_info(job)
+
+    def cancel_job(self, job_id: str) -> JobInfo:
+        job = self.jobs.get(job_id) if JOB_ID_PATTERN.match(job_id) else None
+        if job is None:
+            raise JobNotFoundError(f"Job '{job_id}' not found.")
+        if job.job_type not in (JOB_FEATURE_EXTRACTION, JOB_INFERENCE):
+            raise JobNotCancellableError("Only feature extraction and prediction jobs can be cancelled.")
+        return _job_info(self.jobs.cancel(job_id) or job)
 
     def analysis_status(self, slide_id: str) -> AnalysisStatusResponse:
         extractions = self.list_patch_extractions(slide_id)  # validates slide_id

@@ -147,12 +147,12 @@ afterEach(() => {
 });
 
 describe("App Screening wiring", () => {
-  it("adds the Screening tab as the third right-column tab", async () => {
+  it("has Analyze, Results and Advanced", async () => {
     installBackend();
     renderApp();
     fireEvent.click(await screen.findByText("sample.tif"));
     const tabs = screen.getAllByRole("tab").map((tab) => tab.getAttribute("data-testid"));
-    expect(tabs).toEqual(["right-tab-processing", "right-tab-analysis", "right-tab-screening"]);
+    expect(tabs).toEqual(["right-tab-processing", "right-tab-screening", "right-tab-analysis"]);
     expect(screen.getByTestId("right-panel-screening")).toBeInTheDocument();
   });
 

@@ -43,9 +43,10 @@ LEGACY_ERROR_CODES = frozenset(
     }
 )
 
-#: The 3 dispatcher codes (``job_service`` crash/launch/interrupt paths).
+#: The dispatcher codes (``job_service`` crash/launch/interrupt paths, and a cancel by the user).
 DISPATCHER_ERROR_CODES = frozenset(
     {
+        "cancelled",
         "interrupted",
         "worker_crashed",
         "worker_launch_failed",
@@ -125,6 +126,7 @@ PUBLIC_MESSAGES = {
     "file_unavailable": "A required file is missing or unreadable.",
     "internal_error": "An unexpected worker error occurred; see the worker log.",
     "interrupted": "The job was interrupted (worker process ended, e.g. backend restart). Submit it again.",
+    "cancelled": "The job was cancelled.",
     "worker_crashed": "The worker process ended without reporting a result.",
     "worker_launch_failed": "The AI worker process could not be started.",
     "generation_error": "The generation failed.",

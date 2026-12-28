@@ -141,6 +141,21 @@
 .score-list__value { display: block; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
 .score-list__item--top .score-list__value { color: var(--accent); }
 
+/* ---- Analyze tab (Phase 22 step 4) ---- */
+.analyze-panel { background: var(--bg-elev); }
+.analyze-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; font-size: var(--fs-base); line-height: 1.45; overflow-wrap: anywhere; }
+.analyze-card h2 { margin: 0; font-size: var(--fs-lg); }
+.analyze-card p { margin: 0; }
+.analyze-card .analysis-progress { margin-bottom: 8px; }
+.analyze-card .processing-btn { align-self: flex-start; margin: 0; padding: 8px 20px; font-size: var(--fs-base); font-weight: 600; }
+.analyze-card__model { display: grid; gap: 4px; font-weight: 600; }
+.analyze-card__model .analysis-select { margin: 0; padding: 8px; font-size: var(--fs-base); font-weight: 400; }
+.analyze-steps { margin: 0 0 12px; padding: 0; list-style: none; }
+.analyze-steps__item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.analyze-steps__item--running { font-weight: 600; }
+.analyze-steps__item .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
+.analyze-card__time { font-variant-numeric: tabular-nums; }
+
 .screening-label {
   font-size: 13px;
   color: var(--muted);
@@ -993,3 +1008,6 @@
   .screening-panel > .tabs > .tabs__list { padding: 0 4px; }
   .screening-panel > .tabs > .tabs__list .tabs__tab { flex: 1 0 auto; padding: 0 6px; font-size: var(--fs-sm); }
 }
+
+.analyze-panel { min-height: 100%; border-left: 1px solid var(--border); }
+.analyze-panel > .metadata-panel { padding: 0 20px 20px; border: 0; }

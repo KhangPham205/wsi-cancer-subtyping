@@ -991,3 +991,14 @@ describe("AnalysisPanel held-out line (Phase 16)", () => {
     expect(line.textContent).not.toMatch(/\d\.\d/);
   });
 });
+
+describe("which patches are selected at first", () => {
+  it("those of the model's result, not merely the first ones", async () => {
+    const other = { ...extraction, extraction_id: "ext_ffffffffffffffff", patch_count: 7 };
+    const model: ModelInfo = { model_id: "model_x", status: "available", class_names: ["LUAD", "LUSC"] } as ModelInfo;
+    mockFetch(() => status({ patch_extractions: [other, extraction], models: [model], inference_results: [makeResult()] }));
+    renderPanel();
+    expect(await screen.findByTestId("analysis-extraction-select")).toHaveValue(extraction.extraction_id);
+    expect(screen.getByTestId("analysis-prediction")).toBeInTheDocument();
+  });
+});

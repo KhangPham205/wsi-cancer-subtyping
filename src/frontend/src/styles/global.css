@@ -236,7 +236,7 @@ a.slide-item:focus-visible { outline-offset: -2px; }
 }
 .wsi-viewer__note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 
-/* ---- right panel: tabs (Processing = processing + metadata, AI Analysis, Screening) (D-33) ---- */
+/* ---- right panel: tabs (Analyze, Results, Advanced) (D-33) ---- */
 /* The column is user-resizable (horizontal drag) and scrolls as a whole; the tab bar stays pinned to the top. */
 .app__right {
   display: flex;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { en, I18nProvider, LANG_STORAGE_KEY, useLang, vi as viCatalogue } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { ApiError } from "../../services/api";
@@ -12,7 +12,6 @@ import {
   modelInfo,
   realScreening,
   safetyTextsFor,
-  selectionFor,
   syntheticScreening,
   v0CardView,
   viewFor,
@@ -165,17 +164,17 @@ describe("ScreeningOutput D-36 rows", () => {
     expect(alert).toHaveTextContent("Reload the page or check that the backend is running.");
   });
 
-  it("no_patch_data points to Processing and AI Analysis", () => {
+  it("no_patch_data says the slide is not analyzed", () => {
     renderOutput(outputProps("no_patch_data"));
     expect(screen.getByTestId("screening-state-no_patch_data")).toHaveTextContent(
-      "No saved patch data for this slide. Create patches in Processing, then run a prediction in AI Analysis.",
+      "This slide has not been analyzed yet.",
     );
   });
 
   it("stale shows the stale message with the caution bar", () => {
     renderOutput(outputProps("stale"));
     const box = screen.getByTestId("screening-state-stale");
-    expect(box).toHaveTextContent("Result is stale — re-run processing and prediction");
+    expect(box).toHaveTextContent("Result is stale: the slide file changed after it was analyzed. Analyze it again.");
     expect(box).toHaveClass("screening-state--stale");
     expect(screen.queryByTestId("screening-output")).not.toBeInTheDocument();
   });
@@ -203,14 +202,14 @@ describe("ScreeningOutput D-36 rows", () => {
     expect(box).not.toHaveTextContent(MODEL_UNAVAILABLE_MESSAGE);
   });
 
-  it("inference_running shows running with the step label", () => {
+  it("inference_running, in words", () => {
     renderOutput(outputProps("inference_running"));
     expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent(
-      "Prediction running · attention 10/40",
+      "The analysis is running.",
     );
   });
 
-  it("inference_running shows queued with the step label", () => {
+  it("a queued job, in words", () => {
     const props = outputProps("inference_running");
     const queued = {
       ...props.selection,
@@ -218,20 +217,30 @@ describe("ScreeningOutput D-36 rows", () => {
     };
     const { view } = viewFor("inference_running", { selection: queued });
     renderOutput({ ...props, selection: queued, view });
-    expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent("Prediction queued · queued");
+    expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent("The analysis is waiting for its turn.");
   });
 
-  it("no_inference asks to extract features first when no cache exists", () => {
-    renderOutput(outputProps("no_inference"));
-    const box = screen.getByTestId("screening-state-no_inference");
-    expect(box).toHaveTextContent("No prediction yet. Run one in the AI Analysis tab.");
-    expect(box).toHaveTextContent("Extract features first, in the AI Analysis tab.");
-  });
-
-  it("no_inference without the cache hint when features are cached", () => {
-    const base = selectionFor("no_inference");
-    renderOutput(outputProps("no_inference", { selection: { ...base, featureCacheReady: true } }));
-    expect(screen.getByTestId("screening-state-no_inference")).not.toHaveTextContent("Extract features first");
+  it("every state without a current result leads to the Analyze tab; the others do not", () => {
+    for (const [state, label] of [
+      ["no_patch_data", "Go to Analyze"],
+      ["no_inference", "Go to Analyze"],
+      ["stale", "Go to Analyze"],
+      ["inference_running", "See progress"],
+      ["no_model", null],
+      ["ready", null],
+    ] as const) {
+      const onAnalyze = vi.fn();
+      const { unmount } = renderOutput({ ...outputProps(state), onAnalyze });
+      const button = screen.queryByTestId("screening-go-analyze");
+      if (label === null) {
+        expect(button, state).toBeNull();
+      } else {
+        expect(button).toHaveTextContent(label);
+        fireEvent.click(button!);
+        expect(onAnalyze).toHaveBeenCalledTimes(1);
+      }
+      unmount();
+    }
   });
 
   it("ready real not evaluated shows the TRAINED-ON-REAL badge and the held-out text", () => {

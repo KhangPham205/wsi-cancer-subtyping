@@ -543,7 +543,7 @@ cd "$REPO/src/frontend" && npm run dev
 ```
 
 Start the backend from `src/backend` (its relative path defaults resolve against the working directory; section 10).
-Workflow in the UI: select slide, Processing: detect tissue, (ROI), Extract & Save, AI Analysis: Extract features, select model,
+Workflow in the UI: select slide, **Analyze slide**, Results. The single steps are in Advanced: detect tissue, (ROI), Extract & Save, Extract features, select model,
 Run prediction. Without a registered trained checkpoint the panel shows "Model unavailable: training/checkpoint required."
 
 ### Demo run (loopback only)
@@ -1372,6 +1372,7 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 |------|-------|-------|-----|
 | `artifact_missing` | job | A stored answer artifact is missing | Submit the request again |
 | `assistant_disabled` | HTTP 503; worker | `WSI_ASSISTANT_ENABLED` is `false` | Enable it, or use only the status and texts routes |
+| `cancelled` | job | The user cancelled the job; nothing partial is kept | Start the analysis again |
 | `config_invalid` | job | The generation settings are invalid | Correct the `WSI_LLM_*` keys |
 | `conversation_limit_reached` | HTTP 409; worker | The turn cap (`WSI_QA_MAX_TURNS`) was reached | Start a new conversation |
 | `conversation_not_found` | HTTP 404; worker | Unknown or malformed conversation id | Check the id |
@@ -1409,6 +1410,7 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `invalid_question` | job | The question is empty | Type a question |
 | `invalid_report_selection` | HTTP 422 | The chosen insight or question cannot be used in this report | Choose items of the same slide and model |
 | `invalid_tile_coordinate` | HTTP 404 | The tile level, column or row is malformed | A viewer bug or a hand-written URL; reload the slide |
+| `job_not_cancellable` | HTTP 409 | Cancel was asked for an assistant or report job | Only feature extraction and prediction jobs can be cancelled |
 | `job_not_found` | HTTP 404 | Unknown job id | Check the id; jobs live in the SQLite store under `WSI_JOBS_DIR` |
 | `llm_context_overflow` | job | The evidence is too large for the model context | Retry with a narrower question; `WSI_LLM_NUM_CTX` is a semantic setting (section 5) |
 | `llm_digest_mismatch` | HTTP 503; worker | The installed model digest differs from the `LLM_SPECS` pin | Hard failure: handle under U-7; never edit `LLM_SPECS` (section 5) |

@@ -69,7 +69,7 @@ describe("SlideBrowser", () => {
     expect(screen.getByTestId("slide-state-slide_1")).toHaveTextContent("Result ready");
     expect(screen.getByRole("link", { name: "View result for Phổi A" })).toHaveAttribute(
       "href", "/slides/slide_1/results?model=refit_m1");
-    expect(screen.getByTestId("slide-state-slide_2")).toHaveTextContent("Analysing");
+    expect(screen.getByTestId("slide-state-slide_2")).toHaveTextContent("Analyzing");
     expect(screen.queryByRole("link", { name: "View result for beta" })).not.toBeInTheDocument();
   });
 

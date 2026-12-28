@@ -638,3 +638,28 @@ def test_real_worker_multi_encoder_extraction_end_to_end(gpu_lease_free, cmu1_ma
             f"(job runtime_seconds {rt['runtime_seconds']}, {rt['patches_per_second']} patches/s, "
             f"precision {rt['precision']})"
         )
+
+
+def test_sigterm_runs_cleanup_and_records_nothing(store, monkeypatch):
+    """Cancel and shutdown send SIGTERM: temporary files must go, and the sender (not the worker) records the reason."""
+    import os
+    import signal
+
+    cleaned = []
+
+    def runner(_job, _progress):
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+        finally:
+            cleaned.append(True)
+
+    monkeypatch.setattr(analysis_worker, "_run_with_lease", lambda _s, job, _k, progress, _l: runner(job, progress))
+    monkeypatch.setattr("wsi_ai.runtime.paths.worker_gpu_lock_path", lambda _db: None)
+    before = signal.getsignal(signal.SIGTERM)
+    job, _ = store.submit("inference", "slide_x", "inf_term", {})
+    store.claim_next()
+    assert analysis_worker.main(["--db", str(store.db_path), "--job-id", job.job_id]) == 1
+    assert cleaned == [True]
+    assert store.get(job.job_id).status == "running"
+    assert signal.getsignal(signal.SIGTERM) is before

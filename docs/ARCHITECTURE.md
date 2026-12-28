@@ -55,7 +55,10 @@ data/            raw slides · processed artefacts · models · jobs · assistan
 
 The worker is a separate process so that a CUDA context, a decoded slide or a loaded model never lives in the API
 process and a crash cannot take the viewer down; a worker that exits without recording a result is marked `failed`
-(`worker_crashed`), and a restart marks `running` jobs whose worker is gone `failed/interrupted` (ADR-21).
+(`worker_crashed`), and a restart marks `running` jobs whose worker is gone `failed/interrupted` (ADR-21). A cancel is one
+conditional update in the job store, so either the worker's result or the cancel is recorded, never both. The worker then
+gets SIGTERM, removes its temporary files and releases the GPU lease; after 10 s its process group is killed. The next job
+starts only when that process is gone.
 
 ### 1.2 Job kinds and lanes
 
@@ -274,7 +277,7 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| App and routes | `App.tsx`, `routes.ts` | Phase 22: `/` library, `/slides/:slideId` viewer and processing, `/slides/:slideId/analysis`, `/slides/:slideId/results` (summary) with `/heatmap`, `/assistant`, `/report` and `/model`; `?model=` holds the chosen model. One route pattern serves every view, so a view change never remounts the viewer |
+| App and routes | `App.tsx`, `routes.ts` | Phase 22: `/` library, `/slides/:slideId` viewer and Analyze, `/slides/:slideId/analysis` (Advanced: the manual controls), `/slides/:slideId/results` (summary) with `/heatmap`, `/assistant`, `/report` and `/model`; `?model=` holds the chosen model. One route pattern serves every view, so a view change never remounts the viewer |
 | Pages | `pages/{LibraryPage,SlideWorkspace,NotFoundPage}.tsx` | Slide list; the per-slide workspace (mounted with `key={slideId}`, holds the Phase 2/3/10 shared state); unknown slide or address |
 | Header and theme | `components/{AppHeader,ThemeToggle}.tsx`, `theme.ts`, `styles/fonts.css` | Light by default, dark on request (`wsi.theme`); colours are tokens in `styles/global.css`; Be Vietnam Pro (SIL OFL 1.1) is bundled, no CDN |
 | API client | `services/api.ts` | Typed fetch wrappers for Phases 1–3 |
@@ -282,7 +285,7 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
 | AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide cards (thumbnail, analysis state, search; refreshed every 5 s while a slide is being analysed), metadata, status |
-| Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Processing, AI Analysis, Results; the Results tab keeps the id `screening`), controlled by the URL since Phase 22, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
+| Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Analyze, Results, Advanced; their ids stay `processing`, `screening` and `analysis`), controlled by the URL since Phase 22, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
 | i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
 | Screening | `features/screening/` | Phase 10, split into five sections in Phase 22: `ScreeningTab` shows the non-diagnostic and synthetic banners above every section: Summary (`ScreeningOutput`), Heatmap (`OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`), Assistant (`assistantSlot`), Report (`reportSlot`) and Model (`ModelCard`, `AboutData`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference); `pages/SlideWorkspace.tsx` passes `AssistantSection` and `ReportSection` in |
 | Assistant status | `features/assistant/`, `services/assistantApi.ts` | Phase 14: `types.ts` (1:1 `assistant-status/1` mirror, the Phase 15 seam), pure `statusModel.ts`, `AssistantStatusPanel` (5 s visible-only polling, verbatim backend text, caution bar, busy line, admin `<details>`), `getAssistantStatus` over the shared `jsonOrThrow`/`ApiError` |
@@ -467,7 +470,7 @@ GET /api/inference/{id}/<route>?...
 
 #### Frontend
 
-- **Tabs.** The right column has three tabs, Processing (processing and metadata), AI Analysis and Screening. `AnalysisPanel`
+- **Tabs.** The right column has three tabs: Analyze (`AnalyzeCard` and the slide metadata), Results and Advanced (stepper, `ProcessingPanel`, `AnalysisPanel`). `AnalysisPanel`
   lifts its selection through a deduplicated `onSelectionChange` and keeps the only polling loop; the Screening tab reads that
   selection and never polls on its own.
 - **State matrix.** `deriveScreeningState` maps the selection and the requests onto exactly one row: `texts_unavailable`,
@@ -1033,8 +1036,10 @@ or removed without a row here.
 | `POST` | `/api/slides/{slide_id}/features/extract` | Request feature extraction for one `encoder_id` or one to four `encoder_ids` (mutually exclusive); one job covers the missing parts | 200 all cached; 202 queued or running; 422 `unknown_encoder`, `invalid_patch_manifest` or a body error; 409 `encoder_unavailable`, `stale_patch_manifest`, `empty_patch_manifest`; 404 `patch_manifest_not_found` |
 | `GET` | `/api/slides/{slide_id}/features/{feature_id}` | Status of one cache, or of the composite job that owns it | 200 with `feature_ids`, `encoder_ids`, `caches`; 404 `feature_not_found` |
 | `POST` | `/api/slides/{slide_id}/predict` | Request a prediction for `{extraction_id, model_id}`; one `inference` job for the model's encoder parts | 200 stored result; 202 job; 404 `model_unavailable`, `patch_manifest_not_found`; 422 `incompatible_model`; 409 `encoder_unavailable` (the message names `part k (role)` for a multi-part model) |
+| `POST` | `/api/slides/{slide_id}/analyze` | The whole analysis for an optional `{model_id}` (default: the deployed model): reuses compatible saved patches of the whole tissue or creates them in the request, then one `inference` job extracts missing features and predicts | 200 stored result; 202 job; 404 `slide_not_found`, `model_unavailable`; 422 `incompatible_model`; 409 `encoder_unavailable`, `empty_patch_manifest` (no tissue) |
 | `GET` | `/api/inference/{inference_id}` | Status and result of an inference (`result.json` fields, calibration fields, 1.1.0 fields) | 200; 404 `inference_not_found` |
 | `GET` | `/api/jobs/{job_id}` | State, stage and progress of a job | 200; 404 `job_not_found` |
+| `POST` | `/api/jobs/{job_id}/cancel` | Cancel a queued or running `feature_extraction` or `inference` job; stored as `failed` with code `cancelled` | 200 the job (a finished one unchanged); 404 `job_not_found`; 409 `job_not_cancellable` |
 | `GET` | `/api/inference/{inference_id}/attention/summary` | `attention-summary/1`: grid, concentration statistics, top and bottom patches, legends | 200 JSON with `hm1-` ETag; 404 `inference_not_found`, `model_unavailable`; 409 `stale_inference`, `heatmap_unavailable`; 422 invalid parameter |
 | `GET` | `/api/inference/{inference_id}/heatmap.png` | Attention (or per-class contribution) heatmap as a 1 px per cell RGBA PNG | 200 PNG, `private, max-age=3600`; same errors; 422 `invalid_heatmap_params` |
 | `GET` | `/api/inference/{inference_id}/attention/cells` | `attention-cells/1` per-cell values for hover, gzipped in the route when accepted | 200 JSON, `Vary: Accept-Encoding`; same errors |
