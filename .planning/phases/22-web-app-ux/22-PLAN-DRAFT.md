@@ -1,6 +1,6 @@
 # Phase 22 (draft): from demo tool to web app
 
-Status: **approved 2026-12-28; steps 1-5 done; screenshots await approval.** Base: `phase21-demo-ready` at `889beb37`. Written 2026-12-28.
+Status: **approved 2026-12-28; steps 1-5 done; EN and VI screenshots approved by the user 2026-12-29.** Base: `phase21-demo-ready` at `889beb37`. Written 2026-12-28.
 
 ## Goal
 
