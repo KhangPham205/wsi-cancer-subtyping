@@ -523,7 +523,6 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Job %s is not claimed for execution (status=%s).", args.job_id, job and job.status)
         _log_finished(2)
         return 2
-    previous_handler = signal.signal(signal.SIGTERM, _on_sigterm)
     store.set_worker_pid(job.job_id, os.getpid())
     logger.info("Worker %d running %s job %s for %s", os.getpid(), job.job_type, job.job_id, job.slide_id)
     progress = ThrottledProgress(store, job.job_id)
@@ -561,7 +560,6 @@ def main(argv: list[str] | None = None) -> int:
         _log_finished(1)
         return 1
     finally:
-        signal.signal(signal.SIGTERM, previous_handler)
         if "torch" in sys.modules:
             try:
                 from wsi_ai.runtime.device import release_cuda_memory
@@ -576,4 +574,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _on_sigterm)  # here and not in main(): only a process's main thread may set it
     sys.exit(main())

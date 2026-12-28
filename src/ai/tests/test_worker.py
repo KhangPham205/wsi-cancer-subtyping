@@ -656,10 +656,12 @@ def test_sigterm_runs_cleanup_and_records_nothing(store, monkeypatch):
 
     monkeypatch.setattr(analysis_worker, "_run_with_lease", lambda _s, job, _k, progress, _l: runner(job, progress))
     monkeypatch.setattr("wsi_ai.runtime.paths.worker_gpu_lock_path", lambda _db: None)
-    before = signal.getsignal(signal.SIGTERM)
+    before = signal.signal(signal.SIGTERM, analysis_worker._on_sigterm)  # as the process entry point does
     job, _ = store.submit("inference", "slide_x", "inf_term", {})
     store.claim_next()
-    assert analysis_worker.main(["--db", str(store.db_path), "--job-id", job.job_id]) == 1
+    try:
+        assert analysis_worker.main(["--db", str(store.db_path), "--job-id", job.job_id]) == 1
+    finally:
+        signal.signal(signal.SIGTERM, before)
     assert cleaned == [True]
     assert store.get(job.job_id).status == "running"
-    assert signal.getsignal(signal.SIGTERM) is before

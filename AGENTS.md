@@ -124,6 +124,9 @@ knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml
                         eval/gold_v1/ (Phase 12, frozen 2026-10-21, reviewer HungPham-VNU, ai_assisted — cite the
                         manifest authorship_label, never retype it; "not clinician-validated" always)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
+                        Phase 22: routes.ts (every slide, view, results section and model has a URL), pages/ (LibraryPage, SlideWorkspace,
+                        NotFoundPage), theme tokens (light default, dark switch), features/analysis/AnalyzeCard.tsx (one-click analysis, cancel);
+                        tabs Analyze / Results / Advanced keep the ids processing / screening / analysis
                         Phase 15: features/assistant/ (ReportPanel, QAChat, InsightPanel, AnswerRenderer, EvidenceDrawer),
                         scripts/export-i18n.ts (VI packet catalogue export)
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
