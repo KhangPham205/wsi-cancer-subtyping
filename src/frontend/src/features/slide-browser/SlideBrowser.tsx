@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { formatNumber, useLang, useT } from "../../i18n";
+import { useLang, useT } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { MODEL_PARAM, slidePath } from "../../routes";
-import { buildThumbnailUrl, SlideSummary } from "../../services/api";
+import { ApiError, buildThumbnailUrl, SlideSummary } from "../../services/api";
+import { deleteSlide } from "../../services/uploadApi";
+import { formatBytes } from "./formatBytes";
 
 interface SlideBrowserProps {
   slides: SlideSummary[];
@@ -77,7 +79,7 @@ export function SlideBrowser({ slides, loading, error, onRefresh }: SlideBrowser
       {shown.length > 0 && (
         <ul className="slide-browser__list" data-testid="slides-list">
           {shown.map((s) => (
-            <SlideCard key={s.slide_id} slide={s} lang={lang} />
+            <SlideCard key={s.slide_id} slide={s} lang={lang} onDeleted={onRefresh} />
           ))}
         </ul>
       )}
@@ -85,7 +87,7 @@ export function SlideBrowser({ slides, loading, error, onRefresh }: SlideBrowser
   );
 }
 
-function SlideCard({ slide, lang }: { slide: SlideSummary; lang: Lang }) {
+function SlideCard({ slide, lang, onDeleted }: { slide: SlideSummary; lang: Lang; onDeleted: () => void }) {
   const t = useT();
   const readable = slide.status === "ready";
   const state = readable ? slide.analysis_state : null;
@@ -132,7 +134,68 @@ function SlideCard({ slide, lang }: { slide: SlideSummary; lang: Lang }) {
           </Link>
         )}
       </div>
+      {slide.can_delete && <DeleteSlide slide={slide} onDeleted={onDeleted} />}
     </li>
+  );
+}
+
+/** Two steps, inline: the second names what is lost. Only slides uploaded from the browser have it. */
+function DeleteSlide({ slide, onDeleted }: { slide: SlideSummary; onDeleted: () => void }) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = () => {
+    setBusy(true);
+    setError(null);
+    deleteSlide(slide.slide_id)
+      .then(onDeleted)
+      .catch((e: unknown) => {
+        const code = e instanceof ApiError ? e.code : "";
+        if (code === "slide_not_found") return onDeleted(); // someone else already deleted it
+        setError(t(code === "slide_busy" ? "slides.delete_busy" : "slides.delete_failed"));
+        setBusy(false);
+      });
+  };
+
+  return (
+    <div className="slide-card__delete">
+      {asking ? (
+        <>
+          <p>{t("slides.delete_confirm")}</p>
+          {error !== null && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="button" className="processing-btn slide-card__danger" onClick={remove} disabled={busy}>
+            {t(busy ? "slides.deleting" : "slides.delete")}
+          </button>
+          <button
+            type="button"
+            className="processing-btn"
+            autoFocus
+            onClick={() => {
+              setAsking(false);
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            {t("slides.delete_cancel")}
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="slide-card__delete-link"
+          aria-label={t("slides.delete_aria", { name: slide.display_name })}
+          onClick={() => setAsking(true)}
+        >
+          {t("slides.delete")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -149,14 +212,4 @@ function Thumbnail({ slide }: { slide: SlideSummary }) {
       )}
     </span>
   );
-}
-
-/** Human-readable size. EN output is unchanged from before the i18n migration (no thousands separator); VI uses its decimal comma. */
-export function formatBytes(n: number, lang: Lang = "en"): string {
-  if (n < 1024) return `${n} B`;
-  const fixed = (value: number, fractionDigits: number) =>
-    formatNumber(value, lang, { fractionDigits, grouping: false });
-  if (n < 1024 * 1024) return `${fixed(n / 1024, 1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${fixed(n / 1024 / 1024, 1)} MB`;
-  return `${fixed(n / 1024 / 1024 / 1024, 2)} GB`;
 }

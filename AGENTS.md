@@ -95,6 +95,8 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
 src/backend/tests/      backend suite (counts: see "Development commands"); test_docs_consistency.py guards the docs, test_import_guard.py the API process imports
+deploy/                 Phase 23: Docker images, compose files and the HTTPS front door for a shared deployment (README.md there);
+                        backend side: services/upload_service.py, services/auth_service.py, auth_middleware.py, auth_cli.py
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -127,6 +129,7 @@ src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/
                         Phase 22: routes.ts (every slide, view, results section and model has a URL), pages/ (LibraryPage, SlideWorkspace,
                         NotFoundPage), theme tokens (light default, dark switch), features/analysis/AnalyzeCard.tsx (one-click analysis, cancel);
                         tabs Analyze / Results / Advanced keep the ids processing / screening / analysis
+                        Phase 23: features/upload/ (one upload at a time, kept across pages), features/auth/ (sign-in page, session end)
                         Phase 15: features/assistant/ (ReportPanel, QAChat, InsightPanel, AnswerRenderer, EvidenceDrawer),
                         scripts/export-i18n.ts (VI packet catalogue export)
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,

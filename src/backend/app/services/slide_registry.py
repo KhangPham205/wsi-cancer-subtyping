@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 # OpenSlide opens generic pyramidal TIFFs — this enables synthetic test fixtures
 # and non-Aperio slides without a separate code path.
 SUPPORTED_EXTENSIONS = frozenset({".svs", ".tif", ".tiff"})
+#: Folder of the slides added from the browser (Phase 23); only these can be deleted from it.
+UPLOADS_DIRNAME = "uploads"
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +119,17 @@ class SlideRegistry:
                 return rec
         raise SlideNotFoundError(f"Unknown slide id '{slide_id}'.")
 
+    def summary(self, slide_id: str) -> SlideSummary:
+        return self._summary(self.resolve(slide_id))
+
+    def invalidate(self) -> None:
+        """Forget the cached listing after the API itself changed the data directory."""
+        self._cache = None
+
+    def can_delete(self, rec: SlideRecord) -> bool:
+        """Only a file directly in the uploads folder: slides placed by hand are never deleted by the API."""
+        return rec.abs_path.parent == self.data_dir / UPLOADS_DIRNAME
+
     def file_version(self, path: Path) -> FileVersion:
         st = path.stat()
         return FileVersion(st.st_size, st.st_mtime_ns, st.st_ino)
@@ -184,6 +197,7 @@ class SlideRegistry:
             file_size_bytes=rec.file_size_bytes,
             status=status,
             cohort_partition=self.cohort_partition(rec.slide_id),
+            can_delete=self.can_delete(rec),
         )
 
     def cohort_partition(self, slide_id: str) -> Literal["development"] | None:

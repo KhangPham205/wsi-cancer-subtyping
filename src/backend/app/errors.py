@@ -46,6 +46,53 @@ class SlideCorruptedError(WsiError):
     status_code = 500
 
 
+# Phase 23: sign-in. The middleware answers not_signed_in and cross_site_request itself, before any route runs.
+class InvalidCredentialsError(WsiError):
+    code = "invalid_credentials"
+    status_code = 401
+
+
+class TooManyAttemptsError(WsiError):
+    code = "too_many_attempts"
+    status_code = 429
+
+
+# Phase 23: slides added and removed from the browser.
+class InvalidUploadNameError(WsiError):
+    code = "invalid_upload_name"
+    status_code = 422
+
+
+class UploadIncompleteError(WsiError):
+    code = "upload_incomplete"
+    status_code = 400
+
+
+class UploadTooLargeError(WsiError):
+    code = "upload_too_large"
+    status_code = 413
+
+
+class InsufficientStorageError(WsiError):
+    code = "insufficient_storage"
+    status_code = 507
+
+
+class SlideExistsError(WsiError):
+    code = "slide_exists"
+    status_code = 409
+
+
+class SlideNotDeletableError(WsiError):
+    code = "slide_not_deletable"
+    status_code = 403
+
+
+class SlideBusyError(WsiError):
+    code = "slide_busy"
+    status_code = 409
+
+
 class TileOutOfBoundsError(WsiError):
     code = "tile_out_of_bounds"
     status_code = 404

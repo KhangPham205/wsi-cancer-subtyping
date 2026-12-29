@@ -49,6 +49,17 @@ class SlideSummary(BaseModel):
     analysis_state: Literal["not_analysed", "running", "ready"] | None = None
     # Model whose result to open when "ready": the deployed model if it has one, else the newest result.
     result_model_id: str | None = None
+    # Phase 23: True only for a slide uploaded from the browser.
+    can_delete: bool = False
+
+
+class UploadCheckRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=1000)
+    size_bytes: int
+
+
+class UploadCheckResponse(BaseModel):
+    stored_name: str
 
 
 class SlideMetadata(BaseModel):

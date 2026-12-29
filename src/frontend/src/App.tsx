@@ -1,4 +1,5 @@
 import { Route, Routes, useParams } from "react-router-dom";
+import { UploadProvider } from "./features/upload/UploadProvider";
 import { LibraryPage } from "./pages/LibraryPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SlideWorkspace } from "./pages/SlideWorkspace";
@@ -16,10 +17,12 @@ function WorkspaceRoute() {
 /** The routes. The router itself is provided by main.tsx (or by a test). */
 export function App() {
   return (
-    <Routes>
-      <Route path={LIBRARY_PATH} element={<LibraryPage />} />
-      <Route path={WORKSPACE_ROUTE} element={<WorkspaceRoute />} />
-      <Route path="*" element={<NotFoundPage kind="page" />} />
-    </Routes>
+    <UploadProvider>
+      <Routes>
+        <Route path={LIBRARY_PATH} element={<LibraryPage />} />
+        <Route path={WORKSPACE_ROUTE} element={<WorkspaceRoute />} />
+        <Route path="*" element={<NotFoundPage kind="page" />} />
+      </Routes>
+    </UploadProvider>
   );
 }

@@ -1,0 +1,39 @@
+{
+	admin off
+	# A browser that opens https://<IP address> sends no host name; answer it with this site's certificate.
+	default_sni {$WSI_SITE_ADDRESS:localhost}
+}
+
+# A public domain gets a Let's Encrypt certificate; localhost, .local names and IP addresses get one from Caddy's own CA.
+{$WSI_SITE_ADDRESS:localhost} {
+	# Also makes default_sni take effect: Caddy applies it only to sites with a tls block.
+	tls {
+		protocols tls1.2 tls1.3
+	}
+
+	encode zstd gzip
+
+	header {
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy {$WSI_API_UPSTREAM:ollama:8000} {
+			# The API refuses these requests when its sign-in is off, so it cannot be published open by mistake.
+			header_up X-WSI-Front-Door 1
+		}
+	}
+
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@pages not path /assets/*
+		header @pages Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}

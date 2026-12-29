@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { SlideBrowser } from "./SlideBrowser";
@@ -99,5 +99,40 @@ describe("SlideBrowser", () => {
     expect(screen.getByTestId("slides-no-match")).toHaveTextContent("zzz");
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByText("beta")).toBeInTheDocument();
+  });
+
+  describe("delete", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const mine = { slide_id: "slide_4", display_name: "mine", file_size_bytes: 10, status: "ready" as const, can_delete: true };
+    const click = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+
+    it("is offered only for uploaded slides, also when the file is unreadable", () => {
+      render(<SlideBrowser {...baseProps} slides={[...three, { ...mine, status: "error" }]} />);
+      expect(screen.getAllByRole("button", { name: /^Delete/ })).toHaveLength(1);
+    });
+
+    it("asks first, then deletes and reloads the list", async () => {
+      const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+      const onRefresh = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      render(<SlideBrowser {...baseProps} onRefresh={onRefresh} slides={[mine]} />);
+      await click("Delete mine");
+      expect(screen.getByText(/cannot be undone/)).toBeInTheDocument();
+      await click("Keep slide");
+      expect(fetchMock).not.toHaveBeenCalled();
+      await click("Delete mine");
+      await click("Delete");
+      expect(fetchMock).toHaveBeenCalledWith("/api/slides/slide_4", { method: "DELETE" });
+      expect(onRefresh).toHaveBeenCalledOnce();
+    });
+
+    it("says why a slide in use cannot be deleted", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () =>
+        new Response(JSON.stringify({ error: { code: "slide_busy", detail: "" } }), { status: 409 })));
+      render(<SlideBrowser {...baseProps} slides={[mine]} />);
+      await click("Delete mine");
+      await click("Delete");
+      expect(screen.getByRole("alert")).toHaveTextContent("being processed");
+    });
   });
 });

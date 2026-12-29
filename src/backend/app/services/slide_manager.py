@@ -134,6 +134,20 @@ class SlideManager:
                 data = self.tile_service.tile_bytes(entry.dzg, level, column, row)
         return data, entry.version
 
+    def forget(self, slide_id: str) -> None:
+        """Drop the handles of a deleted slide. One still in use closes when its last reader lets go of it."""
+        with self._manager_lock:
+            entry = self._cache.pop(slide_id, None)
+            if entry is not None and entry.in_use == 0:
+                self._close(entry)
+        with self._reader_lock:
+            reader = self._readers.pop(slide_id, None)
+            if reader is not None:
+                if reader.in_use == 0:
+                    self._close(reader)
+                else:
+                    reader.retired = True
+
     def close_all(self) -> None:
         with self._manager_lock:
             for entry in list(self._cache.values()):

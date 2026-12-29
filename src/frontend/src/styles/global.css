@@ -108,6 +108,30 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
   min-height: 0;
 }
 
+/* ---- sign-in ---- */
+.login { display: grid; gap: 16px; max-width: 360px; margin: 0 auto; padding: 64px 24px; }
+.login h1, .login p { margin: 0; }
+.login label { display: grid; gap: 6px; font-weight: 600; }
+.login input {
+  padding: 10px 12px;
+  font-size: var(--fs-md);
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.login button { padding: 10px 12px; font-size: var(--fs-md); }
+.app__user { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- upload ---- */
+.upload { margin-bottom: 24px; padding: 16px; border: 1px dashed var(--border); border-radius: 8px; }
+.upload--over { border-color: var(--accent); background: var(--bg-elev); }
+.upload__row, .upload__status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.upload__row p { margin: 0; }
+.upload__status { margin-top: 12px; }
+.upload__name { overflow-wrap: anywhere; font-weight: 600; }
+.upload progress { flex: 1 1 200px; height: 8px; accent-color: var(--accent); }
+
 /* ---- slide library ---- */
 .slide-browser__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 20px; }
 .slide-browser__search {
@@ -171,6 +195,20 @@ a.slide-item:focus-visible { outline-offset: -2px; }
 .slide-state--running { color: var(--accent); font-weight: 600; }
 .slide-state--ready { color: var(--ok); font-weight: 600; }
 .slide-card__result { margin-left: auto; padding: 4px 0; color: var(--accent); font-weight: 600; }
+.slide-card__delete { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 14px; font-size: var(--fs-sm); }
+.slide-card__delete p { flex: 1 0 100%; margin: 0; }
+.slide-card__delete-link {
+  padding: 4px 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.slide-card__delete-link:hover { color: var(--error); }
+.processing-btn.slide-card__danger { color: var(--error); border-color: var(--error); }
 
 /* ---- main viewer ---- */
 .app__main { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; background: var(--glass); }

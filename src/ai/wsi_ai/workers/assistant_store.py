@@ -352,6 +352,12 @@ class AssistantStore:
             ).fetchone()
         return _row_to_dict(row) if row is not None else None
 
+    def delete_slide(self, slide_id: str) -> None:
+        """Remove every insight, conversation (with its turns) and report of a deleted slide."""
+        with self._transaction() as conn:
+            for table in ("insights", "conversations", "reports"):
+                conn.execute(f"DELETE FROM {table} WHERE slide_id = ?", (slide_id,))
+
     def delete_conversation(self, conversation_id: str) -> list[str]:
         """Delete a conversation and its turns (cascade); insights untouched (D-25).
 

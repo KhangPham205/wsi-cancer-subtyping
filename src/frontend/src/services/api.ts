@@ -16,6 +16,8 @@ export interface SlideSummary {
   analysis_state?: "not_analysed" | "running" | "ready" | null;
   // Model whose result to open: the deployed model if it has one, else the newest result.
   result_model_id?: string | null;
+  // Phase 23: true only for a slide uploaded from the browser.
+  can_delete?: boolean;
 }
 
 export interface SlideMetadata {
@@ -44,18 +46,25 @@ export interface HealthResponse {
   data_dir_ok: boolean;
 }
 
+/** Sent on the window when the server says there is no session any more; AuthGate then shows the sign-in page. */
+export const SIGNED_OUT_EVENT = "wsi:signed-out";
+
+/** The error of a refused request, from its JSON body when it has one. */
+export function apiErrorFrom(body: unknown, status: number): ApiError {
+  const error = (body as { error?: { code?: string; detail?: string } } | null)?.error;
+  if (error?.code === "not_signed_in") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  return new ApiError(error?.detail ?? `Request failed (${status})`, error?.code ?? "http_error", status);
+}
+
 export async function jsonOrThrow<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
-    let code = "http_error";
-    let detail = `Request failed (${resp.status})`;
+    let body: unknown = null;
     try {
-      const body = await resp.json();
-      code = body?.error?.code ?? code;
-      detail = body?.error?.detail ?? detail;
+      body = await resp.json();
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(detail, code, resp.status);
+    throw apiErrorFrom(body, resp.status);
   }
   return (await resp.json()) as T;
 }

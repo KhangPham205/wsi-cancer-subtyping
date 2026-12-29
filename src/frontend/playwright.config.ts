@@ -22,7 +22,7 @@ export default defineConfig({
     {
       name: "clean",
       use: { baseURL: "http://localhost:4173" },
-      testMatch: /(viewer|screening-clean)\.spec\.ts/,
+      testMatch: /(viewer|screening-clean|upload)\.spec\.ts/,
     },
     {
       name: "seeded",

@@ -228,6 +228,14 @@ class JobService:
             self._wake.set()
         return record
 
+    def slide_in_use(self, slide_id: str) -> bool:
+        """An active job, or a worker still running for one: a cancelled worker can write until its process is gone."""
+        if any(job.slide_id == slide_id for job in self.store.active_jobs()):
+            return True
+        with self._lock:
+            tracked = [*self._procs, *self._orphans]
+        return any((job := self.store.get(job_id)) is not None and job.slide_id == slide_id for job_id in tracked)
+
     def _terminate(self, job_id: str) -> None:
         with self._lock:
             tracked = self._procs.get(job_id)

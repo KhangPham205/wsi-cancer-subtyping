@@ -432,6 +432,13 @@ class JobStore:
             row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             return (_row_to_record(row) if row else None), cursor.rowcount > 0
 
+    def delete_slide(self, slide_id: str) -> list[str]:
+        """Remove every job of a deleted slide; returns their ids so the caller can remove the worker logs."""
+        with self._transaction() as conn:
+            rows = conn.execute("SELECT job_id FROM jobs WHERE slide_id = ?", (slide_id,)).fetchall()
+            conn.execute("DELETE FROM jobs WHERE slide_id = ?", (slide_id,))
+        return [row["job_id"] for row in rows]
+
     def recover_interrupted(self, is_alive: Callable[[int | None], bool]) -> list[str]:
         """Fail ``running`` jobs whose worker process no longer exists."""
         recovered = []

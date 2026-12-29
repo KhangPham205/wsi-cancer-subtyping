@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ScreeningResponse } from "../../services/api";
 import { ApiError } from "../../services/api";
 import { formatDateTime, useLang, useT, type MessageKey } from "../../i18n";
-import { formatBytes } from "../slide-browser/SlideBrowser";
+import { formatBytes } from "../slide-browser/formatBytes";
 import {
   createReport,
   deleteReport,

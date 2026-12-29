@@ -10,7 +10,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analysis, assistant, explainability, reports, screening, slides, tiles, tissue, patches
+from app.api.routes import analysis, assistant, auth, explainability, reports, screening, slides, tiles, tissue, patches, uploads
+from app.auth_middleware import AccessMiddleware
 from app.core.config import Settings, get_settings
 from app.errors import register_exception_handlers
 from app.services.slide_manager import SlideManager
@@ -20,10 +21,12 @@ from app.services.tile_service import TileService
 from app.services.tissue_service import TissueService
 from app.services.patch_service import PatchService
 from app.services.analysis_service import AnalysisService
+from app.services.auth_service import AuthService
 from app.services.job_service import JobService
 from app.services.explainability_service import ExplainabilityService
 from app.services.render_cache import ExplainCaches
 from app.services.screening_service import ScreeningService
+from app.services.upload_service import UploadService
 from wsi_ai.generation.safety_texts import load_safety_texts
 from wsi_ai.workers.job_kinds import YIELD_MIN_PRIORITY
 from wsi_ai.workers.job_store import JobStore
@@ -119,6 +122,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings, app.state.analysis_service, job_service, assistant_store,
             screening=app.state.screening_service, status=app.state.assistant_status,
         )
+        app.state.upload_service = UploadService(
+            registry, manager, tissue_service, job_service, assistant_store, processed_dir,
+            max_upload_bytes=settings.max_upload_bytes,
+        )
+        app.state.upload_service.recover()
         if settings.ai_worker_enabled:
             job_service.start()
         # Phase 14 (14-02 D-26): reconcile every queued/running assistant row
@@ -159,6 +167,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # D-19: one release number - the OpenAPI version, /api/health app_version and the installed metadata agree.
     app = FastAPI(title="WSI Viewer API", version=importlib.metadata.version("wsi-backend"), lifespan=lifespan)
+    auth_service = AuthService(settings.resolved_auth_db) if settings.auth_enabled else None
+    app.state.auth_service = auth_service
+    if auth_service is not None and not auth_service.usernames():
+        logger.warning("Sign-in is on but there are no accounts yet; create one with: python -m app.auth_cli set NAME")
+    app.add_middleware(AccessMiddleware, auth=auth_service)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -166,7 +179,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "HEAD", "OPTIONS", "POST", "DELETE"],
         allow_headers=["*"],
     )
+    app.include_router(auth.router, prefix="/api")
     app.include_router(slides.router, prefix="/api")
+    app.include_router(uploads.router, prefix="/api")
     app.include_router(tiles.router, prefix="/api")
     app.include_router(tissue.router, prefix="/api")
     app.include_router(patches.router, prefix="/api")

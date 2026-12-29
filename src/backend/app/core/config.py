@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     # --- tile encoding ------------------------------------------------------
     jpeg_quality: int = 85
 
+    # --- Phase 23: slide upload -----------------------------------------------
+    max_upload_bytes: int = 10 * 1024**3
+
+    # --- Phase 23: sign-in (required before anyone else can reach the app) -----
+    auth_enabled: bool = False
+    # Accounts and sessions; None means <data>/auth/auth.sqlite3.
+    auth_db: Path | None = None
+
     # --- slide handle pool --------------------------------------------------
     max_open_slides: int = 4
     # OpenSlide decoded-tile cache (bytes). 0 disables. Only used when the
@@ -149,7 +157,7 @@ class Settings(BaseSettings):
             return value.strip() == "1"
         raise ValueError("WSI_ALLOW_SYNTHETIC_CORPUS must be '1' or unset.")
 
-    @field_validator("assistant_dir", "audit_db", "knowledge_dir", "indexes_dir")
+    @field_validator("auth_db", "assistant_dir", "audit_db", "knowledge_dir", "indexes_dir")
     @classmethod
     def _assistant_path_absolute(cls, value: Path | None, info: Any) -> Path | None:
         """Phase 14 path settings: expanduser, then absolute-only (R-42)."""
@@ -239,6 +247,12 @@ class Settings(BaseSettings):
         if self.audit_db is not None:
             return Path(self.audit_db).expanduser()
         return self.resolved_assistant_dir / "audit.sqlite3"
+
+    @property
+    def resolved_auth_db(self) -> Path:
+        if self.auth_db is not None:
+            return Path(self.auth_db).expanduser()
+        return _paths.data_root() / "auth" / "auth.sqlite3"
 
     @property
     def resolved_knowledge_dir(self) -> Path:

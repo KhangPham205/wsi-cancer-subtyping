@@ -6,7 +6,8 @@ import { StatusBar } from "../components/StatusBar";
 import { MemoryRouter } from "react-router-dom";
 import { App } from "../App";
 import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
-import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
+import { SlideBrowser } from "../features/slide-browser/SlideBrowser";
+import { formatBytes } from "../features/slide-browser/formatBytes";
 import type { SlideMetadata } from "../services/api";
 import { allowedDataTerms, findForbidden } from "../test/safetyTerms";
 import type { AnalysisStatusResponse, InferenceResult, PatchGridPreviewResponse, TissueMaskMetadata } from "../services/api";
@@ -207,7 +208,7 @@ describe("existing chrome: slide browser and metadata", () => {
     expect(screen.getByRole("region", { name: "Slides" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     const empty = screen.getByTestId("slides-empty");
-    expect(empty.textContent).toBe("No slides found. Place .svs files in data/raw/, then refresh this list.");
+    expect(empty.textContent).toBe("No slides yet. Upload one above, or place .svs files in data/raw/ and refresh this list.");
     expect(empty.querySelector("code")?.textContent).toBe("data/raw/");
     unmount();
     inLang("en", <SlideBrowser {...BROWSER_PROPS} loading slides={[]} />);

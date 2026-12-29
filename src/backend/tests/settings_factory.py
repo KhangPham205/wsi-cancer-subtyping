@@ -81,6 +81,7 @@ def settings_kwargs(tmp_path: Path, data_dir: Path, **overrides: Any) -> dict[st
         "audit_db": extra["assistant"] / "audit.sqlite3",
         "indexes_dir": extra["indexes"],
         "knowledge_dir": extra["knowledge"],
+        "auth_db": tmp_path / "auth" / "auth.sqlite3",
         "ai_worker_enabled": False,
         "max_open_slides": 2,
         "openslide_cache_bytes": 0,

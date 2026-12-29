@@ -1,0 +1,64 @@
+# The whole app in Docker: HTTPS front door, API with its AI workers, and Ollama. See deploy/README.md.
+name: wsi
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      WSI_SITE_ADDRESS: ${WSI_SITE_ADDRESS:-localhost}
+      # The API shares Ollama's network (below), so it answers under that name.
+      WSI_API_UPSTREAM: ollama:8000
+    ports:
+      # Only this computer by default. WSI_BIND=0.0.0.0 opens it to the network.
+      - "${WSI_BIND:-127.0.0.1}:80:80"
+      - "${WSI_BIND:-127.0.0.1}:443:443"
+    volumes:
+      - caddy-data:/data
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        TORCH_VARIANT: cpu
+    restart: unless-stopped
+    init: true
+    user: "${WSI_UID:-1000}:${WSI_GID:-1000}"
+    # The app talks to Ollama on loopback only (a safety rule); sharing the network keeps that true.
+    network_mode: service:ollama
+    depends_on:
+      ollama:
+        condition: service_started
+        restart: true
+    environment:
+      WSI_AUTH_ENABLED: "true"
+      # Without a GPU the CPU has to be chosen explicitly: the app never falls back to it by itself.
+      WSI_AI_DEVICE: ${WSI_AI_DEVICE:-cpu}
+    volumes:
+      - "${WSI_DATA:-../data}:/app/data"
+    # PyTorch data-loader processes exchange patches through shared memory; Docker's 64 MB is too small.
+    shm_size: 1gb
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/auth/session', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  ollama:
+    image: ollama/ollama:0.40.6
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+    volumes:
+      - ollama-models:/root/.ollama
+
+volumes:
+  caddy-data:
+  ollama-models:

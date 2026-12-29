@@ -115,6 +115,8 @@ The CLIs are curator, operator and evaluation tools. None runs at application st
 | Schemas | `schemas/slides.py`, `tissue.py`, `analysis.py` | Pydantic contracts (no filesystem paths in Phase 3 schemas) |
 | Registry | `services/slide_registry.py` | Discovery, opaque `slide_id` (via `wsi_ai.slide_identity`), path safety |
 | ThumbnailService | `services/thumbnail_service.py` | Phase 22: library thumbnails through the reader handle, 16 MB in-memory cache keyed by slide and file version |
+| UploadService | `services/upload_service.py` | Phase 23: slide upload (checked, streamed, published by rename) and delete with everything derived; only `<data dir>/uploads/`; `recover()` finishes interrupted work at start-up |
+| Access | `auth_middleware.py`, `services/auth_service.py`, `auth_cli.py` | Phase 23: optional sign-in in front of every route, accounts and sessions in `auth.sqlite3` (section 8) |
 | Manager | `services/slide_manager.py` | LRU OpenSlide pool, per-slide locks, version invalidation; Phase 10 (gap closure 10-33): a second, bounded explainability pool behind `lease_reader` (own OpenSlide handle and own lock under a separate pool lock, opened without the shared `OpenSlideCache`, `max_reader_slides` default 2, a handle leased across a file version change is retired and closed by its last release) |
 | TileService | `services/tile_service.py` | Deep Zoom tiles, ICC→sRGB |
 | TissueService | `services/tissue_service.py` | Tissue detection via `wsi_ai`, mask cache, overlay PNG |
@@ -285,6 +287,7 @@ Phases 13/14 import without importing `wsi_ai.retrieval`.
 | ProcessingPanel | `features/processing/` | Tissue detection, ROI, grid preview, Extract & Save |
 | AnalysisPanel | `features/analysis/` | Patch data → features → model → prediction; job progress; unavailable states; Phase 7: calibrated model confidence, scope line, model-card line |
 | SlideBrowser / MetadataPanel / StatusBar | `features/*`, `components/` | Slide cards (thumbnail, analysis state, search; refreshed every 5 s while a slide is being analysed), metadata, status |
+| Upload / sign-in | `features/upload/`, `features/auth/` | Phase 23: `UploadProvider` keeps one upload running across pages, `UploadPanel` shows it in the library; `AuthGate` shows `LoginPage` when the server asks for a sign-in or a session ends |
 | Tabs | `components/Tabs.tsx` | Phase 10: WAI-ARIA right-column tabs (Analyze, Results, Advanced; their ids stay `processing`, `screening` and `analysis`), controlled by the URL since Phase 22, panels always mounted; test ids `right-tab-<id>` and `right-panel-<id>` |
 | i18n | `i18n/` | Phase 10: in-house typed catalogue (`en.ts` defines `MessageKey`, `vi.ts` must match), `I18nProvider` (allowlisted `wsi.lang`, runtime `<html lang>`), `format.ts` (`formatPercent`, `formatNumber`), `safetyTexts.ts` (`useSafetyTexts`), `review.ts` (`VI_REVIEW`, hard-coded UNVERIFIED), `LanguageToggle`, `LanguageReviewNotice` |
 | Screening | `features/screening/` | Phase 10, split into five sections in Phase 22: `ScreeningTab` shows the non-diagnostic and synthetic banners above every section: Summary (`ScreeningOutput`), Heatmap (`OverviewThumbs`, `HeatmapControls`, `TopPatchGallery`), Assistant (`assistantSlot`), Report (`reportSlot`) and Model (`ModelCard`, `AboutData`), `deriveScreeningState` (every row of the state matrix), the keyed data hooks and `useHeatmap` (off by default, resets per inference); `pages/SlideWorkspace.tsx` passes `AssistantSection` and `ReportSection` in |
@@ -999,8 +1002,8 @@ wsi_ai.evaluation  (torch-free at import; the shared library behind the CLI)
 
 ## 4. API contracts
 
-The API is local and unauthenticated (section 8). Every path in the table is mounted under `/api` (`app/main.py` includes
-the nine routers with that prefix). The table has exactly one row per `(method, path)` of `app.openapi()["paths"]`, with the
+The API is local and open by default; `WSI_AUTH_ENABLED` puts a sign-in in front of every route (section 8). Every path in the table is mounted under `/api` (`app/main.py` includes
+the eleven routers with that prefix). The table has exactly one row per `(method, path)` of `app.openapi()["paths"]`, with the
 FastAPI path pattern and the upper-case method, so `test_every_api_route_is_documented` fails when a route is added, renamed
 or removed without a row here.
 
@@ -1017,8 +1020,14 @@ or removed without a row here.
 | Method | Path | Purpose | Response / errors |
 |--------|------|---------|-------------------|
 | `GET` | `/api/health` | Liveness: OpenSlide version, slide count, installed backend version, data-directory flag; never a path | 200 `{status, openslide_version, slides_count, app_version, data_dir_ok}` |
-| `GET` | `/api/slides` | List the discovered slides (opaque `slide_id`, display name, size; TCGA names are redacted) | 200 list of `{slide_id, display_name, file_size_bytes, status, cohort_partition, analysis_state, result_model_id}`; `analysis_state` is `not_analysed`, `running`, `ready` (a result exists for the current file) or null when unknown, and the predicted class is never listed; the listing is cached against the top-level data directory's modification time |
+| `GET` | `/api/slides` | List the discovered slides (opaque `slide_id`, display name, size; TCGA names are redacted) | 200 list of `{slide_id, display_name, file_size_bytes, status, cohort_partition, analysis_state, result_model_id, can_delete}`; `analysis_state` is `not_analysed`, `running`, `ready` (a result exists for the current file) or null when unknown, and the predicted class is never listed; the listing is cached against the top-level data directory's modification time |
 | `GET` | `/api/slides/{slide_id}` | Metadata of one slide (level-0 size, levels, MPP, objective power, vendor, `file_size_bytes`, `dzi_url`, `cohort_partition`) | 200; 404 `slide_not_found`, 422 `slide_unsupported`, 500 `slide_corrupted` |
+| `DELETE` | `/api/slides/{slide_id}` | Delete an uploaded slide with its patches, features, results, reports, conversations and jobs; the append-only safety audit log is kept | 204; 403 `slide_not_deletable` (not in `uploads/`); 404 `slide_not_found`; 409 `slide_busy` (a job or a stopping worker uses it) |
+| `POST` | `/api/uploads/check` | Whether `{filename, size_bytes}` may be uploaded, asked before the transfer | 200 `{stored_name}`; the refusals of `POST /api/uploads` |
+| `POST` | `/api/uploads` | Add a slide: the body is the file, the percent-encoded name is the `X-Upload-Filename` header (URLs are logged, names may identify a patient); listed only after OpenSlide has read it | 201 slide summary; 400 `upload_incomplete`; 409 `slide_exists`; 413 `upload_too_large`; 422 `slide_unsupported`, `invalid_upload_name`; 500 `slide_corrupted`; 507 `insufficient_storage` |
+| `GET` | `/api/auth/session` | Whether this server needs a sign-in, and who is signed in | 200 `{auth_required, username}` |
+| `POST` | `/api/auth/login` | Sign in with `{username, password}`; sets the session cookie | 200 `{auth_required, username}`; 401 `invalid_credentials`; 429 `too_many_attempts` |
+| `POST` | `/api/auth/logout` | End the session | 200 `{auth_required, username}` |
 | `GET` | `/api/slides/{slide_id}/thumbnail.jpg` | Library thumbnail, 512 px long side, rendered from the slide pyramid; the embedded label, macro and thumbnail images are never read | 200 JPEG with `ETag`, `Cache-Control: no-cache`; 304; 404 `slide_not_found`; 422 `thumbnail_unavailable` (no level of at most 64 megapixels), `slide_unsupported`; 500 `slide_corrupted` |
 | `GET` | `/api/slides/{slide_id}/slide.dzi` | Deep Zoom descriptor for OpenSeadragon | 200 XML with `ETag`, `X-Slide-Version`, `Cache-Control: public, max-age=300, must-revalidate`; 304 on a matching `If-None-Match`; 404 `slide_not_found` |
 | `GET` | `/api/slides/{slide_id}/slide_files/{level}/{tile}.jpeg` | One Deep Zoom tile (`{tile}` is `<column>_<row>`), ICC to sRGB | 200 JPEG with the same cache headers; 304; 404 `invalid_tile_coordinate`, `tile_out_of_bounds`, `slide_not_found` |
@@ -1346,13 +1355,21 @@ by construction and nothing needs explicit invalidation.
 
 ## 8. Security model
 
-The application is a local, single-user research tool. It has no accounts and no authentication, so its security model is the
-boundary of the machine plus what the code refuses to emit or accept.
+By default the application is a local, single-user research tool without accounts: its security model is the boundary of the machine
+plus what the code refuses to emit or accept. Sharing it over a network needs the sign-in and HTTPS of `deploy/`.
 
 - **Deployment boundary.** The documented start command (`uvicorn app.main:app`) binds uvicorn's default loopback address, and
-  the Vite dev and preview servers proxy `/api` to it (`WSI_API_PROXY_TARGET`, default `http://localhost:8000`). There is **no
-  authentication, authorisation or TLS**: any process that can reach the port can call every route in section 4, including the
-  ones that queue GPU work and the DELETE routes. Binding another interface or exposing the port is unsupported.
+  the Vite dev and preview servers proxy `/api` to it (`WSI_API_PROXY_TARGET`, default `http://localhost:8000`). In this mode there is **no
+  authentication or TLS**: any process that can reach the port can call every route in section 4, including the ones that queue GPU
+  work and the DELETE routes. Binding another interface or exposing the port is unsupported.
+- **Shared deployment (Phase 23, [`deploy/README.md`](../deploy/README.md)).** Caddy serves the UI over HTTPS and forwards `/api`; the API
+  and Ollama ports are not published. With `WSI_AUTH_ENABLED=true`, `AccessMiddleware` (`app/auth_middleware.py`) answers 401
+  `not_signed_in` on every path except the three `/api/auth/*` ones. Accounts are created with `python -m app.auth_cli`; passwords are
+  scrypt hashes, sessions are random tokens stored as SHA-256 (12 h, `__Host-` cookie, HttpOnly, Secure, SameSite=Strict), and failed
+  attempts are limited. All accounts share one workspace: there are no roles or owners. A request that came through the front door is
+  refused (503 `sign_in_not_configured`) when sign-in is off.
+- **Changes from other websites.** In every mode a POST or DELETE that the browser marks as cross-site is refused (403
+  `cross_site_request`).
 - **CORS.** `WSI_CORS_ORIGINS` (comma-separated, default `http://localhost:5173,http://127.0.0.1:5173`); the middleware
   allows the methods GET, HEAD, OPTIONS, POST and DELETE, any request header, and **no credentials**. Through the Vite proxy the
   browser calls are same-origin, so CORS only matters for a direct cross-origin client.
