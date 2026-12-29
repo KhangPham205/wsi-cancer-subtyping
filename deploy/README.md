@@ -45,10 +45,11 @@ default), as in a normal installation.
 Docker Desktop for Linux cannot use the GPU, so here the API runs as usual, with sign-in on:
 
 ```bash
-cd ../src/backend
-.venv/bin/python -m app.auth_cli set alice
-WSI_AUTH_ENABLED=true .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+./host-api.sh accounts set alice
+./host-api.sh serve
 ```
+
+If the data folder is somewhere else, put `WSI_DATA=/path/to/data` in front of both commands.
 
 Then, in another terminal, from this folder:
 
@@ -56,7 +57,7 @@ Then, in another terminal, from this folder:
 docker compose -f compose.host-api.yaml up -d --build
 ```
 
-If you forget `WSI_AUTH_ENABLED`, the app refuses every request that comes through the front door. On a Linux server without
+If the API runs without sign-in, the app refuses every request that comes through the front door. On a Linux server without
 Docker Desktop a container cannot reach an API on `127.0.0.1`; use setup A there.
 
 ## Settings
@@ -67,7 +68,7 @@ Set these in the shell, or in a file named `.env` in this folder (git ignores it
 |---|---|---|
 | `WSI_SITE_ADDRESS` | `localhost` | The name or IP address people type, for example `slides.example.org` or `192.168.1.20` |
 | `WSI_BIND` | `127.0.0.1` | `0.0.0.0` lets other computers connect |
-| `WSI_DATA` | `../data` | Data folder (setup A) |
+| `WSI_DATA` | `../data` | Data folder |
 | `WSI_UID`, `WSI_GID` | `1000` | Owner of the data folder (setup A); see `id -u` and `id -g` |
 | `WSI_AI_DEVICE` | `cpu`, or `auto` with the GPU file | Where predictions run (setup A) |
 
@@ -86,6 +87,8 @@ docker compose cp web:/data/caddy/pki/authorities/local/root.crt .
 ```
 
 ## Accounts
+
+In setup B, use `./host-api.sh accounts` instead of `docker compose exec api python -m app.auth_cli`.
 
 ```bash
 docker compose exec api python -m app.auth_cli set alice      # create, or change the password
