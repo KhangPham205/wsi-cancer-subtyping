@@ -8,19 +8,23 @@ Viết lại ngày 2026-12-30 cho mô hình mặc định P1 (ABMIL + Phikon-v2)
 | Slide | Nhãn TCGA | P1 dự đoán | Phân tích lần đầu | AI Insight tiếng Việt | Dùng để |
 |---|---|---|---|---|---|
 | `~/Downloads/wsi-demo/demo-upload.svs` (227 MB) | LUAD | LUAD 95,4 % | 57–60 giây | bản dự phòng | **Tải lên trực tiếp** |
+| `~/Downloads/wsi-demo/demo-upload-2.svs` (320 MB) | LUSC | LUSC 93,0 % | khoảng 65 giây | tạo được | Tải lên lần hai, nếu người xem muốn thử ca LUSC |
 | `unseen-lusc-3` | LUSC | LUSC 95,4 % | có sẵn | tạo được | **Trợ lý và báo cáo** |
 | `unseen-luad-3` | LUAD | LUAD 64,5 % | có sẵn | bản dự phòng | **Ca mô hình không chắc chắn** |
 | `unseen-luad-1` | LUAD | LUAD 95,4 % | có sẵn | bản dự phòng | Dự phòng khi tải lên lỗi (cùng tệp với `demo-upload`) |
+| `unseen-lusc-5` | LUSC | LUSC 93,0 % | có sẵn | tạo được | Dự phòng cho Trợ lý và báo cáo (cùng tệp với `demo-upload-2`) |
+| `unseen-luad-5` | LUAD | LUAD 94,7 % | có sẵn | đã được sửa tự động | Dự phòng, ca LUAD có Insight |
 | `unseen-lusc-2` | LUSC | LUSC 91,3 % | có sẵn | bản dự phòng | Dự phòng |
 | `unseen-lusc-1` | LUSC | LUSC 73,5 % | có sẵn | đã được sửa tự động | Dự phòng |
 
 - **Nguồn:** slide chẩn đoán công khai của TCGA, tải từ NCI GDC, đã kiểm tra MD5. Mã nguồn nằm trong `data/raw/unseen/sources.csv` (không
   đưa vào git; `unseen-lusc-1` có từ trước nên không có trong tệp này).
-- **Cách chọn:** bốn slide tải mới được rút ngẫu nhiên với seed cố định, trước khi xem dự đoán. Bệnh nhân không thuộc 120 ca phát triển;
+- **Cách chọn:** các slide tải mới được rút ngẫu nhiên với seed cố định, trước khi xem dự đoán. Bệnh nhân không thuộc 120 ca phát triển;
   bệnh viện có trong tập phát triển nên không thể trúng tập test đã khóa của Phase 16.
-- **Kiểm tra trùng với dữ liệu huấn luyện P1:** dữ liệu đó đã ẩn danh nên phải so đặc trưng ảnh. Một slide rút được đã bị thay vì không loại
-  được khả năng trùng. Năm slide còn lại không có dấu hiệu trùng; phép so này chỉ là ước đoán.
-- **Không nói "đúng 5/5" như một độ chính xác.** Năm slide chỉ là ví dụ.
+- **Kiểm tra trùng với dữ liệu huấn luyện P1:** dữ liệu đó đã ẩn danh nên phải so đặc trưng ảnh. Tám slide đã được rút:
+  một slide trùng gần như chắc chắn và hai slide không loại trừ được khả năng trùng đã bị xóa. Các slide còn lại không có dấu hiệu trùng;
+  phép so này chỉ là ước đoán.
+- **Không nói "đúng 7/7" như một độ chính xác.** Bảy slide chỉ là ví dụ.
 
 ## Chuẩn bị trước giờ demo
 
@@ -30,7 +34,7 @@ Viết lại ngày 2026-12-30 cho mô hình mặc định P1 (ABMIL + Phikon-v2)
 3. Bật API từ thư mục mã nguồn: `WSI_DATA=<thư mục data> deploy/host-api.sh serve`. Để cửa sổ này mở.
 4. Đóng các chương trình khác đang dùng GPU.
 5. Vào `https://localhost`, đăng nhập, chọn **VI**. Hỏi trợ lý một câu để nạp sẵn mô hình ngôn ngữ.
-6. Nếu thư viện còn `demo-upload` từ lần tập trước thì bấm **Xóa**; tên trùng sẽ bị từ chối.
+6. Nếu thư viện còn `demo-upload` hoặc `demo-upload-2` từ lần tập trước thì bấm **Xóa**; tên trùng sẽ bị từ chối.
 
 ## Luồng demo
 
@@ -70,6 +74,7 @@ Viết lại ngày 2026-12-30 cho mô hình mặc định P1 (ABMIL + Phikon-v2)
 |---|---|
 | Tải lên hoặc phân tích lỗi | Mở `unseen-luad-1`: cùng tệp, kết quả có sẵn. |
 | Báo GPU đang bận | Đóng chương trình đang dùng GPU, bấm phân tích lại. Trong lúc chờ dùng slide có sẵn. |
+| Insight của `unseen-lusc-3` có vấn đề | Dùng `unseen-lusc-5`. |
 | Trợ lý không phản hồi | Kiểm tra Ollama (bước 2). Vẫn xem được Insight có sẵn và tạo được PDF. |
 | Trợ lý hiện bản dự phòng | Lớp an toàn đã chặn bản nháp không đạt và thay bằng nội dung an toàn. |
 | Không xóa được vì slide đang được xử lý | Chờ vài giây sau khi tạo PDF rồi bấm lại. |
