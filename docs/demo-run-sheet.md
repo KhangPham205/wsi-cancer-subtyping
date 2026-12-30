@@ -21,7 +21,7 @@ Viết lại ngày 2026-12-30 cho mô hình mặc định P1 (ABMIL + Phikon-v2)
   đưa vào git; `unseen-lusc-1` có từ trước nên không có trong tệp này).
 - **Cách chọn:** các slide tải mới được rút ngẫu nhiên với seed cố định, trước khi xem dự đoán. Bệnh nhân không thuộc 120 ca phát triển;
   bệnh viện có trong tập phát triển nên không thể trúng tập test đã khóa của Phase 16.
-- **Kiểm tra trùng với dữ liệu huấn luyện P1:** dữ liệu đó đã ẩn danh nên phải so đặc trưng ảnh. Tám slide đã được rút:
+- **Kiểm tra trùng với dữ liệu huấn luyện P1:** dữ liệu đó đã ẩn danh nên phải so đặc trưng ảnh. Chín slide đã được rút:
   một slide trùng gần như chắc chắn và hai slide không loại trừ được khả năng trùng đã bị xóa. Các slide còn lại không có dấu hiệu trùng;
   phép so này chỉ là ước đoán.
 - **Không nói "đúng 7/7" như một độ chính xác.** Bảy slide chỉ là ví dụ.
