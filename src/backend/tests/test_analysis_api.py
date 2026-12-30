@@ -1380,3 +1380,12 @@ def test_cancel_route_refuses_unknown_and_assistant_jobs(client, slide_id):
     r = client.post(f"/api/jobs/{job.job_id}/cancel")
     assert r.status_code == 409 and r.json()["error"]["code"] == "job_not_cancellable"
 
+
+def test_fixed_split_model_is_named_by_its_deployment_block():
+    """P1 has no V-variant in ``model``: the public ``variant`` (and so the label) comes from ``deployment``."""
+    from app.services.analysis_service import _card_public_fields
+
+    deployment = {"status": "deployed", "variant_id": "P1"}
+    fields = _card_public_fields({"model": {"variant": None}, "deployment": deployment})
+    assert fields["variant"] == "P1" and fields["deployed"] is True
+    assert _card_public_fields({"model": {"variant": "V4"}, "deployment": deployment})["variant"] == "V4"

@@ -63,6 +63,8 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
    **Plan: `.planning/ROADMAP.md`** (GSD). State: `.planning/STATE.md`. Decisions:
    `.planning/research/SUMMARY.md`. Supersedes the old future Phases 4–5.
 19. Core model improvements and 20. dataset improvements: future work, not planned yet (add them with `/gsd-phase`; pointers in `docs/TODO.md`)
+24. ABMIL on Phikon-v2 (P1, `tcga_nsclc_p1_abmil_phikonv2_v1`) is the application's default model since 2026-12-30; V4 stays selectable and
+   stays the model of the frozen v1.0 release. Evidence, limits and how to go back: `docs/phase24-abmil-p1.md`.
 v2. Data Management & Usability (future: upload, dataset management, history)
 
 **v1.0 status (2026-10-29).** The goal of v1.0 is an end-to-end course-project demo with honest documentation. Phase 18 was

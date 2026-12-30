@@ -929,7 +929,8 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     cv = section("cv_estimate")
     scope = section("task").get("scope_statement")
     return {
-        "variant": section("model").get("variant"),
+        # The fixed-split model (P1) has no V-variant in ``model``; its name is in the deployment block.
+        "variant": section("model").get("variant") or section("deployment").get("variant_id"),
         "honesty_level": card.get("honesty_level"),
         "held_out_test_status": section("held_out_test").get("status"),
         **_held_out_public_fields(section("held_out_test")),

@@ -104,6 +104,10 @@ EXPERIMENTAL_OVERRIDE_VALUE = "reference"
 EXPERIMENTAL_OVERRIDE_MIXER = "mamba"
 #: The only ``deployment.selected_by`` value of a deployed card: the variant comes from the pre-registered protocol.
 DEPLOYED_SELECTED_BY = "eval_protocol.deployed_variant"
+#: ``deployment.selected_by`` of the ABMIL trained once on a fixed train/validation/test split and scored on that split's
+#: test part (``experiments/register_fixed_split.py``). It has no cross-validation refit: ``fixed_split`` replaces it.
+DEPLOYED_SELECTED_BY_FIXED_SPLIT = "fixed_split_comparison"
+FIXED_SPLIT_VARIANT = "P1"
 DEPLOYMENT_DEPLOYED = "deployed"
 DEPLOYMENT_ABLATION_MEMBER = "ablation_member"
 DEPLOYMENT_EXPERIMENTAL = "experimental"
@@ -855,6 +859,11 @@ def _deployment_errors(
         if "selected_by" in deployment:
             errors.append("deployment.selected_by is only for a deployed model.")
         errors.extend(_experimental_errors(card, contract))
+    elif status == DEPLOYMENT_DEPLOYED and _is_fixed_split(card):
+        if variant_id != FIXED_SPLIT_VARIANT:
+            errors.append(f"deployment.variant_id must be {FIXED_SPLIT_VARIANT!r} for a fixed-split model.")
+        if deployed_variant is not None:
+            errors.append("a fixed-split model is not the protocol's deployed_variant.")
     else:
         if not _is_variant(variant_id):
             errors.append("deployment.variant_id must match ^V[0-9]+$.")
@@ -865,7 +874,7 @@ def _deployment_errors(
     sha = deployment.get("eval_protocol_sha256")
     if not (isinstance(sha, str) and _SHA256_HEX.fullmatch(sha)):
         errors.append("deployment.eval_protocol_sha256 must be a 64-character lower-case hex digest.")
-    if status == DEPLOYMENT_DEPLOYED:
+    if status == DEPLOYMENT_DEPLOYED and not _is_fixed_split(card):
         if deployment.get("selected_by") != DEPLOYED_SELECTED_BY:
             errors.append(f"deployment.selected_by must be {DEPLOYED_SELECTED_BY!r} for a deployed model.")
         if deployed_variant is not None and variant_id != deployed_variant:
@@ -902,6 +911,24 @@ def _recorded_run_levels(card: Mapping[str, Any]) -> tuple[dict[str, Any] | None
     return raw, []
 
 
+def _is_fixed_split(card: Mapping[str, Any]) -> bool:
+    return _mapping(card.get("deployment")).get("selected_by") == DEPLOYED_SELECTED_BY_FIXED_SPLIT
+
+
+def _fixed_split_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    """What replaces the refit rules for a fixed-split model: the recorded split training and its evaluated test part."""
+    errors: list[str] = []
+    split = _mapping(_mapping(card.get("protocol")).get("fixed_split"))
+    if not split:
+        errors.append("protocol.fixed_split is required for a fixed-split card.")
+    if contract is not None and _mapping(_mapping(contract.training).get("fixed_split")) != split:
+        errors.append("protocol.fixed_split does not equal the checkpoint's training.fixed_split.")
+    held = _mapping(card.get("held_out_test"))
+    if card.get("schema") != MODEL_CARD_SCHEMA_1_2 or held.get("status") != HELD_OUT_EVALUATED_STATUS:
+        errors.append(f"a fixed-split card must be a {MODEL_CARD_SCHEMA_1_2} card with an evaluated held_out_test block.")
+    return errors
+
+
 def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
     errors: list[str] = []
     if not _mapping(card.get("cv_estimate")):
@@ -911,13 +938,18 @@ def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract 
         errors.append("calibration is required for a trained card.")
     elif calibration.get("at_bound") is not False:
         errors.append("calibration.at_bound must be false: a temperature at its fitting bound is never shipped.")
-    if not _mapping(_mapping(card.get("protocol")).get("refit")):
+    fixed_split = _is_fixed_split(card)
+    if fixed_split:
+        errors.extend(_fixed_split_errors(card, contract))
+    elif not _mapping(_mapping(card.get("protocol")).get("refit")):
         errors.append("protocol.refit is required for a trained card (a fold checkpoint has no refit).")
     scope = _mapping(_mapping(card.get("task")).get("scope_statement"))
     if scope.get("en") != SCOPE_STATEMENT_EN:
         errors.append("task.scope_statement.en must be the fixed scope statement.")
     if contract is not None:
-        if not isinstance(contract.training, dict) or not _mapping(contract.training.get("refit")):
+        if not fixed_split and (
+            not isinstance(contract.training, dict) or not _mapping(contract.training.get("refit"))
+        ):
             errors.append("the checkpoint contract has no training.refit block (fold checkpoint).")
         if not isinstance(contract.calibration, dict):
             errors.append("the checkpoint contract has no calibration block.")
