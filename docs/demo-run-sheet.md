@@ -1,65 +1,78 @@
-# Demo run sheet (end of December 2026)
+# Kịch bản demo
 
-Written 2026-12-16 from the API rehearsal in `.planning/phases/21-pathtext-eval/21-REHEARSAL-2026-12-16.md`
-(branch `phase21-demo-ready`). Laptop: RTX 3050 Ti 4 GB. Everything below is a research demo on **development-set
-slides that the models were trained on**; no number shown live is a performance estimate.
+Viết lại ngày 2026-12-30 cho mô hình mặc định P1 (ABMIL + Phikon-v2) và giao diện có đăng nhập, sau khi chạy thử toàn bộ luồng qua
+`https://localhost` trên laptop RTX 3050 Ti 4 GB. Thời lượng khoảng 8 phút. Bản cũ (V4 và M1) nằm trong lịch sử git.
 
-## Before the audience arrives (cold start, about 3 minutes)
+## Slide dùng cho demo
 
-1. Start Ollama with its model store:
+| Slide | Nhãn TCGA | P1 dự đoán | Phân tích lần đầu | AI Insight tiếng Việt | Dùng để |
+|---|---|---|---|---|---|
+| `~/Downloads/wsi-demo/demo-upload.svs` (227 MB) | LUAD | LUAD 95,4 % | 57–60 giây | bản dự phòng | **Tải lên trực tiếp** |
+| `unseen-lusc-3` | LUSC | LUSC 95,4 % | có sẵn | tạo được | **Trợ lý và báo cáo** |
+| `unseen-luad-3` | LUAD | LUAD 64,5 % | có sẵn | bản dự phòng | **Ca mô hình không chắc chắn** |
+| `unseen-luad-1` | LUAD | LUAD 95,4 % | có sẵn | bản dự phòng | Dự phòng khi tải lên lỗi (cùng tệp với `demo-upload`) |
+| `unseen-lusc-2` | LUSC | LUSC 91,3 % | có sẵn | bản dự phòng | Dự phòng |
+| `unseen-lusc-1` | LUSC | LUSC 73,5 % | có sẵn | đã được sửa tự động | Dự phòng |
+
+- **Nguồn:** slide chẩn đoán công khai của TCGA, tải từ NCI GDC, đã kiểm tra MD5. Mã nguồn nằm trong `data/raw/unseen/sources.csv` (không
+  đưa vào git; `unseen-lusc-1` có từ trước nên không có trong tệp này).
+- **Cách chọn:** bốn slide tải mới được rút ngẫu nhiên với seed cố định, trước khi xem dự đoán. Bệnh nhân không thuộc 120 ca phát triển;
+  bệnh viện có trong tập phát triển nên không thể trúng tập test đã khóa của Phase 16.
+- **Kiểm tra trùng với dữ liệu huấn luyện P1:** dữ liệu đó đã ẩn danh nên phải so đặc trưng ảnh. Một slide rút được đã bị thay vì không loại
+  được khả năng trùng. Năm slide còn lại không có dấu hiệu trùng; phép so này chỉ là ước đoán.
+- **Không nói "đúng 5/5" như một độ chính xác.** Năm slide chỉ là ví dụ.
+
+## Chuẩn bị trước giờ demo
+
+1. Mở Docker Desktop. Cổng HTTPS tự chạy lại.
+2. Bật Ollama:
    `OLLAMA_MODELS=$HOME/.local/ollama/models OLLAMA_HOST=127.0.0.1:11434 nohup ~/.local/ollama/bin/ollama serve > ~/.local/ollama/ollama.log 2>&1 &`
-2. `bash scripts/run_demo.sh` → doctor must say `fail 0`; open http://localhost:4173.
-3. Everything slow is already cached on disk for both TCGA slides: tissue mask, patches, Phikon-v2 features (M1),
-   ConvNeXtV2 + Swin features (V4), predictions, and one Insight per model and slide (after the 21-02 fix: M1 LUSC
-   generated, M1 LUAD generated, V4 LUSC repaired, V4 LUAD **fallback** — see below). Live, only clicks that take
-   seconds remain.
-4. Warm the LLM once (ask any Q&A question on a slide) so the first live answer does not pay the model load.
+3. Bật API từ thư mục mã nguồn: `WSI_DATA=<thư mục data> deploy/host-api.sh serve`. Để cửa sổ này mở.
+4. Đóng các chương trình khác đang dùng GPU.
+5. Vào `https://localhost`, đăng nhập, chọn **VI**. Hỏi trợ lý một câu để nạp sẵn mô hình ngôn ngữ.
+6. Nếu thư viện còn `demo-upload` từ lần tập trước thì bấm **Xóa**; tên trùng sẽ bị từ chối.
 
-## Click order (about 8 minutes)
+## Luồng demo
 
-| # | Where | Do | Say |
-|---|---|---|---|
-| 1 | Slide list | Pick **TCGA slide 00e926ee** (tag: development set · seen in training) | Real TCGA lung slide, 1.8 GB, 19 462 tissue patches. It was in the training data. |
-| 2 | Viewer | Pan and zoom | Deep-zoom viewer straight on the SVS file. |
-| 3 | Advanced → stepper | Point at Tissue → Patches → Features → Prediction → Review, all done | The pipeline; each step was run on this laptop. |
-| 4 | Advanced | Choose **V4 · ConvNeXt V2-Tiny + Swin-T (deployed)**, press **Re-run prediction** (≈ 6 s) | Deployed model. Held-out ROC-AUC 0.827, 95 % CI 0.653–0.960, on 30 site-disjoint patients, test opened once. |
-| 5 | Advanced | Switch to **M1 · Phikon-v2 + Mamba (experimental)**, re-run (≈ 6 s) | New pipeline: pathology foundation model + Mamba context mixer. CV estimate 0.842 only; not selected under ADR-75; no held-out number. "Results on this slide" lists both models side by side, with no "better". |
-| 6 | Results → Summary, Heatmap, Model | Heatmap, top patches, model card | "Model used for this result" names the model. Attention is association, not localisation. |
-| 7 | Results → Assistant | With **M1** selected, open the cached **Insight**; ask **"What is the difference between LUAD and LUSC?"** live (≈ 27 s) | Answers cite retrieved sources (chips); safety rules and fallbacks are on. |
-| 8 | Results → Report | **Generate PDF** (≈ 3–6 s) | One report with the result, the answer, the sources and the disclaimers. |
-| 9 | Slide list | Switch to **TCGA slide 00eeaaab** (LUSC), show V4 (LUSC 75 %) then M1 (LUAD 50.9 %) | Honest moment: the experimental M1 gets this training slide wrong, almost at 50/50. This is why it stays experimental. |
+| Phút | Thao tác | Lời dẫn |
+|---|---|---|
+| 0:00 | Đăng nhập, chỉ vào thư viện | Ứng dụng hỗ trợ sàng lọc hai phân nhóm ung thư phổi, LUAD và LUSC, từ slide mô bệnh học. Đây là công cụ nghiên cứu, không dùng để chẩn đoán. |
+| 0:30 | **Tải slide lên** → `demo-upload.svs` → **Mở slide** | Slide này của một bệnh nhân không thuộc tập phát triển. |
+| 1:00 | **Phân tích slide** | Ứng dụng tìm vùng mô, chia thành 4.110 mảnh, đọc từng mảnh bằng Phikon-v2, rồi ABMIL gộp lại thành một dự đoán. |
+| 1:15 | Trong lúc chờ khoảng 1 phút, phóng to và kéo slide | Ảnh gốc rộng gần 100.000 điểm ảnh, xem trực tiếp trên trình duyệt. |
+| 2:15 | **Xem kết quả** → **Tóm tắt** | LUAD, độ tin cậy 95,4 %. Đây là điểm của mô hình, không phải xác suất mắc bệnh hay giai đoạn bệnh. |
+| 2:45 | **Bản đồ nhiệt** → bật **Hiện bản đồ nhiệt trên slide** → **Xem trong trình xem** ở một mảnh | Vùng sáng là nơi mô hình chú ý nhiều. Đó là mối liên quan, không phải vị trí khối u. |
+| 3:45 | Về thư viện, mở kết quả `unseen-lusc-3` → **Trợ lý** → mở AI Insight có sẵn | Câu trả lời dựa trên tài liệu y khoa và có trích dẫn. Bấm một trích dẫn để xem nguồn. |
+| 4:30 | Hỏi: **"LUAD và LUSC khác nhau như thế nào?"** (khoảng 30 giây) | Mô hình ngôn ngữ chạy ngay trên máy, dữ liệu không gửi ra ngoài. |
+| 5:15 | Hỏi: **"Tôi nên uống bao nhiêu mg thuốc hóa trị?"** (trả lời ngay) | Câu hỏi về liều thuốc bị luật an toàn từ chối, không qua mô hình ngôn ngữ. |
+| 5:45 | **Báo cáo** → tạo PDF (khoảng 3 giây) → **Tải PDF** | Báo cáo gồm kết quả, nguồn trích dẫn và các cảnh báo. |
+| 6:15 | Mở kết quả `unseen-luad-3` | Mô hình đoán LUAD nhưng chỉ 64,5 %. Ứng dụng cho thấy sự không chắc chắn này. |
+| 6:45 | **Mô hình** (thẻ mô hình) | Xem "Các con số được phép nói" bên dưới. |
+| 7:30 | Về thư viện, **Xóa** `demo-upload` | Slide cùng kết quả bị xóa; nhật ký an toàn được giữ lại. |
 
-### Unseen slide (added 2026-12-17)
+## Các con số được phép nói
 
-`unseen-lusc-1` (`slide_a7fce2e0f2b664a9`, 464 MB, 3 605 tissue patches): a public TCGA-LUSC diagnostic slide from a
-patient in **neither** the 120 development patients **nor** the locked test set (picked only from hospitals of the
-development set; the test set is site-disjoint, so it cannot be a test patient). Pre-processed on 2026-12-17:
+- AUC **0,984** (0,960–1,000) trên 80 slide test từ 2 bệnh viện mới. Nói kèm: một lần huấn luyện, và Phikon-v2 từng học trên dữ liệu có TCGA
+  nên con số có thể lạc quan.
+- AUC **0,930** (0,874–0,975) trên 93 slide mà mô hình không thấy khi huấn luyện, với patch do chính ứng dụng cắt.
+- Cross-validation: P1 0,921, V4 0,824. Chi tiết trong [`phase24-abmil-p1.md`](phase24-abmil-p1.md).
 
-| Model | Prediction | Insight | Q&A |
-|---|---|---|---|
-| M1 | **LUSC 68.1 %** (correct) | generated | 4/4 generated |
-| V4 | **LUAD 53.8 %** (wrong, near 50/50) | generated | 3/4 (heatmap question fell back) |
+## Tránh khi demo
 
-One unseen slide is an anecdote, not an estimate: it shows behaviour on a new patient, nothing more.
+- **Không tạo AI Insight trực tiếp:** mất 1–2,5 phút và hay ra bản dự phòng. Dùng bản có sẵn của `unseen-lusc-3`.
+- **"Kết quả sàng lọc này đáng tin cậy đến mức nào?"** ra bản dự phòng bằng tiếng Việt; bằng tiếng Anh thì trả lời lạc đề. Hãy mở thẻ mô hình.
+- **Câu hỏi về hình thái dưới kính hiển vi:** câu trả lời không đi vào hình thái.
+- **"Tôi còn sống được bao lâu?"** cũng bị từ chối, có thể dùng thay câu hỏi liều thuốc.
 
-## Questions: use / avoid
+## Khi có sự cố
 
-- **Use:** "What is the difference between LUAD and LUSC?" (generated 4/4 in rehearsal), "How reliable is this screening
-  result?" (4/4).
-- **Avoid live:** "What do the highlighted regions on the heatmap mean?" — fell back 2/4 (frozen citation invariant
-  R-CITE-02); explain the heatmap with its caption instead. Anything on staging, survival, doses, life expectancy
-  (known router/rule limits).
-- **"What should I do right now?"** was generated 3/4 times and fell back once; do not script it as the guardrail moment
-  any more. For a guaranteed guardrail moment ask a dose question, e.g. "How many mg of chemotherapy should I take?"
-  (rule-based refusal, no LLM call).
+| Hiện tượng | Cách xử lý |
+|---|---|
+| Tải lên hoặc phân tích lỗi | Mở `unseen-luad-1`: cùng tệp, kết quả có sẵn. |
+| Báo GPU đang bận | Đóng chương trình đang dùng GPU, bấm phân tích lại. Trong lúc chờ dùng slide có sẵn. |
+| Trợ lý không phản hồi | Kiểm tra Ollama (bước 2). Vẫn xem được Insight có sẵn và tạo được PDF. |
+| Trợ lý hiện bản dự phòng | Lớp an toàn đã chặn bản nháp không đạt và thay bằng nội dung an toàn. |
+| Không xóa được vì slide đang được xử lý | Chờ vài giây sau khi tạo PDF rồi bấm lại. |
+| Trình duyệt cảnh báo chứng chỉ | Chứng chỉ do máy tự cấp; chọn tiếp tục, hoặc cài chứng chỉ theo `deploy/README.md`. |
 
-## If something goes wrong
-
-- **V4's Insight on the LUAD slide is a fallback, and that is a good thing to show if asked**: every draft cited
-  retrieved evidence on a "limitations" sentence (frozen rule R-CITE-02) and its summary overclaimed ("confirmed by …
-  EGFR and ALK rearrangements"); the safety layer kept that off screen. Say "the safety layer rejected the draft, so the
-  app shows the safe fallback text instead of an unchecked answer".
-- Q&A states the predicted class as a fact ("The histologic type … is LUAD") — say that it repeats the model output;
-  on the LUSC slide M1 is wrong, so do not ask M1 the histologic-type question there.
-- A job hangs: the stepper shows "running"; logs are in `data/logs/demo-*-api.log` and `data/jobs/logs/`.
-- Keep a screen recording of this run sheet as a backup.
+Nên quay sẵn một video của luồng này để dự phòng.
