@@ -31,7 +31,7 @@ Levels are the ones reached, taken from the owning phase evidence in [`docs/TODO
 | Slide viewer (DeepZoom tiles, level-0 coordinates) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 1; tile latency was measured on synthetic tiles, behaviour of very large real slides under sustained load is unverified |
 | Tissue detection, ROI selection, patch extraction | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 2; no tissue-detection accuracy claim (no annotated ground truth) |
 | Frozen image encoders (ResNet-50, ConvNeXt V2-T, Swin-T) and feature caches for the 150-slide cohort | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phases 3 and 8; ImageNet encoders, none is a pathology foundation model |
-| MIL classifiers: ABMIL baseline V0 and dual-path V1-V5 (V4 deployed by pre-registration) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED, TRAINED-ON-REAL | Phases 7 and 9; cross-validation values are model-selection estimates on the 120-slide development set |
+| MIL classifiers: ABMIL baseline V0 and dual-path V1-V5 (V4 is the model of the v1.0 release, by pre-registration) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED, TRAINED-ON-REAL | Phases 7 and 9; cross-validation values are model-selection estimates on the 120-slide development set |
 | Held-out vision evaluation | TRAINED-ON-REAL | Phase 16; the site-disjoint test (30 patients, 5 institutions) was accessed once; V4 ROC-AUC 0.8267 (95 % CI 0.6533-0.9600), descriptive only, it cannot rank the variants |
 | Attention heatmap, top-k patch gallery, Screening tab (EN and VI) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 10; real-slide checks are alignment and plumbing, not model performance; the tile-latency criterion XAI-03 is NOT met (deferred) |
 | Knowledge base, corpus and knowledge graph (21 active sources, KG v1, real index) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 11; English-only corpus in v1; the VI wording is student-reviewed, not clinician-validated |
@@ -49,8 +49,20 @@ shows 0 failed and 0 errors in the record (the counts are in `docs/test-counts.j
 the recomputed proof of ADR-73; the ruff gate stays non-gating and the final `--check` is plan 18-38; the evidence pointers are in
 [`docs/TODO.md`](docs/TODO.md) and in Appendix B of the report). The clean-venv install from the constraints file has not been proven on a
 clean machine (the optional fresh-venv bootstrap was skipped), and the scripted clean-checkout reproduction is deferred. UI-05 stays
-BLOCKED (no native Vietnamese medical reviewer). Phases 19 (core model) and 20 (dataset)
-are future work that is not planned yet.
+BLOCKED (no native Vietnamese medical reviewer).
+
+## After v1.0
+
+The table above describes the frozen v1.0 release (October 2026). Since then (Phases 19 to 24, December 2026):
+
+| Change | Levels reached | Notes |
+|--------|----------------|-------|
+| Pathology encoder Phikon-v2 and context models (TransMIL, Bi-Mamba) | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED, TRAINED-ON-REAL | Phases 19 and 20; [report](docs/phase19-20-report.md); Bi-Mamba (M1) can be chosen in the app, marked experimental |
+| **P1, gated ABMIL on Phikon-v2, is the app's default model** | REAL-VERIFIED, TRAINED-ON-REAL | Phase 24; ROC-AUC 0.984 (95 % CI 0.960-1.000) on 80 test slides from 2 institutions, from one training run and possibly optimistic, because Phikon-v2 was pre-trained on TCGA; 0.930 (0.874-0.975) on 93 development slides with patches cut by the app; [evidence and limits](docs/phase24-abmil-p1.md) |
+| Web app: slide library, an address for every screen, one-click analysis | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 22; the step-by-step controls are in the Advanced tab |
+| Slide upload and delete, optional sign-in, HTTPS and Docker | IMPLEMENTED, SYNTHETIC-TESTED, REAL-VERIFIED | Phase 23; [`deploy/README.md`](deploy/README.md); the all-in-Docker setup with a GPU has not been run |
+
+V4 stays selectable. Open items are in [`docs/TODO.md`](docs/TODO.md) ("Phases 22-24").
 
 ## Honesty levels
 
@@ -76,7 +88,7 @@ bash scripts/run_demo.sh                                                   # API
 The scripts install packages only. Data, encoder weights, the two Ollama models, the knowledge index and the registered
 model are user actions, listed with their checks in [`docs/DEV_GUIDE.md`](docs/DEV_GUIDE.md) section 14; nothing is
 downloaded automatically. Open **http://127.0.0.1:4173**; the API documentation is at **http://127.0.0.1:8000/docs**.
-Flow: choose a slide, detect tissue or select an ROI, extract patches and features, choose a model and predict, then read
+Flow: open a slide from the library, or upload one, press **Analyze slide**, then read
 the Results tab (summary, heatmap, assistant, report, model details). If a model is missing the app says so instead of predicting.
 
 ### Start the app with sign-in and HTTPS
@@ -187,7 +199,7 @@ automatically. The four registered image encoders carry these licences:
 | `resnet50_trunc_imagenet` | ResNet-50 (torchvision) | BSD-3-Clause |
 | `convnextv2_tiny_in22k_imagenet` | ConvNeXt V2-T (Meta, via timm) | **CC-BY-NC-4.0, non-commercial use only** |
 | `swin_tiny_in22k_imagenet` | Swin-T (Microsoft, via timm) | MIT |
-| `phikon_v2` | Phikon-v2 ViT-L/16 (Owkin, via transformers; Phase 19 research, not used by the v1 release) | **Owkin Non-Commercial Licence for Phikon-v2, non-commercial use only** |
+| `phikon_v2` | Phikon-v2 ViT-L/16 (Owkin, via transformers; not used by the v1.0 release; the encoder of the default model P1 since Phase 24) | **Owkin Non-Commercial Licence for Phikon-v2, non-commercial use only** |
 
 The ConvNeXt V2-T weights are installed only with `--accept-license cc-by-nc-4.0`
 (or `weights accept`), which records the acceptance bound to the file digest.

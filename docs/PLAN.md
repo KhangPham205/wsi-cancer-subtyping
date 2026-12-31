@@ -1,6 +1,6 @@
 # Development Roadmap
 
-> Single source of truth for the project roadmap. Last verified: 2026-10-29.
+> Single source of truth for the project roadmap. Last verified: 2026-10-29 (Phases 19-24: 2026-12-31).
 > See `docs/TODO.md` for actionable tasks.
 >
 > **2026-09-28: Milestone v1.0 "ClinicGraphRAG-WSI" (Phases 4–18) is planned in
@@ -45,8 +45,19 @@ rounded up; a held-out or clinical claim is made nowhere.
 | 16 | Vision held-out evaluation | Complete (test accessed once, 30 patients) | L (descriptive, cannot rank models) |
 | 17 | RAG, safety and systems evaluation | Closed dev-only (17-41..17-48 deferred); EVR-01..EVR-06 open | I at dev level (AI/script labels) |
 | 18 | Hardening, packaging and final docs | In progress (de-scoped; 9 plans deferred) | I, S, R (DOC-01 targets I) |
-| 19 | Core model improvements | Future, not planned yet | none |
-| 20 | Dataset improvements | Future, not planned yet | none |
+
+Phases 1-18 are the v1.0 milestone. The work after it, status 2026-12-31:
+
+| Phase | Name | Status | Levels reached |
+|-------|------|--------|----------------|
+| 19 | Pathology encoder (Phikon-v2) and shared context-MIL base | Executed; [report](phase19-20-report.md) | I, S, R, L (CV model-selection estimates) |
+| 20 | TransMIL vs Bi-Mamba, refit of M1, UI polish | Executed; M1 is experimental in the app | I, S, R, L |
+| 21 | PathText evaluation of the assistant, demo rehearsal | Executed, except two items that need a user decision ([`docs/TODO.md`](TODO.md)) | I, S, R (descriptive) |
+| 22 | Web app: slide library, URLs, one-click analysis | Complete, screenshots approved by the user | I, S, R |
+| 23 | Slide upload and delete, sign-in, HTTPS, Docker | Complete; the GPU setup inside Docker was never run | I, S, R |
+| 24 | P1 (ABMIL on Phikon-v2) as the default model | Complete; [evidence and limits](phase24-abmil-p1.md) | R, L |
+
+"Dataset improvements", once listed as Phase 20, is still future work and has no phase number.
 
 ## Phase 1 — WSI Viewer ✅ IMPLEMENTED
 
@@ -200,8 +211,8 @@ plan [`.planning/ROADMAP.md`](../.planning/ROADMAP.md):
 |-------------|----------------------|
 | Phase 4 — visualisation: predictions, attention heatmap, important patches, metrics | v1.0 Phase 10 (explainability and screening UI) and Phase 16 (vision held-out evaluation) |
 | Phase 5 — performance, packaging, final documentation | v1.0 Phase 17 (evaluation) and Phase 18 (hardening, packaging, final docs); profiling and performance fixes are deferred (see [`docs/TODO.md`](TODO.md)) |
-| Phase 6 — data management and usability (upload, dataset management, history) | milestone v2.0, not started |
+| Phase 6 — data management and usability (upload, dataset management, history) | upload and delete: done in Phase 23; dataset management and analysis history: milestone v2.0, not started |
 
 Constraints that carried over: attention maps are never described as clinically validated evidence, and no new infrastructure
-(Rust, Go, Redis, distributed systems) is introduced without evidence that the current architecture needs it. Phases 19 (core model
-improvements) and 20 (dataset improvements) are future work that is not planned yet.
+(Rust, Go, Redis, distributed systems) is introduced without evidence that the current architecture needs it. Phases 19 to 24 came after
+v1.0; see the second table of the summary above.
