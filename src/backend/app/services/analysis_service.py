@@ -10,6 +10,7 @@ a duplicate job detected before anything heavy starts.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -53,6 +54,7 @@ from wsi_ai.models.checkpoint import (
     PROVENANCE_SYNTHETIC,
     CheckpointError,
     check_patch_compatibility,
+    read_contract,
 )
 from wsi_ai.models.model_registry import (
     MODEL_UNAVAILABLE_MESSAGE,
@@ -72,6 +74,7 @@ from app.errors import (
     IncompatibleModelError,
     InferenceNotFoundError,
     InvalidPatchManifestError,
+    JobNotCancellableError,
     JobNotFoundError,
     ModelUnavailableError,
     PatchManifestNotFoundError,
@@ -96,8 +99,22 @@ from app.schemas.analysis import (
     PredictionRequest,
     ProcessingStatus,
 )
+from app.schemas.slides import SlideSummary
+from app.schemas.tissue import ExtractionResolutionMode, PatchExtractionParams, TissueDetectionParams
 from app.services.job_service import JobService
+from app.services.patch_service import PatchService
+from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRecord, SlideRegistry
+from app.services.tissue_service import TissueService
+
+logger = logging.getLogger(__name__)
+
+# Patches of the one-click analysis: the values the manual controls send (ProcessingPanel.tsx), so both reach the same
+# extraction id and one never repeats the other's work.
+ANALYZE_PATCHES_MPP = PatchExtractionParams(target_mpp_x=0.5, target_mpp_y=0.5, min_tissue_fraction=0.1)
+ANALYZE_PATCHES_NATIVE = PatchExtractionParams(
+    resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0, min_tissue_fraction=0.1
+)
 
 _SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
@@ -129,6 +146,9 @@ class AnalysisService:
         # {model_id: ((model_card.json mtime_ns, checkpoint.json mtime_ns), card summary)}: analysis_status is
         # polled every second, so the card is re-read only when one of its two files changes (D-33).
         self._card_cache: dict[str, tuple[tuple[int | None, int | None], dict[str, Any]]] = {}
+        # {model_id: (checkpoint.json mtime_ns, contract details)}: same polling discipline for the
+        # display-label fields (20E-01), which also read the checkpoint contract.
+        self._contract_cache: dict[str, tuple[int | None, dict[str, Any]]] = {}
         # {inference_id: slide_id} filled after a successful lookup by require_fresh_inference (D-08); every hit
         # is re-validated by reading the result again, so a removed result falls back to the directory scan.
         self._inference_slide_cache: dict[str, str] = {}
@@ -182,6 +202,7 @@ class AnalysisService:
                 provenance=s.get("provenance"),
                 created_at=s.get("created_at"),
                 **card,
+                **self._display_fields(entry, card),
             ))
         return out
 
@@ -201,6 +222,123 @@ class AnalysisService:
         summary = _card_public_fields(load_model_card(directory)) if key[0] is not None else {}
         self._card_cache[model_id] = (key, summary)
         return summary
+
+    def _contract_details(self, model_id: str) -> dict[str, Any]:
+        """Named contract fields the display labels need (architecture, model_config, training, encoders).
+
+        ``{}`` when the checkpoint cannot be read (the labels then fall back to the card and the model id).
+        """
+        try:
+            directory = self.model_registry.resolve_dir(model_id)
+        except CheckpointError:
+            return {}
+        key = _mtime_ns(directory / CHECKPOINT_JSON)
+        cached = self._contract_cache.get(model_id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            contract = read_contract(directory)
+        except CheckpointError:
+            details: dict[str, Any] = {}
+        else:
+            details = {
+                "architecture": contract.architecture,
+                "model_config": dict(contract.model_config or {}),
+                "training": dict(contract.training or {}),
+                "encoders": [
+                    {"encoder_id": entry.get("encoder_id")} for entry in (contract.encoders or [])
+                ],
+            }
+        self._contract_cache[model_id] = (key, details)
+        return details
+
+    def _display_fields(self, entry: Any, card: dict[str, Any] | None) -> dict[str, Any]:
+        """Readable model names (20E-01 U1): variant_id, mixer, role and display_label.
+
+        Every value is derived from the validated card or the checkpoint contract, never from a
+        hard-coded id table: the variant is the card's ``deployment.variant_id``, else ``model.variant``,
+        else the refit ``epochs_source`` variant recorded by the card protocol or the checkpoint training
+        section (M1); the mixer is the contract ``model_config.mixer`` of a ``context_mil`` checkpoint;
+        encoder names are the encoder specs' display names cut at ``" ("``. Without a usable contract
+        (an invalid entry) every field is ``None`` and the frontend falls back to the model id; a valid
+        checkpoint without a card still names its encoders but carries no variant, mixer or role. ``role`` is
+        ``experimental`` for an experimental card, ``deployed`` for the deployed claim, ``baseline`` for
+        the ``release_v1.yaml`` baseline id, else ``None``.
+        """
+        blank = {"display_label": None, "variant_id": None, "mixer": None, "role": None}
+        if entry.status != "available":
+            return dict(blank)
+        card = card or {}
+
+        def section(value: Any) -> dict[str, Any]:
+            return value if isinstance(value, dict) else {}
+
+        contract = self._contract_details(entry.model_id)
+        variant = (
+            section(card.get("deployment")).get("variant_id")
+            or card.get("variant")  # _card_public_fields projects card model.variant as "variant"
+            or section(section(section(card.get("protocol")).get("refit")).get("epochs_source")).get("variant")
+            or section(section(section(contract.get("training")).get("refit")).get("epochs_source")).get("variant")
+        )
+        variant_id = variant if isinstance(variant, str) and variant else None
+        mixer_raw = section(contract.get("model_config")).get("mixer")
+        mixer = (
+            mixer_raw
+            if contract.get("architecture") == "context_mil" and isinstance(mixer_raw, str) and mixer_raw
+            else None
+        )
+        parts = [entry.get("encoder_id") for entry in (contract.get("encoders") or [])]
+        if not parts:
+            summary = entry.summary or {}
+            parts = list(summary.get("encoder_ids") or ([summary["encoder_id"]] if summary.get("encoder_id") else []))
+        names = [_short_encoder_name(str(part)) for part in parts if part]
+        if mixer is not None:
+            names.append(mixer[:1].upper() + mixer[1:])
+        short = variant_id or entry.model_id
+        if card.get("experimental") is True:
+            role: str | None = "experimental"
+        elif card.get("deployed") is True:
+            role = "deployed"
+        elif entry.model_id == _baseline_model_id():
+            role = "baseline"
+        else:
+            role = None
+        label = f"{short} · {' + '.join(names)}" if names else short
+        if role is not None:
+            label = f"{label} ({role})"
+        return {"display_label": label, "variant_id": variant_id, "mixer": mixer, "role": role}
+
+    # ------------------------------------------------------------------ library states (Phase 22)
+    def with_analysis_states(self, summaries: list[SlideSummary]) -> list[SlideSummary]:
+        """``summaries`` with ``analysis_state`` and ``result_model_id``; one bad slide never breaks the list."""
+        if not summaries:
+            return summaries
+        active = {j.slide_id for j in self.jobs.store.active_jobs((JOB_FEATURE_EXTRACTION, JOB_INFERENCE))}
+        models = {m.model_id: m.deployed for m in self.list_models() if m.status == "available"}
+        out = []
+        for summary in summaries:
+            try:
+                update = self._analysis_state(summary.slide_id, active, models)
+            except Exception as exc:  # the type only: a message could carry a file name
+                logger.warning("No analysis state for slide %s (%s).", summary.slide_id, type(exc).__name__)
+                update = {}
+            out.append(summary.model_copy(update=update))
+        return out
+
+    def _analysis_state(self, slide_id: str, active: set[str], models: dict[str, bool]) -> dict[str, Any]:
+        """A result counts only if it is for the current slide file, from an available model, and not a hidden
+        synthetic fixture (the same rules as :meth:`require_fresh_inference`)."""
+        current = str(self.registry.file_version(self.registry.resolve(slide_id).abs_path))
+        with_result = [
+            r["model_id"]
+            for r in list_inference_results(self.processed_dir, slide_id)  # newest first
+            if r.get("slide_version") == current
+            and r.get("model_id") in models
+            and (r.get("model_provenance") != PROVENANCE_SYNTHETIC or self.settings.allow_synthetic_models)
+        ]
+        model_id = next((m for m in with_result if models[m]), with_result[0] if with_result else None)
+        state = "running" if slide_id in active else "ready" if model_id else "not_analysed"
+        return {"analysis_state": state, "result_model_id": model_id}
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
@@ -437,6 +575,61 @@ class AnalysisService:
         })
         return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
 
+    def analyze(
+        self,
+        slide_id: str,
+        model_id: str | None,
+        *,
+        manager: SlideManager,
+        tissue_service: TissueService,
+        patch_service: PatchService,
+    ) -> InferenceStatusResponse:
+        """One-click analysis: patches of the whole tissue (reused when saved), then one prediction job.
+
+        The ``inference`` job extracts whatever features are missing and predicts in the same worker process, so it is
+        the whole remaining work. Its dedup key makes a second click return the running job.
+        """
+        self.registry.resolve(slide_id)
+        if model_id is None:
+            model_id = next((m.model_id for m in self.list_models() if m.status == "available" and m.deployed), None)
+            if model_id is None:
+                raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE)
+        try:  # before any slide work, so a wrong model fails at once
+            contract = self.model_registry.load_contract(model_id)
+        except (ModelNotFoundError, CheckpointError) as exc:
+            raise ModelUnavailableError(str(exc)) from exc
+        for part in contract.encoders or []:
+            self._encoder(part["encoder_id"])
+
+        extraction_id = next(
+            (
+                e.extraction_id
+                for e in self.list_patch_extractions(slide_id)
+                if e.status == PatchDataStatus.READY
+                and e.roi is None
+                and e.tissue_mask_id is not None
+                and not check_patch_compatibility(contract, e.extraction_config)
+            ),
+            None,
+        )
+        if extraction_id is None:
+            mask = tissue_service.generate_mask(manager, slide_id, TissueDetectionParams())
+            has_mpp = self._has_mpp(manager, slide_id)
+            grid = patch_service.generate_grid_preview(
+                manager, tissue_service, slide_id, ANALYZE_PATCHES_MPP if has_mpp else ANALYZE_PATCHES_NATIVE,
+                None, mask.mask_id,
+            )
+            if grid.accepted_count == 0:
+                raise EmptyPatchManifestError("No tissue was found on this slide, so there is nothing to analyse.")
+            patch_service.persist_extraction(manager, slide_id, grid.extraction_id, mask.mask_id)
+            extraction_id = grid.extraction_id
+        return self.submit_prediction(slide_id, PredictionRequest(extraction_id=extraction_id, model_id=model_id))
+
+    @staticmethod
+    def _has_mpp(manager: SlideManager, slide_id: str) -> bool:
+        metadata = manager.get_metadata(slide_id)
+        return metadata.mpp_x is not None and metadata.mpp_y is not None
+
     def get_inference(self, inference_id: str) -> InferenceStatusResponse:
         if not INFERENCE_ID_PATTERN.match(inference_id):
             raise InferenceNotFoundError(f"Invalid inference id '{inference_id}'.")
@@ -541,6 +734,14 @@ class AnalysisService:
             raise JobNotFoundError(f"Job '{job_id}' not found.")
         return _job_info(job)
 
+    def cancel_job(self, job_id: str) -> JobInfo:
+        job = self.jobs.get(job_id) if JOB_ID_PATTERN.match(job_id) else None
+        if job is None:
+            raise JobNotFoundError(f"Job '{job_id}' not found.")
+        if job.job_type not in (JOB_FEATURE_EXTRACTION, JOB_INFERENCE):
+            raise JobNotCancellableError("Only feature extraction and prediction jobs can be cancelled.")
+        return _job_info(self.jobs.cancel(job_id) or job)
+
     def analysis_status(self, slide_id: str) -> AnalysisStatusResponse:
         extractions = self.list_patch_extractions(slide_id)  # validates slide_id
         jobs = self.jobs.list_jobs(slide_id, limit=20)
@@ -609,6 +810,44 @@ def _mtime_ns(path: Path) -> int | None:
         return None
 
 
+def _short_encoder_name(encoder_id: str) -> str:
+    """The encoder spec's display name cut at ``" ("`` (``ResNet-50``, ``Swin-T``); the id when unknown."""
+    spec = ENCODER_SPECS.get(encoder_id)
+    if spec is None:
+        return encoder_id
+    return spec.display_name.split(" (", 1)[0]
+
+
+_BASELINE_CACHE: dict[str, tuple[int | None, str | None]] = {}
+
+
+def _baseline_model_id() -> str | None:
+    """The ``release_v1.yaml`` baseline id (read-only use of the frozen file); ``None`` when unreadable."""
+    from wsi_ai.runtime.paths import experiments_configs_dir
+
+    path = experiments_configs_dir() / "release_v1.yaml"
+    key = str(path)
+    try:
+        mtime: int | None = path.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    cached = _BASELINE_CACHE.get(key)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    value: str | None = None
+    if mtime is not None:
+        try:
+            import yaml
+
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            raw = data.get("baseline_model_id") if isinstance(data, dict) else None
+            value = raw if isinstance(raw, str) and raw else None
+        except Exception:  # noqa: BLE001 - a broken release file must never break the model list
+            value = None
+    _BASELINE_CACHE[key] = (mtime, value)
+    return value
+
+
 def _newest_deployed_claim(entries: list[Any], cards: dict[str, dict[str, Any]]) -> str | None:
     """The one model id allowed to read ``deployed`` (D-23): among available models whose validated card claims
     ``deployment.status == "deployed"``, the newest ``created_at`` (ties: the greater model id, so the answer is
@@ -659,6 +898,25 @@ def _held_out_public_fields(block: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _inference_override_note(card: dict[str, Any]) -> str | None:
+    """The recorded inference override of an experimental card, plus its parity note (D2 option (a)).
+
+    Both halves come from the validated card only: ``{path} -> {value}`` sorted by path, then the card's
+    own ``parity_note``. ``None`` when the card records no overrides. The demo shows this string next to
+    the "reference (recorded override)" scan backend.
+    """
+    overrides = card.get("inference_overrides")
+    if not isinstance(overrides, dict) or not overrides:
+        return None
+    note = "Recorded inference override: " + ", ".join(
+        f"{path} -> {overrides[path]}" for path in sorted(overrides)
+    ) + "."
+    parity = card.get("parity_note")
+    if isinstance(parity, str) and parity.strip():
+        note += f" {parity.strip()}"
+    return note
+
+
 def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     """ModelInfo card fields from a validated model card (``None`` card -> no fields)."""
     if card is None:
@@ -671,7 +929,8 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     cv = section("cv_estimate")
     scope = section("task").get("scope_statement")
     return {
-        "variant": section("model").get("variant"),
+        # The fixed-split model (P1) has no V-variant in ``model``; its name is in the deployment block.
+        "variant": section("model").get("variant") or section("deployment").get("variant_id"),
         "honesty_level": card.get("honesty_level"),
         "held_out_test_status": section("held_out_test").get("status"),
         **_held_out_public_fields(section("held_out_test")),
@@ -680,6 +939,9 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
         "scope_statement": scope.get("en") if isinstance(scope, dict) else None,
         # A claim only: list_models lets a single model keep it. Read from the validated card, never free text.
         "deployed": section("deployment").get("status") == model_card.DEPLOYMENT_DEPLOYED,
+        # Experimental models are shown next to the deployed one; the deployed claim ignores them by construction.
+        "experimental": section("deployment").get("status") == model_card.DEPLOYMENT_EXPERIMENTAL,
+        "inference_override_note": _inference_override_note(card),
         "refit_note": model_card.card_refit_note(card),
         "calibration_note": model_card.card_calibration_note(card),
     }

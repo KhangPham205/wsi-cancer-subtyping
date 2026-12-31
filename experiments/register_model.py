@@ -37,6 +37,22 @@ Phase 9 ablation members (D-37, D-38): ``--cv-run`` / ``--refit-run`` may name a
 results favour: another variant exits 2, a protocol file whose sha differs from the one recorded in the checkpoint's
 ``training.ablation`` and in ``comparisons.json`` exits 3. Neither flag adds an exit code.
 
+Phase 20D-D4 experimental M1 (Route 2, D2 option (a)): ``--experimental`` (with the single repeatable
+``--inference-override mixer_config.scan_backend=reference``) registers the M1 refit NEXT TO V4 as
+``deployment.status = experimental`` — never deployed, so the deployed-id resolution is unchanged. The CV run is the
+M1-style Phase-19/20 layout (``run_config.json`` with variant M1 and the signed protocol, ``summary.json`` with
+15/15 units and ``test_access_count`` 0, per-unit ``report.json``/``oof.json``) and the refit run is a
+``refit_context_baselines.py`` output (``refit_source.json`` schema ``phase19-refit-source/1``,
+``calibration.json``, ``refit_result.json`` status completed with the canonical v3 guard passed). The card carries
+the CV model-selection estimate (M1 0.8417, corrected 95% CI [0.7664, 0.9169]), "not selected under ADR-75", no
+held-out block, the Owkin non-commercial licence notice, ``encoder_ids: [phikon_v2]`` and the recorded override
+plus the K-03a parity note; V4 stays the deployed model and ``experiments/configs/release_v1.yaml`` is untouched.
+Real registration happens only after the D3 Kaggle refit lands, with exactly one command::
+
+    python experiments/register_model.py \\
+        --checkpoint <refit checkpoint dir> --cv-run phase20d_m1_cv_v2 --refit-run phase20d_m1_refit \\
+        --experimental --inference-override mixer_config.scan_backend=reference [--dry-run]
+
 ``--dry-run`` runs every check, builds and validates the card and prints ``{dry_run, model_id,
 weights_sha256_prefix, target_exists, card}`` as JSON on stdout; it writes nothing (no registry directory, no
 temporary copy) and refuses with the same exit codes.
@@ -51,6 +67,7 @@ and at-bound refusals above), 8 shortcut review required. Neither 4, 5 nor 6 is 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import shutil
@@ -68,6 +85,7 @@ from wsi_ai.evaluation.refit_rule import (
 )
 from wsi_ai.models.checkpoint import (
     CHECKPOINT_JSON,
+    WEIGHTS_FILE,
     CheckpointContract,
     CheckpointError,
     load_checkpoint,
@@ -77,9 +95,20 @@ from wsi_ai.models.model_card import (
     DEPLOYED_SELECTED_BY,
     DEPLOYMENT_ABLATION_MEMBER,
     DEPLOYMENT_DEPLOYED,
+    DEPLOYMENT_EXPERIMENTAL,
+    EXPERIMENTAL_OVERRIDE_PATH,
+    EXPERIMENTAL_OVERRIDE_VALUE,
+    HELD_OUT_NOT_EVALUATED,
+    HELD_OUT_NOT_EVALUATED_STATUS,
+    BRIER_NOTE,
+    HONESTY_NOTE,
+    HONESTY_TRAINED,
     MODEL_CARD_FILE,
+    MODEL_CARD_SCHEMA_1_1,
+    SCOPE_STATEMENT_EN,
     build_model_card,
     build_synthetic_card,
+    calibration_qualification,
     load_model_card,
     validate_model_card,
 )
@@ -517,6 +546,396 @@ def _build_card(
     return card
 
 
+# --------------------------------------------------------------------------- Phase-19/20 experimental M1 (20D-D4)
+M1_CV_VARIANT = "M1"
+M1_CV_REPEATS = 3
+M1_CV_FOLDS = 5
+M1_CV_N_UNITS = M1_CV_REPEATS * M1_CV_FOLDS
+#: The signed Phase-19 protocol pin of the M1 CV run (20D-DEMO-PLAN.md D1; 20D-01 notebook asserts the same pins).
+M1_PROTOCOL_SHA256 = "7f6d4242f1ba6e09d4c6ba3040990312f94801004727810262df6183ec3d7799"
+M1_REFIT_SOURCE_SCHEMA = "phase19-refit-source/1"
+M1_CALIBRATION_SCHEMA = "phase19-calibration/1"
+M1_REFIT_RESULT_SCHEMA = "phase19-refit-result/1"
+M1_CV_LABEL = "model-selection estimate (CV, 15 units); not selected under ADR-75"
+#: D2 option (a): the reference scan is the same model within the K-03a tolerance; the refit-logits parity
+#: record is produced when the D3 refit lands, so the card cites K-03a and names the pending record honestly.
+M1_PARITY_NOTE = (
+    "Reference scan matches the mamba_ssm kernel within atol 2e-3: K-03a kernel parity test, and the 20D refit "
+    "parity record on this checkpoint's weights (3 development bags, smallest/median/largest, max abs logit "
+    "difference below 1e-5, same predicted class; .planning/phases/20-transmil-vs-mambamil/20B-MAMBA-RUN.md)."
+)
+
+
+def _parse_inference_overrides(args: argparse.Namespace) -> dict[str, str] | None:
+    """The ``--inference-override KEY=VALUE`` mapping, or ``None`` without the flag.
+
+    Only ``mixer_config.scan_backend=reference`` is accepted (exit 2 otherwise); ``--experimental`` requires
+    the flag and the flag requires ``--experimental``.
+    """
+    raw = list(args.inference_override or [])
+    if args.experimental and not raw:
+        raise RegisterError(EXIT_SYNTHETIC, "Refusing to register: --experimental requires --inference-override KEY=VALUE.")
+    if not args.experimental and raw:
+        raise RegisterError(EXIT_SYNTHETIC, "Refusing to register: --inference-override needs --experimental.")
+    parsed: dict[str, str] = {}
+    for item in raw:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise RegisterError(
+                EXIT_SYNTHETIC, f"Refusing to register: bad --inference-override {item!r} (want KEY=VALUE)."
+            )
+        parsed[key] = value
+    if args.experimental and (
+        set(parsed) != {EXPERIMENTAL_OVERRIDE_PATH}
+        or parsed.get(EXPERIMENTAL_OVERRIDE_PATH) != EXPERIMENTAL_OVERRIDE_VALUE
+    ):
+        raise RegisterError(
+            EXIT_SYNTHETIC,
+            f"Refusing to register: only {EXPERIMENTAL_OVERRIDE_PATH}={EXPERIMENTAL_OVERRIDE_VALUE} "
+            "is accepted as --inference-override.",
+        )
+    return parsed or None
+
+
+def _m1_sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load_m1_runs(
+    args: argparse.Namespace, contract: CheckpointContract
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(bundle, problems)`` for the M1-style CV dir and the ``refit_context_baselines.py`` refit dir.
+
+    Both refs resolve inside the experiments runs dir (the unchanged containment rule). The checks mirror the
+    cv_v0 refusals: a non-zero test access, a failed or non-canonical guard, an at-bound temperature and a
+    refit/checkpoint mismatch each refuse.
+    """
+    import cv_common
+
+    cv_dir = cv_common.resolve_run_ref(args.cv_run)
+    refit_dir = cv_common.resolve_run_ref(args.refit_run)
+    try:
+        config = cv_common.read_json_file(cv_dir / "run_config.json", "run_config.json")
+        summary = cv_common.read_json_file(cv_dir / "summary.json", "summary.json")
+    except cv_common.CliError as exc:
+        return None, [f"the M1 CV run is not usable: {exc}"]
+    try:
+        refit_source = cv_common.read_json_file(refit_dir / "refit_source.json", "refit_source.json")
+        calibration = cv_common.read_json_file(refit_dir / "calibration.json", "calibration.json")
+        refit_result = cv_common.read_json_file(refit_dir / "refit_result.json", "refit_result.json")
+    except cv_common.CliError as exc:
+        return None, [f"the M1 refit run is not usable: {exc}"]
+
+    problems: list[str] = []
+    if config.get("variant") != M1_CV_VARIANT:
+        problems.append(f"the CV run is not an M1 run (variant {config.get('variant')!r}).")
+    if config.get("protocol_status") != "signed":
+        problems.append(f"the CV run protocol is not signed (protocol_status {config.get('protocol_status')!r}).")
+    if config.get("protocol_sha256") != M1_PROTOCOL_SHA256:
+        problems.append("the CV run protocol is not the signed Phase-19 protocol.")
+    lr = config.get("learning_rate")
+    if not _is_number(lr):
+        problems.append("the CV run has no numeric learning_rate.")
+    if summary.get("variant") != M1_CV_VARIANT:
+        problems.append(f"the CV summary is not an M1 summary (variant {summary.get('variant')!r}).")
+    if summary.get("n_units_completed") != M1_CV_N_UNITS or summary.get("n_units_expected") != M1_CV_N_UNITS:
+        problems.append(
+            f"the CV run completed {summary.get('n_units_completed')} of {summary.get('n_units_expected')} units; "
+            f"an M1 registration needs {M1_CV_N_UNITS}."
+        )
+    if not _is_zero(summary.get("test_access_count")):
+        problems.append(
+            f"the CV run recorded a held-out test access (test_access_count {summary.get('test_access_count')!r}); "
+            "a model with a touched held-out set is never registered."
+        )
+    if summary.get("protocol_sha256") != config.get("protocol_sha256"):
+        problems.append("the CV summary protocol differs from the run_config protocol.")
+    roc = (summary.get("metrics") or {}).get("roc_auc") if isinstance(summary.get("metrics"), dict) else None
+    if not isinstance(roc, dict) or not _is_number(roc.get("mean")):
+        problems.append("the CV summary has no roc_auc mean.")
+    else:
+        ci95 = roc.get("ci95")
+        if not (isinstance(ci95, (list, tuple)) and len(ci95) == 2 and all(_is_number(v) for v in ci95)):
+            problems.append("the CV summary roc_auc has no two-number ci95.")
+
+    best_epochs: list[int] = []
+    if not problems:
+        for repeat in range(M1_CV_REPEATS):
+            for fold in range(M1_CV_FOLDS):
+                unit = cv_dir / f"r{repeat}f{fold}"
+                try:
+                    report = cv_common.read_json_file(unit / "report.json", f"r{repeat}f{fold}/report.json")
+                    oof = unit / "oof.json"
+                    rows = json.loads(oof.read_text(encoding="utf-8"))
+                except (cv_common.CliError, OSError, ValueError):
+                    problems.append(f"the CV unit r{repeat}f{fold} report.json/oof.json is missing or unreadable.")
+                    continue
+                unit_ref = report.get("unit") if isinstance(report, dict) else None
+                if (
+                    not isinstance(unit_ref, dict)
+                    or unit_ref.get("repeat") != repeat
+                    or unit_ref.get("fold") != fold
+                ):
+                    problems.append(f"the CV unit r{repeat}f{fold} report does not match its directory.")
+                    continue
+                best = report.get("best_epoch")
+                if not isinstance(best, int) or isinstance(best, bool) or best < 1:
+                    problems.append(f"the best_epoch of CV unit r{repeat}f{fold} is not an integer >= 1.")
+                    continue
+                if not isinstance(rows, list) or not rows or any(
+                    not isinstance(row, dict) or row.get("repeat") != repeat or row.get("fold") != fold
+                    for row in rows
+                ):
+                    problems.append(f"the CV unit r{repeat}f{fold} OOF rows do not match their fold.")
+                    continue
+                best_epochs.append(best)
+        distribution = summary.get("best_epoch_distribution") if isinstance(summary, dict) else None
+        values = distribution.get("values") if isinstance(distribution, dict) else None
+        if isinstance(values, list):
+            as_int: list[int] = []
+            for value in values:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+                    problems.append("the CV summary best_epoch_distribution.values holds a non-integral epoch.")
+                    break
+                as_int.append(int(value))
+            else:
+                if sorted(as_int) != sorted(best_epochs):
+                    problems.append("the CV unit best epochs differ from the summary best_epoch_distribution.")
+
+    if refit_source.get("schema") != M1_REFIT_SOURCE_SCHEMA:
+        problems.append(f"refit_source.json is not a {M1_REFIT_SOURCE_SCHEMA} file.")
+    if refit_source.get("variant") != M1_CV_VARIANT:
+        problems.append(f"the refit run is not an M1 refit (variant {refit_source.get('variant')!r}).")
+    if refit_source.get("protocol_sha256") != M1_PROTOCOL_SHA256:
+        problems.append("the refit run protocol is not the signed Phase-19 protocol.")
+    if refit_source.get("best_epochs") != best_epochs:
+        problems.append("the refit best_epochs differ from the CV unit best epochs.")
+    selected = refit_source.get("selected_epochs")
+    if not isinstance(selected, int) or isinstance(selected, bool) or selected < 1:
+        problems.append("the refit selected_epochs is not an integer >= 1.")
+    try:
+        config_sha = _m1_sha(cv_dir / "run_config.json")
+        summary_sha = _m1_sha(cv_dir / "summary.json")
+    except OSError:
+        problems.append("the CV run_config.json/summary.json cannot be re-read for the refit binding.")
+    else:
+        if refit_source.get("cv_config_sha256") != config_sha:
+            problems.append("the refit run was not made from this CV run (cv_config_sha256).")
+        if refit_source.get("cv_summary_sha256") != summary_sha:
+            problems.append("the refit run was not made from this CV summary (cv_summary_sha256).")
+
+    if calibration.get("schema") != M1_CALIBRATION_SCHEMA:
+        problems.append(f"calibration.json is not a {M1_CALIBRATION_SCHEMA} file.")
+    if calibration.get("at_bound") is not False:
+        problems.append("the temperature is at its fitting bound (calibration.at_bound is not false).")
+    temperature = calibration.get("temperature")
+    if not _is_number(temperature) or not 0 < float(temperature) <= 1000.0:
+        problems.append(f"calibration.temperature {temperature!r} is not a finite number with 0 < T <= 1000.")
+    for block in ("before", "after_crossfit"):
+        metrics = calibration.get(block)
+        if not isinstance(metrics, dict) or any(
+            not _is_number(metrics.get(key)) for key in ("brier", "ece_em5", "nll")
+        ):
+            problems.append(f"the calibration {block} block is incomplete (needs brier, ece_em5, nll).")
+
+    if refit_result.get("schema") != M1_REFIT_RESULT_SCHEMA:
+        problems.append(f"refit_result.json is not a {M1_REFIT_RESULT_SCHEMA} file.")
+    if refit_result.get("variant") != M1_CV_VARIANT:
+        problems.append(f"the refit result is not an M1 result (variant {refit_result.get('variant')!r}).")
+    if refit_result.get("status") != "completed":
+        problems.append(f"the refit run did not complete (status {refit_result.get('status')!r}).")
+    guard = refit_result.get("guard")
+    if not isinstance(guard, dict) or guard.get("passed") is not True:
+        problems.append(f"the refit's chance-level guard did not pass (failed: {(guard or {}).get('failed')!r}).")
+    if isinstance(guard, dict) and guard.get("thresholds") != canonical_refit_block()["guard"]:
+        problems.append("the refit's guard thresholds are not the canonical protocol v3 guard.")
+    if refit_result.get("epochs") != selected:
+        problems.append("the refit result epochs differ from the refit source selected_epochs.")
+    if refit_result.get("temperature") != temperature:
+        problems.append("the refit result temperature differs from the calibration temperature.")
+    if refit_result.get("learning_rate") != lr:
+        problems.append("the refit result learning rate differs from the CV learning rate.")
+    try:
+        source_sha = _m1_sha(refit_dir / "refit_source.json")
+        calibration_sha = _m1_sha(refit_dir / "calibration.json")
+        checkpoint_sha = _m1_sha(args.checkpoint / "checkpoint.json")
+        weights_sha = _m1_sha(args.checkpoint / WEIGHTS_FILE)
+    except OSError:
+        problems.append("the refit files or the checkpoint files cannot be re-read for the binding.")
+    else:
+        if refit_result.get("source_sha256") != source_sha:
+            problems.append("the refit result source_sha256 does not match refit_source.json.")
+        if refit_result.get("calibration_sha256") != calibration_sha:
+            problems.append("the refit result calibration_sha256 does not match calibration.json.")
+        if refit_result.get("checkpoint_sha256") != checkpoint_sha:
+            problems.append("the refit result checkpoint_sha256 does not match the given checkpoint.")
+        if refit_result.get("weights_sha256") != weights_sha:
+            problems.append("the refit result weights_sha256 does not match the given checkpoint weights.")
+        if contract.weights_sha256 != weights_sha:
+            problems.append("the checkpoint weights do not match the SHA-256 in checkpoint.json.")
+
+    training = contract.training if isinstance(contract.training, dict) else {}
+    cv_block = training.get("cv") if isinstance(training.get("cv"), dict) else {}
+    refit_block = training.get("refit") if isinstance(training.get("refit"), dict) else {}
+    if cv_block.get("cv_split_sha256") != refit_source.get("split_sha256"):
+        problems.append("the checkpoint was trained on another frozen split than the refit run records.")
+    if (
+        refit_block.get("rule") != REFIT_RULE_FIXED_EPOCHS
+        or refit_block.get("weights") != WEIGHTS_FINAL_EPOCH
+        or refit_block.get("epochs") != selected
+    ):
+        problems.append("the checkpoint predates the protocol v3 refit rule (ADR-38) and cannot be registered.")
+
+    if problems:
+        return None, problems
+    return {
+        "cv_dir": cv_dir,
+        "refit_dir": refit_dir,
+        "config": config,
+        "summary": summary,
+        "roc": roc,
+        "best_epochs": best_epochs,
+        "refit_source": refit_source,
+        "calibration": calibration,
+        "refit_result": refit_result,
+    }, []
+
+
+def _assemble_experimental_m1_card(
+    contract: CheckpointContract,
+    contract_sha256: str,
+    bundle: dict[str, Any],
+    overrides: dict[str, str],
+) -> dict[str, Any]:
+    """The experimental M1 card (assembled, not built: M1 has no V-variant for :func:`build_model_card`).
+
+    The card has no ``training_data`` block (no task config in this run layout) and no ``bias_checks``
+    (no bias files in this run layout); both omissions are recorded in the 20D-D4 summary. Everything else
+    mirrors the trained card: the CV estimate, the calibration qualification, the D-30 limitations, the
+    experimental deployment block with the single allow-listed override, the Owkin notice and the parity note.
+    """
+    from wsi_ai.models.model_card import (
+        _encoders_block,
+        _limitations,
+        _mapping,
+        _model_block,
+        _required_license_notice,
+        describe_architecture,
+    )
+    from wsi_ai.privacy import PrivacyLeakError
+
+    summary, roc = bundle["summary"], bundle["roc"]
+    temperature_block = _mapping(bundle["calibration"])
+    encoders = _encoders_block(contract, v11=True)
+    card_calibration = dict(contract.calibration) if isinstance(contract.calibration, dict) else {}
+    card_calibration["before"] = dict(temperature_block.get("before"))
+    shipped_fits = _mapping(temperature_block.get("after_crossfit"))
+    for key, fallback in (
+        ("at_bound", temperature_block.get("at_bound")),
+        ("n_fits_at_bound", shipped_fits.get("n_fits_at_bound")),
+        ("per_repeat_t", temperature_block.get("per_repeat_t")),
+    ):
+        if key not in card_calibration:
+            card_calibration[key] = copy.deepcopy(fallback)
+    card_calibration["qualification"] = calibration_qualification(temperature_block)
+    if temperature_block.get("transfer_note") is not None:
+        card_calibration["transfer_note"] = temperature_block["transfer_note"]
+    card_calibration["note"] = " ".join(
+        part for part in (card_calibration.get("note"), BRIER_NOTE) if part
+    )
+    training = contract.training if isinstance(contract.training, dict) else {}
+    card = {
+        "schema": MODEL_CARD_SCHEMA_1_1,
+        "model": _model_block(contract, contract_sha256, None, None, v11=True),
+        "encoders": encoders,
+        "task": {
+            "task_id": contract.task.get("task_id"),
+            "task_name": contract.task.get("task_name"),
+            "class_names": contract.class_names,
+            "class_display_names": None,
+            "vi_status": "UNVERIFIED",
+            "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None},
+        },
+        "protocol": {
+            "cv": copy.deepcopy(dict(training.get("cv") or {})),
+            "refit": copy.deepcopy(dict(training.get("refit") or {})),
+            "eval_protocol_sha256": M1_PROTOCOL_SHA256,
+            "lr": {"value": bundle["config"].get("learning_rate")},
+        },
+        "cv_estimate": {
+            "metric": "roc_auc",
+            "mean": roc.get("mean"),
+            "sd": roc.get("sd"),
+            "ci95": copy.deepcopy(roc.get("ci95")),
+            "ci_method": roc.get("ci_method"),
+            "J": M1_CV_N_UNITS,
+            "label": M1_CV_LABEL,
+        },
+        "metrics": {
+            "cv": copy.deepcopy(summary.get("metrics")),
+            "pooled_oof": copy.deepcopy(summary.get("pooled_oof")),
+        },
+        "held_out_test": {
+            "status": HELD_OUT_NOT_EVALUATED_STATUS,
+            "text": HELD_OUT_NOT_EVALUATED,
+            "test_access_count": summary.get("test_access_count"),
+        },
+        "calibration": card_calibration,
+        "confidence_bands": None,
+        "honesty_level": TRAINED_HONESTY,
+        "honesty_note": HONESTY_NOTE,
+        "limitations": _limitations(contract, encoders),
+        "provenance": {
+            "cv_run_id": bundle["cv_dir"].name,
+            "refit_run_id": bundle["refit_dir"].name,
+            "refit_result_sha256": _m1_sha(bundle["refit_dir"] / "refit_result.json"),
+            "run_honesty_levels": {"cv": TRAINED_HONESTY, "refit": TRAINED_HONESTY},
+        },
+        "deployment": {"status": DEPLOYMENT_EXPERIMENTAL, "eval_protocol_sha256": M1_PROTOCOL_SHA256},
+        "inference_overrides": dict(overrides),
+        "parity_note": M1_PARITY_NOTE,
+    }
+    required = _required_license_notice(encoders, None)
+    if required is not None:
+        card["license_notice"] = required
+    try:
+        from wsi_ai.privacy import scan_public_payload
+        from wsi_ai.models.model_card import URL_FIELDS
+
+        findings = scan_public_payload(card, url_fields=URL_FIELDS, forbid_internal_ids=True)
+    except PrivacyLeakError as exc:
+        raise ValueError(f"the card would carry an identifier or a path ({len(exc.findings)} finding(s)).") from None
+    if findings:
+        raise ValueError(f"the card would carry an identifier or a path ({len(findings)} finding(s)).")
+    errors = validate_model_card(card, contract=contract)
+    if errors:
+        raise ValueError("Invalid model card: " + "; ".join(errors))
+    return card
+
+
+def _build_experimental_m1_card(
+    contract: CheckpointContract,
+    contract_sha256: str,
+    bundle: dict[str, Any],
+    overrides: dict[str, str],
+) -> dict[str, Any]:
+    """The validated experimental M1 card, with the same shortcut-review gate as the trained path."""
+    try:
+        card = _assemble_experimental_m1_card(contract, contract_sha256, bundle, overrides)
+    except (ValueError, KeyError, TypeError) as exc:
+        text = str(exc).removeprefix("Invalid model card: ")
+        raise _refuse(contract, [part for part in text.split("; ") if part]) from None
+    mean = bundle["roc"].get("mean")
+    if isinstance(mean, (int, float)) and not isinstance(mean, bool) and mean > SHORTCUT_AUC:
+        raise RegisterError(
+            EXIT_SHORTCUT,
+            f"Shortcut review required: the CV mean ROC-AUC is {mean:.4f}, above {SHORTCUT_AUC}. Review the scanner and "
+            "magnification x class tables, the probes and the strata in the CV REPORT.md, then register with "
+            "--shortcut-review-note \"...\".",
+        )
+    return card
+
+
 def _run(args: argparse.Namespace) -> int:
     try:
         contract = read_contract(args.checkpoint)
@@ -525,18 +944,31 @@ def _run(args: argparse.Namespace) -> int:
     if contract.is_synthetic and not args.allow_synthetic:
         raise RegisterError(EXIT_SYNTHETIC, f"Refusing to register '{contract.model_id}': it is a synthetic test fixture.")
     note = (args.shortcut_review_note or "").strip() or None
+    # Flag misuse exits 2 like the other run-dir/path refusals, before any run is read.
+    overrides = _parse_inference_overrides(args)
 
     problems = _fold_problems(contract)
     missing = _missing_runs(args)
-    if not contract.is_synthetic and missing:
+    if args.experimental:
+        if contract.is_synthetic:
+            problems.append("--experimental needs a trained checkpoint; a synthetic fixture has none of the runs it reads.")
+        if missing:
+            problems.append(f"an experimental checkpoint needs both runs; missing: {', '.join(missing)}.")
+        if args.ablation_run is not None or args.deployed:
+            problems.append("--experimental cannot be combined with --ablation-run/--deployed.")
+    elif not contract.is_synthetic and missing:
         problems.append(f"a trained checkpoint needs both runs; missing: {', '.join(missing)}.")
     if contract.is_synthetic and (args.ablation_run is not None or args.deployed):
         problems.append("--ablation-run and --deployed describe a trained ablation member; a synthetic fixture has none.")
     if problems:
         raise _refuse(contract, problems)
 
-    cv_run = refit_manifest = None
-    if args.cv_run is not None and args.refit_run is not None:
+    cv_run = refit_manifest = m1_bundle = None
+    if args.experimental:
+        m1_bundle, run_problems = _load_m1_runs(args, contract)
+        if run_problems:
+            raise _refuse(contract, run_problems)
+    elif args.cv_run is not None and args.refit_run is not None:
         cv_run, refit_manifest, run_problems = _load_runs(args, contract)
         if run_problems:
             raise _refuse(contract, run_problems)
@@ -569,6 +1001,9 @@ def _run(args: argparse.Namespace) -> int:
             card = build_synthetic_card(contract, contract_sha256=contract_sha256)
         except ValueError as exc:
             raise _refuse(contract, [str(exc)]) from None
+    elif args.experimental:
+        assert m1_bundle is not None and overrides is not None
+        card = _build_experimental_m1_card(contract, contract_sha256, m1_bundle, overrides)
     else:
         card = _build_card(
             contract, contract_sha256, cv_run, refit_manifest, note, ablation=ablation, deployment=deployment
@@ -636,6 +1071,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="run every check, then print the card that would be written as JSON and write nothing",
     )
     ap.add_argument("--shortcut-review-note", default=None, metavar="TEXT", help="required when the CV mean ROC-AUC is above 0.95")
+    ap.add_argument("--experimental", action="store_true",
+                    help="register NEXT TO the deployed model as deployment.status experimental (never deployed)")
+    ap.add_argument("--inference-override", action="append", default=[], metavar="KEY=VALUE",
+                    help="recorded inference override (repeatable; only "
+                    f"{EXPERIMENTAL_OVERRIDE_PATH}={EXPERIMENTAL_OVERRIDE_VALUE} is accepted)")
+    ap.epilog = (
+        "Real M1 registration (after the D3 Kaggle refit lands):\n"
+        "  python experiments/register_model.py \\\n"
+        "      --checkpoint <refit checkpoint dir> --cv-run phase20d_m1_cv_v2 --refit-run phase20d_m1_refit \\\n"
+        f"      --experimental --inference-override {EXPERIMENTAL_OVERRIDE_PATH}={EXPERIMENTAL_OVERRIDE_VALUE} [--dry-run]"
+    )
     return ap
 
 

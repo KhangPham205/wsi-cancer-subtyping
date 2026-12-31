@@ -62,8 +62,13 @@ Cancer subtyping from histopathological whole-slide images (WSI). Roadmap
 
    **Plan: `.planning/ROADMAP.md`** (GSD). State: `.planning/STATE.md`. Decisions:
    `.planning/research/SUMMARY.md`. Supersedes the old future Phases 4–5.
-19. Core model improvements and 20. dataset improvements: future work, not planned yet (add them with `/gsd-phase`; pointers in `docs/TODO.md`)
-v2. Data Management & Usability (future: upload, dataset management, history)
+19–20. Pathology encoder Phikon-v2, shared `context_mil`, TransMIL vs Bi-Mamba: executed, `docs/phase19-20-report.md`, ADR-74 and ADR-75
+21. PathText evaluation and demo rehearsal: executed except two items (`docs/TODO.md`, "Phases 20D–21")
+22–23. Web app (library, URLs, one-click analysis), then upload, sign-in, HTTPS and Docker: complete, `deploy/README.md`; decision drafts in
+   `.planning/phases/22-*` and `23-*`, not numbered yet
+24. ABMIL on Phikon-v2 (P1, `tcga_nsclc_p1_abmil_phikonv2_v1`) is the application's default model since 2026-12-30; V4 stays selectable and
+   stays the model of the frozen v1.0 release. Evidence, limits and how to go back: `docs/phase24-abmil-p1.md`.
+v2. Dataset management, dataset improvements and analysis history (future; upload was done in Phase 23)
 
 **v1.0 status (2026-10-29).** The goal of v1.0 is an end-to-end course-project demo with honest documentation. Phase 18 was
 de-scoped on 2026-10-28 to that goal: the scripted clean-checkout reproduction, the profiling and performance fixes, the lint
@@ -95,6 +100,8 @@ src/backend/scripts/    make_synthetic_wsi.py, perf_check.py, seed_e2e_fixture.p
                         Phase 15: app/api/routes/reports.py, app/services/report_service.py, app/schemas/reports.py
                         (five report routes, R-47-first service, reconciled history)
 src/backend/tests/      backend suite (counts: see "Development commands"); test_docs_consistency.py guards the docs, test_import_guard.py the API process imports
+deploy/                 Phase 23: Docker images, compose files and the HTTPS front door for a shared deployment (README.md there);
+                        backend side: services/upload_service.py, services/auth_service.py, auth_middleware.py, auth_cli.py
 src/ai/wsi_ai/          imaging/ features/ models/ tasks/ training/ evaluation/ inference/ workers/ runtime/
                         datasets/ (TCGA-NSCLC cohort, Phase 6), privacy.py (identifier scans)
                         evaluation/refit_rule.py (protocol-v3 fixed-epoch refit rule + chance-level guard, ADR-38)
@@ -124,6 +131,10 @@ knowledge/              Phase 11 registry (git): sources.yaml, sources.lock.yaml
                         eval/gold_v1/ (Phase 12, frozen 2026-10-21, reviewer HungPham-VNU, ai_assisted — cite the
                         manifest authorship_label, never retype it; "not clinician-validated" always)
 src/frontend/src/       features/{wsi-viewer,processing,analysis,...}, services/api.ts
+                        Phase 22: routes.ts (every slide, view, results section and model has a URL), pages/ (LibraryPage, SlideWorkspace,
+                        NotFoundPage), theme tokens (light default, dark switch), features/analysis/AnalyzeCard.tsx (one-click analysis, cancel);
+                        tabs Analyze / Results / Advanced keep the ids processing / screening / analysis
+                        Phase 23: features/upload/ (one upload at a time, kept across pages), features/auth/ (sign-in page, session end)
                         Phase 15: features/assistant/ (ReportPanel, QAChat, InsightPanel, AnswerRenderer, EvidenceDrawer),
                         scripts/export-i18n.ts (VI packet catalogue export)
                         Phase 10: i18n/ (typed en.ts and vi.ts, formatPercent, I18nProvider), features/screening/ (ScreeningTab, deriveScreeningState,
@@ -179,10 +190,11 @@ data/ (local-only)      everything git-ignored except data/raw/README.txt (test_
 - **Phase 2 manifests** are read/written only via `wsi_ai/imaging/patch_manifest.py`.
 - **Feature caches** are keyed by slide version + manifest fingerprint + encoder weights
   + preprocessing; written atomically; row i == manifest row i.
-- **Encoders (Phase 8, three registered; none is a pathology foundation model):**
+- **Encoders (Phase 8 registered three ImageNet encoders):**
   `resnet50_trunc_imagenet` (default, 1024-d, BSD-3, the V0 baseline),
   `convnextv2_tiny_in22k_imagenet` (768-d, **CC-BY-NC-4.0, non-commercial use only**) and
-  `swin_tiny_in22k_imagenet` (768-d, MIT). Weights are installed explicitly with
+  `swin_tiny_in22k_imagenet` (768-d, MIT). Phase 19 added a fourth, `phikon_v2` (1024-d, a pathology foundation model, **non-commercial
+  use only**), the encoder of P1 and M1. Weights are installed explicitly with
   `python -m wsi_ai.features.weights {download,accept,status}`, never auto-downloaded and never
   committed. ConvNeXtV2 needs `--accept-license cc-by-nc-4.0` (or `weights accept`), recorded in a
   sha-bound, git-ignored `LICENSE_ACCEPTED.json`; **the non-commercial restriction propagates to

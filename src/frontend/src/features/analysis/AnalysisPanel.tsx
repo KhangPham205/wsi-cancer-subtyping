@@ -19,6 +19,8 @@ import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
 import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
 import { UnverifiedMark } from "../screening/UnverifiedMark";
 import type { Lang, TranslateFn } from "../../i18n";
+import { formatDuration, jobElapsedSeconds, jobErrorMessage, jobEtaSeconds } from "./jobText";
+import { modelLabel } from "./modelLabels";
 
 interface AnalysisPanelProps {
   slideId: string | null;
@@ -29,6 +31,9 @@ interface AnalysisPanelProps {
    * fetching or polling again. Called only when the reported content changes, never on an identical poll.
    */
   onSelectionChange?: (selection: AnalysisSelection) => void;
+  /** The model the user chose, when the parent holds that choice (the URL); give both props. null means "the default model". */
+  modelId?: string | null;
+  onModelChange?: (modelId: string) => void;
 }
 
 const POLL_MS = 1000;
@@ -58,15 +63,21 @@ export const PHASE9_UI_STRINGS = {
   qualifiersSummary: en["analysis.model.qualifiers_summary"],
 } as const;
 
+/** Strings Phase 20D-D5 adds to the panel; EN values from the catalogue, free of severity / diagnosis / detection wording. */
+export const PHASE20D05_UI_STRINGS = {
+  experimentalBadge: en["analysis.model.experimental_badge"],
+  experimentalNote: en["analysis.model.experimental_note"],
+} as const;
+
 /**
- * Phase 3 AI Analysis workspace.
+ * The manual feature-extraction and prediction controls (Phase 3), in the Advanced tab since Phase 22.
  *
  * Shows only real backend state: saved Phase 2 patch data, feature caches,
  * available trained checkpoints, background job progress (actual stage and
  * patch counts), and model-generated predictions. When a prerequisite is
  * missing it shows an explicit unavailable state — never an example result.
  */
-export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: AnalysisPanelProps) {
+export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, modelId: chosenModelId, onModelChange }: AnalysisPanelProps) {
   const t = useT();
   // The load-error fallback is chosen when the error happens; a ref keeps a language change from refetching the status.
   const tRef = useRef(t);
@@ -75,7 +86,12 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [extractionId, setExtractionId] = useState<string | null>(null);
-  const [modelId, setModelId] = useState<string | null>(null);
+  const [ownModelId, setOwnModelId] = useState<string | null>(null);
+  const modelId = chosenModelId !== undefined ? chosenModelId : ownModelId;
+  const chooseModel = (id: string) => {
+    setOwnModelId(id);
+    onModelChange?.(id);
+  };
   const [trackedJobIds, setTrackedJobIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [tick, setTick] = useState(0);
@@ -88,11 +104,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   useEffect(() => {
     setStatus(null);
     setExtractionId(null);
-    setModelId(null);
+    setOwnModelId(null);
     setTrackedJobIds([]);
     setActionError(null);
     setLoadError(null);
   }, [slideId]);
+
+  // New patches or a new analysis: go back to the default choice, which finds them.
+  useEffect(() => setExtractionId(null), [refreshKey]);
 
   // Load (and re-load) the aggregated analysis status.
   useEffect(() => {
@@ -121,11 +140,6 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     return () => clearInterval(t);
   }, [hasActiveJobs]);
 
-  const extractions = statusForSlide?.patch_extractions ?? [];
-  const selectedExtraction: PatchExtractionSummary | null =
-    extractions.find((e) => e.extraction_id === extractionId) ??
-    extractions.find((e) => e.status === "ready") ??
-    null;
   const availableModels: ModelInfo[] = useMemo(
     () => (statusForSlide?.models ?? []).filter((m) => m.status === "available"),
     [statusForSlide],
@@ -136,6 +150,16 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     availableModels.find((m) => m.model_id === modelId) ??
     availableModels.find((m) => m.deployed) ??
     availableModels[0] ??
+    null;
+
+  const extractions = statusForSlide?.patch_extractions ?? [];
+  // The user's choice wins; else the patches of the selected model's newest result, so a finished analysis is what opens; else
+  // the first usable ones.
+  const resultExtractionId = statusForSlide?.inference_results.find((r) => r.model_id === selectedModel?.model_id)?.extraction_id;
+  const selectedExtraction: PatchExtractionSummary | null =
+    extractions.find((e) => e.extraction_id === extractionId) ??
+    extractions.find((e) => e.status === "ready" && e.extraction_id === resultExtractionId) ??
+    extractions.find((e) => e.status === "ready") ??
     null;
 
   // D-35: the encoders the selected model needs, never "whichever encoder is listed first".
@@ -267,11 +291,16 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                   className="analysis-select"
                   value={selectedExtraction?.extraction_id ?? ""}
                   onChange={(e) => setExtractionId(e.target.value)}
+                  aria-label={t("analysis.patch.title")}
                   data-testid="analysis-extraction-select"
                 >
                   {extractions.map((e) => (
-                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"}>
-                      {t("analysis.patch.option", { id: e.extraction_id, count: e.patch_count, status: e.status })}
+                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"} title={e.extraction_id}>
+                      {t("analysis.patch.option", {
+                        count: e.patch_count,
+                        config: describePatchConfig(e, t),
+                        status: e.status,
+                      })}
                     </option>
                   ))}
                 </select>
@@ -324,12 +353,19 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                       <p className="processing-stat">
                         {t("analysis.features.ready", { count: cache.patch_count, dim: cache.embedding_dim })}
                       </p>
-                      <p className="processing-stat muted">
-                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
-                      </p>
                     </div>
                   ) : null,
                 )}
+                <details className="analysis-details">
+                  <summary>{t("analysis.details.technical")}</summary>
+                  {requiredCaches.map((cache) =>
+                    cache ? (
+                      <p key={cache.feature_id}>
+                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
+                      </p>
+                    ) : null,
+                  )}
+                </details>
               </div>
             ) : (
               selectedExtraction && (
@@ -360,13 +396,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 <select
                   className="analysis-select"
                   value={selectedModel?.model_id ?? ""}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onChange={(e) => chooseModel(e.target.value)}
+                  aria-label={t("analysis.prediction.title")}
                   data-testid="analysis-model-select"
                 >
                   {availableModels.map((m) => (
-                    <option key={m.model_id} value={m.model_id}>
+                    <option key={m.model_id} value={m.model_id} title={m.model_id}>
                       {t("analysis.model.option", {
-                        id: m.model_id,
+                        label: modelLabel(m),
                         task: m.task_name ?? m.task_id ?? "",
                         count: m.class_names.length,
                       })}
@@ -378,6 +415,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                     {t("analysis.model.synthetic")}
                   </p>
                 )}
+                {selectedModel?.experimental === true && <ModelExperimental model={selectedModel} />}
                 {selectedModel && <ModelCardLine model={selectedModel} />}
                 {activeInferenceJob ? (
                   <JobProgress job={activeInferenceJob} label={t("analysis.job.inference_running")} testId="analysis-inference-running" />
@@ -406,12 +444,31 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
               </details>
             )}
             {result && <PredictionView result={result} model={selectedModel} />}
+            {result && selectedExtraction && (
+              <OtherResults
+                results={(statusForSlide?.inference_results ?? []).filter(
+                  (r) =>
+                    r.extraction_id === selectedExtraction.extraction_id &&
+                    r.model_id !== selectedModel?.model_id,
+                )}
+                models={statusForSlide?.models ?? []}
+                onSelect={chooseModel}
+              />
+            )}
           </section>
 
           {failedJob && (
-            <p className="error" data-testid="analysis-job-failed">
-              {t("analysis.job.failed", { code: failedJob.error_code ?? "", message: failedJob.error_message ?? "" })}
-            </p>
+            <div className="error analysis-job-failed" data-testid="analysis-job-failed" role="alert">
+              <p>{jobErrorMessage(failedJob, t)}</p>
+              <details className="analysis-details">
+                <summary>{t("analysis.job.error_details")}</summary>
+                <p className="screening-mono">
+                  <code>
+                    {failedJob.error_code ?? ""}: {failedJob.error_message ?? ""}
+                  </code>
+                </p>
+              </details>
+            </div>
           )}
           {actionError && <p className="error" data-testid="analysis-action-error">{actionError}</p>}
         </>
@@ -467,6 +524,8 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
   const done = job.progress_done ?? 0;
   const total = job.progress_total ?? 0;
   const pct = total > 0 ? Math.min(100, (100 * done) / total) : null;
+  const elapsedSeconds = jobElapsedSeconds(job);
+  const etaSeconds = elapsedSeconds !== null ? jobEtaSeconds(job, elapsedSeconds) : null;
   return (
     <div className="analysis-job" data-testid={testId}>
       <p className="processing-stat">
@@ -474,6 +533,16 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
         {job.stage ? ` · ${job.stage}` : ""}
         {total > 0 ? ` · ${t("analysis.job.patches", { done, total })}` : ""}
       </p>
+      {(elapsedSeconds !== null || etaSeconds !== null) && (
+        <p className="processing-stat muted" data-testid={`${testId}-timing`}>
+          {[
+            elapsedSeconds !== null ? t("analysis.job.elapsed", { elapsed: formatDuration(elapsedSeconds, t) }) : null,
+            etaSeconds !== null ? t("analysis.job.remaining", { eta: formatDuration(etaSeconds, t) }) : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" · ")}
+        </p>
+      )}
       {pct !== null && (
         <div className="analysis-progress" aria-label={t("analysis.job.progress_aria", { done, total })}>
           <div className="analysis-progress__fill" style={{ width: `${pct}%` }} />
@@ -527,6 +596,35 @@ function confidenceText(p: number | undefined, backendDisplay: string | undefine
   } catch {
     return t("analysis.na");
   }
+}
+
+/**
+ * Honest experimental-model marker (20D-D5): the catalogue badge and the
+ * "not selected under ADR-75" note, plus the backend-owned recorded inference
+ * override note verbatim. Text nodes only; the badge is text, never colour alone.
+ * Renders nothing for a non-experimental model.
+ */
+function ModelExperimental({ model }: { model: ModelInfo }) {
+  const t = useT();
+  const note = model.inference_override_note;
+  return (
+    <>
+      <p className="processing-stat" data-testid="analysis-model-experimental">
+        <span className="analysis-badge" data-testid="analysis-model-experimental-badge">
+          {t("analysis.model.experimental_badge")}
+        </span>{" "}
+        {t("analysis.model.experimental_note")}
+      </p>
+      {typeof note === "string" && note.length > 0 && (
+        <details className="analysis-details" data-testid="analysis-model-override-details">
+          <summary>{t("analysis.details.technical")}</summary>
+          <p className="muted analysis-override" data-testid="analysis-model-override-note">
+            {note}
+          </p>
+        </details>
+      )}
+    </>
+  );
 }
 
 /**
@@ -679,8 +777,64 @@ function ModelCardSummary({ model }: { model: ModelInfo }) {
   );
 }
 
-function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {
+/**
+ * Compact list of the same slide's inference results for the other models on the same patch extraction (20E-01 U7):
+ * the readable label, the predicted class and the model confidence through the same formatter. Clicking a row
+ * selects that model. Neutral wording only — models are never compared, so no better/worse/best string appears here
+ * or in the catalogue. Renders nothing when there is no other result.
+ */
+function OtherResults({
+  results,
+  models,
+  onSelect,
+}: {
+  results: InferenceResult[];
+  models: ModelInfo[];
+  onSelect: (modelId: string) => void;
+}) {
   const t = useT();
+  const [lang] = useLang();
+  if (results.length === 0) {
+    return null;
+  }
+  return (
+    <section className="processing-section" data-testid="analysis-other-results">
+      <h4>{t("analysis.other_results.title")}</h4>
+      <ul className="analysis-other-results">
+        {results.map((r) => {
+          const m = models.find((candidate) => candidate.model_id === r.model_id) ?? null;
+          const { value } = modelConfidence(r);
+          let confidence: string;
+          try {
+            confidence = formatPercent(value, lang);
+          } catch {
+            confidence = t("analysis.na");
+          }
+          return (
+            <li key={r.inference_id}>
+              <button
+                type="button"
+                className="analysis-other-result"
+                data-testid={`analysis-other-result-${r.model_id}`}
+                aria-label={t("analysis.other_results.use", { label: m ? modelLabel(m) : r.model_id })}
+                onClick={() => onSelect(r.model_id)}
+              >
+                <span className="analysis-other-result__label" title={r.model_id}>
+                  {m ? modelLabel(m) : r.model_id}
+                </span>
+                <span className="muted">
+                  {r.predicted_class} · {confidence}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function PredictionView({ result, model }: { result: InferenceResult; model: ModelInfo | null }) {  const t = useT();
   // Calibrated-ness is decided only by modelConfidence() (R-30), never by ad-hoc field checks here.
   const { calibrated } = modelConfidence(result);
   return (
@@ -723,12 +877,15 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
           display={result.class_probabilities_display}
         />
       )}
+      <details className="analysis-details" data-testid="analysis-result-technical">
+      <summary>{t("analysis.details.technical")}</summary>
       <dl className="metadata-grid analysis-meta">
         <dt>{t("analysis.result.task")}</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
         <dt>{t("analysis.result.model")}</dt>
-        <dd>
-          {result.model_id} v{result.model_version} ({result.model_architecture})
+        <dd data-testid="analysis-result-model">
+          <span title={result.model_id}>{model ? modelLabel(model) : result.model_id}</span>{" "}
+          <code className="muted">{result.model_id}</code> v{result.model_version} ({result.model_architecture})
         </dd>
         <dt>{t("analysis.result.provenance")}</dt>
         <dd>{result.model_provenance}</dd>
@@ -752,6 +909,7 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
       <p className="muted analysis-pipeline" data-testid="analysis-pipeline-version">
         {t("analysis.result.pipeline", { version: result.pipeline_version })}
       </p>
+      </details>
       {model?.scope_statement && (
         <p className="muted analysis-scope" data-testid="analysis-scope-statement">
           {model.scope_statement}

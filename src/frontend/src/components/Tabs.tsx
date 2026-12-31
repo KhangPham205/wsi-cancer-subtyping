@@ -1,8 +1,5 @@
-import { useCallback, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-
-/** localStorage key holding the active right-column tab (D-33). */
-export const RIGHT_TAB_STORAGE_KEY = "wsi.rightTab";
 
 export interface TabSpec {
   id: string;
@@ -12,27 +9,17 @@ export interface TabSpec {
 
 export interface TabsProps {
   tabs: readonly TabSpec[];
-  /** When omitted the selection is not persisted (the gallery's compact contribution tabs). */
-  storageKey?: string;
   defaultId: string;
   /** `main` is the 32px sticky bar; `compact` is the 28px, non-sticky strip. */
   variant?: "main" | "compact";
   ariaLabel: string;
   /** Prefix of the `<prefix>-tab-<id>` / `<prefix>-panel-<id>` test ids. */
   testIdPrefix?: string;
-}
-
-/** Stored id, accepted only when it names a rendered tab; any storage failure or unknown value yields the default (T-10-19-01). */
-function readStoredId(storageKey: string | undefined, ids: readonly string[], defaultId: string): string {
-  if (!storageKey) {
-    return defaultId;
-  }
-  try {
-    const stored = window.localStorage.getItem(storageKey);
-    return stored !== null && ids.includes(stored) ? stored : defaultId;
-  } catch {
-    return defaultId;
-  }
+  /** Controlled selection (the workspace, where the URL decides): give both. Without them the tabs keep their own selection. */
+  activeId?: string;
+  onSelect?: (id: string) => void;
+  /** Shown between the tab list and the open panel, whichever tab is open. */
+  notice?: ReactNode;
 }
 
 /**
@@ -40,31 +27,25 @@ function readStoredId(storageKey: string | undefined, ids: readonly string[], de
  * ArrowLeft/ArrowRight/Home/End with focus following selection. Every panel stays mounted and the inactive ones carry the
  * `hidden` attribute, so a child's polling and local state survive tab switches.
  */
-export function Tabs({ tabs, storageKey, defaultId, variant = "main", ariaLabel, testIdPrefix = "right" }: TabsProps) {
+export function Tabs({ tabs, defaultId, variant = "main", ariaLabel, testIdPrefix = "right", activeId: controlledId, onSelect, notice }: TabsProps) {
   const baseId = useId();
   const ids = tabs.map((tab) => tab.id);
   const fallbackId = ids.includes(defaultId) ? defaultId : (ids[0] ?? defaultId);
-  const [selected, setSelected] = useState<string>(() => readStoredId(storageKey, ids, fallbackId));
+  const [ownId, setOwnId] = useState<string>(fallbackId);
+  const selected = controlledId ?? ownId;
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  // A stored or previously selected id can stop being rendered (a tab removed later); fall back rather than show nothing.
+  // A previously selected id can stop being rendered (a tab removed later); fall back rather than show nothing.
   const activeId = ids.includes(selected) ? selected : fallbackId;
 
-  const select = useCallback(
-    (id: string, moveFocus: boolean) => {
-      setSelected(id);
-      if (storageKey) {
-        try {
-          window.localStorage.setItem(storageKey, id);
-        } catch {
-          // Persistence is best effort; the in-memory selection still applies.
-        }
-      }
-      if (moveFocus) {
-        tabRefs.current[id]?.focus();
-      }
-    },
-    [storageKey],
-  );
+  const select = (id: string, moveFocus: boolean) => {
+    if (id !== activeId) {
+      setOwnId(id);
+      onSelect?.(id);
+    }
+    if (moveFocus) {
+      tabRefs.current[id]?.focus();
+    }
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (tabs.length === 0) {
@@ -123,6 +104,7 @@ export function Tabs({ tabs, storageKey, defaultId, variant = "main", ariaLabel,
           );
         })}
       </div>
+      {notice}
       {tabs.map((tab) => (
         <div
           key={tab.id}

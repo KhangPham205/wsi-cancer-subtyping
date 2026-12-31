@@ -1,0 +1,48 @@
+# Phase 19 dev-only pins (dev-only, not release-frozen).
+# A new file matches no DEFAULT_FROZEN_PATTERNS entry, so no freeze is needed.
+# The wsi-feat-phikon2-dev entry was filled after the 19-05 real K-04 run (verified 120/120 on 2026-11-20).
+schema: phase19-dev-pins/1
+phikon_v2:
+  revision: 2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd
+  weights_filename: model.safetensors
+  weights_sha256: 261ae680fa699b3b951597fd57aa19c02ef735805acb104b93af69b36d928569
+  weights_size_bytes: 1213455560
+  weights_url: https://huggingface.co/owkin/phikon-v2/resolve/2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/model.safetensors
+  config_filename: config.json
+  config_sha256: 31b069a93e6b68741aba703e9b44b01c2e0d00a251023fde2af8e6fd80bc77fc
+  config_size_bytes: 1214
+  config_url: https://huggingface.co/owkin/phikon-v2/resolve/2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/config.json
+  license_pdf_sha256: 8a9b8325b19305ed8438d04ae76de08e8d072ad03c32982764c73ab7c1237739
+  library: transformers
+  library_model_name: owkin/phikon-v2
+  embedding_dim: 1024
+  pooling: cls
+licence:
+  license_id: owkin-phikon-v2-nc
+  accepted_by: HungPham-VNU
+  accepted_on: '2026-11-10'
+  reply: 'Yes, I accept'
+datasets:
+  wsi-feat-phikon2-dev:
+    # Cache-set identity (TV3's 19-S3 review, item 1): the Kaggle dataset version + the sha256 of the bytes of
+    # k04/k04_manifest.json, which lists the sha256 of every feature file. A bare Kaggle slug is not a version.
+    identity_algorithm: kaggle_dataset_version+sha256(k04/k04_manifest.json)
+    kaggle_ref: honolulu0630/wsi-feat-phikon2-dev
+    kaggle_version: 1
+    private: true
+    sha256: 0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920   # = sha256 of k04/k04_manifest.json
+    manifest_files: 600
+    manifest_bytes: 5288607301
+    status: verified_19_05
+    produced_by:
+      kernel: honolulu0630/wsi-k04-extract-s2   # v5, resuming wsi-k04-extract v9 (100 slides) and s2 v2/v4
+      completed_on: '2026-11-20'
+      code_sha: f13ea26669d3dd5455a8a664aa78d2245177ed7a
+    verify_only: {exit: 0, n_ok: 120, expected: 120}
+    records:   # sha256 of the k04/ records inside the dataset (also in its SHA256SUMS.txt)
+      cohort_features_dev_v1.json: beb8eb3741f8b5ae602154aadd8fd3b31d4012e366f3d42aab7738ab9bdd0b4d
+      cohort_extractions_dev_rehosted_v1.json: 9973beae467874b83178428f49ca2003ada79a016db3879ac9424efc5c38d845
+      extraction_map_v1.json: da55fe71ae95aaa708bc79419dec5faecade571178ed145f2050f33476b66a07
+    grid_deviations:   # recorded, accepted by the user 2026-11-20 (19-05-K04-GRID-DEVIATION.md)
+      - {slide_id: slide_e85cdfdb20aa1bf1, pinned_patch_count: 2555, patch_count: 2554}
+    privacy_scan: {files: 730, identifiers: 0}

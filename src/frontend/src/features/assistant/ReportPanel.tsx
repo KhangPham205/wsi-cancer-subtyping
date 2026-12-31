@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ScreeningResponse } from "../../services/api";
 import { ApiError } from "../../services/api";
-import { useLang, useT, type MessageKey } from "../../i18n";
+import { formatDateTime, useLang, useT, type MessageKey } from "../../i18n";
+import { formatBytes } from "../slide-browser/formatBytes";
 import {
   createReport,
   deleteReport,
@@ -55,6 +56,7 @@ export interface ReportPanelProps {
   inferenceStale: boolean;
   onPipelineConflict: () => void;
   onStaleConflict: () => void;
+  visible?: boolean;
 }
 
 function isTerminal(info: ReportInfo): boolean {
@@ -62,7 +64,7 @@ function isTerminal(info: ReportInfo): boolean {
 }
 
 export function ReportPanel(props: ReportPanelProps) {
-  const { inferenceId } = props;
+  const { inferenceId, visible = true } = props;
   const t = useT();
   const [uiLang] = useLang();
   const [reportLang, setReportLang] = useState<"en" | "vi">(uiLang);
@@ -88,20 +90,6 @@ export function ReportPanel(props: ReportPanelProps) {
       return;
     }
     let cancelled = false;
-    void getConversation(inferenceId, reportLang).then(
-      (conv) => {
-        if (cancelled) return;
-        const completed = conv.turns.filter((turn) => turn.status === "completed");
-        setTurns(completed);
-        setSelected(new Set(completed.map((turn) => turn.qa_id)));
-      },
-      () => {
-        if (!cancelled) {
-          setTurns([]);
-          setSelected(new Set());
-        }
-      },
-    );
     void listReports(inferenceId, reportLang).then(
       (rows) => {
         if (!cancelled) setHistory(rows);
@@ -114,6 +102,36 @@ export function ReportPanel(props: ReportPanelProps) {
       cancelled = true;
     };
   }, [inferenceId, reportLang]);
+
+  // Read again each time the section opens. Turns already listed keep the user's choice; new ones start selected.
+  const listed = useRef<{ key: string; ids: Set<string> }>({ key: "", ids: new Set() });
+  useEffect(() => {
+    if (inferenceId === null || !visible) return;
+    const key = `${inferenceId}/${reportLang}`;
+    let cancelled = false;
+    void getConversation(inferenceId, reportLang).then(
+      (conv) => {
+        if (cancelled) return;
+        const completed = conv.turns.filter((turn) => turn.status === "completed");
+        const known = listed.current.key === key ? listed.current.ids : new Set<string>();
+        listed.current = { key, ids: new Set(completed.map((turn) => turn.qa_id)) };
+        setTurns(completed);
+        setSelected(
+          (prev) => new Set(completed.map((turn) => turn.qa_id).filter((id) => !known.has(id) || prev.has(id))),
+        );
+      },
+      () => {
+        if (!cancelled) {
+          listed.current = { key: "", ids: new Set() };
+          setTurns([]);
+          setSelected(new Set());
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [inferenceId, reportLang, visible]);
 
   useEffect(() => {
     if (createError !== null && createError.code === "inference_pipeline_stale") {
@@ -214,6 +232,7 @@ export function ReportPanel(props: ReportPanelProps) {
       <label className="report-panel__language">
         {t("report.ui.language")}
         <select
+          className="analysis-select"
           data-testid="report-language"
           value={reportLang}
           onChange={(event) => setReportLang(event.target.value as "en" | "vi")}
@@ -247,7 +266,7 @@ export function ReportPanel(props: ReportPanelProps) {
       ) : null}
       <button
         type="button"
-        className="processing-btn"
+        className="processing-btn processing-btn--active"
         data-testid="report-create"
         disabled={reportReason !== null || busy || inferenceId === null}
         onClick={() => void handleCreate()}
@@ -282,10 +301,19 @@ export function ReportPanel(props: ReportPanelProps) {
           <ul>
             {history.map((entry) => (
               <li key={entry.report_id} data-testid={`report-history-${entry.report_id}`}>
-                <span>{entry.created_at ?? ""}</span> <span>{entry.language}</span>{" "}
-                <span>{entry.pages ?? "—"}</span> <span>{entry.pdf_bytes ?? "—"}</span>{" "}
-                <span>{t(REPORT_STATUS_KEYS[entry.status] ?? "report.ui.status.queued")}</span>{" "}
-                <span>{entry.honesty_level ?? ""}</span>{" "}
+                <span className="report-panel__facts">
+                  {[
+                    formatDateTime(entry.created_at ?? "", uiLang),
+                    entry.language === "vi" ? "Tiếng Việt" : "English",
+                    entry.pages !== null ? t("report.ui.pages", { count: entry.pages }) : null,
+                    entry.pdf_bytes !== null ? formatBytes(entry.pdf_bytes, uiLang) : null,
+                    entry.status === "completed" ? null : t(REPORT_STATUS_KEYS[entry.status] ?? "report.ui.status.queued"),
+                    // A report from a synthetic or undocumented model says so.
+                    entry.honesty_level === "TRAINED-ON-REAL" ? null : entry.honesty_level,
+                  ]
+                    .filter((part) => part !== null && part !== "")
+                    .join(" · ")}
+                </span>
                 {entry.status === "completed" && entry.download_url !== null ? (
                   <a
                     href={entry.download_url}
@@ -295,18 +323,25 @@ export function ReportPanel(props: ReportPanelProps) {
                   >
                     {t("report.ui.download")}
                   </a>
-                ) : null}{" "}
+                ) : null}
                 {deleteArmed === entry.report_id ? (
+                  <>
                   <button
                     type="button"
+                    className="processing-btn"
                     data-testid={`report-delete-confirm-${entry.report_id}`}
                     onClick={() => void handleDelete(entry.report_id)}
                   >
                     {t("report.ui.delete_confirm")}
                   </button>
+                    <button type="button" className="processing-btn" onClick={() => setDeleteArmed(null)}>
+                      {t("report.ui.delete_cancel")}
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
+                    className="processing-btn"
                     data-testid={`report-delete-${entry.report_id}`}
                     onClick={() => void handleDelete(entry.report_id)}
                   >

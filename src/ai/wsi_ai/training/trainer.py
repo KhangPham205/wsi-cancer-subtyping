@@ -232,9 +232,9 @@ def train_mil(
             optimizer.zero_grad(set_to_none=True)
         for pos, i in enumerate(order):
             t0 = time.perf_counter()
-            bag, label, _ = train_ds[int(i)]
+            bag, coords, label, _ = train_ds[int(i)]
             load_seconds += time.perf_counter() - t0
-            out = model(bag.to(dev))
+            out = model(bag.to(dev), coords=None if coords is None else coords.to(dev))
             loss = bag_loss(out.logits, label, criterion.weight)
             if accum == 1:
                 optimizer.zero_grad(set_to_none=True)
@@ -331,8 +331,8 @@ def evaluate_bags(
     loss_weights: list[float] = []
     weights = getattr(criterion, "weight", None)
     for i in range(len(dataset)):
-        bag, label, slide_id = dataset[i]
-        out = model(bag.to(device))
+        bag, coords, label, slide_id = dataset[i]
+        out = model(bag.to(device), coords=None if coords is None else coords.to(device))
         p = torch.softmax(out.logits.float(), dim=0).cpu().numpy()
         if criterion is not None:
             losses.append(float(bag_loss(out.logits, int(label), weights)))

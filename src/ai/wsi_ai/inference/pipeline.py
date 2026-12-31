@@ -64,8 +64,9 @@ from wsi_ai.inference.results import (
     load_inference_result,
 )
 from wsi_ai.models.checkpoint import IncompatibleCheckpointError, check_patch_compatibility
+from wsi_ai.models.coords import CoordinateGridError, coords_for_cache
 from wsi_ai.models.model_registry import ModelRegistry
-from wsi_ai.runtime.device import release_cuda_memory, resolve_device
+from wsi_ai.runtime.device import DeviceUnavailableError, release_cuda_memory, resolve_device
 from wsi_ai.slide_identity import slide_file_version
 
 DISCLAIMER = (
@@ -162,6 +163,16 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
                     f"resize_backend={prep.resize_backend!r}; the multi-encoder path only supports "
                     "resize_backend='torch' (or no resize)."
                 )
+    # The same rule as the feature-extraction job (R-26): "auto" never means hours of ViT/ConvNeXt work on the CPU.
+    if (
+        missing
+        and not device.is_cuda
+        and (request.extraction.device or "auto").lower() == "auto"
+        and any(specs[k].library in ("timm", "transformers") for k in missing)
+    ):
+        raise DeviceUnavailableError(
+            "CUDA is not available; set device=cpu explicitly to run the timm/transformers encoders on the CPU."
+        )
     if missing:
         if progress:
             progress("loading_encoder", 0, manifest.patch_count)
@@ -228,8 +239,23 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
         )
     embeddings = arrays[0] if len(arrays) == 1 else np.concatenate(arrays, axis=1)
     del arrays
+    # Coords only when the loaded model needs them (19-08 principle): v1 ABMIL/dual-path
+    # have requires_coords False, so v1 inference never reads a stride. A model that
+    # requires coords and cannot get them fails loudly, never falls back.
+    coords = None
+    if bool(getattr(predictor.model, "requires_coords", False)):
+        try:
+            coords_np = coords_for_cache(first)
+        except CoordinateGridError:
+            raise
+        if coords_np.shape[0] != manifest.patch_count:
+            raise IncompatibleCheckpointError(
+                f"Model '{contract.model_id}': coords have {coords_np.shape[0]} rows, "
+                f"patch table has {manifest.patch_count}; cannot align them."
+            )
+        coords = coords_np
     t0 = time.perf_counter()
-    prediction = predictor.predict(embeddings, return_contributions=True, return_instance_stats=True)
+    prediction = predictor.predict(embeddings, coords=coords, return_contributions=True, return_instance_stats=True)
     mil_seconds = time.perf_counter() - t0
     del embeddings
     release_cuda_memory()

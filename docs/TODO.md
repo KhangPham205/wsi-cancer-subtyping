@@ -1,7 +1,7 @@
 # TODO — Prioritized Actionable Checklist
 
 > Single source of truth for task status. Verify against code before acting.
-> Last updated: 2026-10-29 (the "v1.0 status" section below is verified on that date).
+> Last updated: 2026-12-31 (Phases 20D-24). The "v1.0 status" section below is verified on 2026-10-29 and describes the frozen release.
 > Mark `[x]` only when verified. See `docs/PLAN.md` for the roadmap and its v1.0 summary table.
 
 ## v1.0 status (verified 2026-10-29)
@@ -10,7 +10,7 @@ The v1.0 goal is an **end-to-end course-project demo with honest documentation**
 owning phase's SUMMARY and VERIFICATION files and committed artefacts; nothing is rounded up, and no row is a clinical claim.
 Legend: **I** IMPLEMENTED · **S** SYNTHETIC-TESTED · **R** REAL-VERIFIED (mechanics on real data or hardware) · **L** TRAINED-ON-REAL
 (trained or evaluated on the real labelled cohort) · **BLOCKED** (needs something outside the code). The five-level legend is also in
-`README.md`. Phases 19 (core model) and 20 (dataset) are future work.
+`README.md`. Work after v1.0 is in "Phases 20D–21" and "Phases 22–24" below.
 
 ### Requirement levels by group
 
@@ -101,8 +101,50 @@ installed `[rag-build]` versions). Still open:
 
 ### v2 and future phases
 
-Out of v1.0: browser upload, dataset management and history (milestone v2.0, `docs/PLAN.md`); the `gold.py` decision; a held-out RAG and
-safety evaluation; Phase 19 (core model improvements) and Phase 20 (dataset improvements), see the next section.
+Still open: dataset management and analysis history (milestone v2.0, `docs/PLAN.md`), dataset improvements, the `gold.py` decision, and a
+held-out RAG and safety evaluation. Done after v1.0: the pathology encoder and context models (Phases 19 and 20,
+`docs/phase19-20-report.md`) and browser upload (Phase 23).
+
+## Phases 20D–21: demo with the new pipeline (December 2026, branch `phase21-demo-ready`)
+
+Direction: `.planning/HUONG-HOAN-THIEN-12-2026.vi.md` (user note, 2026-12-15). Status verified 2026-12-16.
+
+- [x] 20D: M1 (Phikon-v2 + bidirectional Mamba) refit on Kaggle (29/29 checks), registered **experimental** as
+      `refit_m1` beside V4; V0/V4 registered from the handoff with held-out blocks rebuilt from committed Phase 16 records
+- [x] 20D-08: full-bag context-MIL models are never chunked by `MILPredictor` (M1 failed on a 19 462-patch slide)
+- [x] 20E-01 UI polish: readable model labels, workflow stepper, collapsible technical notes, friendly job errors with
+      elapsed/ETA, "development set · seen in training" slide tag, Screening names the model, results-on-this-slide list
+- [x] W1-1 rehearsal on both TCGA slides × (M1, V4): `.planning/phases/21-pathtext-eval/21-REHEARSAL-2026-12-16.md`
+- [x] 21-02 assistant fix: multi-sentence Insight items no longer fall back on `R-STRUCT-01`; byte-identical repair
+      turns are skipped (no frozen file changed)
+- [x] W1-3 PathText gate passed (120/120 development patients have a caption); pre-registration `21-PREREG.md`;
+      harness `experiments/eval_pathtext.py`; template/oracle baselines published
+- [x] W2-1 live B3 (pinned 7B) scored and published (`experiments/benchmarks/pathtext_eval_v1.json`, amendments A1–A3);
+      E3 through the live app, descriptive: `21-E3-APP-2026-12-16.md` (16/16 abstentions; Q1 states the prediction as fact)
+- [ ] W1-4 `qwen2.5:1.5b-instruct` profile — model pull is a human step; adding it to `llm_specs.py` needs U-7
+- [ ] Heatmap-meaning Q&A falls back on the frozen invariant `R-CITE-02` (prompt change, needs U-7)
+- [x] Playwright 33/33 on `phase21-demo-ready` (2026-12-16, demo stopped for the run)
+- [x] Demo run sheet: `docs/demo-run-sheet.md`
+
+## Phases 22–24: web app, upload and the P1 model (December 2026)
+
+Status 2026-12-31, merged into `dev`.
+
+- [x] **Phase 22, web app:** slide library with search and thumbnails, an address for every slide, view, results section and model,
+      one-click analysis with progress, cancel and retry; screenshots approved by the user (2026-12-29)
+- [x] **Phase 23, upload and deployment:** upload and delete (only files in `data/raw/uploads/` can be deleted), accounts from the command
+      line, HTTPS front door, two Docker setups (`deploy/README.md`)
+- [x] **Phase 24, default model P1** (`tcga_nsclc_p1_abmil_phikonv2_v1`): evidence, limits and the way back to V4 in `docs/phase24-abmil-p1.md`
+- [x] Demo script for P1 with live upload: `docs/demo-run-sheet.md`
+- [x] Heatmap drawn too large and shifted on displays scaled above 100 %; it also covered the mini-map (fixed 2026-12-31, browser test added)
+- [ ] Number the decision records of Phases 19 to 24. The numbers 76 to 78 are reserved for the Phase 19 and 20 drafts, so the drafts of
+      Phases 22 to 24 wait for them
+- [ ] P1: no scanner review and no attention checks yet
+- [ ] The "seen in training" label follows the 120-slide development set of V4, not P1's own training slides
+- [ ] The code and notebooks of the fixed-split comparison that trained P1 are not in `dev`
+- [ ] The all-in-Docker setup with a GPU has never been run
+- [ ] `experiments/configs/release_v1.yaml` still names V4; changing it needs the user's approval (U-7)
+- [ ] Run the full suites on `dev` and refresh `docs/test-counts.json`, which predates these phases
 
 ## Deferred after the 2026-10-28 de-scope
 
@@ -123,8 +165,8 @@ superseded) and were never run; their text is kept for v2 or for Phases 19 and 2
   - 18-19: lint gate entry check and the `gold.py` decision above
   - 18-22: real API latency, inference end-to-end and bottleneck profiling
   - 18-23: performance fixes (no profiling was run in v1, so none are justified)
-- [ ] **Phase 19 (core model improvements) and Phase 20 (dataset improvements)** are future work and are not planned yet; the user adds
-      them with `/gsd-phase`. They would build on the frozen v1.0 release and, for Phase 20, on the cohort and QC tooling of Phase 6.
+- [ ] **Dataset improvements** are future work without a phase number; they would build on the cohort and QC tooling of Phase 6. (Phase 19
+      became the pathology encoder and Phase 20 the context-model comparison; both were executed.)
 
 ## v0.3 history (Phases 1-3, condensed)
 

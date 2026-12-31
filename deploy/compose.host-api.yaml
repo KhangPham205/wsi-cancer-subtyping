@@ -1,0 +1,21 @@
+# Only the HTTPS front door in Docker; the API and Ollama run directly on this computer and keep its GPU.
+# For Docker Desktop, where containers cannot use the GPU. Start the API with sign-in first: see deploy/README.md.
+name: wsi-front-door
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    environment:
+      WSI_SITE_ADDRESS: ${WSI_SITE_ADDRESS:-localhost}
+      WSI_API_UPSTREAM: host.docker.internal:8000
+    ports:
+      - "${WSI_BIND:-127.0.0.1}:80:80"
+      - "${WSI_BIND:-127.0.0.1}:443:443"
+    volumes:
+      - caddy-data:/data
+
+volumes:
+  caddy-data:

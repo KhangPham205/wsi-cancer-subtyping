@@ -40,11 +40,13 @@ from wsi_ai.features.encoder_specs import (
     ENCODER_SPECS,
     EncoderSpec,
     UnknownEncoderError,
+    aux_weights_path,
     build_license_record,
     encoder_availability,
     encoder_weights_path,
     get_encoder_spec,
     license_record_path,
+    verify_aux_file,
     verify_weights_file,
 )
 
@@ -128,13 +130,21 @@ def _license_refusal(spec: EncoderSpec, flag: str | None) -> int:
     )
 
 
-def _write_record(spec: EncoderSpec, dest: Path, weights_sha256: str, accepted_via: str) -> None:
+def _write_record(
+    spec: EncoderSpec, dest: Path, weights_sha256: str, accepted_via: str, aux_sha256: str | None = None
+) -> None:
     """Write ``LICENSE_ACCEPTED.json`` atomically (tmp + fsync + os.replace)."""
+    if spec.aux_filename and aux_sha256 is None:
+        aux_digest = verify_aux_file(spec, dest)
+        if aux_digest is None:
+            raise ValueError(f"aux file for encoder '{spec.encoder_id}' is missing or fails checksum.")
+        aux_sha256 = aux_digest
     record = build_license_record(
         spec,
         weights_sha256,
         accepted_via=accepted_via,
         accepted_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        aux_sha256=aux_sha256,
     )
     path = license_record_path(spec, dest)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +166,50 @@ def _finish(spec: EncoderSpec, dest: Path) -> int:
     if not info["available"]:
         return _fail(EXIT_INTEGRITY, "checksum_failed", "not_available_after_install", str(info["reason"]))
     return EXIT_OK
+
+
+def _download_aux_file(spec: EncoderSpec, dest: Path) -> int | None:
+    """Download and verify the optional aux file; None on success, an exit code on failure.
+
+    Called only after the licence gate has passed. An intact aux file is never
+    downloaded again; a mismatch removes the downloaded file.
+    """
+    if not spec.aux_filename:
+        return None
+    if not spec.aux_url:
+        return _fail(
+            EXIT_USAGE,
+            "no_download_url",
+            "manual_install_required",
+            f"Encoder '{spec.encoder_id}' aux file has no public download URL; install it manually.",
+        )
+    aux_target = aux_weights_path(spec, dest)
+    assert aux_target is not None
+    if verify_aux_file(spec, dest) is not None:
+        _note(f"Encoder {spec.encoder_id} aux file {spec.aux_filename} is already installed and verified.")
+        return None
+    aux_target.parent.mkdir(parents=True, exist_ok=True)
+    _note(f"Downloading {spec.aux_url}\n  license: {spec.license}")
+    try:
+        _download_url_to_file(spec.aux_url, str(aux_target), spec.aux_sha256 or "")
+    except RuntimeError as exc:
+        aux_target.unlink(missing_ok=True)
+        if "invalid hash" in str(exc):
+            return _fail(
+                EXIT_INTEGRITY, "checksum_failed", "download_digest_mismatch", "The downloaded aux file failed the pinned checksum."
+            )
+        return _fail(EXIT_DOWNLOAD_FAILED, "download_failed", "runtime_error", f"Download failed: {exc}")
+    except (OSError, ImportError) as exc:
+        aux_target.unlink(missing_ok=True)
+        return _fail(
+            EXIT_DOWNLOAD_FAILED, "download_failed", "transport", f"Download failed ({type(exc).__name__}); nothing was installed."
+        )
+    if verify_aux_file(spec, dest) is None:
+        aux_target.unlink(missing_ok=True)
+        return _fail(
+            EXIT_INTEGRITY, "checksum_failed", "download_digest_mismatch", "The downloaded aux file failed the pinned checksum."
+        )
+    return None
 
 
 def cmd_download(encoder_id: str, dest: Path, accept_license: str | None) -> int:
@@ -202,10 +256,14 @@ def cmd_download(encoder_id: str, dest: Path, accept_license: str | None) -> int
             return _fail(
                 EXIT_INTEGRITY, "checksum_failed", "download_digest_mismatch", "The downloaded file failed the pinned checksum."
             )
-    # (4) record the acceptance, bound to the verified digest
+    # (4) download + verify the aux file(s) under the same licence gate
+    aux_rc = _download_aux_file(spec, dest)
+    if aux_rc is not None:
+        return aux_rc
+    # (5) record the acceptance, bound to the verified digest(s)
     if spec.license_requires_acceptance:
         _write_record(spec, dest, digest, "download")
-    # (5) report availability
+    # (6) report availability
     return _finish(spec, dest)
 
 
@@ -220,6 +278,18 @@ def cmd_accept(encoder_id: str, dest: Path, accept_license: str | None) -> int:
     digest = verify_weights_file(spec, dest)
     if digest is None:
         return _fail(EXIT_INTEGRITY, "checksum_failed", "installed_file", "The installed file failed the pinned checksum.")
+    if spec.aux_filename:
+        aux_digest = verify_aux_file(spec, dest)
+        if aux_digest is None:
+            aux_path = aux_weights_path(spec, dest)
+            if aux_path is not None and not aux_path.is_file():
+                return _fail(
+                    EXIT_USAGE,
+                    "not_installed",
+                    "file_absent",
+                    f"Encoder '{encoder_id}' aux file is not installed; run download first.",
+                )
+            return _fail(EXIT_INTEGRITY, "checksum_failed", "installed_file", "The installed aux file failed the pinned checksum.")
     if not spec.license_requires_acceptance:
         _note(f"Encoder {encoder_id} needs no licence acceptance ({spec.license_id}); nothing was written.")
         return _finish(spec, dest)
@@ -231,6 +301,7 @@ def cmd_accept(encoder_id: str, dest: Path, accept_license: str | None) -> int:
 
 def _status_entry(spec: EncoderSpec, dest: Path) -> dict[str, Any]:
     path = encoder_weights_path(spec, dest)
+    aux_path = aux_weights_path(spec, dest)
     entry = encoder_availability(spec, dest)
     entry.update(
         {
@@ -243,6 +314,12 @@ def _status_entry(spec: EncoderSpec, dest: Path) -> dict[str, Any]:
             "weights_revision": spec.weights_revision,
             "library": spec.library,
             "library_model_name": spec.library_model_name,
+            "aux_filename": spec.aux_filename,
+            "aux_sha256": spec.aux_sha256,
+            "aux_url": spec.aux_url,
+            "expected_aux_size_bytes": spec.aux_size_bytes,
+            "installed_aux_size_bytes": aux_path.stat().st_size if aux_path is not None and aux_path.is_file() else None,
+            "aux_revision": spec.weights_revision if spec.aux_filename else None,
         }
     )
     return entry

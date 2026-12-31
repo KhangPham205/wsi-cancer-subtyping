@@ -30,6 +30,7 @@ Every phase states its honesty-level target. Nothing synthetic is ever reported 
 
 - ✅ **v0.3 WSI Foundation** — Phases 1–3 (shipped 2026-09-23, commit `8b2dd35`)
 - 🚧 **v1.0 ClinicGraphRAG-WSI** — Phases 4–18 (planned 2026-09-28)
+- 🚧 **v1.1 Pathology encoder & context MIL** — Phases 19–20 (opened 2026-11-12; working plan `.planning/PHASES-19-20-PLAN.vi.md`; post-release research, the v1 release stays frozen per ADR-72)
 - 📋 **v2.0 Data Management & Extensions** — deferred (see REQUIREMENTS.md v2)
 
 ## Phases
@@ -142,6 +143,13 @@ The cohort download in Phase 6 takes hours, which makes it a natural time to wor
 
 - [x] **Phase 18: Hardening, packaging & final documentation** — profiling, reproducible setup, (executed: 29/38 plans; Waves 1-16 done 2026-10-22/23/29; 9 deferred 2026-10-28; verification gaps_found 2026-10-29, gap plans 18-35..18-38 done 2026-10-29/30; re-verified 6/6, verification passed; 18-UAT 2/2 and 18-SECURITY 102/102 closed 2026-11-03) (completed 2026-11-03)
   docs and ADRs, final Vietnamese report, demo
+
+- [ ] **Phase 19: Pathology encoder & shared context-MIL base** — Phikon-v2 encoder spec and
+  Kaggle feature extraction for the 120 dev slides, the shared `context_mil` contract (ADR-74),
+  coordinate plumbing, `ContextMIL` + contract suite, P1/P1-cls baselines, pre-registration (ADR-75)
+
+- [ ] **Phase 20: TransMIL vs MambaMIL** — TransMIL mixer (TV3) ∥ Hilbert-ordered Bi-Mamba mixer
+  (Hung), CV 5×3 on Kaggle, one joint comparison, per-class heatmaps in the UI, ADR-77/78
 
 ## Phase Details
 
@@ -1194,6 +1202,68 @@ Gap closure (18-VERIFICATION.md gaps_found 2026-10-29: DOC-04 experiments split-
 - [x] 18-37-PLAN.md — re-record experiments and backend counts, markers, README/TODO/AGENTS/DEV_GUIDE and report DOC-04 rows (wave 3)
 - [x] 18-38-PLAN.md — final collect_test_counts --check on the clean final commit, release check, report checker, docs tests (wave 4)
 
+### Phase 19: Pathology encoder & shared context-MIL base
+
+**Goal**: A pathology foundation-model encoder (Phikon-v2) produces cached features for the 120
+development slides on Kaggle, and one shared, signed `context_mil` base (projection, class-specific
+attention head, coordinate plumbing, checkpoint 1.2, contract suite) exists so that Phase 20's two
+mixers differ only in the mixer. Nothing about the released v1 system changes (ADR-72).
+**Milestone**: v1.1 · **People**: HungPham-VNU (infrastructure, data, coordinates) and thành viên 3
+(model, CV); thành viên 2 supports (handoff, PR review) only.
+**Depends on**: Phase 18 (release freeze), the G0/K prerequisites of the working plan
+**Requirements**: PFM-01, PFM-02, PFM-03, CTX-01, CTX-02, CTX-03, CTX-04, PRE-01
+**Honesty target**: I,S for code; R for the Kaggle extraction and the P1/P1-cls CV results
+**Success Criteria** (what must be TRUE):
+
+  1. ADR-74 (the shared contract) is signed by both people and merged into `docs/DECISIONS.md`.
+
+  2. `phikon_v2` is a registered encoder spec with a licence gate, and a Kaggle dataset
+     `wsi-feat-phikon2-dev` holds verified features (N/N, sha256) for the 120 dev slides only.
+
+  3. Coordinates travel from the feature cache through training and inference; V0 and V4 load and
+     give unchanged outputs (synthetic tests plus equivalence on dev slides, ADR-72 D-04).
+
+  4. `context_mil` with the `identity` mixer passes the shared contract suite, and the P1 / P1-cls
+     baselines have full CV 5×3 results compared with V4.
+
+  5. The pre-registration (ADR-75 rules) is committed before any labelled pilot or CV run of a new
+     variant.
+
+**Plans**: TBD (GSD plan-phase 19)
+- [x] 19-01-PLAN.md
+- [x] 19-02-PLAN.md
+- [x] 19-03-PLAN.md
+- [x] 19-04-PLAN.md
+- [ ] 19-05-PLAN.md
+- [ ] 19-06-PLAN.md
+- [x] 19-07-PLAN.md
+- [x] 19-08-PLAN.md (gap closure for 19-02)
+
+### Phase 20: TransMIL vs MambaMIL
+
+**Goal**: Answer, under the pre-registered rules, whether spatial context mixing (TransMIL or
+MambaMIL) beats ABMIL on Phikon-v2 features, and which of the two is better or cheaper; show the
+per-class heatmaps of the selected candidate in the UI. A negative result is a result.
+**Milestone**: v1.1
+**Depends on**: Phase 19
+**Requirements**: MIX-01, MIX-02, CMP-01, CMP-02, CMP-03, CMP-04, CMP-05
+**Honesty target**: R for CV results; I,S for the UI; L only if the conditional held-out access 2 runs
+**Success Criteria** (what must be TRUE):
+
+  1. TransMIL (T1, T1-orig) and MambaMIL (M1, M1-uni, M1-pe) pass the shared contract suite and have
+     full CV 5×3 results on the same features, folds, seeds and Kaggle image.
+
+  2. One comparison table (Holm over the 4 primary comparisons) is generated from the downloaded
+     outputs, with cost and explainability columns.
+
+  3. The candidate chosen by the pre-registered rule is refitted, calibrated, registered with a model
+     card (held-out "not evaluated" unless §8 of the plan holds), and its per-class heatmaps show in
+     the UI after the user approves the screenshots.
+
+  4. `docs/phase20-report.md`, ADR-77, ADR-78 and the ADR-75 results are merged into `dev`.
+
+**Plans**: TBD
+
 ## Progress
 
 **Execution order:** 4 → 5 → (Track A: 6 → 7 → 8 → 9 → 10 → 16) ∥ (Track B: 11 → 12 → 13 → 14 →
@@ -1219,3 +1289,5 @@ Gap closure (18-VERIFICATION.md gaps_found 2026-10-29: DOC-04 experiments split-
 | 16. Vision held-out evaluation | v1.0 | 39/39 | Complete    | 2026-10-22 |
 | 17. RAG, safety & systems evaluation | v1.0 | 40/48 | Closed dev-only 2026-10-29 (8 held-out plans deferred 2026-10-28; verification pending) | - |
 | 18. Hardening, packaging & final docs | v1.0 | 29/38 | Complete (verification passed 6/6; UAT 2/2; SECURITY 102/102 closed; 9 plans superseded by the 2026-10-28 de-scope, not executed) | 2026-11-03 |
+| 19. Pathology encoder & context-MIL base | v1.1 | 6/8 | In Progress (Hung: 19-01..04, 19-07, 19-08 done; 19-05/19-06 notebooks authored; dev-only summary stub recorded 2026-11-13 to unblock K-04, Kaggle run results not recorded here; 19-S1/ADR-74 accepted 2026-11-15; 19-S3/ADR-76 and TV3 plans remain pending) | - |
+| 20. TransMIL vs MambaMIL | v1.1 | 0/TBD | Not started | - |

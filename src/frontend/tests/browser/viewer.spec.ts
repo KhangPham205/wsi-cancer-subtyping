@@ -60,7 +60,7 @@ test("viewer opens a WSI and renders real Deep Zoom tiles", async ({ page }) => 
   await expect(page.getByTestId("coord-readout")).toBeVisible({ timeout: 5_000 });
   await expect(page.getByTestId("coord-readout")).toContainText(/img \(\d+, \d+\) px/);
 
-  // Phase 3: the AI Analysis panel reports real prerequisites honestly
+  // Phase 3: the Advanced tab reports real prerequisites honestly
   // (no saved patch data, no encoder weights, no trained model in this setup).
   await page.getByTestId("right-tab-analysis").click();
   const analysis = page.getByTestId("analysis-panel");
@@ -70,4 +70,19 @@ test("viewer opens a WSI and renders real Deep Zoom tiles", async ({ page }) => 
   );
   await expect(analysis.getByTestId("analysis-encoder-unavailable")).toBeVisible();
   await expect(analysis.getByTestId("analysis-prediction")).toHaveCount(0);
+});
+
+test("the overlay canvas covers exactly the viewer on a scaled display", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, deviceScaleFactor: 1.5 });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await page.locator(".slide-item").first().click();
+    await expect(page.getByTestId("wsi-hud")).toContainText(/zoom [\d.]+×/, { timeout: 15_000 });
+    const viewer = await page.getByTestId("wsi-canvas").boundingBox();
+    const overlay = await page.getByTestId("wsi-overlay").boundingBox();
+    expect(overlay).toEqual(viewer);
+  } finally {
+    await context.close();
+  }
 });

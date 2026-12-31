@@ -156,6 +156,36 @@ def test_run_training_single_part_contract_11(tmp_path):
     assert c.model_config == {"in_dim": 16, "num_classes": 2, "hidden_dim": 8, "attention_dim": 4}
 
 
+def test_transmil_training_uses_grid_coords_and_saves_contract_12(tmp_path):
+    """A synthetic train/validation run exercises the real T1 coordinate path."""
+    task, ds, processed, ids = build_world(tmp_path)
+    for sid in [*ids[:4], *ids[20:24]]:
+        source = processed / sid / EXT_A / "patch_manifest.json"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(json.dumps({"stride": {"x": 256, "y": 256}}))
+    ctx = make_ctx(
+        task, ds, processed, [selector("enc_a")], architecture="context_mil",
+        training_config=quick_cfg(epochs=1, max_instances_train=16),
+        model_overrides={
+            "hidden_dim": 8, "attention_dim": 4, "dropout": 0.25,
+            "mixer": "transmil", "mixer_config": {"tile_size": 8},
+        },
+    )
+    out = run_training(
+        ctx, train_ids=ids[:4], val_ids=ids[20:24], eval_sets={"val": ids[20:24]},
+        out_dir=tmp_path / "t1", model_id="synthetic_t1", log=lambda s: None,
+    )
+    contract = read_contract(out.checkpoint_dir)
+    assert contract.validate() == []
+    assert contract.format_version == "1.2"
+    assert contract.model_config["mixer"] == "transmil"
+    assert contract.model_config["max_full_bag"] == 32768
+    assert contract.requires_coords and contract.coord_unit == "grid"
+    assert contract.ordering == "row_major_grid"
+    assert contract.supports_exact_contribution and contract.permutation_invariant
+    assert len(out.predictions["val"]) == 4
+
+
 def _strings(obj):
     if isinstance(obj, str):
         yield obj

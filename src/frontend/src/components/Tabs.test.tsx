@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { RIGHT_TAB_STORAGE_KEY, Tabs } from "./Tabs";
+import { Tabs } from "./Tabs";
 
 function Counter() {
   const [n, setN] = useState(0);
@@ -18,9 +18,8 @@ const TABS = [
   { id: "screening", label: "Screening", panel: <p>screening body</p> },
 ];
 
-function renderTabs(options: { persist?: boolean } = {}) {
-  const storageKey = options.persist === false ? undefined : RIGHT_TAB_STORAGE_KEY;
-  return render(<Tabs tabs={TABS} storageKey={storageKey} defaultId="processing" ariaLabel="Right column" />);
+function renderTabs() {
+  return render(<Tabs tabs={TABS} defaultId="processing" ariaLabel="Right column" />);
 }
 
 beforeEach(() => {
@@ -77,42 +76,6 @@ describe("Tabs", () => {
     expect(processing).toHaveAttribute("aria-selected", "true");
   });
 
-  it("persists active tab", () => {
-    const first = renderTabs();
-    fireEvent.click(screen.getByTestId("right-tab-analysis"));
-    expect(window.localStorage.getItem("wsi.rightTab")).toBe("analysis");
-    first.unmount();
-
-    renderTabs();
-    expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("falls back to the default tab for an unknown stored value", () => {
-    window.localStorage.setItem("wsi.rightTab", "<script>alert(1)</script>");
-    renderTabs();
-    expect(screen.getByTestId("right-tab-processing")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("falls back to the default tab when localStorage throws", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    renderTabs();
-    expect(screen.getByTestId("right-tab-processing")).toHaveAttribute("aria-selected", "true");
-    // Selection still works in memory when persistence fails.
-    fireEvent.click(screen.getByTestId("right-tab-analysis"));
-    expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("does not persist when storageKey is omitted", () => {
-    renderTabs({ persist: false });
-    fireEvent.click(screen.getByTestId("right-tab-analysis"));
-    expect(window.localStorage.getItem("wsi.rightTab")).toBeNull();
-  });
-
   it("inactive panels stay mounted but hidden", () => {
     renderTabs();
     fireEvent.click(screen.getByTestId("counter"));
@@ -138,5 +101,22 @@ describe("Tabs", () => {
     render(<Tabs tabs={TABS} defaultId="analysis" variant="compact" ariaLabel="Contribution" />);
     expect(screen.getByTestId("right-tab-analysis")).toHaveClass("tabs__tab--compact");
     expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("controlled: the parent decides, a click only reports", () => {
+    const onSelect = vi.fn();
+    const tabs = (activeId: string) => (
+      <Tabs tabs={TABS} defaultId="processing" activeId={activeId} onSelect={onSelect} ariaLabel="Right column" />
+    );
+    const { rerender } = render(tabs("processing"));
+    fireEvent.click(screen.getByTestId("right-tab-analysis"));
+    expect(onSelect).toHaveBeenCalledWith("analysis");
+    expect(screen.getByTestId("right-tab-processing")).toHaveAttribute("aria-selected", "true");
+    rerender(tabs("analysis"));
+    expect(screen.getByTestId("right-tab-analysis")).toHaveAttribute("aria-selected", "true");
+    // Selecting the active tab again reports nothing (no duplicate history entry).
+    onSelect.mockClear();
+    fireEvent.click(screen.getByTestId("right-tab-analysis"));
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

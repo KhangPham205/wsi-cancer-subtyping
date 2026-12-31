@@ -68,11 +68,16 @@ class ABMILOutput:
     # Encoder-specific per-patch statistics (e.g. dual-path ``channel_gate_mean`` [N, B]); only filled
     # when ``return_instance_stats`` and the instance encoder reports any.
     instance_stats: dict[str, torch.Tensor] = field(default_factory=dict)
+    # ContextMIL adds per-class maps; legacy models leave this unset.
+    class_attention: torch.Tensor | None = None  # [N, C]
 
 
 class ABMIL(nn.Module):
     architecture = "abmil"
     supports_class_contribution = True
+    requires_coords = False
+    supports_exact_contribution = True
+    permutation_invariant = True
 
     def __init__(self, config: ABMILConfig) -> None:
         super().__init__()
@@ -110,9 +115,15 @@ class ABMIL(nn.Module):
         bag: torch.Tensor,
         instance_chunk_size: int | None = None,
         *,
+        coords: torch.Tensor | None = None,
         return_contributions: bool = False,
         return_instance_stats: bool = False,
     ) -> ABMILOutput:
+        # ``coords`` is part of the shared context-MIL contract (19-S1 D2): ABMIL
+        # ignores it everywhere (including the chunked path), so outputs are
+        # byte-identical with and without it. It stays keyword-only so existing
+        # positional calls ``model(bag, chunk)`` keep working (Q1).
+        _ = coords
         if bag.ndim != 2:
             raise ValueError(f"Expected a bag of shape [N, {self.config.in_dim}], got {tuple(bag.shape)}.")
         if bag.shape[0] == 0:

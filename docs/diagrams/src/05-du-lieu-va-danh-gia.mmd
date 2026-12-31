@@ -1,0 +1,14 @@
+flowchart TD
+  gdc["NCI GDC<br/>TCGA-LUAD + TCGA-LUSC"] --> sel["Chọn cohort<br/>1 slide / bệnh nhân<br/>cân bằng lớp trong từng bệnh viện"]
+  sel --> qc["Tải có kiểm MD5<br/>+ kiểm tra chất lượng"]
+  qc --> co["Cohort: 150 slide"]
+  co --> dev["Tập phát triển<br/>120 slide"]
+  co --> test["Tập test<br/>30 bệnh nhân · 5 bệnh viện riêng"]
+  dev --> cv["CV 5 fold × 3 lần lặp<br/>chia theo bệnh viện"]
+  cv --> sel2["Chọn mô hình<br/>kiểm định có hiệu chỉnh + Holm"]
+  sel2 --> pre["Đăng ký trước<br/>mô hình triển khai = V4"]
+  pre --> refit["Huấn luyện lại trên toàn tập phát triển<br/>+ hiệu chỉnh nhiệt độ"]
+  test --> lock{{"Khóa tập test<br/>mở đúng 1 lần"}}
+  refit --> lock
+  lock --> ho["Ước lượng held-out<br/>(chỉ mô tả, bootstrap theo bệnh nhân)"]
+  ho --> card["Model card<br/>CV + held-out"]

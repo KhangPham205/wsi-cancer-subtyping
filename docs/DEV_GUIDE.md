@@ -543,7 +543,7 @@ cd "$REPO/src/frontend" && npm run dev
 ```
 
 Start the backend from `src/backend` (its relative path defaults resolve against the working directory; section 10).
-Workflow in the UI: select slide, Processing: detect tissue, (ROI), Extract & Save, AI Analysis: Extract features, select model,
+Workflow in the UI: select slide, **Analyze slide**, Results. The single steps are in Advanced: detect tissue, (ROI), Extract & Save, Extract features, select model,
 Run prediction. Without a registered trained checkpoint the panel shows "Model unavailable: training/checkpoint required."
 
 ### Demo run (loopback only)
@@ -588,6 +588,12 @@ quality)`). With `--live-llm` it also asks the two paper questions of the live m
 fallback on this model, so the committed record comes from a run without it. `guard` is the launcher's live check on its own: it
 waits for health, reads the status, reads no file and writes no record, and exits 0 when nothing is active and 1 on a refusal.
 
+### Shared deployment (Docker, sign-in, HTTPS)
+
+See [`deploy/README.md`](../deploy/README.md). To try the sign-in in a development run, create an account with
+`python -m app.auth_cli set NAME` from `src/backend` and start the API with `WSI_AUTH_ENABLED=true`; the session cookie needs HTTPS or
+`localhost`.
+
 ### Assistant service integration (Phase 14)
 
 Assistant work runs **only in worker jobs**; the FastAPI process stays free of
@@ -620,8 +626,7 @@ single-flight lock. Preflight maps the cached snapshot to the locked table
 (disabled/unreachable/unsupported/missing/mismatch/index states to their 503
 codes; busy or cold to 202 queued), creates no job on failure, and runs only
 when a job must be submitted (router-terminal answers and valid cached
-artifacts skip it). The Screening tab mounts `AssistantStatusPanel` through
-its `assistantSlot` (5 s polling while mounted and visible).
+artifacts skip it). The Assistant section of the Results tab mounts `AssistantStatusPanel` (5 s polling while mounted and visible).
 
 Live runs (all human-gated; user reply "defer live", 2026-10-22 — run together
 later). Prerequisites: the pinned `qwen2.5:7b-instruct-q4_K_M` pull (about
@@ -859,6 +864,9 @@ test-double switch out of `src/backend/.env`, which the doctor never opens.
 | `WSI_LIMIT_BOUNDS` | `false` | Keep the full level-0 coordinate system (no cropped bounds), so patch and ROI overlays align with native WSI pixels |
 | `WSI_JPEG_QUALITY` | `85` | Tile JPEG quality |
 | `WSI_MAX_OPEN_SLIDES` | `4` | Size of the open-slide handle pool |
+| `WSI_MAX_UPLOAD_BYTES` | `10737418240` | Largest slide accepted from the browser (10 GiB); 1 GiB of disk always stays free |
+| `WSI_AUTH_ENABLED` | `false` | Require a sign-in on every route; needed before anyone else can reach the app ([`deploy/README.md`](../deploy/README.md)) |
+| `WSI_AUTH_DB` | unset | Accounts and sessions (absolute only; unset means `$DATA_ROOT/auth/auth.sqlite3`) |
 | `WSI_OPENSLIDE_CACHE_BYTES` | `134217728` | OpenSlide decoded-tile cache in bytes (128 MiB; `0` disables it; used only when the openslide-python binding exposes the cache) |
 | `WSI_MODELS_DIR` | `../../data/models/checkpoints` | Trusted MIL checkpoint registry (`<models dir>/<model_id>/`) |
 | `WSI_ENCODER_WEIGHTS_DIR` | `../../data/models/encoders` | Installed encoder weights (section 4) |
@@ -1373,6 +1381,7 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 |------|-------|-------|-----|
 | `artifact_missing` | job | A stored answer artifact is missing | Submit the request again |
 | `assistant_disabled` | HTTP 503; worker | `WSI_ASSISTANT_ENABLED` is `false` | Enable it, or use only the status and texts routes |
+| `cancelled` | job | The user cancelled the job; nothing partial is kept | Start the analysis again |
 | `config_invalid` | job | The generation settings are invalid | Correct the `WSI_LLM_*` keys |
 | `conversation_limit_reached` | HTTP 409; worker | The turn cap (`WSI_QA_MAX_TURNS`) was reached | Start a new conversation |
 | `conversation_not_found` | HTTP 404; worker | Unknown or malformed conversation id | Check the id |
@@ -1400,9 +1409,11 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `inference_not_found` | HTTP 404 | No inference result with this id | Check the id or run the prediction again |
 | `inference_pipeline_stale` | HTTP 409; worker | A trained-provenance result from an older inference pipeline | Re-run the analysis, then request the insight again |
 | `insight_not_found` | HTTP 404; worker | Unknown or malformed opaque insight id | Check the id |
+| `insufficient_storage` | HTTP 507 | The disk has too little free space for the upload | Free some space; 1 GiB always stays free |
 | `internal_error` | job; HTTP 500 | An unexpected error | Read the worker or backend log |
 | `interrupted` | job | The worker process ended while the job ran (for example a backend restart) | Submit again; cache and result reuse is automatic |
 | `invalid_checkpoint` | job | The model checkpoint is invalid | Re-register the checkpoint |
+| `invalid_credentials` | HTTP 401 | Wrong username or password | Try again, or set a new password with `python -m app.auth_cli set NAME` |
 | `invalid_heatmap_params` | HTTP 422 | An unknown heatmap layer or class | Use a layer and class offered by the Screening tab |
 | `invalid_patch_manifest` | HTTP 422; worker | The patch manifest fails validation | Re-run Extract & Save |
 | `invalid_precision` | job | The requested numerical precision is not supported | Use `auto`, `fp32`, `fp16` or `bf16` |
@@ -1410,6 +1421,8 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `invalid_question` | job | The question is empty | Type a question |
 | `invalid_report_selection` | HTTP 422 | The chosen insight or question cannot be used in this report | Choose items of the same slide and model |
 | `invalid_tile_coordinate` | HTTP 404 | The tile level, column or row is malformed | A viewer bug or a hand-written URL; reload the slide |
+| `invalid_upload_name` | HTTP 422 | The file name is empty or longer than 200 bytes | Rename the file |
+| `job_not_cancellable` | HTTP 409 | Cancel was asked for an assistant or report job | Only feature extraction and prediction jobs can be cancelled |
 | `job_not_found` | HTTP 404 | Unknown job id | Check the id; jobs live in the SQLite store under `WSI_JOBS_DIR` |
 | `llm_context_overflow` | job | The evidence is too large for the model context | Retry with a narrower question; `WSI_LLM_NUM_CTX` is a semantic setting (section 5) |
 | `llm_digest_mismatch` | HTTP 503; worker | The installed model digest differs from the `LLM_SPECS` pin | Hard failure: handle under U-7; never edit `LLM_SPECS` (section 5) |
@@ -1436,7 +1449,10 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `report_render_failed` | job | The report PDF could not be rendered | Read the worker log; check the poppler and Pango dependencies |
 | `report_renderer_unavailable` | job | The PDF renderer is not installed | Install the `report` extra (needs your approval) and Pango (section 1) |
 | `report_snapshot_invalid` | job | The stored report snapshot does not match its content hash | Generate the report again |
+| `slide_busy` | HTTP 409 | A job, or a worker that is still stopping, uses the slide | Wait or cancel the job, then delete again |
 | `slide_corrupted` | HTTP 500 | The slide file is truncated or damaged | Re-copy or re-download the slide |
+| `slide_exists` | HTTP 409 | A slide with this file name was already uploaded | Rename the file or delete the other slide |
+| `slide_not_deletable` | HTTP 403 | The slide was not uploaded from the browser | Remove its file from the data directory by hand |
 | `slide_not_found` | HTTP 404 | The slide id is not in the slide directory | Check the id and `WSI_DATA_DIR`; restart the backend after adding slides |
 | `slide_unreadable` | job | The slide file cannot be read | Check that the file exists and is readable |
 | `slide_unsupported` | HTTP 422 | OpenSlide cannot open this file format | Use a supported pyramidal slide format |
@@ -1445,14 +1461,21 @@ shown; a worker or job code appears in the job row (`failed`) and in `data/jobs/
 | `synthetic_model_refused` | HTTP 409; worker | A synthetic test-fixture result outside test mode | Use a trained result; `WSI_ALLOW_SYNTHETIC_MODELS` is for tests only |
 | `task_unsupported` | job | This question type is not supported for the current result | Ask a supported question type |
 | `test_double_refused` | job | Test doubles or fixture evidence in a run that does not allow them | Unset the test-double switches (section 10) |
+| `thumbnail_unavailable` | HTTP 422 | The slide has no reduced-size level, so a thumbnail would need a very large read | None needed: the library shows a placeholder and the slide still opens |
 | `tile_out_of_bounds` | HTTP 404 | The requested tile lies outside the pyramid | A viewer bug or a stale URL; reload the slide |
 | `tissue_mask_not_found` | HTTP 404 | No tissue mask exists for this slide and settings | Run Processing: detect tissue first |
+| `too_many_attempts` | HTTP 429 | Too many failed sign-ins for this account | Wait 15 minutes |
 | `turn_in_progress` | HTTP 409; worker | A turn of this conversation is still running | Wait for it to finish |
 | `unknown_encoder` | HTTP 422 | The encoder id is not registered | Use an id from `/api/encoders` |
 | `unknown_job_kind` | job | The job kind is not registered | A version skew between app and worker; restart the backend |
+| `upload_incomplete` | HTTP 400 | Fewer or more bytes arrived than announced, or no size was given | Upload the file again |
+| `upload_too_large` | HTTP 413 | The file is larger than `WSI_MAX_UPLOAD_BYTES` | Raise the limit |
 | `worker_crashed` | job | The worker process ended without reporting a result | Read `data/jobs/logs/<job_id>.log` and submit again |
 | `worker_launch_failed` | job | The AI worker process could not be started | Check the venv and `WSI_JOBS_DIR`; read the backend log |
 | `wsi_error` | HTTP 500 | Base class of the domain errors; reached only by a subclass that sets no code | Read the detail and the backend log; report it as a bug |
+
+`not_signed_in` (401), `cross_site_request` (403) and `sign_in_not_configured` (503: the front door is running but `WSI_AUTH_ENABLED` is
+off) are answered by `app/auth_middleware.py` before any route runs.
 
 Other symptoms:
 

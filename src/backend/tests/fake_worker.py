@@ -4,12 +4,14 @@ Behaviour comes from the job spec's ``behavior`` field:
   complete  report progress, then complete
   crash     exit non-zero without recording anything
   sleep     run until killed (for concurrency / shutdown tests)
+  stubborn  like sleep, but ignores SIGTERM
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -28,7 +30,10 @@ def main() -> int:
     behavior = job.spec.get("behavior", "complete")
     if behavior == "crash":
         return 3
-    if behavior == "sleep":
+    if behavior == "stubborn":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        store.update_progress(job.job_id, "ignoring_sigterm", None, None)
+    if behavior in ("sleep", "stubborn"):
         while True:
             time.sleep(0.1)
     store.update_progress(job.job_id, "fake_stage", 1, 2)

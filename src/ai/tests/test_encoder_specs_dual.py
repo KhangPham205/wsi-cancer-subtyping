@@ -65,7 +65,8 @@ def test_dual_encoders_share_pinned_fingerprint(encoder_id):
 
 
 def test_registry_order_default_first():
-    assert list(ENCODER_SPECS) == [RESNET_ID, CONVNEXT_ID, SWIN_ID]
+    assert list(ENCODER_SPECS)[:3] == [RESNET_ID, CONVNEXT_ID, SWIN_ID]
+    assert list(ENCODER_SPECS)[3] == "phikon_v2"
     assert DEFAULT_ENCODER_ID == RESNET_ID
     assert next(iter(ENCODER_SPECS)) == DEFAULT_ENCODER_ID
 
@@ -148,7 +149,7 @@ def test_preprocessing_config_valid_combinations():
 
 
 def test_no_contingency_specs_registered():
-    assert len(ENCODER_SPECS) == 3
+    assert len(ENCODER_SPECS) == 4
     assert not [k for k in ENCODER_SPECS if "nano" in k or "avg2x2" in k]
 
 

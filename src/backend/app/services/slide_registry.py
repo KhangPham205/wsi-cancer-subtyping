@@ -20,11 +20,13 @@ Design notes
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from app.errors import SlideNotFoundError
 from app.schemas.slides import SlideStatus, SlideSummary
@@ -36,6 +38,8 @@ logger = logging.getLogger(__name__)
 # OpenSlide opens generic pyramidal TIFFs — this enables synthetic test fixtures
 # and non-Aperio slides without a separate code path.
 SUPPORTED_EXTENSIONS = frozenset({".svs", ".tif", ".tiff"})
+#: Folder of the slides added from the browser (Phase 23); only these can be deleted from it.
+UPLOADS_DIRNAME = "uploads"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +119,17 @@ class SlideRegistry:
                 return rec
         raise SlideNotFoundError(f"Unknown slide id '{slide_id}'.")
 
+    def summary(self, slide_id: str) -> SlideSummary:
+        return self._summary(self.resolve(slide_id))
+
+    def invalidate(self) -> None:
+        """Forget the cached listing after the API itself changed the data directory."""
+        self._cache = None
+
+    def can_delete(self, rec: SlideRecord) -> bool:
+        """Only a file directly in the uploads folder: slides placed by hand are never deleted by the API."""
+        return rec.abs_path.parent == self.data_dir / UPLOADS_DIRNAME
+
     def file_version(self, path: Path) -> FileVersion:
         st = path.stat()
         return FileVersion(st.st_size, st.st_mtime_ns, st.st_ino)
@@ -181,8 +196,59 @@ class SlideRegistry:
             display_name=rec.display_name,
             file_size_bytes=rec.file_size_bytes,
             status=status,
+            cohort_partition=self.cohort_partition(rec.slide_id),
+            can_delete=self.can_delete(rec),
         )
+
+    def cohort_partition(self, slide_id: str) -> Literal["development"] | None:
+        """``development`` for a slide the models were trained on (20E-01 U5), else None."""
+        return "development" if slide_id in _dev_cohort_slide_ids(self.data_dir) else None
 
 
 class _SkipFile(Exception):
     """Internal control-flow signal for files that must be skipped."""
+
+
+#: {str(data_dir): (manifest mtime_ns or None, slide ids)}: the development selection manifest
+#: changes only when curators replace it, so one cached set per data directory is enough.
+_DEV_COHORT_CACHE: dict[str, tuple[int | None, frozenset[str]]] = {}
+
+
+def _dev_cohort_slide_ids(data_dir: Path) -> frozenset[str]:
+    """Slide ids of the TCGA development selection (20E-01 U5).
+
+    The manifest ``tcga_nsclc/manifest/selection_v1.csv`` lists the development slides by GDC file id
+    and file name; each row is mapped with the existing helpers (``slide_ref_for`` builds the cohort
+    tree path, ``compute_slide_id`` the opaque id), so the set needs no GDC id, barcode or file name
+    downstream. ``frozenset()`` when the manifest is missing or unreadable — listing never fails and
+    nothing identifying is logged.
+    """
+    from wsi_ai.datasets.tcga_nsclc import slide_ref_for
+
+    key = str(data_dir)
+    manifest = data_dir / "tcga_nsclc" / "manifest" / "selection_v1.csv"
+    try:
+        mtime: int | None = manifest.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    cached = _DEV_COHORT_CACHE.get(key)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    ids: set[str] = set()
+    if mtime is not None:
+        try:
+            with manifest.open(newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    file_id = row.get("gdc_file_id")
+                    file_name = row.get("file_name")
+                    if not file_id or not file_name:
+                        continue
+                    try:
+                        ids.add(compute_slide_id(slide_ref_for(file_id, file_name)))
+                    except Exception:  # noqa: BLE001 - a bad manifest row never breaks the slide list
+                        continue
+        except (OSError, csv.Error, UnicodeDecodeError):
+            ids = set()
+    out = frozenset(ids)
+    _DEV_COHORT_CACHE[key] = (mtime, out)
+    return out

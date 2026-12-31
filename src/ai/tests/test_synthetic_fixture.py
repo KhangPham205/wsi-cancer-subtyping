@@ -107,6 +107,35 @@ def test_fixture_contribution_sums_to_logits(slide_path, data_dir, processed_dir
     assert verify_inference_artifacts(processed_dir, fx.slide_id, fx.inference_id)["ok"] is True
 
 
+def test_context_mil_fixture_has_m1_shape(slide_path, data_dir, processed_dir, tmp_path):
+    """20D-D5: the M1-shaped variant — format 1.2, coords required, one phikon_v2 entry, schema 1.1."""
+    fx = _write(
+        slide_path, data_dir, processed_dir, tmp_path,
+        model_id="probe_context_mil", architecture="context_mil",
+    )
+
+    contract = read_contract(tmp_path / "models" / fx.model_id)
+    assert contract.architecture == "context_mil" and contract.format_version == "1.2"
+    assert contract.requires_coords is True
+    assert [entry["encoder_id"] for entry in contract.encoders] == ["phikon_v2"]
+    assert contract.model_config["mixer"] == "mamba"
+
+    card = json.loads((tmp_path / "models" / fx.model_id / MODEL_CARD_FILE).read_text(encoding="utf-8"))
+    assert card["honesty_level"] == "SYNTHETIC-TESTED"
+    assert validate_model_card(card, contract=contract) == []
+
+    result = load_inference_result(processed_dir, fx.slide_id, fx.inference_id)
+    assert result["model_architecture"] == "context_mil" and result["encoder_ids"] == ["phikon_v2"]
+    assert result["has_class_contribution"] is True and result["attention_schema_version"] == "1.1"
+    assert verify_inference_artifacts(processed_dir, fx.slide_id, fx.inference_id)["ok"] is True
+
+    with pytest.raises(ValueError, match="architecture"):
+        _write(
+            slide_path, data_dir, processed_dir, tmp_path,
+            model_id="probe_bad_arch", architecture="transmil",  # type: ignore[arg-type]
+        )
+
+
 def test_fixture_without_class_contribution_is_a_v10_file(slide_path, data_dir, processed_dir, tmp_path):
     fx = _write(slide_path, data_dir, processed_dir, tmp_path, with_class_contribution=False)
     arrays = _arrays(processed_dir, fx)

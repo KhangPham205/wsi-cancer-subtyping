@@ -1,0 +1,15 @@
+flowchart TD
+  req["Yêu cầu truy hồi<br/>lớp dự đoán · ý định · câu hỏi (EN/VI) · độ tin cậy"] --> form["Hình thành truy vấn xác định<br/>mẫu qf-1.0.0 → QueryPlan"]
+  form --> link["Gắn bí danh<br/>câu hỏi → node KG"]
+  form --> emb["Embed mọi truy vấn<br/>1 lần gọi bge-m3"]
+  emb --> vec["Tìm kiếm vector<br/>Qdrant :memory:<br/>danh sách theo facet"]
+  link --> exp["Mở rộng trên KG<br/>theo quan hệ của ý định"]
+  exp --> kgl["Danh sách KG"]
+  vec --> rrf["RRF có trọng số (k = 60)"]
+  kgl --> rrf
+  rrf --> prov["10 bước kiểm tra nguồn gốc<br/>allowlist · schema · hash đoạn · nhãn · liều thuốc · ..."]
+  prov -- "bị loại" --> drop["Ghi mã lý do"]
+  prov --> dd["Khử trùng lặp"]
+  dd --> bud["Ngân sách ưu tiên facet<br/>tối đa 6 mục"]
+  bud --> facts["Sự kiện KG có bằng chứng"]
+  facts --> ep["EvidencePack 1.0<br/>ok | insufficient_evidence<br/>E1..Ek · content_sha256"]

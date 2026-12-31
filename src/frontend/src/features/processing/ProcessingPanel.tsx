@@ -208,14 +208,14 @@ export function ProcessingPanel({
         <h3>{t("processing.roi.title")}</h3>
         <div className="processing-mode-toggle">
           <button
-            className={interactionMode === "navigate" ? "processing-btn--active" : "processing-btn"}
+            className={interactionMode === "navigate" ? "processing-btn processing-btn--active" : "processing-btn"}
             onClick={() => onInteractionModeChange("navigate")}
             data-testid="mode-navigate"
           >
             {t("processing.roi.navigate")}
           </button>
           <button
-            className={interactionMode === "roi" ? "processing-btn--active" : "processing-btn"}
+            className={interactionMode === "roi" ? "processing-btn processing-btn--active" : "processing-btn"}
             onClick={() => onInteractionModeChange("roi")}
             data-testid="mode-roi"
           >

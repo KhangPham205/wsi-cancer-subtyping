@@ -1,0 +1,21 @@
+{
+  "id": "honolulu0630/wsi-phase20d-m1-refit",
+  "title": "wsi-phase20d-m1-refit",
+  "code_file": "phase20d_m1_refit.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "honolulu0630/wsi-code-20d",
+    "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-feat-phikon2-dev",
+    "honolulu0630/wsi-wheels-t4"
+  ],
+  "competition_sources": [],
+  "kernel_sources": ["honolulu0630/wsi-k20b-mamba-cv"],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}

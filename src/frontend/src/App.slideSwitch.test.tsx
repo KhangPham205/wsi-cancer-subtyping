@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { App } from "./App";
 import { I18nProvider, LANG_STORAGE_KEY, resetSafetyTextsCache } from "./i18n";
 import type { AnalysisStatusResponse } from "./services/api";
@@ -109,11 +110,21 @@ function installBackend() {
   return { fetchMock, heldB };
 }
 
+/** Direct slide-to-slide navigation, as an edited address or a Back press does it (no library page in between). */
+let goTo: (path: string) => void = () => {};
+function CaptureNavigate() {
+  goTo = useNavigate();
+  return null;
+}
+
 function renderApp() {
   window.localStorage.setItem(LANG_STORAGE_KEY, "en");
   return render(
     <I18nProvider>
-      <App />
+      <MemoryRouter>
+        <CaptureNavigate />
+        <App />
+      </MemoryRouter>
     </I18nProvider>,
   );
 }
@@ -163,7 +174,7 @@ describe("App slide switch with the real AnalysisPanel", () => {
     observer.observe(document.body, { childList: true, subtree: true });
     const before = hoisted.viewerCalls.length;
 
-    fireEvent.click(screen.getByText("other.tif"));
+    act(() => goTo("/slides/slide_b/results"));
     await screen.findByTestId("screening-state-loading");
 
     const afterSwitch = hoisted.viewerCalls.slice(before);
@@ -189,16 +200,12 @@ describe("App slide switch with the real AnalysisPanel", () => {
     }
   });
 
-  it("with no slide selected the Screening tab shows no_slide and the viewer gets no heatmap", async () => {
+  it("the library page shows no screening output and mounts no viewer", async () => {
     installBackend();
     renderApp();
-    fireEvent.click(screen.getByTestId("right-tab-screening"));
-    expect(await screen.findByTestId("screening-state-no_slide")).toBeInTheDocument();
+    expect(await screen.findByText("sample.tif")).toBeInTheDocument();
+    expect(screen.queryByTestId("screening-tab")).not.toBeInTheDocument();
     expect(screen.queryByTestId("screening-headline")).not.toBeInTheDocument();
-    expect(hoisted.viewerCalls.length).toBeGreaterThan(0);
-    for (const props of hoisted.viewerCalls) {
-      expect(props.heatmap ?? null).toBeNull();
-      expect((props.highlights as unknown[]) ?? []).toEqual([]);
-    }
+    expect(hoisted.viewerCalls).toEqual([]);
   });
 });

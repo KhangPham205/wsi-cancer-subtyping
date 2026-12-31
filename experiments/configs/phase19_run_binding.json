@@ -1,0 +1,22 @@
+{
+ "cache_kaggle_version": 1,
+ "cache_manifest_sha256": "0e1c4fe141fab3ab26b1d894206cef70a06cc7faef1fbb28a02d4fe1878f5920",
+ "kaggle_image": "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf",
+ "mean_fold_auroc": {
+  "0.0001": 0.9263888888888889,
+  "0.0005": 0.9083333333333334
+ },
+ "pilot_arm_sha256": {
+  "0.0001": "813e08edd988db2d94918ce74f9ee345943fa7f150779897e64daf5a6ceb25cb",
+  "0.0005": "c4793f544aa139be3c7fd578ebc2dc4f86d7c769bcd0a38b98ce3cd779cf8c29"
+ },
+ "pilot_evidence_sha256": "a5b12fc90c6a0d7ea8fb910e4f89641fc24e9d19bb7ba61453aa1cfbfa3e52fe",
+ "pilot_variant": "P1-cls",
+ "protocol_sha256": "7f6d4242f1ba6e09d4c6ba3040990312f94801004727810262df6183ec3d7799",
+ "schema": "phase19-lr-binding/1",
+ "selected_learning_rate": 0.0001,
+ "selection": "P1-cls repeat-0 pilot; higher mean fold AUROC; absolute difference <= 0.005 selects 1e-4",
+ "split_sha256": "1809edae0a98a57ab7f7f8f5c9debb3cae3c51830910fe7f1140a5b90c41689e",
+ "status": "frozen",
+ "training_defaults_sha256": "a226adc6da710f00aab30e209308cd3568beb8c1f09695ce37fb0c4f5dcfa212"
+}

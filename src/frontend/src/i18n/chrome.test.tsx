@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
 import { StatusBar } from "../components/StatusBar";
+import { MemoryRouter } from "react-router-dom";
 import { App } from "../App";
 import { MetadataPanel } from "../features/slide-metadata/MetadataPanel";
-import { SlideBrowser, formatBytes } from "../features/slide-browser/SlideBrowser";
+import { SlideBrowser } from "../features/slide-browser/SlideBrowser";
+import { formatBytes } from "../features/slide-browser/formatBytes";
 import type { SlideMetadata } from "../services/api";
 import { allowedDataTerms, findForbidden } from "../test/safetyTerms";
 import type { AnalysisStatusResponse, InferenceResult, PatchGridPreviewResponse, TissueMaskMetadata } from "../services/api";
@@ -116,7 +118,9 @@ function renderApp(lang: "en" | "vi") {
   window.localStorage.setItem(LANG_STORAGE_KEY, lang);
   return render(
     <I18nProvider>
-      <App />
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>
     </I18nProvider>,
   );
 }
@@ -134,36 +138,41 @@ afterEach(() => {
   document.documentElement.lang = "";
 });
 
-const SLIDES = [SLIDE] as never;
 const META = SLIDE_META as unknown as SlideMetadata;
 
 describe("existing chrome: header and status bar", () => {
-  it("EN header and status bar keep the literal strings", () => {
+  it("EN library header and heading", () => {
     installBackend();
     renderApp("en");
     const header = document.querySelector("header.app__header") as HTMLElement;
-    expect(within(header).getByRole("heading", { level: 1 })).toHaveTextContent(/^WSI Viewer$/);
-    expect(header.querySelector(".app__subtitle")?.textContent).toBe("Phase 3 · Tissue, Patches & AI Analysis");
-    expect(screen.getByTestId("status-bar")).toHaveTextContent("No slide selected");
+    expect(within(header).getByText("Lung slide review")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Choose a slide$/);
+    expect(document.title).toBe("Lung slide review");
   });
 
   it("StatusBar renders the EN literals for the slide and the zoom", () => {
     render(
       <I18nProvider>
-        <StatusBar selectedId="slide_a" slides={SLIDES} viewerError={null} zoom={1.5} />
+        <StatusBar slideName="sample.tif" viewerError={null} zoom={1.5} />
       </I18nProvider>,
     );
     expect(screen.getByTestId("status-bar").textContent).toBe("Slide: sample.tifZoom: 1.50×");
   });
 
-  it("VI toggle changes existing chrome (header and status bar)", () => {
+  it("VI toggle changes the library chrome", () => {
     installBackend();
     renderApp("en");
     fireEvent.click(screen.getByTestId("lang-toggle-vi"));
     const header = document.querySelector("header.app__header") as HTMLElement;
-    expect(within(header).getByRole("heading", { level: 1 }).textContent).not.toBe("WSI Viewer");
-    expect(header.querySelector(".app__subtitle")?.textContent).not.toBe("Phase 3 · Tissue, Patches & AI Analysis");
-    expect(screen.getByTestId("status-bar")).not.toHaveTextContent("No slide selected");
+    expect(within(header).queryByText("Lung slide review")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Chọn một slide");
+  });
+
+  it("StatusBar says when no slide is open, in both languages", () => {
+    const { unmount } = inLang("en", <StatusBar slideName={null} viewerError={null} zoom={null} />);
+    expect(screen.getByTestId("status-bar")).toHaveTextContent("No slide selected");
+    unmount();
+    inLang("vi", <StatusBar slideName={null} viewerError={null} zoom={null} />);
     expect(screen.getByTestId("status-bar")).toHaveTextContent("Chưa chọn slide");
   });
 
@@ -171,7 +180,7 @@ describe("existing chrome: header and status bar", () => {
     window.localStorage.setItem(LANG_STORAGE_KEY, "vi");
     render(
       <I18nProvider>
-        <StatusBar selectedId="slide_a" slides={SLIDES} viewerError={null} zoom={1.5} />
+        <StatusBar slideName="sample.tif" viewerError={null} zoom={1.5} />
       </I18nProvider>,
     );
     const text = screen.getByTestId("status-bar").textContent ?? "";
@@ -182,21 +191,24 @@ describe("existing chrome: header and status bar", () => {
   });
 });
 
-const BROWSER_PROPS = { loading: false, error: null, selectedId: null, onSelect: vi.fn(), onRefresh: vi.fn() };
+const BROWSER_PROPS = { loading: false, error: null, onRefresh: vi.fn() };
 
 function inLang(lang: "en" | "vi", node: React.ReactElement) {
   window.localStorage.setItem(LANG_STORAGE_KEY, lang);
-  return render(<I18nProvider>{node}</I18nProvider>);
+  return render(
+    <I18nProvider>
+      <MemoryRouter>{node}</MemoryRouter>
+    </I18nProvider>,
+  );
 }
 
 describe("existing chrome: slide browser and metadata", () => {
   it("EN slide browser keeps the literal strings", () => {
     const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Slides$/);
-    const refresh = screen.getByRole("button", { name: "Refresh" });
-    expect(refresh).toHaveAttribute("title", "Refresh slide list");
+    expect(screen.getByRole("region", { name: "Slides" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     const empty = screen.getByTestId("slides-empty");
-    expect(empty.textContent).toBe("No slides found. Place .svs files in data/raw/ and restart the backend.");
+    expect(empty.textContent).toBe("No slides yet. Upload one above, or place .svs files in data/raw/ and refresh this list.");
     expect(empty.querySelector("code")?.textContent).toBe("data/raw/");
     unmount();
     inLang("en", <SlideBrowser {...BROWSER_PROPS} loading slides={[]} />);
@@ -205,7 +217,7 @@ describe("existing chrome: slide browser and metadata", () => {
 
   it("slide browser and metadata follow the language", () => {
     const { unmount } = inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={[]} />);
-    expect(screen.getByRole("heading", { level: 2 }).textContent).not.toBe("Slides");
+    expect(screen.queryByRole("region", { name: "Slides" })).toBeNull();
     expect(screen.getByTestId("slides-empty").textContent).not.toContain("No slides found");
     expect(screen.getByTestId("slides-empty").querySelector("code")?.textContent).toBe("data/raw/");
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
@@ -217,10 +229,10 @@ describe("existing chrome: slide browser and metadata", () => {
   it("slide list items format the size in the UI language", () => {
     const slides = [{ slide_id: "s", display_name: "alpha", file_size_bytes: 1536, status: "ready" }] as never;
     const { unmount } = inLang("en", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
-    expect(screen.getByText("1.5 KB · ready")).toBeInTheDocument();
+    expect(screen.getByText("1.5 KB")).toBeInTheDocument();
     unmount();
     inLang("vi", <SlideBrowser {...BROWSER_PROPS} slides={slides} />);
-    expect(screen.getByText("1,5 KB · ready")).toBeInTheDocument();
+    expect(screen.getByText("1,5 KB")).toBeInTheDocument();
   });
 
   it("formatBytes keeps the old EN output, including values that would group", () => {
@@ -275,7 +287,7 @@ describe("existing chrome: slide browser and metadata", () => {
   });
 
   it("the page title is neutral and the static lang stays en", () => {
-    expect(indexHtml).toContain("<title>WSI Viewer — Cancer Subtyping</title>");
+    expect(indexHtml).toContain("<title>Lung slide review</title>");
     expect(indexHtml).not.toMatch(/Phase \d/);
     expect(indexHtml).toContain('<html lang="en">');
   });
@@ -327,7 +339,7 @@ describe("existing chrome: AI Analysis panel", () => {
     installAnalysisBackend();
     const { unmount } = inLang("en", <RealAnalysisPanel slideId="slide_a" />);
     const enPanel = await screen.findByTestId("analysis-prediction");
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^AI Analysis$/);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/^Features and prediction$/);
     expect(screen.getByTestId("analysis-confidence-heading")).toHaveTextContent("Model confidence (not severity) temperature-calibrated");
     expect(within(enPanel).getByText("87.4%")).toBeInTheDocument();
     expect(within(enPanel).getByText("12.6%")).toBeInTheDocument();

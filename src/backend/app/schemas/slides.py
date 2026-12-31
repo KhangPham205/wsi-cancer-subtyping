@@ -11,6 +11,7 @@ matching OpenSlide's ``level_dimensions`` / ``level_downsamples`` ordering.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +39,27 @@ class SlideSummary(BaseModel):
     display_name: str
     file_size_bytes: int
     status: SlideStatus
+    # Phase 20E-01 U5: "development" when the slide file sits under the TCGA cohort tree and its
+    # slide_id is in the development selection manifest. None otherwise (and always None when the
+    # manifest is missing). The API never emits the manifest's GDC ids or file names.
+    cohort_partition: Literal["development"] | None = None
+    # Phase 22: where the slide stands in the analysis. None when it could not be determined.
+    # "ready" means a result exists for the current slide file; the predicted class is deliberately not
+    # listed here, because it would appear without its scope statement.
+    analysis_state: Literal["not_analysed", "running", "ready"] | None = None
+    # Model whose result to open when "ready": the deployed model if it has one, else the newest result.
+    result_model_id: str | None = None
+    # Phase 23: True only for a slide uploaded from the browser.
+    can_delete: bool = False
+
+
+class UploadCheckRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=1000)
+    size_bytes: int
+
+
+class UploadCheckResponse(BaseModel):
+    stored_name: str
 
 
 class SlideMetadata(BaseModel):
@@ -60,6 +82,8 @@ class SlideMetadata(BaseModel):
     vendor: str | None = None
     file_size_bytes: int
     dzi_url: str
+    # Same meaning as SlideSummary.cohort_partition: a result on such a slide is not a test of the model.
+    cohort_partition: Literal["development"] | None = None
 
 
 class ErrorDetail(BaseModel):

@@ -129,6 +129,14 @@ def test_bag_sampling_is_deterministic_and_bounded(synthetic_setup):
     assert full[0][0].shape[0] == bags[0].patch_count  # evaluation never subsamples
 
 
+def test_default_dataset_coords_is_none(synthetic_setup):
+    """Default datasets carry no coords so v1 training never reads a stride (19-08)."""
+    _, ds, split, processed = synthetic_setup
+    bags, _, _ = resolve_bags(processed, ds, split.train[:1], FeatureSelector(encoder_id="test_tiny_cnn"))
+    _, coords, _, _ = FeatureBagDataset(bags)[0]
+    assert coords is None
+
+
 def test_class_weights():
     w = compute_class_weights([0, 0, 0, 1], 3, "inverse_frequency")
     assert w[2] == 0 and w[1] > w[0]

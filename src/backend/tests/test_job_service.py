@@ -78,6 +78,72 @@ def test_shutdown_terminates_and_fails_running_jobs(service):
     assert wait_for(lambda: not pid_alive(pid), timeout=5)
 
 
+def test_cancel_queued_job_never_starts(service):
+    job, _ = service.submit("inference", "s", "c1", {"behavior": "complete"})  # the dispatcher is not running yet
+    assert service.cancel(job.job_id).error_code == "cancelled"
+    service.start()
+    after, _ = service.submit("inference", "s", "c1", {"behavior": "complete"})  # and the same work can be asked again
+    assert after.job_id != job.job_id
+    assert wait_for(lambda: service.get(after.job_id).status == "completed")
+    assert service.get(job.job_id).started_at is None
+
+
+def test_cancel_running_job_stops_the_worker_before_the_next_starts(service):
+    service.start()
+    job, _ = service.submit("inference", "s", "c2", {"behavior": "sleep"})
+    waiting, _ = service.submit("inference", "s", "c3", {"behavior": "complete"})
+    assert wait_for(lambda: service.get(job.job_id).worker_pid)
+    pid = service.get(job.job_id).worker_pid
+    assert service.cancel(job.job_id).status == "failed"
+    assert wait_for(lambda: service.get(waiting.job_id).status == "completed")
+    assert not pid_alive(pid)
+    assert service.get(job.job_id).error_code == "cancelled"  # the reaper does not overwrite it with worker_crashed
+
+
+def test_cancel_kills_a_worker_that_ignores_sigterm(service, monkeypatch):
+    monkeypatch.setattr("app.services.job_service._CANCEL_GRACE_S", 0.3)
+    service.start()
+    job, _ = service.submit("inference", "s", "c4", {"behavior": "stubborn"})
+    assert wait_for(lambda: service.get(job.job_id).stage == "ignoring_sigterm")
+    pid = service.get(job.job_id).worker_pid
+    service.cancel(job.job_id)
+    assert wait_for(lambda: not pid_alive(pid), timeout=5)
+    assert wait_for(lambda: service.active_worker_count == 0)
+
+
+def test_cancel_finished_or_unknown_job_changes_nothing(service):
+    service.start()
+    job, _ = service.submit("inference", "s", "c5", {"behavior": "complete"})
+    assert wait_for(lambda: service.get(job.job_id).status == "completed")
+    done = service.cancel(job.job_id)
+    assert done.status == "completed" and done.error_code is None and done.result == {"fake": True}
+    assert service.cancel("job_" + "0" * 16) is None
+
+
+def test_cancel_between_claim_and_launch(service):
+    """The dispatcher has claimed the job but its process does not exist yet."""
+    job, _ = service.submit("inference", "s", "c6", {"behavior": "sleep"})
+    claimed = service.store.claim_next()
+    service.cancel(job.job_id)
+    service.logs_dir.mkdir(parents=True, exist_ok=True)
+    service._launch(claimed, "gpu")
+    pid = service._procs[job.job_id][0].pid
+    service.start()
+    assert wait_for(lambda: service.active_worker_count == 0, timeout=10)
+    assert not pid_alive(pid)
+
+
+def test_cancel_against_completion_has_one_outcome(service):
+    """Whichever writes first wins, in both orders."""
+    for order, expected in (("complete", "completed"), ("cancel", "failed")):
+        job, _ = service.submit("inference", "s", f"c7-{order}", {})
+        service.store.claim_next()
+        steps = [lambda: service.store.complete(job.job_id, {"x": 1}), lambda: service.cancel(job.job_id)]
+        for step in steps if order == "complete" else steps[::-1]:
+            step()
+        assert service.get(job.job_id).status == expected
+
+
 def test_restart_recovers_interrupted_jobs(tmp_path):
     store = JobStore(tmp_path / "jobs.sqlite3")
     job, _ = store.submit("inference", "s", "k6", {})

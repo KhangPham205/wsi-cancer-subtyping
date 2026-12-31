@@ -114,6 +114,16 @@ class ModelInfo(BaseModel):
     deployed: bool = False
     refit_note: str | None = None  # 07-REVIEW WR-04: the refit limitation sentence of the validated card
     calibration_note: str | None = None  # 07-REVIEW WR-04: calibration.qualification of the validated card
+    # Phase 20D-D4: experimental registration — visible next to the deployed model, never the deployed claim.
+    experimental: bool = False
+    inference_override_note: str | None = None
+    # Phase 20E-01: readable model names, derived from the validated card and the checkpoint contract
+    # (see analysis_service._display_fields). All optional so older backends keep working; a frontend
+    # without them falls back to model_id.
+    display_label: str | None = None
+    variant_id: str | None = None
+    mixer: str | None = None
+    role: Literal["deployed", "baseline", "experimental"] | None = None
 
 
 class JobInfo(BaseModel):
@@ -190,6 +200,12 @@ class FeatureStatusResponse(BaseModel):
     feature_ids: list[str] = Field(default_factory=list)
     encoder_ids: list[str] = Field(default_factory=list)
     caches: list[FeatureCacheInfo] = Field(default_factory=list)
+
+
+class AnalyzeRequest(BaseModel):
+    """One-click analysis; without ``model_id`` the deployed model is used."""
+
+    model_id: str | None = Field(default=None, pattern=MODEL_ID_REGEX)
 
 
 class PredictionRequest(ExtractionOverrides):

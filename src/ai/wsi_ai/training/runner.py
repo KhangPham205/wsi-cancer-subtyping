@@ -159,10 +159,37 @@ def _headline(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {k: m.get(k) for k in ("n_samples", "accuracy", "macro_f1", "macro_auroc")}
 
 
+def architecture_requires_coords(architecture: str, model_config: Mapping[str, Any] | None = None) -> bool:
+    """True iff the model of ``architecture`` needs grid coordinates (19-S1 D3).
+
+    v1 ABMIL and dual-path declare nothing, so their datasets stay coordinate-free and byte-identical. The shared
+    ``context_mil`` base (ADR-74) takes the flag from its mixer (``model_config["mixer"]``, default ``identity``):
+    ``mamba`` needs grid cells, ``identity`` does not. Any other context model declares ``requires_coords`` on its class.
+    """
+    from wsi_ai.models import factory
+    from wsi_ai.models.checkpoint import CONTEXT_MIL_ARCHITECTURE
+
+    if architecture == CONTEXT_MIL_ARCHITECTURE:
+        from wsi_ai.models.mixers import mixer_class
+
+        return bool(mixer_class(str((model_config or {}).get("mixer", "identity"))).requires_coords)
+
+    entry = factory.ARCHITECTURES.get(architecture)
+    if entry is None:
+        return False
+    module_name, _, attribute = entry[0].partition(":")
+    import importlib
+
+    return bool(getattr(getattr(importlib.import_module(module_name), attribute), "requires_coords", False))
+
+
 def _evaluate_bags(ctx: TrainingContext, model, bags: list[BagRecord], device):
     if not bags:
         return None, []
-    metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags), device, ctx.task.class_names)
+    # decided by the model being evaluated, not by the context: evaluate_ids accepts any model (TV3 review, 20A).
+    # v1 ABMIL/dual-path declare nothing -> False, so their datasets stay coordinate-free and byte-identical.
+    with_coords = bool(getattr(model, "requires_coords", False))
+    metrics, preds, _ = evaluate_bags(model, FeatureBagDataset(bags, with_coords=with_coords), device, ctx.task.class_names)
     return metrics, preds
 
 
@@ -301,8 +328,15 @@ def run_training(
     if overrides:
         cfg = dataclasses.replace(cfg, **overrides)
     model_config: dict[str, Any] = {"in_dim": embedding_dim, "num_classes": task.num_classes, **dict(ctx.model_overrides)}
-    train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed)
-    val_ds = FeatureBagDataset(bags["val"])
+    # coords only for a model that declares requires_coords (19-S1 D3); v1 ABMIL/dual-path stay coordinate-free.
+    if ctx.architecture == "context_mil":
+        from wsi_ai.models.context_mil import ContextMILConfig
+
+        model_config = ContextMILConfig.from_dict(model_config).to_dict()  # record defaults (e.g. max_full_bag), 20A
+    with_coords = architecture_requires_coords(ctx.architecture, model_config)
+    train_ds = FeatureBagDataset(bags["train"], training=True, max_instances=cfg.max_instances_train, seed=cfg.seed,
+                                 with_coords=with_coords)
+    val_ds = FeatureBagDataset(bags["val"], with_coords=with_coords)
     log(
         f"Training {ctx.architecture} on {len(train_ds)} slides (val {len(val_ds)}), "
         f"embedding_dim={embedding_dim}, classes={task.class_names}"
@@ -311,6 +345,9 @@ def run_training(
         result = train_mil(model_config, train_ds, val_ds, cfg, task.class_names, log, architecture=ctx.architecture)
     except NonFiniteProbabilitiesError as exc:
         raise TrainingDivergedError("training") from exc
+    if bool(getattr(result.model, "requires_coords", False)) != with_coords:
+        raise ValueError(f"{ctx.architecture}: the training datasets were built with with_coords={with_coords}, "
+                         f"but the trained model declares requires_coords={bool(result.model.requires_coords)}.")
 
     # ---- evaluate each requested set once, after selection ------------------------------
     device = next(result.model.parameters()).device
@@ -349,6 +386,15 @@ def run_training(
             training["refit"] = {
                 **dict(refit_meta), "best_epoch": result.best_epoch, "stopped_early": result.stopped_early,
             }
+    context_flags = {}
+    if ctx.architecture == "context_mil":
+        context_flags = {
+            "requires_coords": result.model.requires_coords,
+            "coord_unit": result.model.coord_unit,
+            "ordering": result.model.ordering,
+            "supports_exact_contribution": result.model.supports_exact_contribution,
+            "permutation_invariant": result.model.permutation_invariant,
+        }
     contract = CheckpointContract(
         model_id=model_id,
         model_version=ctx.model_version,
@@ -364,6 +410,7 @@ def run_training(
         provenance=ctx.provenance,
         encoders=encoders,
         calibration=dict(calibration) if calibration is not None else None,
+        **context_flags,
     )
     errors = contract.validate()
     if errors:

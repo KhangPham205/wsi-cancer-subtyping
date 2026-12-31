@@ -369,8 +369,8 @@ def test_training_cv_requires_split_sha():
 
 
 def test_unknown_format_version_rejected():
-    problems = make_contract(format_version="1.2").validate()
-    assert "Unsupported checkpoint format_version '1.2'." in problems
+    problems = make_contract(format_version="1.3").validate()
+    assert "Unsupported checkpoint format_version '1.3'." in problems
 
 
 def test_v10_validation_does_not_apply_11_rules():

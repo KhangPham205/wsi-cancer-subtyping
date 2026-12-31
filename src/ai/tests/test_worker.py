@@ -424,6 +424,35 @@ def test_worker_refuses_timm_encoder_on_cpu_fallback(synthetic, manifest, slide_
     assert run_job(auto)["cache_hits"] == [True, True]
 
 
+def test_worker_refuses_transformers_encoder_on_cpu_fallback(synthetic, manifest, slide_path, processed_dir, monkeypatch):
+    """20D-D5: a transformers-library encoder (Phikon-v2) on auto without CUDA refuses like timm (R-26 spirit)."""
+    from wsi_ai.runtime.device import DeviceUnavailableError
+
+    tr_id = "syn_enc_b"
+    synthetic.monkeypatch.setitem(
+        ENCODER_SPECS, tr_id, dataclasses.replace(ENCODER_SPECS[tr_id], library="transformers")
+    )
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+
+    auto = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", tr_id], extraction={
+        "batch_size": 8, "num_workers": 0, "device": "auto", "precision": "auto",
+    })
+    with pytest.raises(DeviceUnavailableError, match="set device=cpu explicitly") as excinfo:
+        run_job(auto)
+    assert classify_error(excinfo.value)[0] == "device_unavailable"
+    assert synthetic.loaded == []  # refused before anything is loaded
+
+    # A neither-timm-nor-transformers encoder may still use the documented auto fallback to the CPU.
+    non_tr = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a"], extraction=auto["extraction"])
+    assert run_job(non_tr)["cache_hits"] == [False]
+    synthetic.loaded.clear()
+
+    # An explicit cpu is allowed for the transformers encoder, and a cached transformers encoder is never refused.
+    explicit = synthetic.spec(manifest, slide_path, processed_dir, ["syn_enc_a", tr_id])
+    assert run_job(explicit)["cache_hits"] == [True, False]
+    assert run_job(auto)["cache_hits"] == [True, True]
+
+
 def test_worker_relies_on_gpu_session_headroom(synthetic, manifest, slide_path, processed_dir, monkeypatch):
     import inspect
 
@@ -609,3 +638,30 @@ def test_real_worker_multi_encoder_extraction_end_to_end(gpu_lease_free, cmu1_ma
             f"(job runtime_seconds {rt['runtime_seconds']}, {rt['patches_per_second']} patches/s, "
             f"precision {rt['precision']})"
         )
+
+
+def test_sigterm_runs_cleanup_and_records_nothing(store, monkeypatch):
+    """Cancel and shutdown send SIGTERM: temporary files must go, and the sender (not the worker) records the reason."""
+    import os
+    import signal
+
+    cleaned = []
+
+    def runner(_job, _progress):
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+        finally:
+            cleaned.append(True)
+
+    monkeypatch.setattr(analysis_worker, "_run_with_lease", lambda _s, job, _k, progress, _l: runner(job, progress))
+    monkeypatch.setattr("wsi_ai.runtime.paths.worker_gpu_lock_path", lambda _db: None)
+    before = signal.signal(signal.SIGTERM, analysis_worker._on_sigterm)  # as the process entry point does
+    job, _ = store.submit("inference", "slide_x", "inf_term", {})
+    store.claim_next()
+    try:
+        assert analysis_worker.main(["--db", str(store.db_path), "--job-id", job.job_id]) == 1
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert cleaned == [True]
+    assert store.get(job.job_id).status == "running"

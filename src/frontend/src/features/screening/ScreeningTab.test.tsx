@@ -80,11 +80,11 @@ function follows(earlier: HTMLElement, later: HTMLElement): boolean {
 }
 
 describe("ScreeningTab tracer", () => {
-  it("ScreeningTab composes the D-35 order", async () => {
+  it("composes banner, sections and their contents in order", async () => {
     renderTab(tabProps("ready"));
 
     const root = screen.getByTestId("screening-tab");
-    expect(root).toHaveClass("processing-panel", "screening-panel");
+    expect(root).toHaveClass("screening-panel");
 
     const ordered = [
       screen.getByTestId("screening-banner"),
@@ -233,5 +233,45 @@ describe("ScreeningTab guarantees", () => {
     }
     // The sticky banner stays sticky and grows with its text (no height declared).
     expect(screeningCss).toMatch(/\.screening-banner \{[^}]*position:\s*sticky/);
+  });
+});
+
+describe("results sections", () => {
+  const SECTIONS = ["summary", "heatmap", "assistant", "report", "model"];
+
+  it("shows both banners above whichever section is open", () => {
+    renderTab(tabProps("ready"));
+    for (const id of SECTIONS) {
+      fireEvent.click(screen.getByTestId(`results-tab-${id}`));
+      expect(screen.getByTestId(`results-panel-${id}`)).toBeVisible();
+      for (const other of SECTIONS.filter((s) => s !== id)) {
+        expect(screen.getByTestId(`results-panel-${other}`)).not.toBeVisible();
+      }
+      expect(screen.getByTestId("screening-banner")).toBeVisible();
+      expect(screen.getByTestId("screening-synthetic-banner")).toBeVisible();
+    }
+  });
+
+  it("the summary's buttons open the heatmap, the assistant and the model section and move the focus there", () => {
+    renderTab(tabProps("ready"));
+    for (const [name, id] of [
+      ["See what the model weighted", "heatmap"],
+      ["Ask a question", "assistant"],
+      ["All model details", "model"],
+    ]) {
+      fireEvent.click(screen.getByTestId("results-tab-summary"));
+      fireEvent.click(screen.getByText(name));
+      expect(screen.getByTestId(`results-panel-${id}`)).toBeVisible();
+      expect(screen.getByTestId(`results-tab-${id}`)).toHaveFocus();
+    }
+    expect(screen.getByTestId("modelcard")).toHaveAttribute("open");
+  });
+
+  it("without a result the heatmap section says so and leads back to the summary", () => {
+    renderTab(tabProps("no_inference"));
+    fireEvent.click(screen.getByTestId("results-tab-heatmap"));
+    expect(screen.getByTestId("heatmap-no-result")).toBeVisible();
+    fireEvent.click(screen.getByText("Go to the summary"));
+    expect(screen.getByTestId("screening-state-no_inference")).toBeVisible();
   });
 });

@@ -577,6 +577,54 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
   experiments, vitest, Playwright.
   - *2026-10-28 de-scope: the ruff F/B gate is recorded non-gating in v1 (the lint plans 18-17, 18-18, 18-19 and 18-33 are deferred); the test suites stay gating.*
 
+## v1.1 Requirements (Phases 19–20; post-release research, opened 2026-11-12)
+
+Separate from the v1 list on purpose: `report_sources.parse_requirements` and the v1 report count
+only `## v1 Requirements` (96 IDs). Working plan: `.planning/PHASES-19-20-PLAN.vi.md`.
+
+### Pathology encoder (PFM) — Phase 19
+
+- [ ] **PFM-01** (I,S): A `phikon_v2` encoder spec (224 px, model-card mean/std, 1024-d,
+  `pretraining_domain="pathology"`, `license_id`, pinned revision and sha256, `--accept-license` gate);
+  weights never leave the encoder directory. Added without changing any v1 identity (ADR-72). (19-03)
+- [ ] **PFM-02** (R): Phikon-v2 features for the 120 development slides are extracted on Kaggle into the
+  private dataset `wsi-feat-phikon2-dev`, verified N/N with sha256; no test slide ever reaches Kaggle. (19-04)
+- [ ] **PFM-03** (I): ADR-76 (pathology encoder, licence, Kaggle as external infrastructure, privacy, the
+  TCGA pre-training overlap caveat) and `docs/phase19-report.md`. (19-06)
+
+### Shared context-MIL base (CTX) — Phase 19
+
+- [ ] **CTX-01** (I): The shared `context_mil` contract is signed by both people and merged as ADR-74. (19-S1)
+- [ ] **CTX-02** (I,S): Grid coordinates travel from the feature cache through `FeatureBagDataset`,
+  the trainer, the predictor, batch prediction and the pipeline; V0/V4 outputs are unchanged, with the
+  ADR-72 equivalence evidence on dev slides. (19-S2a)
+- [ ] **CTX-03** (I,S): `context_mil` (shared projection, class-specific gated attention, mixer registry,
+  `identity` mixer, checkpoint 1.2) passes the shared contract suite. (19-S2b)
+- [ ] **CTX-04** (R): Baselines P1 (ABMIL on Phikon-v2) and P1-cls (`context_mil` + `identity`) have full
+  CV 5×3 results and paired comparisons with V4. (19-05)
+- [ ] **PRE-01** (I): The pre-registration (ADR-75 rules: fairness rules, variants, 4 primary comparisons
+  with Holm, selection rule, held-out condition) is committed, signed by both, before any labelled pilot
+  or CV run of P, T or M. (19-S3)
+
+### Context mixers (MIX) — Phase 20
+
+- [ ] **MIX-01** (R): TransMIL mixer (Nyström + PPEG; T1 on the real grid, T1-orig labelled approximate)
+  with full CV 5×3 results. (20A, thành viên 3)
+- [ ] **MIX-02** (R): MambaMIL mixer (Hilbert ordering on grid cells, Bi-Mamba with the `mamba_ssm` CUDA
+  kernel; ablations M1, M1-uni, M1-pe) with full CV 5×3 results. (20B, HungPham-VNU)
+
+### Comparison and delivery (CMP) — Phase 20
+
+- [ ] **CMP-01** (R): One comparison table from the downloaded outputs: corrected CIs, Nadeau–Bengio paired
+  tests, Holm over the 4 primary comparisons, cost and explainability columns. (20C-01)
+- [ ] **CMP-02** (I,S): The selected candidate is refitted, calibrated, registered with a model card
+  (`evaluated` = no). (20C-02)
+- [ ] **CMP-03** (I,S): Per-class heatmap layers and top-k gallery in the UI, EN/VI wording for contributions
+  of context-mixed tokens; screenshots approved by the user (no claimed VI medical review). (20C-03)
+- [ ] **CMP-04** (I): `docs/phase20-report.md`, ADR-77, ADR-78 and the ADR-75 results. (20C-04)
+- [ ] **CMP-05** (L, conditional): Held-out access 2 on thành viên 2's host, only if the plan §8 condition
+  holds. (20C-05)
+
 ## v2 Requirements (deferred; tracked, not in this roadmap)
 
 ### Data management and usability (former Phase 6)
@@ -671,6 +719,8 @@ and decision references (R-xx) point to `.planning/research/SUMMARY.md`.
 | EVR-01, EVR-02, EVR-03, EVR-04, EVR-05, EVR-06 | Phase 17 | Partial (dev) / deferred: the held-out campaigns 17-41..17-48 are deferred (user de-scope 2026-10-28); dev evidence only, no level above IMPLEMENTED (17-04 recorded EVR-01..EVR-04 at I with AI/script dev labels, EVR-05 and EVR-06 at I,S for tooling only; all six stay unchecked) |
 | DOC-01 | Phase 18 | Partial: met at I only (setup scripted; reproduction and profiling deferred by the 2026-10-28 de-scope); R not reached, stays unchecked |
 | DOC-02, DOC-03, DOC-04 | Phase 18 | Complete 2026-11-03 (DOC-02 I; DOC-03 I, U-9 report sign-off passed in 18-UAT; DOC-04 I,S, all gating suites failed 0 in docs/test-counts.json, the ruff gate non-gating) |
+| PFM-01, PFM-02, PFM-03, CTX-01, CTX-02, CTX-03, CTX-04, PRE-01 | Phase 19 (v1.1) | Pending |
+| MIX-01, MIX-02, CMP-01, CMP-02, CMP-03, CMP-04, CMP-05 | Phase 20 (v1.1) | Pending |
 
 **Coverage:**
 - v1 requirements: 96 total

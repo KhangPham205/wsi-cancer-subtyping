@@ -85,11 +85,33 @@ ARCHITECTURE_DESCRIPTION = "resnet50_trunc_imagenet (frozen) → gated ABMIL (25
 IMAGENET_ENCODER_NOTE = "ImageNet-pretrained, not a pathology foundation model"
 #: Required on a 1.1 card whenever an encoder's weights need licence acceptance (the ConvNeXtV2 CC-BY-NC-4.0 weights).
 LICENSE_NOTICE_NC = "Non-commercial use only (ConvNeXtV2 weights CC-BY-NC-4.0)"
+
+
+def _owkin_nc_notice_text() -> str:
+    """The per-encoder Owkin notice, read from the encoder spec so it is never retyped."""
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+
+    return ENCODER_SPECS["phikon_v2"].license
+
+
+#: Required on a 1.1 card whose contract encoders are exactly ``[phikon_v2]`` (Owkin non-commercial licence).
+LICENSE_NOTICE_OWKIN_NC = _owkin_nc_notice_text()
+#: The only recorded inference override an experimental card may carry (D2 option (a)): the Mamba
+#: reference scan for hosts without ``mamba_ssm``. Checkpoint bytes stay unchanged; the override is
+#: applied by the registry at load, never silently.
+EXPERIMENTAL_OVERRIDE_PATH = "mixer_config.scan_backend"
+EXPERIMENTAL_OVERRIDE_VALUE = "reference"
+EXPERIMENTAL_OVERRIDE_MIXER = "mamba"
 #: The only ``deployment.selected_by`` value of a deployed card: the variant comes from the pre-registered protocol.
 DEPLOYED_SELECTED_BY = "eval_protocol.deployed_variant"
+#: ``deployment.selected_by`` of the ABMIL trained once on a fixed train/validation/test split and scored on that split's
+#: test part (``experiments/register_fixed_split.py``). It has no cross-validation refit: ``fixed_split`` replaces it.
+DEPLOYED_SELECTED_BY_FIXED_SPLIT = "fixed_split_comparison"
+FIXED_SPLIT_VARIANT = "P1"
 DEPLOYMENT_DEPLOYED = "deployed"
 DEPLOYMENT_ABLATION_MEMBER = "ablation_member"
-_DEPLOYMENT_STATUSES = (DEPLOYMENT_DEPLOYED, DEPLOYMENT_ABLATION_MEMBER)
+DEPLOYMENT_EXPERIMENTAL = "experimental"
+_DEPLOYMENT_STATUSES = (DEPLOYMENT_DEPLOYED, DEPLOYMENT_ABLATION_MEMBER, DEPLOYMENT_EXPERIMENTAL)
 DUAL_PATH_ARCHITECTURE = "dual_path_abmil"
 #: Starts the limitation sentence that qualifies a final-epoch refit (see ``_limitations`` and ``card_refit_note``).
 REFIT_LIMITATION_PREFIX = "The registered model was refit for a fixed "
@@ -112,6 +134,12 @@ LIMITATIONS = (
     "The model outputs LUAD or LUSC for any slide, including non-lung tissue and other tumour types.",
 )
 _IMAGENET_LIMITATION = "The encoder is ImageNet-pretrained, not a pathology foundation model."
+_LR_REPEAT0_LIMITATION = "The learning rate was chosen on repeat 0 of the cross-validation."
+#: Phase 19/20 context-MIL models share one learning rate bound by the P1-cls repeat-0 pilot (ADR-75).
+_CONTEXT_MIL_LR_LIMITATION = (
+    "The learning rate (1e-4) was bound once by the shared P1-cls repeat-0 pilot (ADR-75) and reused for this model, "
+    "not tuned for it."
+)
 _TEMPERATURE_TRANSFER_LIMITATION = (
     "Transferring the temperature from cross-validation logits to the refit model is an approximation."
 )
@@ -261,6 +289,9 @@ def _limitations(contract: CheckpointContract, encoders: list[dict[str, Any]]) -
     for item in LIMITATIONS:
         if item == _IMAGENET_LIMITATION and not all_imagenet:
             continue
+        if item == _LR_REPEAT0_LIMITATION and contract.architecture == "context_mil":
+            out.append(_CONTEXT_MIL_LR_LIMITATION)
+            continue
         if item == _TEMPERATURE_TRANSFER_LIMITATION and refit_item is not None:
             out.append(refit_item)
         out.append(item)
@@ -305,10 +336,20 @@ def _is_dual_path(contract: CheckpointContract | None) -> bool:
     return contract is not None and contract.architecture == DUAL_PATH_ARCHITECTURE
 
 
-def _license_notice_required(encoders: Any) -> bool:
-    return isinstance(encoders, list) and any(
-        isinstance(entry, dict) and entry.get("license_requires_acceptance") is True for entry in encoders
-    )
+def _required_license_notice(
+    entries: list[Any], derived: list[dict[str, Any]] | None
+) -> str | None:
+    """Which licence notice a 1.1 card must carry, or ``None`` when no encoder requires acceptance.
+
+    The reference list is the contract-derived one when a contract is given (the M1 rule keys on the
+    contract's encoders): exactly ``[phikon_v2]`` needs the Owkin notice, anything else the ConvNeXtV2 one.
+    """
+    reference = derived if derived is not None else [entry for entry in entries if isinstance(entry, dict)]
+    if not any(isinstance(entry, dict) and entry.get("license_requires_acceptance") is True for entry in reference):
+        return None
+    if [entry.get("encoder_id") for entry in reference if isinstance(entry, dict)] == ["phikon_v2"]:
+        return LICENSE_NOTICE_OWKIN_NC
+    return LICENSE_NOTICE_NC
 
 
 def _is_count(value: Any) -> bool:
@@ -534,8 +575,9 @@ def build_model_card(
         },
     }
     if v11:
-        if _license_notice_required(encoders):
-            card["license_notice"] = LICENSE_NOTICE_NC
+        required = _required_license_notice(encoders, None)
+        if required is not None:
+            card["license_notice"] = required
         card["ablation"] = copy.deepcopy(dict(ablation)) if ablation is not None else None
         card["deployment"] = copy.deepcopy(dict(deployment)) if deployment is not None else None
     errors = validate_model_card(card, contract=contract)
@@ -570,8 +612,10 @@ def build_synthetic_card(contract: CheckpointContract, *, contract_sha256: str) 
         "honesty_note": SYNTHETIC_HONESTY_NOTE,
         "limitations": list(SYNTHETIC_LIMITATIONS),
     }
-    if v11 and _license_notice_required(encoders):
-        card["license_notice"] = LICENSE_NOTICE_NC
+    if v11:
+        required = _required_license_notice(encoders, None)
+        if required is not None:
+            card["license_notice"] = required
     errors = validate_model_card(card, contract=contract)
     if errors:
         raise ValueError("Invalid model card: " + "; ".join(errors))
@@ -684,9 +728,11 @@ def _carries_v11_rules(card: Mapping[str, Any], contract: CheckpointContract | N
 def _v12_plain_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
     """The rules of a 1.2 card that keeps its 1.0 shape: the licence notice (from the contract) and the fusion name."""
     errors: list[str] = []
-    notice_needed = contract is not None and _license_notice_required(_encoders_block(contract, v11=True))
-    if notice_needed and card.get("license_notice") != LICENSE_NOTICE_NC:
-        errors.append(f"license_notice must be {LICENSE_NOTICE_NC!r} while an encoder requires licence acceptance.")
+    required = (
+        _required_license_notice([], _encoders_block(contract, v11=True)) if contract is not None else None
+    )
+    if required is not None and card.get("license_notice") != required:
+        errors.append(f"license_notice must be {required!r} while an encoder requires licence acceptance.")
     if contract is not None and _mapping(card.get("model")).get("fusion") != _contract_fusion(contract):
         errors.append("model.fusion does not equal the checkpoint's fusion.")
     return errors
@@ -720,9 +766,9 @@ def _v11_encoder_errors(card: Mapping[str, Any], contract: CheckpointContract | 
         if not _non_empty_str(entry.get("license")):
             errors.append(f"encoders[{i}].license must be a non-empty string.")
     derived = _encoders_block(contract, v11=True) if contract is not None else None
-    notice_needed = _license_notice_required(entries) or _license_notice_required(derived)
-    if notice_needed and card.get("license_notice") != LICENSE_NOTICE_NC:
-        errors.append(f"license_notice must be {LICENSE_NOTICE_NC!r} while an encoder requires licence acceptance.")
+    required = _required_license_notice(entries, derived)
+    if required is not None and card.get("license_notice") != required:
+        errors.append(f"license_notice must be {required!r} while an encoder requires licence acceptance.")
     if derived is not None and entries != derived:
         errors.append("encoders do not match the encoders derived from the checkpoint contract.")
     if _mapping(card.get("model")).get("architecture") == DUAL_PATH_ARCHITECTURE or _is_dual_path(contract):
@@ -758,8 +804,39 @@ def _ablation_errors(ablation: Any) -> list[str]:
     return errors
 
 
+def _experimental_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    """The D2-option-(a) rules of an experimental card: the single allow-listed override, no held-out block."""
+    errors: list[str] = []
+    overrides = card.get("inference_overrides")
+    if not isinstance(overrides, dict):
+        errors.append("an experimental card requires an inference_overrides mapping.")
+    elif (
+        set(overrides) != {EXPERIMENTAL_OVERRIDE_PATH}
+        or overrides.get(EXPERIMENTAL_OVERRIDE_PATH) != EXPERIMENTAL_OVERRIDE_VALUE
+    ):
+        errors.append(
+            "an experimental card allows only the single inference override "
+            f"{EXPERIMENTAL_OVERRIDE_PATH}: {EXPERIMENTAL_OVERRIDE_VALUE}."
+        )
+    mixer = contract.model_config.get("mixer") if contract is not None and isinstance(
+        contract.model_config, dict
+    ) else None
+    if contract is not None and mixer != EXPERIMENTAL_OVERRIDE_MIXER:
+        errors.append(
+            f"an experimental card's inference override is only for a {EXPERIMENTAL_OVERRIDE_MIXER} mixer."
+        )
+    held = _mapping(card.get("held_out_test"))
+    count = held.get("test_access_count")
+    if not (held.get("status") == HELD_OUT_NOT_EVALUATED_STATUS and _is_count(count) and count == 0):
+        errors.append("an experimental card requires held_out_test.status 'not_yet_evaluated' with test_access_count 0.")
+    return errors
+
+
 def _deployment_errors(
-    card: Mapping[str, Any], deployment: Any, deployed_variant: str | None
+    card: Mapping[str, Any],
+    deployment: Any,
+    deployed_variant: str | None,
+    contract: CheckpointContract | None = None,
 ) -> list[str]:
     if deployment is None:
         return []
@@ -769,16 +846,35 @@ def _deployment_errors(
     status, variant_id = deployment.get("status"), deployment.get("variant_id")
     if status not in _DEPLOYMENT_STATUSES:
         errors.append(f"deployment.status must be one of {list(_DEPLOYMENT_STATUSES)}.")
-    if not _is_variant(variant_id):
-        errors.append("deployment.variant_id must match ^V[0-9]+$.")
+    if status == DEPLOYMENT_EXPERIMENTAL:
+        # M1 has no V-variant: variant_id is optional (but still validated when present) and
+        # selected_by never applies; the override and held-out rules carry the registration.
+        if variant_id is not None:
+            if not _is_variant(variant_id):
+                errors.append("deployment.variant_id must match ^V[0-9]+$.")
+            elif _mapping(card.get("model")).get("variant") is not None and _mapping(card.get("model")).get(
+                "variant"
+            ) != variant_id:
+                errors.append("deployment.variant_id does not equal model.variant.")
+        if "selected_by" in deployment:
+            errors.append("deployment.selected_by is only for a deployed model.")
+        errors.extend(_experimental_errors(card, contract))
+    elif status == DEPLOYMENT_DEPLOYED and _is_fixed_split(card):
+        if variant_id != FIXED_SPLIT_VARIANT:
+            errors.append(f"deployment.variant_id must be {FIXED_SPLIT_VARIANT!r} for a fixed-split model.")
+        if deployed_variant is not None:
+            errors.append("a fixed-split model is not the protocol's deployed_variant.")
     else:
-        card_variant = _mapping(card.get("model")).get("variant")
-        if card_variant is not None and card_variant != variant_id:
-            errors.append("deployment.variant_id does not equal model.variant.")
+        if not _is_variant(variant_id):
+            errors.append("deployment.variant_id must match ^V[0-9]+$.")
+        else:
+            card_variant = _mapping(card.get("model")).get("variant")
+            if card_variant is not None and card_variant != variant_id:
+                errors.append("deployment.variant_id does not equal model.variant.")
     sha = deployment.get("eval_protocol_sha256")
     if not (isinstance(sha, str) and _SHA256_HEX.fullmatch(sha)):
         errors.append("deployment.eval_protocol_sha256 must be a 64-character lower-case hex digest.")
-    if status == DEPLOYMENT_DEPLOYED:
+    if status == DEPLOYMENT_DEPLOYED and not _is_fixed_split(card):
         if deployment.get("selected_by") != DEPLOYED_SELECTED_BY:
             errors.append(f"deployment.selected_by must be {DEPLOYED_SELECTED_BY!r} for a deployed model.")
         if deployed_variant is not None and variant_id != deployed_variant:
@@ -797,7 +893,7 @@ def _v11_errors(
     """The ``model-card/1.1`` rules of D-37: licences, encoder count, ablation, deployment and fusion."""
     errors = _v11_encoder_errors(card, contract)
     errors.extend(_ablation_errors(card.get("ablation")))
-    errors.extend(_deployment_errors(card, card.get("deployment"), deployed_variant))
+    errors.extend(_deployment_errors(card, card.get("deployment"), deployed_variant, contract))
     if contract is not None and _mapping(card.get("model")).get("fusion") != _contract_fusion(contract):
         errors.append("model.fusion does not equal the checkpoint's fusion.")
     return errors
@@ -815,6 +911,24 @@ def _recorded_run_levels(card: Mapping[str, Any]) -> tuple[dict[str, Any] | None
     return raw, []
 
 
+def _is_fixed_split(card: Mapping[str, Any]) -> bool:
+    return _mapping(card.get("deployment")).get("selected_by") == DEPLOYED_SELECTED_BY_FIXED_SPLIT
+
+
+def _fixed_split_errors(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
+    """What replaces the refit rules for a fixed-split model: the recorded split training and its evaluated test part."""
+    errors: list[str] = []
+    split = _mapping(_mapping(card.get("protocol")).get("fixed_split"))
+    if not split:
+        errors.append("protocol.fixed_split is required for a fixed-split card.")
+    if contract is not None and _mapping(_mapping(contract.training).get("fixed_split")) != split:
+        errors.append("protocol.fixed_split does not equal the checkpoint's training.fixed_split.")
+    held = _mapping(card.get("held_out_test"))
+    if card.get("schema") != MODEL_CARD_SCHEMA_1_2 or held.get("status") != HELD_OUT_EVALUATED_STATUS:
+        errors.append(f"a fixed-split card must be a {MODEL_CARD_SCHEMA_1_2} card with an evaluated held_out_test block.")
+    return errors
+
+
 def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract | None) -> list[str]:
     errors: list[str] = []
     if not _mapping(card.get("cv_estimate")):
@@ -824,13 +938,18 @@ def _trained_requirements(card: Mapping[str, Any], contract: CheckpointContract 
         errors.append("calibration is required for a trained card.")
     elif calibration.get("at_bound") is not False:
         errors.append("calibration.at_bound must be false: a temperature at its fitting bound is never shipped.")
-    if not _mapping(_mapping(card.get("protocol")).get("refit")):
+    fixed_split = _is_fixed_split(card)
+    if fixed_split:
+        errors.extend(_fixed_split_errors(card, contract))
+    elif not _mapping(_mapping(card.get("protocol")).get("refit")):
         errors.append("protocol.refit is required for a trained card (a fold checkpoint has no refit).")
     scope = _mapping(_mapping(card.get("task")).get("scope_statement"))
     if scope.get("en") != SCOPE_STATEMENT_EN:
         errors.append("task.scope_statement.en must be the fixed scope statement.")
     if contract is not None:
-        if not isinstance(contract.training, dict) or not _mapping(contract.training.get("refit")):
+        if not fixed_split and (
+            not isinstance(contract.training, dict) or not _mapping(contract.training.get("refit"))
+        ):
             errors.append("the checkpoint contract has no training.refit block (fold checkpoint).")
         if not isinstance(contract.calibration, dict):
             errors.append("the checkpoint contract has no calibration block.")

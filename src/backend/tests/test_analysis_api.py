@@ -318,6 +318,140 @@ def test_models_without_card_have_null_card_fields(client, settings):
     assert entry["status"] == "available" and all(entry[name] is None for name in CARD_FIELDS)
 
 
+# --------------------------------------------------------------------------- Phase 20E-01: readable model names
+M1_TEST_MODEL_ID = "refit_m1_test"
+
+
+def write_mamba_model_dir(models_dir: Path) -> Path:
+    """An M1-shaped registry entry: context_mil/mamba on phikon_v2 with an experimental card.
+
+    Synthetic summaries only; nothing here is a result of any model. The checkpoint carries the
+    refit ``epochs_source`` variant ``M1`` (as the real M1 card does) and the card an experimental
+    deployment block with the single allow-listed inference override.
+    """
+    import json
+
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+    from wsi_ai.models import model_card as model_card_module
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.model_card import (
+        DEPLOYMENT_EXPERIMENTAL,
+        HELD_OUT_NOT_EVALUATED,
+        HELD_OUT_NOT_EVALUATED_STATUS,
+        SCOPE_STATEMENT_EN,
+    )
+
+    spec = ENCODER_SPECS["phikon_v2"]
+    fingerprint = spec.preprocessing.fingerprint()
+    task = {"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+            "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"}
+    contract = CheckpointContract(
+        model_id=M1_TEST_MODEL_ID, model_version="1.0.0", architecture="context_mil",
+        model_config={"in_dim": 1024, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8, "dropout": 0.0,
+                      "mixer": "mamba",
+                      "mixer_config": {"direction": "bi", "positional_encoding": False, "scan_backend": "kernel"},
+                      "max_full_bag": 4096},
+        task=task, embedding_dim=1024,
+        encoder={"encoder_id": "phikon_v2", "encoder_version": "1.0.0", "encoder_weights_sha256": "0" * 64,
+                 "preprocessing_fingerprint": fingerprint},
+        encoders=[{"role": "primary", "encoder_id": "phikon_v2", "encoder_version": "1.0.0",
+                   "encoder_weights_sha256": "0" * 64, "preprocessing_fingerprint": fingerprint,
+                   "embedding_dim": 1024, "license": spec.license}],
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"refit": {"rule": "fixed_epochs", "weights": "final", "epochs": 2,
+                            "epochs_source": {"schema": "phase19-refit-source/1", "variant": "M1"}}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED,
+        format_version="1.2", requires_coords=True, coord_unit="grid", ordering="hilbert",
+        supports_exact_contribution=True, permutation_invariant=True,
+        calibration={"method": "temperature", "temperature": 1.3, "fitted_on": "pooled_oof_logits"},
+        weights_sha256="a" * 64,
+    )
+    assert contract.validate() == []
+    directory = models_dir / M1_TEST_MODEL_ID
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    encoders = model_card_module._encoders_block(contract, v11=True)
+    card: dict = {
+        "schema": "model-card/1.1",
+        "model": {
+            "model_id": contract.model_id, "model_version": contract.model_version,
+            "created_at": "2026-12-13T00:00:00Z", "weights_sha256": contract.weights_sha256,
+            "weights_sha256_prefix": contract.weights_sha256[:12], "contract_sha256": "b" * 64,
+            "variant": None, "architecture": contract.architecture,
+            "architecture_description": model_card_module.describe_architecture(contract), "fusion": None,
+        },
+        "encoders": encoders,
+        "task": {
+            "task_id": task["task_id"], "task_name": task["task_name"], "class_names": contract.class_names,
+            "class_display_names": None, "vi_status": "UNVERIFIED",
+            "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None},
+        },
+        "training_data": {"dataset": "synthetic"},
+        "protocol": {
+            "cv": {"note": "synthetic"},
+            "refit": {"rule": "fixed_epochs", "weights": "final", "epochs": 2,
+                      "epochs_source": {"schema": "phase19-refit-source/1", "variant": "M1"}},
+        },
+        "cv_estimate": {"metric": "roc_auc", "mean": 0.84, "ci95": [0.76, 0.91],
+                        "label": "model-selection estimate"},
+        "metrics": {},
+        "held_out_test": {"status": HELD_OUT_NOT_EVALUATED_STATUS, "text": HELD_OUT_NOT_EVALUATED,
+                           "test_access_count": 0},
+        "calibration": {"method": "temperature", "temperature": 1.3, "at_bound": False},
+        "confidence_bands": None,
+        "bias_checks": {},
+        "shortcut_review": None,
+        "honesty_level": "TRAINED-ON-REAL",
+        "honesty_note": "synthetic test assembly",
+        "limitations": ["Synthetic test assembly; carries no diagnostic meaning."],
+        "provenance": {"run_honesty_levels": {"cv": "TRAINED-ON-REAL", "refit": "TRAINED-ON-REAL"}},
+        "ablation": None,
+        "deployment": {"status": DEPLOYMENT_EXPERIMENTAL, "eval_protocol_sha256": "f" * 64},
+        "inference_overrides": {"mixer_config.scan_backend": "reference"},
+    }
+    notice = model_card_module._required_license_notice(encoders, None)
+    if notice is not None:
+        card["license_notice"] = notice
+    assert model_card_module.validate_model_card(card, contract=contract) == []
+    (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+def test_models_list_exposes_display_labels(client, settings):
+    write_trained_model_dir(settings.models_dir)
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_dual_test",
+                                 created_at="2026-10-01T00:00:00Z")
+    write_mamba_model_dir(settings.models_dir)
+    entries = {entry["model_id"]: entry for entry in client.get("/api/models").json()}
+
+    v0 = entries[TRAINED_MODEL_ID]
+    assert v0["variant_id"] == "V0" and v0["mixer"] is None and v0["role"] == "baseline"
+    assert v0["display_label"] == "V0 · ResNet-50 (baseline)"
+
+    v4 = entries["tcga_v4_dual_test"]
+    assert v4["variant_id"] == "V4" and v4["mixer"] is None and v4["role"] == "deployed"
+    assert v4["display_label"] == "V4 · ConvNeXt V2-Tiny + Swin-T (deployed)"
+
+    m1 = entries[M1_TEST_MODEL_ID]
+    assert m1["variant_id"] == "M1" and m1["mixer"] == "mamba" and m1["role"] == "experimental"
+    assert m1["display_label"] == "M1 · Phikon-v2 + Mamba (experimental)"
+
+    write_trained_model_dir(settings.models_dir, model_id="tcga_plain_abmil", with_card=False)
+    plain = {entry["model_id"]: entry for entry in client.get("/api/models").json()}["tcga_plain_abmil"]
+    assert plain["display_label"] == "tcga_plain_abmil · ResNet-50"
+    assert plain["variant_id"] is None and plain["mixer"] is None and plain["role"] is None
+
+    bad = settings.models_dir / "tcga_broken"
+    bad.mkdir(parents=True)
+    (bad / "checkpoint.json").write_text("{}")
+    broken = {entry["model_id"]: entry for entry in client.get("/api/models").json()}["tcga_broken"]
+    assert broken["status"] == "invalid"
+    assert broken["display_label"] is None and broken["variant_id"] is None
+    assert broken["mixer"] is None and broken["role"] is None
+
+
 # --------------------------------------------------------------------------- Phase 16: evaluated held-out block (D-35)
 def _held_out_entry(value, lo, hi, method="stratified bootstrap", reason=None) -> dict:
     return {"value": value, "ci95": [lo, hi], "ci_method": method, "reason": reason}
@@ -1069,3 +1203,189 @@ def test_job_info_priority_and_lane_fields(tmp_path, data_dir):
     assert settings.gpu_lease_wait_s == 1800.0
     assert settings.ai_max_concurrent_cpu_jobs == 1
     assert settings.gpu_lock_path is None
+
+
+# ------------------------------------------------------- 20D-D4 Task 3: experimental M1 next to deployed V4
+def write_experimental_m1_model_dir(models_dir: Path, *, model_id: str, created_at: str) -> Path:
+    """A trained-provenance context_mil/mamba/phikon registry entry with an experimental card (JSON only).
+
+    Synthetic summaries only; the registry and the card reader parse JSON, so no PyTorch is needed.
+    """
+    import json
+
+    from wsi_ai.features.encoder_specs import ENCODER_SPECS
+    from wsi_ai.models import model_card as model_card_module
+    from wsi_ai.models.checkpoint import PROVENANCE_TRAINED, CheckpointContract
+    from wsi_ai.models.model_card import (
+        DEPLOYMENT_EXPERIMENTAL,
+        HELD_OUT_NOT_EVALUATED,
+        HELD_OUT_NOT_EVALUATED_STATUS,
+        LICENSE_NOTICE_OWKIN_NC,
+        SCOPE_STATEMENT_EN,
+    )
+
+    spec = ENCODER_SPECS["phikon_v2"]
+    encoder = {"role": "primary", "encoder_id": "phikon_v2", "encoder_version": spec.encoder_version,
+               "encoder_weights_sha256": "c" * 64, "preprocessing_fingerprint": "9762f2843cec828d",
+               "embedding_dim": spec.embedding_dim, "license": spec.license}
+    contract = CheckpointContract(
+        model_id=model_id, model_version="0.0.1", architecture="context_mil",
+        model_config={"in_dim": 1024, "num_classes": 2, "hidden_dim": 16, "attention_dim": 8,
+                      "dropout": 0.0, "mixer": "mamba",
+                      "mixer_config": {"direction": "bi", "positional_encoding": False,
+                                       "scan_backend": "kernel"},
+                      "max_full_bag": 4096},
+        task={"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+              "label_mapping": {"LUAD": 0, "LUSC": 1}, "num_classes": 2, "prediction_unit": "slide"},
+        embedding_dim=1024, format_version="1.2",
+        encoder={k: encoder[k] for k in ("encoder_id", "encoder_version", "encoder_weights_sha256",
+                                        "preprocessing_fingerprint")},
+        encoders=[encoder],
+        patch_extraction={"resolution_mode": "native_level", "output_width": 256, "output_height": 256,
+                          "target_mpp_x": None, "target_mpp_y": None, "native_level": 0},
+        feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+        training={"cv": {"n_units": 15, "cv_split_sha256": "d" * 64},
+                  "refit": {"train_n": 800, "inner_val_n": 100, "seed": 7, "rule": "fixed_epochs",
+                            "weights": "final_epoch", "epochs": 2}},
+        software={"python": "3.12.0"}, provenance=PROVENANCE_TRAINED, weights_sha256=CARD_WEIGHTS_SHA,
+        calibration=dict(_CARD_CALIBRATION), created_at=created_at,
+        requires_coords=True, coord_unit="grid", ordering="hilbert",
+        supports_exact_contribution=True, permutation_invariant=True,
+    )
+    assert contract.validate() == []
+    encoders = model_card_module._encoders_block(contract, v11=True)
+    card = {
+        "schema": "model-card/1.1",
+        "model": {"model_id": model_id, "model_version": "0.0.1", "created_at": created_at,
+                  "weights_sha256": CARD_WEIGHTS_SHA, "weights_sha256_prefix": CARD_WEIGHTS_SHA[:12],
+                  "contract_sha256": "b" * 64, "variant": None, "architecture": "context_mil",
+                  "architecture_description": model_card_module.describe_architecture(contract),
+                  "fusion": None},
+        "encoders": encoders,
+        "task": {"task_id": "tcga_nsclc_luad_lusc", "task_name": "NSCLC histological subtype: LUAD vs LUSC",
+                 "class_names": ["LUAD", "LUSC"], "class_display_names": None, "vi_status": "UNVERIFIED",
+                 "scope_statement": {"en": SCOPE_STATEMENT_EN, "vi": None}},
+        "protocol": {"cv": dict(contract.training["cv"]), "refit": dict(contract.training["refit"]),
+                     "eval_protocol_sha256": "f" * 64, "lr": {"value": 1e-4}},
+        "cv_estimate": {"metric": "roc_auc", "mean": 0.84, "sd": 0.06, "ci95": [0.76, 0.91],
+                        "ci_method": "corrected_repeated_cv_t", "J": 15,
+                        "label": "model-selection estimate (CV, 15 units); not selected under ADR-75"},
+        "metrics": {"cv": {"roc_auc": {"mean": 0.84}}, "pooled_oof": {"roc_auc": 0.83}},
+        "held_out_test": {"status": HELD_OUT_NOT_EVALUATED_STATUS, "text": HELD_OUT_NOT_EVALUATED,
+                          "test_access_count": 0},
+        "calibration": {**dict(_CARD_CALIBRATION), "at_bound": False},
+        "confidence_bands": None,
+        "honesty_level": "TRAINED-ON-REAL",
+        "honesty_note": "CV model-selection estimate; held-out test not yet evaluated",
+        "limitations": ["Synthetic test assembly; carries no diagnostic meaning."],
+        "provenance": {"run_honesty_levels": {"cv": "TRAINED-ON-REAL", "refit": "TRAINED-ON-REAL"}},
+        "deployment": {"status": DEPLOYMENT_EXPERIMENTAL, "eval_protocol_sha256": "f" * 64},
+        "inference_overrides": {"mixer_config.scan_backend": "reference"},
+        "parity_note": "Reference scan matches the kernel within atol 2e-3 (K-03a).",
+        "license_notice": LICENSE_NOTICE_OWKIN_NC,
+    }
+    assert model_card_module.validate_model_card(card, contract=contract) == []
+    directory = models_dir / model_id
+    directory.mkdir(parents=True)
+    (directory / "checkpoint.json").write_text(json.dumps(contract.to_dict()))
+    (directory / "model_card.json").write_text(json.dumps(card))
+    return directory
+
+
+def test_models_expose_experimental_m1_beside_deployed_v4(client, settings):
+    write_dual_trained_model_dir(settings.models_dir, model_id="tcga_v4_new", created_at="2026-10-01T00:00:00Z")
+    # The M1 card is newer than the V4 claim: an experimental card must still never become the deployed claim.
+    write_experimental_m1_model_dir(settings.models_dir, model_id="tcga_nsclc_m1_context_mil_mamba_phikonv2_v1",
+                                    created_at="2026-12-01T00:00:00Z")
+    by_id = {m["model_id"]: m for m in client.get("/api/models").json()}
+    m1 = by_id["tcga_nsclc_m1_context_mil_mamba_phikonv2_v1"]
+    assert m1["status"] == "available" and m1["experimental"] is True and m1["deployed"] is False
+    assert m1["variant"] is None and m1["encoder_ids"] == ["phikon_v2"]
+    assert m1["inference_override_note"] == (
+        "Recorded inference override: mixer_config.scan_backend -> reference. "
+        "Reference scan matches the kernel within atol 2e-3 (K-03a)."
+    )
+    v4 = by_id["tcga_v4_new"]
+    assert v4["deployed"] is True and v4["experimental"] is False and v4["inference_override_note"] is None
+    assert [m for m in by_id.values() if m["deployed"]] == [v4]
+
+
+# --------------------------------------------------------------------------- Phase 22: one-click analysis and cancel
+FAKE_WORKER = [sys.executable, str(Path(__file__).with_name("fake_worker.py"))]
+
+
+def _allow_any_patches_and_encoder(monkeypatch):
+    """The fixture model needs real encoder weights; these tests are about orchestration, not about the encoder."""
+    spec = get_encoder_spec(DEFAULT_ENCODER_ID)
+    monkeypatch.setattr("app.services.analysis_service.AnalysisService._encoder", lambda _self, _id: (spec, "x"))
+
+
+@pytest.fixture
+def analyze_client(tmp_path, data_dir, wsi_path, monkeypatch):
+    settings = ai_settings(tmp_path, data_dir, allow_synthetic_models=True, encoder_weights_dir=tmp_path / "none")
+    _allow_any_patches_and_encoder(monkeypatch)
+    monkeypatch.setattr("app.services.analysis_service.check_patch_compatibility", lambda *_: [])
+    monkeypatch.setattr("app.services.job_service.DEFAULT_WORKER_COMMAND", FAKE_WORKER)
+    monkeypatch.setitem(globals(), "REAL_WEIGHTS", tmp_path / "none")
+    with make_client(settings) as c:
+        c.app.state.analysis_service.jobs._lane_limits["gpu"] = 0  # jobs stay queued: no worker is needed here
+        write_synthetic_checkpoint(settings.models_dir, c, None, None)
+        yield c
+
+
+def test_analyze_goes_from_a_slide_to_one_prediction_job(analyze_client):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    assert c.get(f"/api/slides/{sid}/patch-extractions").json() == []
+    first = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert first.status_code == 202, first.text
+    again = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert again.json()["job"]["job_id"] == first.json()["job"]["job_id"]  # pressing twice is one job
+    status = c.get(f"/api/slides/{sid}/analysis-status").json()
+    assert [j["job_type"] for j in status["active_jobs"]] == ["inference"]
+    assert len(status["patch_extractions"]) == 1 and status["patch_extractions"][0]["tissue_mask_id"]
+    assert "/" not in str(first.json()["job"])  # no paths
+
+    cancelled = c.post(f"/api/jobs/{first.json()['job']['job_id']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["error_code"] == "cancelled"
+    retry = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert retry.status_code == 202 and retry.json()["job"]["job_id"] != first.json()["job"]["job_id"]
+    assert len(c.get(f"/api/slides/{sid}/patch-extractions").json()) == 1  # the saved patches are used again
+
+
+def test_analyze_ignores_patches_of_a_region_or_without_a_tissue_mask(analyze_client):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    region = save_extraction(c, sid)
+    r = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert r.status_code == 202
+    ids = [e["extraction_id"] for e in c.get(f"/api/slides/{sid}/patch-extractions").json()]
+    assert region in ids and len(ids) == 2
+
+
+def test_analyze_refuses_before_any_slide_work(analyze_client, monkeypatch):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    monkeypatch.setattr(c.app.state.tissue_service, "generate_mask", lambda *_: pytest.fail("slide work started"))
+    for body in ({"model_id": "nope"}, None):  # unknown, and no deployed model to fall back to
+        r = c.post(f"/api/slides/{sid}/analyze", json=body)
+        assert r.status_code == 404 and r.json()["error"]["code"] == "model_unavailable"
+    assert c.post(f"/api/slides/{sid}/analyze", json={"model_id": "../x"}).status_code == 422
+    assert c.post("/api/slides/slide_0000000000000000/analyze").status_code == 404
+
+
+def test_cancel_route_refuses_unknown_and_assistant_jobs(client, slide_id):
+    assert client.post("/api/jobs/not-a-job/cancel").status_code == 404
+    job, _ = client.app.state.analysis_service.jobs.store.submit("report_pdf", slide_id, "r", {})
+    r = client.post(f"/api/jobs/{job.job_id}/cancel")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "job_not_cancellable"
+
+
+def test_fixed_split_model_is_named_by_its_deployment_block():
+    """P1 has no V-variant in ``model``: the public ``variant`` (and so the label) comes from ``deployment``."""
+    from app.services.analysis_service import _card_public_fields
+
+    deployment = {"status": "deployed", "variant_id": "P1"}
+    fields = _card_public_fields({"model": {"variant": None}, "deployment": deployment})
+    assert fields["variant"] == "P1" and fields["deployed"] is True
+    assert _card_public_fields({"model": {"variant": "V4"}, "deployment": deployment})["variant"] == "V4"

@@ -1,0 +1,24 @@
+flowchart TB
+  subgraph V["① Nhánh thị giác"]
+    direction LR
+    a["Ảnh WSI<br/>(.svs)"] --> b["Phát hiện mô<br/>chọn ROI"] --> c["Lưới patch<br/>theo MPP"] --> d["Encoder đóng băng<br/>ConvNeXtV2-T + Swin-T"] --> e[("Cache<br/>đặc trưng")] --> f["MIL<br/>dual_path_abmil V4"]
+  end
+  f --> g["Dự đoán LUAD / LUSC<br/>xác suất hiệu chỉnh · attention"]
+  g --> m["Heatmap + top-k patch<br/>(tab Screening)"]
+  g --> h
+  subgraph K["② Nhánh tri thức và LLM"]
+    direction LR
+    h["Truy vấn xác định<br/>lớp × ý định × câu hỏi"] --> i["GraphRAG<br/>vector + KG"] --> j["EvidencePack<br/>đã kiểm nguồn gốc"] --> k["LLM cục bộ<br/>Qwen2.5-7B"] --> l["Router +<br/>luật an toàn EN/VI"]
+  end
+  l --> n["AI Insight<br/>có trích dẫn"]
+  l --> o["Hỏi đáp<br/>tiếp theo"]
+  subgraph OUT["③ Đầu ra cho người dùng"]
+    direction LR
+    m
+    n
+    o
+    p["Báo cáo PDF<br/>AI Screening Support Report"]
+  end
+  m --> p
+  n --> p
+  o --> p

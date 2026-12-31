@@ -5,6 +5,11 @@ a network. :func:`write_synthetic_inference` writes one from a slide file alone:
 directory (``checkpoint.json`` format 1.1 with a dummy weights file, optionally a model card), a completed
 ``result.json`` carrying every ``InferenceResult`` field and an ``attention.h5`` with a Gaussian peak.
 
+``architecture="context_mil"`` (Phase 20D-D5) writes the M1-shaped variant instead: a format 1.2 contract that
+``requires_coords`` with a single ``phikon_v2`` encoder entry, contributions written and schema 1.1 stamped —
+mirroring what the real M1 writer produces (never the 1.2 ``class_attention`` writer). The Phikon-v2 entry is
+shape only; no weights are ever loaded here.
+
 Everything written is labelled synthetic: the checkpoint provenance is ``synthetic_test_fixture`` and the card
 (when present) is ``SYNTHETIC-TESTED``. The numbers carry no diagnostic meaning and must never be reported as
 performance (AGENTS.md). Import rule: stdlib, numpy, h5py and openslide (slide dimensions only) plus torch-free
@@ -52,7 +57,6 @@ from wsi_ai.inference.results import (
     inference_dir,
 )
 from wsi_ai.models.checkpoint import (
-    CHECKPOINT_FORMAT_VERSION,
     CHECKPOINT_JSON,
     PROVENANCE_SYNTHETIC,
     WEIGHTS_FILE,
@@ -202,8 +206,11 @@ def _build_contract(
     task_id: str,
     calibrated: bool,
     weights_sha256: str,
+    architecture: Literal["abmil", "context_mil"] = "abmil",
 ) -> CheckpointContract:
-    spec = get_encoder_spec(DEFAULT_ENCODER_ID)
+    if architecture not in ("abmil", "context_mil"):
+        raise ValueError(f"architecture must be 'abmil' or 'context_mil', got {architecture!r}.")
+    spec = get_encoder_spec("phikon_v2" if architecture == "context_mil" else DEFAULT_ENCODER_ID)
     encoder = {
         "encoder_id": spec.encoder_id,
         "encoder_version": spec.encoder_version,
@@ -211,6 +218,73 @@ def _build_contract(
         "preprocessing_fingerprint": spec.preprocessing.fingerprint(),
     }
     num_classes = len(class_names)
+    if architecture == "context_mil":
+        # The M1 shape (20D-D5): format 1.2, coords required, one phikon_v2 part, mamba mixer
+        # pinned to the kernel scan (the recorded reference override is applied at load, never here).
+        contract = CheckpointContract(
+            model_id=model_id,
+            model_version="0.0.1",
+            architecture="context_mil",
+            model_config={
+                "in_dim": spec.embedding_dim,
+                "num_classes": num_classes,
+                "hidden_dim": 16,
+                "attention_dim": 8,
+                "dropout": 0.25,
+                "mixer": "mamba",
+                "mixer_config": {"direction": "bi", "positional_encoding": False, "scan_backend": "kernel"},
+                "max_full_bag": 4096,
+            },
+            task={
+                "task_id": task_id,
+                "task_name": "Synthetic fixture task",
+                "label_mapping": {name: i for i, name in enumerate(class_names)},
+                "num_classes": num_classes,
+                "prediction_unit": "slide",
+            },
+            embedding_dim=spec.embedding_dim,
+            encoder=encoder,
+            encoders=[
+                {
+                    "role": "primary",
+                    **encoder,
+                    "embedding_dim": spec.embedding_dim,
+                    "license": spec.license,
+                }
+            ],
+            patch_extraction=patch_signature(manifest.extraction_config),
+            feature_algorithm={"name": "frozen_encoder_patch_features", "version": "1.0.0"},
+            training={"note": "synthetic fixture, no training"},
+            software={
+                "python": platform.python_version(),
+                "torch": None,
+                "numpy": np.__version__,
+                "wsi_ai": wsi_ai.__version__,
+            },
+            provenance=SYNTHETIC_PROVENANCE,
+            weights_file=WEIGHTS_FILE,
+            weights_sha256=weights_sha256,
+            created_at=SYNTHETIC_CREATED_AT,
+            format_version="1.2",
+            requires_coords=True,
+            coord_unit="grid",
+            ordering="hilbert",
+            supports_exact_contribution=True,
+            permutation_invariant=False,
+            calibration=(
+                {
+                    "method": "temperature",
+                    "temperature": CALIBRATION_TEMPERATURE,
+                    "fitted_on": "synthetic_fixture_logits",
+                }
+                if calibrated
+                else None
+            ),
+        )
+        errors = contract.validate()
+        if errors:
+            raise CheckpointError("Synthetic fixture contract is invalid: " + "; ".join(errors))
+        return contract
     contract = CheckpointContract(
         model_id=model_id,
         model_version="0.0.1",
@@ -245,7 +319,7 @@ def _build_contract(
         weights_file=WEIGHTS_FILE,
         weights_sha256=weights_sha256,
         created_at=SYNTHETIC_CREATED_AT,
-        format_version=CHECKPOINT_FORMAT_VERSION,
+        format_version="1.1",  # The synthetic V0 fixture preserves its released checkpoint shape.
         calibration=(
             {
                 "method": "temperature",
@@ -271,6 +345,7 @@ def _write_model_dir(
     task_id: str,
     calibrated: bool,
     card: Literal["valid", "missing", "invalid"],
+    architecture: Literal["abmil", "context_mil"] = "abmil",
 ) -> tuple[CheckpointContract, str]:
     """Publish ``models_dir/model_id`` (contract, dummy weights, optional card); returns the contract and weights hash."""
     weights = f"synthetic fixture weights for {model_id}; not a trained model\n".encode()
@@ -282,6 +357,7 @@ def _write_model_dir(
         task_id=task_id,
         calibrated=calibrated,
         weights_sha256=weights_sha256,
+        architecture=architecture,
     )
     contract_text = json.dumps(contract.to_dict(), indent=2)
     final = Path(models_dir) / model_id
@@ -357,6 +433,7 @@ def _write_inference(
     card: Literal["valid", "missing", "invalid"],
     write_attention: bool,
     seed: int,
+    architecture: Literal["abmil", "context_mil"] = "abmil",
 ) -> SyntheticInferenceFixture:
     if card not in _CARD_MODES:
         raise ValueError(f"card must be one of {_CARD_MODES}, got {card!r}.")
@@ -364,7 +441,8 @@ def _write_inference(
         raise ValueError("class_names needs at least two distinct names.")
     grid = grid_from_manifest(manifest)
     contract, weights_sha256 = _write_model_dir(
-        models_dir, manifest, model_id=model_id, class_names=class_names, task_id=task_id, calibrated=calibrated, card=card
+        models_dir, manifest, model_id=model_id, class_names=class_names, task_id=task_id, calibrated=calibrated, card=card,
+        architecture=architecture,
     )
 
     feature_id = "feat_" + hashlib.sha256(f"synthetic|{manifest.fingerprint}|{seed}".encode()).hexdigest()[:16]
@@ -377,7 +455,10 @@ def _write_inference(
     contribution = _class_contribution(attention, logits, rng) if with_class_contribution else None
     probabilities = _softmax(logits)
     predicted_index = int(np.argmax(probabilities))
-    spec = get_encoder_spec(DEFAULT_ENCODER_ID)
+    # The M1-shaped variant reports its real single-encoder entry (shape only, never loaded).
+    spec = get_encoder_spec(
+        contract.encoders[0]["encoder_id"] if architecture == "context_mil" else DEFAULT_ENCODER_ID
+    )
     n = int(attention.shape[0])
 
     result: dict[str, Any] = {
@@ -482,13 +563,15 @@ def write_synthetic_inference(
     card: Literal["valid", "missing", "invalid"] = "valid",
     write_attention: bool = True,
     seed: int = 1337,
+    architecture: Literal["abmil", "context_mil"] = "abmil",
 ) -> SyntheticInferenceFixture:
     """Write a manifest, a synthetic model and a completed inference for ``slide_path`` (D-50).
 
     ``peak_cell`` is the (col, row) grid cell of the Gaussian attention peak (default: the grid centre).
     ``with_class_contribution`` adds the schema 1.1 ``class_contribution``/``logits``; ``calibrated`` adds the
     Phase 7 calibration fields; ``card`` is ``valid`` (SYNTHETIC-TESTED), ``missing`` (no model_card.json) or
-    ``invalid`` (fails ``validate_model_card``); ``write_attention=False`` writes no ``attention.h5``.
+    ``invalid`` (fails ``validate_model_card``); ``write_attention=False`` writes no ``attention.h5``;
+    ``architecture="context_mil"`` writes the M1-shaped format-1.2 variant (20D-D5).
     """
     manifest = write_synthetic_manifest(
         slide_path=slide_path, data_dir=data_dir, processed_dir=processed_dir, output_size=output_size, stride=stride
@@ -507,6 +590,7 @@ def write_synthetic_inference(
         card=card,
         write_attention=write_attention,
         seed=seed,
+        architecture=architecture,
     )
 
 
@@ -524,6 +608,7 @@ def write_synthetic_inference_for_manifest(
     card: Literal["valid", "missing", "invalid"] = "valid",
     write_attention: bool = True,
     seed: int = 1337,
+    architecture: Literal["abmil", "context_mil"] = "abmil",
 ) -> SyntheticInferenceFixture:
     """Like :func:`write_synthetic_inference` for an EXISTING manifest (e.g. a benchmark slide's).
 
@@ -552,6 +637,7 @@ def write_synthetic_inference_for_manifest(
         card=card,
         write_attention=write_attention,
         seed=seed,
+        architecture=architecture,
     )
 
 

@@ -23,6 +23,8 @@ from wsi_ai.models.checkpoint import CheckpointError
 ARCHITECTURES: dict[str, tuple[str, str]] = {
     "abmil": ("wsi_ai.models.abmil:ABMIL", "wsi_ai.models.abmil:ABMILConfig"),
     "dual_path_abmil": ("wsi_ai.models.dual_path:DualPathABMIL", "wsi_ai.models.dual_path:DualPathABMILConfig"),
+    "context_mil": ("wsi_ai.models.context_mil:ContextMIL", "wsi_ai.models.context_mil:ContextMILConfig"),
+    "context_mil_stub": ("wsi_ai.models.context_mil_stub:ContextMILStub", "wsi_ai.models.context_mil_stub:ContextMILStubConfig"),
 }
 
 

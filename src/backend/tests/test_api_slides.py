@@ -80,3 +80,38 @@ def test_metadata_corrupt(client, data_dir: Path) -> None:
     r = client.get(f"/api/slides/{sid}")
     assert r.status_code in (422, 500)
     assert r.json()["error"]["code"] in ("slide_unsupported", "slide_corrupted")
+
+
+def test_list_slides_marks_development_cohort(client, data_dir: Path) -> None:
+    """Slides in the dev selection manifest are tagged; nothing identifying leaks into the payload."""
+    gid = "11111111-2222-3333-4444-555555555555"
+    name = "TCGA-BB-BBBB-01Z-00-DX1.aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.svs"
+    cohort_file = data_dir / "tcga_nsclc" / "slides" / gid / name
+    cohort_file.parent.mkdir(parents=True)
+    cohort_file.write_bytes(b"fake svs bytes for stat-only discovery")
+    (data_dir / "sample.tif").write_bytes(b"fake tif bytes")
+    (data_dir / "tcga_nsclc" / "manifest").mkdir(parents=True, exist_ok=True)
+    (data_dir / "tcga_nsclc" / "manifest" / "selection_v1.csv").write_text(
+        "patient_id,class_label,site_id,split,fold,gdc_file_id,file_name\n"
+        f"TCGA-BB-BBBB,LUAD,synthetic_site,train,1,{gid},{name}\n",
+        encoding="utf-8",
+    )
+    resp = client.get("/api/slides")
+    assert resp.status_code == 200
+    slides = {s["display_name"]: s for s in resp.json()}
+    assert len(slides) == 2
+    by_id = {s["slide_id"]: s for s in resp.json()}
+    from wsi_ai.slide_identity import compute_slide_id
+
+    cohort_id = compute_slide_id(f"tcga_nsclc/slides/{gid}/{name}")
+    assert by_id[cohort_id]["cohort_partition"] == "development"
+    for sid, summary in by_id.items():
+        if sid != cohort_id:
+            assert summary["cohort_partition"] is None
+    body = resp.text
+    assert gid not in body and name not in body and "TCGA-BB-BBBB" not in body
+
+
+def test_list_slides_cohort_partition_none_without_manifest(client, data_dir: Path, wsi_path) -> None:
+    (s,) = client.get("/api/slides").json()
+    assert s["cohort_partition"] is None

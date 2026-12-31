@@ -1,0 +1,16 @@
+{
+  "id": "dinhtri950/wsi-phase20a-t1-orig-contract",
+  "title": "wsi-phase20a-t1-orig-contract",
+  "code_file": "phase20a_t1_orig_contract.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [
+    "dinhtri950/wsi-code-t1-orig"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

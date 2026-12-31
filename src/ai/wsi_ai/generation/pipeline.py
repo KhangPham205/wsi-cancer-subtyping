@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -85,7 +86,7 @@ from wsi_ai.generation.render import (
     render_router_answer,
 )
 from wsi_ai.generation.router import route_question
-from wsi_ai.generation.safety.engine import SafetyEngine
+from wsi_ai.generation.safety.engine import INSIGHT_COUNTS, SafetyEngine
 from wsi_ai.generation.safety.repair import decide, feedback_lines
 from wsi_ai.generation.safety.ruleset import RULES, RULESET_SHA256, RULESET_VERSION
 from wsi_ai.generation.safety_texts import TextSet, load_text_set
@@ -426,6 +427,66 @@ def _serialise_grounded(grounded: GroundedInput) -> str:
     return json.dumps(
         grounded.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
+
+
+#: ``decision_json["short_circuit"]`` of an attempt whose next repair turn would have been byte-identical (21-02);
+#: :mod:`wsi_ai.generation.replay` re-applies such a decision as the terminal one.
+IDENTICAL_REPAIR_SHORT_CIRCUIT = "identical_repair_turn"
+
+#: Abbreviations a sentence never ends on (21-02 count normalisation; conservative on purpose).
+_NO_SPLIT_BEFORE = ("e.g.", "i.e.", "etc.", "vs.", "approx.", "dr.", "fig.", "no.", "st.")
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])")
+
+
+def _split_item_sentences(text: str) -> list[str]:
+    """Conservative sentence split of one output item: ``[text]`` unless every piece is a real sentence."""
+    pieces: list[str] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY.finditer(text):
+        head = text[start:match.start()].strip()
+        if head.lower().endswith(_NO_SPLIT_BEFORE):
+            continue
+        pieces.append(head)
+        start = match.end()
+    pieces.append(text[start:].strip())
+    if len(pieces) < 2 or any(len(piece.split()) < 4 for piece in pieces):
+        return [text]
+    return pieces
+
+
+def _normalise_insight_counts(raw_text: str, bounds: Mapping[str, tuple[int, int]]) -> tuple[str, list[str]]:
+    """Split multi-sentence items of an Insight section that has FEWER items than its R-STRUCT-01 minimum (21-02).
+
+    The model sometimes writes two sentences in one ``{"text", "cites"}`` item; the frozen rule counts items, so the
+    answer fell back although it had enough sentences, and a greedy repair turn returned the same text. Each split
+    sentence keeps the item's ``cites``, so every frozen per-sentence check (citations, clinical rules) still runs on
+    it. Only an under-count is touched, and only when the split lands inside the bounds; anything unparseable is
+    returned unchanged for the frozen engine to judge. Returns ``(text, sections_changed)``.
+    """
+    try:
+        data = json.loads(raw_text)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        return raw_text, []
+    if not isinstance(data, dict):
+        return raw_text, []
+    changed: list[str] = []
+    for section, (low, high) in bounds.items():
+        items = data.get(section)
+        if not isinstance(items, list) or len(items) >= low or not items:
+            continue
+        if not all(isinstance(it, dict) and isinstance(it.get("text"), str) for it in items):
+            continue
+        split = [
+            {**item, "text": sentence}
+            for item in items
+            for sentence in _split_item_sentences(item["text"])
+        ]
+        if len(split) > len(items) and low <= len(split) <= high:
+            data[section] = split
+            changed.append(section)
+    if not changed:
+        return raw_text, []
+    return json.dumps(data, ensure_ascii=False), changed
 
 
 def _messages_sha(messages: Sequence[ChatMessage]) -> str:
@@ -917,12 +978,29 @@ def run_generation(
             _stage(on_stage, "generating", chat_result.eval_count, None, f"attempt {attempt + 1}/{max_attempts}")
             tokens_out += int(chat_result.eval_count or 0)
             filter_started = time.perf_counter()
+            checked_text = chat_result.text
+            if req.kind == "insight":
+                checked_text, normalised = _normalise_insight_counts(chat_result.text, INSIGHT_COUNTS)
+                if normalised:
+                    _stage(on_stage, "generating", chat_result.eval_count, None,
+                           "split multi-sentence items: " + ",".join(normalised))
             check = resolved_engine.check(
-                chat_result.text, grounded, kind=req.kind, done_reason=chat_result.done_reason, route=route
+                checked_text, grounded, kind=req.kind, done_reason=chat_result.done_reason, route=route
             )
             latency["filter"] += (time.perf_counter() - filter_started) * 1000.0
             _stage(on_stage, "validating", attempt + 1, max_attempts)
             decision = decide(check, attempt, max_repairs, req.kind)
+            next_messages: Sequence[ChatMessage] | None = None
+            short_circuit: str | None = None
+            if decision.decision == "repair":
+                next_messages = build_repair_turn(
+                    messages, chat_result.text, "\n".join(feedback_lines(check.verdicts))
+                )
+                # 21-02: under greedy decoding an identical request returns identical text, so a repair turn equal to
+                # the one just sent cannot change the outcome; take the terminal decision now instead of paying for it.
+                if sampling.temperature == 0.0 and _messages_sha(next_messages) == _messages_sha(current_messages):
+                    decision = decide(check, max_repairs, max_repairs, req.kind)
+                    short_circuit = IDENTICAL_REPAIR_SHORT_CIRCUIT
             audit.finish_attempt(
                 request_id=request_id,
                 attempt=attempt,
@@ -944,6 +1022,7 @@ def run_generation(
                     "drop": [list(pair) for pair in decision.drop],
                     "reason": decision.reason,
                     "reason_rules": list(decision.reason_rules),
+                    **({"short_circuit": short_circuit} if short_circuit else {}),
                 },
             )
             audit.record_verdicts(request_id, attempt, check.verdicts)
@@ -965,9 +1044,8 @@ def run_generation(
                 repair_rules.extend(
                     rule for rule in decision.reason_rules if rule not in repair_rules
                 )
-                current_messages = build_repair_turn(
-                    messages, chat_result.text, "\n".join(feedback_lines(check.verdicts))
-                )
+                assert next_messages is not None
+                current_messages = next_messages
                 continue
             # Fallback at the limit (D-39, D-40).
             break

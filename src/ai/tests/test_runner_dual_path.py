@@ -193,10 +193,10 @@ def test_variants_share_instance_subsample(tmp_path, monkeypatch):
     real_getitem = FeatureBagDataset.__getitem__
 
     def recording(self, i):
-        emb, label, slide_id = real_getitem(self, i)
+        emb, coords, label, slide_id = real_getitem(self, i)
         if self.training:
             seen.setdefault(current["variant"], {})[(self.epoch, slide_id)] = emb.numpy().tobytes()
-        return emb, label, slide_id
+        return emb, coords, label, slide_id
 
     monkeypatch.setattr(FeatureBagDataset, "__getitem__", recording)
     base = _v0_ctx(task, ds, processed, pins)

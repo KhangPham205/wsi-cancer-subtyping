@@ -41,6 +41,7 @@ from wsi_ai.features.feature_store import (
 )
 from wsi_ai.inference.results import bag_feature_key
 from wsi_ai.models.checkpoint import PATCH_SIGNATURE_FIELDS, cross_part_problems, patch_signature
+from wsi_ai.models.coords import coords_for_cache
 from wsi_ai.tasks.labels import LabeledDataset
 
 
@@ -235,7 +236,15 @@ def resolve_bags(
 
 
 class FeatureBagDataset(Dataset):
-    """One item per slide: ``(embeddings [N, D], label, slide_id)``; D is the sum of the part dims."""
+    """One item per slide: ``(embeddings [N, D], coords [N, 2] | None, label, slide_id)``.
+
+    Coords are integer ``(row, col)`` grid cells from
+    :func:`wsi_ai.models.coords.coords_for_cache` on part 0's cache (parts are row-aligned by
+    contract), computed only when constructed with ``with_coords=True``. By default
+    (v1 ABMIL / dual-path, which ignore coords) coords is ``None`` and no stride is read.
+    The ``max_instances`` subsample applies the same keep indices to embeddings and
+    coords when coords are present.
+    """
 
     def __init__(
         self,
@@ -244,6 +253,7 @@ class FeatureBagDataset(Dataset):
         training: bool = False,
         max_instances: int | None = None,
         seed: int = 0,
+        with_coords: bool = False,
     ) -> None:
         if any(b.patch_count == 0 for b in bags):
             raise ValueError("Empty bags cannot be used for training or evaluation.")
@@ -251,6 +261,7 @@ class FeatureBagDataset(Dataset):
         self.training = training
         self.max_instances = max_instances
         self.seed = seed
+        self.with_coords = with_coords
         self.epoch = 0
 
     def set_epoch(self, epoch: int) -> None:
@@ -262,7 +273,7 @@ class FeatureBagDataset(Dataset):
     def labels(self) -> list[int]:
         return [b.label_index for b in self.bags]
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, int, str]:
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor | None, int, str]:
         bag = self.bags[i]
         sources = [FeatureCacheEntry(p.feature_id, p.feature_dir, p.feature_manifest) for p in bag.parts] or [
             FeatureCacheEntry(bag.feature_id, bag.feature_dir, bag.feature_manifest)
@@ -277,8 +288,21 @@ class FeatureBagDataset(Dataset):
                 )
             arrays.append(part)
         emb = arrays[0] if len(arrays) == 1 else np.concatenate(arrays, axis=1)
+        coords: torch.Tensor | None = None
+        coords_np: np.ndarray | None = None
+        if self.with_coords:
+            coords_np = np.ascontiguousarray(coords_for_cache(sources[0]), dtype=np.int64)
+            if coords_np.shape[0] != bag.patch_count:
+                raise FeatureCacheError(
+                    f"Slide {bag.slide_id}: coords have {coords_np.shape[0]} rows, "
+                    f"expected {bag.patch_count}."
+                )
         if self.training and self.max_instances is not None and emb.shape[0] > self.max_instances:
             rng = np.random.default_rng([self.seed, self.epoch, i])
             keep = np.sort(rng.choice(emb.shape[0], size=self.max_instances, replace=False))
             emb = emb[keep]
-        return torch.from_numpy(emb), bag.label_index, bag.slide_id
+            if coords_np is not None:
+                coords_np = coords_np[keep]
+        if coords_np is not None:
+            coords = torch.from_numpy(coords_np)
+        return torch.from_numpy(emb), coords, bag.label_index, bag.slide_id

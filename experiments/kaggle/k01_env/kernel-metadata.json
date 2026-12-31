@@ -1,0 +1,20 @@
+{
+  "id": "honolulu0630/wsi-k01-env",
+  "title": "wsi-k01-env",
+  "code_file": "k01_env.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "honolulu0630/wsi-code",
+    "honolulu0630/wsi-cohort-meta",
+    "honolulu0630/wsi-models-v1"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": [],
+  "docker_image_pinning_type": "original"
+}

@@ -1,0 +1,18 @@
+flowchart TD
+  subgraph IN["Đầu vào: một bag gồm N patch"]
+    x1["x_cnn ∈ R^(N×768)<br/>ConvNeXtV2-T"]
+    x2["x_trans ∈ R^(N×768)<br/>Swin-T"]
+  end
+  x1 --> a1["LayerNorm → Linear 768→256<br/>GELU → Dropout"]
+  x2 --> a2["LayerNorm → Linear 768→256<br/>GELU → Dropout"]
+  a1 --> c["Ghép kênh u = [u_cnn ‖ u_trans]<br/>N × 512"]
+  a2 --> c
+  c --> ca["Channel attention (V4)<br/>v = u ⊙ sigmoid(W2 · ReLU(W1 · u))<br/>tỉ lệ giảm 16"]
+  ca --> h["h = Dropout(ReLU(W_h · v))<br/>N × 256"]
+  h --> att["Gated attention<br/>a_i = softmax(w · (tanh(V h_i) ⊙ σ(U h_i)))"]
+  h --> pool
+  att --> pool["Gộp có trọng số<br/>z = Σ a_i · h_i"]
+  pool --> head["Linear → 2 lớp<br/>LUAD / LUSC"]
+  att -. "dùng cho heatmap" .-> hm["Attention từng patch"]
+
+  note["Các biến thể ablation (Table 5):<br/>V1 chỉ ConvNeXtV2-T · V2 chỉ Swin-T<br/>V3 ghép không attention · V4 + channel attention<br/>V5 MLP phần dư cùng số tham số"]

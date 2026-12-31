@@ -28,6 +28,7 @@ from wsi_ai.features.feature_store import (
 )
 from wsi_ai.inference.predictor import MILPredictor
 from wsi_ai.inference.results import ATTN_CHANNEL_GATE_MEAN
+from wsi_ai.models.coords import CoordinateGridError, coords_for_cache
 from wsi_ai.models.checkpoint import (
     CheckpointContract,
     check_features_compatibility,
@@ -178,6 +179,30 @@ def _load_bag(bag: BagRecord) -> np.ndarray:
     return arrays[0] if len(arrays) == 1 else np.concatenate(arrays, axis=1)
 
 
+def _coords_for_bag(bag: BagRecord) -> np.ndarray:
+    """Grid cells for one resolved bag from part 0's cache (19-03, D2/D4).
+
+    Same rows as the embeddings, full bag in manifest order, no resampling.
+    Called only when the loaded model needs coords (``requires_coords``);
+    v1 ABMIL/dual-path never reach here, so v1 inference never reads a stride.
+    A missing stride or row mismatch raises loudly, never a silent fallback.
+    """
+    if bag.parts:
+        part = bag.parts[0]
+        entry = FeatureCacheEntry(part.feature_id, part.feature_dir, part.feature_manifest)
+    else:  # legacy one-part record without parts
+        entry = FeatureCacheEntry(bag.feature_id, bag.feature_dir, bag.feature_manifest)
+    try:
+        coords = coords_for_cache(entry)
+    except CoordinateGridError:
+        raise
+    if coords.shape[0] != bag.patch_count:
+        raise FeatureCacheError(
+            f"Slide {bag.slide_id}: coords have {coords.shape[0]} rows, expected {bag.patch_count}."
+        )
+    return coords
+
+
 def _checked_device(device: ResolvedDevice | str) -> ResolvedDevice:
     """An already-resolved CPU or CUDA device; this module never opens a GPU session and never resolves "auto".
 
@@ -224,10 +249,13 @@ def predict_member(
     )
     _, model = load_checkpoint(checkpoint_dir, device=resolved.device, allow_synthetic=allow_synthetic)
     predictor = MILPredictor(contract, model, resolved, instance_chunk_size)
+    needs_coords = bool(getattr(model, "requires_coords", False))
     channel = (contract.model_config or {}).get("fusion") == CHANNEL_ATTENTION_FUSION
     out: list[MemberPrediction] = []
     for bag in bags:
-        prediction = predictor.predict(_load_bag(bag), return_contributions=False, return_instance_stats=channel)
+        embeddings = _load_bag(bag)
+        coords = _coords_for_bag(bag) if needs_coords else None
+        prediction = predictor.predict(embeddings, coords=coords, return_contributions=False, return_instance_stats=channel)
         gate = prediction.instance_stats.get(ATTN_CHANNEL_GATE_MEAN) if channel and return_attention else None
         out.append(
             MemberPrediction(

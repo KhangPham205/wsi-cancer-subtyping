@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import get_analysis_service
+from app.api.deps import get_analysis_service, get_manager, get_patch_service, get_tissue_service
 from app.schemas.analysis import (
     AnalysisStatusResponse,
+    AnalyzeRequest,
     EncoderInfo,
     FeatureCacheInfo,
     FeatureExtractionRequest,
@@ -24,6 +25,9 @@ from app.schemas.analysis import (
     ProcessingStatus,
 )
 from app.services.analysis_service import AnalysisService
+from app.services.patch_service import PatchService
+from app.services.slide_manager import SlideManager
+from app.services.tissue_service import TissueService
 
 router = APIRouter(tags=["analysis"])
 
@@ -90,6 +94,26 @@ def predict(
     return result
 
 
+@router.post("/slides/{slide_id}/analyze", response_model=InferenceStatusResponse)
+def analyze(
+    slide_id: str,
+    response: Response,
+    request: AnalyzeRequest | None = None,
+    service: AnalysisService = Depends(get_analysis_service),
+    manager: SlideManager = Depends(get_manager),
+    tissue_service: TissueService = Depends(get_tissue_service),
+    patch_service: PatchService = Depends(get_patch_service),
+) -> InferenceStatusResponse:
+    """Everything from the slide file to a result: tissue and patches here, features and prediction in one job."""
+    result = service.analyze(
+        slide_id, request.model_id if request else None,
+        manager=manager, tissue_service=tissue_service, patch_service=patch_service,
+    )
+    if result.status != ProcessingStatus.COMPLETED:
+        response.status_code = status.HTTP_202_ACCEPTED
+    return result
+
+
 @router.get("/inference/{inference_id}", response_model=InferenceStatusResponse)
 def get_inference(inference_id: str, service: AnalysisService = Depends(get_analysis_service)) -> InferenceStatusResponse:
     return service.get_inference(inference_id)
@@ -98,3 +122,9 @@ def get_inference(inference_id: str, service: AnalysisService = Depends(get_anal
 @router.get("/jobs/{job_id}", response_model=JobInfo)
 def get_job(job_id: str, service: AnalysisService = Depends(get_analysis_service)) -> JobInfo:
     return service.get_job(job_id)
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=JobInfo)
+def cancel_job(job_id: str, service: AnalysisService = Depends(get_analysis_service)) -> JobInfo:
+    """Stop a feature-extraction or prediction job. A finished job is returned as it is."""
+    return service.cancel_job(job_id)

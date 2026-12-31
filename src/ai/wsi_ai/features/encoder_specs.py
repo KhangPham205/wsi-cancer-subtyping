@@ -3,7 +3,7 @@
 Kept separate from ``encoder.py`` so the FastAPI process can report encoder
 availability and compute feature-cache identities without importing torch.
 
-Three encoders are registered (Phase 3 resnet, Phase 8 dual-path pair):
+Four encoders are registered (Phase 3 resnet, Phase 8 dual-path pair, Phase 19 phikon-v2):
 
 ``resnet50_trunc_imagenet``
     torchvision ResNet-50 with ImageNet-1K supervised weights
@@ -23,6 +23,14 @@ Three encoders are registered (Phase 3 resnet, Phase 8 dual-path pair):
     The ConvNeXt V2 weights are CC-BY-NC-4.0: they are unavailable until the
     user accepts the licence through the weights CLI, and that acceptance is
     recorded next to the file and bound to the file digest.
+
+``phikon_v2`` (Phase 19, PFM-01)
+    Owkin Phikon-v2 pathology foundation model (ViT-L/16, Dinov2, 1024-d CLS).
+    Weights are pinned by the full SHA-256 of ``model.safetensors`` at the
+    fixed revision ``2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd`` plus the pinned
+    ``config.json`` aux file needed to build the model offline. The Owkin
+    non-commercial licence (``owkin-phikon-v2-nc``) gates installation through
+    the weights CLI exactly like the ConvNeXtV2 CC-BY-NC-4.0 gate.
 """
 
 from __future__ import annotations
@@ -121,10 +129,23 @@ class EncoderSpec:
     license_requires_acceptance: bool = False
     pooling: str = "gap"
     auto_precision: str | None = None
+    aux_filename: str | None = None
+    """Optional aux file (e.g. config.json) needed to build the model offline."""
+    aux_sha256: str | None = None
+    """Full SHA-256 of the aux file when ``aux_filename`` is set."""
+    aux_url: str | None = None
+    """Pinned download URL of the aux file at ``weights_revision``."""
+    aux_size_bytes: int | None = None
+    """Expected byte size of the aux file."""
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["preprocessing"] = self.preprocessing.to_dict()
+        # Omit aux pins when empty so existing specs' dicts stay byte-stable
+        # (same omitted-when-None pattern as PreprocessingConfig).
+        for key in ("aux_filename", "aux_sha256", "aux_url", "aux_size_bytes"):
+            if d.get(key) is None:
+                d.pop(key, None)
         return d
 
 
@@ -215,6 +236,48 @@ ENCODER_SPECS: dict[str, EncoderSpec] = {
         license_requires_acceptance=False,
         pooling="gap",
     ),
+    "phikon_v2": EncoderSpec(
+        encoder_id="phikon_v2",
+        encoder_version="1.0.0",
+        display_name="Phikon-v2 (Owkin pathology foundation model) \u2014 ViT-L/16 CLS branch",
+        category="Pathology foundation model",
+        pretraining_domain="pathology",
+        architecture=(
+            "transformers Dinov2Model ViT-L/16 (owkin/phikon-v2) frozen backbone + CLS token (1024-d)"
+        ),
+        embedding_dim=1024,
+        weights_filename="model.safetensors",
+        weights_url=(
+            "https://huggingface.co/owkin/phikon-v2/resolve/"
+            "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/model.safetensors"
+        ),
+        weights_sha256_prefix="261ae680fa699b3b951597fd57aa19c02ef735805acb104b93af69b36d928569",
+        license=(
+            "Owkin Non-Commercial Licence for Phikon-v2 "
+            "(non-commercial use only; any checkpoint trained on these features inherits the restriction)"
+        ),
+        source="owkin/phikon-v2@2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd (Hugging Face)",
+        preprocessing=DUAL_PATH_PREPROCESSING,
+        notes=(
+            "Pathology foundation model (D1); frozen Dinov2 ViT-L/16; "
+            "256\u2192224 resize keeps the full field of view (\u22480.571 \u00b5m/px)."
+        ),
+        library="transformers",
+        library_model_name="owkin/phikon-v2",
+        weights_revision="2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd",
+        weights_size_bytes=1213455560,
+        license_id="owkin-phikon-v2-nc",
+        license_url="https://huggingface.co/owkin/phikon-v2",
+        license_requires_acceptance=True,
+        pooling="cls",
+        aux_filename="config.json",
+        aux_sha256="31b069a93e6b68741aba703e9b44b01c2e0d00a251023fde2af8e6fd80bc77fc",
+        aux_url=(
+            "https://huggingface.co/owkin/phikon-v2/resolve/"
+            "2ae989a9c40cffaa27f0a6cb29cc94d1d6f9a5fd/config.json"
+        ),
+        aux_size_bytes=1214,
+    ),
 }
 
 DEFAULT_ENCODER_ID = "resnet50_trunc_imagenet"
@@ -231,6 +294,13 @@ def get_encoder_spec(encoder_id: str) -> EncoderSpec:
 
 def encoder_weights_path(spec: EncoderSpec, weights_dir: Path) -> Path:
     return Path(weights_dir) / spec.encoder_id / spec.weights_filename
+
+
+def aux_weights_path(spec: EncoderSpec, weights_dir: Path) -> Path | None:
+    """Local path of the optional aux file (e.g. config.json), or None when the spec has none."""
+    if not spec.aux_filename:
+        return None
+    return Path(weights_dir) / spec.encoder_id / spec.aux_filename
 
 
 _SHA_CACHE: dict[tuple[str, int, int], str] = {}
@@ -275,17 +345,45 @@ def verify_weights_file(spec: EncoderSpec, weights_dir: Path) -> str | None:
     return digest
 
 
+def verify_aux_file(spec: EncoderSpec, weights_dir: Path) -> str | None:
+    """Checksum-only verification of the optional aux file (e.g. config.json).
+
+    Returns the digest when the spec declares an aux file and it exists and
+    matches ``aux_sha256``, else None. Specs without an aux file return None
+    (no aux to verify); callers treat that as "no aux required".
+    """
+    if not spec.aux_filename:
+        return None
+    path = aux_weights_path(spec, weights_dir)
+    assert path is not None
+    if not path.is_file():
+        return None
+    digest = file_sha256(path)
+    if spec.aux_sha256 and not digest.startswith(spec.aux_sha256):
+        return None
+    return digest
+
+
 def license_record_path(spec: EncoderSpec, weights_dir: Path) -> Path:
     return Path(weights_dir) / spec.encoder_id / LICENSE_RECORD_FILENAME
 
 
 def build_license_record(
-    spec: EncoderSpec, weights_sha256: str, *, accepted_via: str, accepted_at: str
+    spec: EncoderSpec,
+    weights_sha256: str,
+    *,
+    accepted_via: str,
+    accepted_at: str,
+    aux_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """The D-15 acceptance record for ``spec`` bound to the installed file digest."""
+    """The D-15 acceptance record for ``spec`` bound to the installed file digest(s).
+
+    ``aux_sha256`` binds the optional aux file (e.g. config.json) when the spec
+    declares one; specs without an aux file keep the exact 9-key record.
+    """
     if accepted_via not in _ACCEPTED_VIA:
         raise ValueError(f"accepted_via must be one of {_ACCEPTED_VIA}, got {accepted_via!r}")
-    return {
+    record: dict[str, Any] = {
         "schema": LICENSE_RECORD_SCHEMA,
         "encoder_id": spec.encoder_id,
         "license_id": spec.license_id,
@@ -296,6 +394,11 @@ def build_license_record(
         "accepted_at": accepted_at,
         "accepted_via": accepted_via,
     }
+    if spec.aux_filename:
+        if aux_sha256 is None:
+            raise ValueError(f"aux_sha256 is required for encoder '{spec.encoder_id}' with aux file.")
+        record["aux_sha256"] = aux_sha256
+    return record
 
 
 _RECORD_CACHE: dict[tuple[str, int, int, int], dict[str, Any] | None] = {}
@@ -329,13 +432,20 @@ def read_license_record(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any] 
 
 def _license_accepted(spec: EncoderSpec, weights_dir: Path, digest: str) -> bool:
     record = read_license_record(spec, weights_dir)
-    return bool(record) and record.get("weights_sha256") == digest and record.get("license_id") == spec.license_id
+    if not (bool(record) and record.get("weights_sha256") == digest and record.get("license_id") == spec.license_id):
+        return False
+    if spec.aux_filename:
+        aux_digest = verify_aux_file(spec, weights_dir)
+        if aux_digest is None or record.get("aux_sha256") != aux_digest:
+            return False
+    return True
 
 
 def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]:
     """Whether the encoder's weights are installed, pass the checksum and (if required) the licence gate.
 
-    Reason precedence: not installed, checksum failed, licence not accepted. No reason contains a path.
+    Reason precedence: not installed, checksum failed, aux not installed/checksum
+    failed (specs with an aux file only), licence not accepted. No reason contains a path.
     """
     path = encoder_weights_path(spec, weights_dir)
     info: dict[str, Any] = {
@@ -355,6 +465,18 @@ def encoder_availability(spec: EncoderSpec, weights_dir: Path) -> dict[str, Any]
     if digest is None:
         info["reason"] = "Encoder weights file failed checksum verification."
         return info
+    if spec.aux_filename:
+        aux_digest = verify_aux_file(spec, weights_dir)
+        if aux_digest is None:
+            aux_path = aux_weights_path(spec, weights_dir)
+            if aux_path is not None and not aux_path.is_file():
+                info["reason"] = (
+                    "Encoder aux file is not installed. Download it explicitly with: "
+                    f"python -m wsi_ai.features.weights download --encoder {spec.encoder_id} --dest <weights_dir>"
+                )
+            else:
+                info["reason"] = "Encoder aux file failed checksum verification."
+            return info
     if spec.license_requires_acceptance:
         info["license_accepted"] = _license_accepted(spec, weights_dir, digest)
         if not info["license_accepted"]:

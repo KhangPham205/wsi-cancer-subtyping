@@ -1,0 +1,41 @@
+flowchart TB
+  user(["Người dùng (trình duyệt)"])
+  subgraph FE["Frontend — React 18 + TypeScript + OpenSeadragon"]
+    direction LR
+    viewer["Trình xem WSI"]
+    screen["Tab Screening<br/>heatmap · top-k · model card"]
+    assist["AI Insight · Chat hỏi đáp<br/>Ngăn bằng chứng · PDF"]
+  end
+  subgraph API["Backend FastAPI — không import PyTorch"]
+    direction LR
+    slide["Slide · Tile<br/>Tissue · Patch"]
+    ana["Analysis · Explainability<br/>Screening"]
+    asv["Assistant · Report"]
+    jobs["JobService<br/>dispatcher lane gpu / cpu"]
+  end
+  subgraph W["Worker — mỗi job một tiến trình riêng"]
+    direction LR
+    wv["Job thị giác<br/>trích đặc trưng · suy luận"]
+    wa["Job trợ lý<br/>GraphRAG · LLM · an toàn"]
+    wr["Job báo cáo<br/>WeasyPrint PDF"]
+  end
+  subgraph DATA["Lưu trữ cục bộ (data/)"]
+    direction LR
+    db[("SQLite<br/>jobs · assistant · audit")]
+    files[("Slide · cache đặc trưng · mô hình<br/>index tri thức · báo cáo")]
+  end
+  subgraph EXT["Tài nguyên dùng chung"]
+    direction LR
+    gpu{{"GPU lease (flock)"}}
+    ollama["Ollama (loopback)<br/>Qwen2.5-7B · bge-m3"]
+  end
+  cli["CLI thí nghiệm<br/>huấn luyện · đánh giá · xây kho tri thức"]
+
+  user --> FE
+  FE -- "/api (HTTP, polling)" --> API
+  API -- "đưa job vào hàng đợi, khởi chạy" --> W
+  API --> DATA
+  W --> DATA
+  W --> EXT
+  cli --> EXT
+  cli --> DATA
