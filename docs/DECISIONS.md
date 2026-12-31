@@ -3253,10 +3253,10 @@ VI edit fails CI until re-reviewed. Every VI string stays UNVERIFIED until then.
 ## ADR-74: Shared `context_mil` contract — coordinates, class-specific attention head, checkpoint 1.2, attention.h5 1.2 (Phase 19, 19-S1)
 
 **Status:** Accepted (Phase 19, 19-S1; signed by HungPham-VNU 2026-11-12 and thành viên 3 2026-11-15). Implements the
-shared base of Phases 19–20 (plan `.planning/PHASES-19-20-PLAN.vi.md`); TransMIL (ADR-77) and MambaMIL (ADR-78) build on it.
+shared base of Phases 19–20 (plan `.planning/PHASES-19-20-PLAN.vi.md`); TransMIL and MambaMIL (to be recorded under the reserved numbers 77 and 78) build on it.
 
 **Context:** Phase 20 compares two context mixers, TransMIL (TV3) and MambaMIL (Hung), against ABMIL on pathology-foundation-model
-features (ADR-76). For the comparison to be fair the two models must differ only in the mixer (plan Q2): the projection, the
+features (to be recorded under the reserved number 76). For the comparison to be fair the two models must differ only in the mixer (plan Q2): the projection, the
 class-specific attention head, the loss and the training loop are shared. Both mixers need the spatial position of each patch, which
 the current models never receive: `ABMIL.forward(bag, instance_chunk_size=None, *, return_contributions, return_instance_stats)`
 takes features only, the trainer calls `model(bag)` (`training/trainer.py`), the predictor calls
