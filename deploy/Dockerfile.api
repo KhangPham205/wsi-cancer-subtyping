@@ -1,0 +1,38 @@
+# API and AI workers. Build from the repository root (deploy/compose.yaml does this).
+# bookworm ships OpenSlide 3.4.1, the version this project was verified with.
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libopenslide0 libgomp1 libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# The same layout as the repository, so every default path (data/, knowledge/) is the documented one.
+WORKDIR /app
+
+# Dependencies first, against empty packages, so a code change does not reinstall PyTorch.
+COPY requirements/constraints-linux-py312.txt requirements/
+COPY src/ai/pyproject.toml src/ai/
+COPY src/backend/pyproject.toml src/backend/
+# cpu: PyTorch's CPU build. cuda: the pinned build from PyPI with its CUDA libraries (several GB).
+ARG TORCH_VARIANT=cpu
+RUN mkdir -p src/ai/wsi_ai src/backend/app \
+ && touch src/ai/wsi_ai/__init__.py src/backend/app/__init__.py src/backend/README.md \
+ && if [ "$TORCH_VARIANT" = cpu ]; then export PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu; fi \
+ && pip install -c requirements/constraints-linux-py312.txt -e "src/ai[ml,rag,report]" -e src/backend
+
+COPY knowledge knowledge
+# The app recognises its root folder by experiments/, and records the frozen configuration.
+COPY experiments/configs experiments/configs
+COPY src/ai/wsi_ai src/ai/wsi_ai
+COPY src/backend/app src/backend/app
+
+# Any user id works (compose passes yours, so files in data/ stay yours).
+ENV HOME=/tmp
+USER 1000:1000
+WORKDIR /app/src/backend
+EXPOSE 8000
+# Only the web container can reach this port, so its X-Forwarded-For is the real client address.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

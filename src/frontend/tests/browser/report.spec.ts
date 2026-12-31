@@ -22,7 +22,7 @@ async function openAssistant(page: Page, slideName: string): Promise<void> {
   await slideItem(page, slideName).click();
   await page.getByTestId("right-tab-screening").click();
   await expect(page.getByTestId("screening-tab")).toBeVisible();
-  await expect(page.getByTestId("assistant-section")).toBeVisible();
+  await page.getByTestId("results-tab-report").click();
   await expect(page.getByTestId("report-panel")).toBeVisible();
 }
 

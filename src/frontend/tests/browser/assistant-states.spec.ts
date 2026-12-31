@@ -24,6 +24,7 @@ async function openAssistant(page: Page, slideName: string): Promise<void> {
   await slideItem(page, slideName).click();
   await page.getByTestId("right-tab-screening").click();
   await expect(page.getByTestId("screening-tab")).toBeVisible();
+  await page.getByTestId("results-tab-assistant").click();
   await expect(page.getByTestId("assistant-section")).toBeVisible();
 }
 
@@ -40,6 +41,7 @@ test("disabled insight and Q&A with the LLM reason while PDF stays allowed @llm-
   // absence, not a disabled button, proves insight cannot run.
   await expect(page.getByTestId("insight-generate")).toHaveCount(0);
   await expect(page.getByTestId("qa-ask")).toBeDisabled();
+  await page.getByTestId("results-tab-report").click();
   await expect(page.getByTestId("report-panel")).toBeVisible();
   await expect(page.getByTestId("report-create")).toBeEnabled();
 });
@@ -57,6 +59,7 @@ test("disabled insight and Q&A with the index reason while PDF stays allowed @in
   // absence, not a disabled button, proves insight cannot run.
   await expect(page.getByTestId("insight-generate")).toHaveCount(0);
   await expect(page.getByTestId("qa-ask")).toBeDisabled();
+  await page.getByTestId("results-tab-report").click();
   await expect(page.getByTestId("report-panel")).toBeVisible();
   await expect(page.getByTestId("report-create")).toBeEnabled();
 });

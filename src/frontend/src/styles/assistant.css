@@ -1,13 +1,10 @@
 /**
  * Assistant styles (Phase 15, D-07/D-11): hand-written plain CSS, BEM-like
- * class names, dark theme only. Spacing scale 4/8/16/24 (no 12px token);
- * typography 11/12/13px at weights 400/600; 28px minimum interactive
+ * class names, colours from the global.css tokens. Spacing scale 4/8/16/24 (no 12px token);
+ * typography 13px and up at weights 400/600; 28px minimum interactive
  * height; drawer full width at or below 980px.
  */
 
-:root {
-  --warn: #e0a84a;
-}
 
 .assistant-section {
   display: flex;
@@ -21,7 +18,7 @@
   min-height: 28px;
   padding: 0 8px;
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   background: var(--bg-elev2);
@@ -39,12 +36,12 @@
 
 .cite-model {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 /* ---- answer rendering ---- */
 .answer-renderer {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
 }
 
@@ -55,7 +52,7 @@
 
 .answer-block h4,
 .answer-callout h4 {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   margin: 8px 0 4px;
 }
@@ -70,18 +67,19 @@
 }
 
 .answer-callout {
-  border-left: 3px solid var(--border);
-  padding-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
   margin: 8px 0;
 }
 
 .answer-callout[data-variant="emergency"],
 .answer-callout[data-variant="synthetic"] {
-  border-left-color: var(--error);
+  border-color: var(--error);
 }
 
 .answer-callout[data-variant="safety"] {
-  border-left-color: var(--warn);
+  border-color: var(--warn);
 }
 
 /* ---- outcome badges ---- */
@@ -93,7 +91,7 @@
 }
 
 .outcome-badge {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   border: 1px solid var(--muted);
@@ -126,7 +124,7 @@
 .sources-list__uncited ol {
   margin: 8px 0;
   padding-left: 16px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .sources-list__item {
@@ -139,14 +137,14 @@
   border: none;
   padding: 0;
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
 .sources-list__meta {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   margin-left: 4px;
 }
 
@@ -155,12 +153,12 @@
 }
 
 .sources-list__uncited h4 {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .licence-badge {
-  font-size: 11px;
+  font-size: 13px;
   border: 1px solid var(--muted);
   border-radius: 10px;
   padding: 0 8px;
@@ -203,10 +201,8 @@
 }
 
 .evidence-drawer__head h3 {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
   margin: 0;
 }
@@ -218,7 +214,7 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -243,16 +239,17 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 16px;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
 .evidence-item--highlighted {
-  border-left: 3px solid var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .evidence-item__title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   margin: 0 0 8px;
 }
@@ -260,7 +257,7 @@
 .evidence-item__context,
 .evidence-item__meta,
 .evidence-item__signals {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   margin: 4px 0;
@@ -291,7 +288,7 @@
 
 .evidence-item__kg,
 .evidence-item__ids {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 4px 0;
 }
@@ -319,13 +316,13 @@
 }
 
 .insight-panel h3 {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   margin: 0 0 8px;
 }
 
 .insight-panel__stage {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   margin: 8px 0;
@@ -333,32 +330,32 @@
 
 .insight-panel__busy,
 .insight-panel__cold {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin: 8px 0;
 }
 
 .insight-panel__empty {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin: 8px 0;
 }
 
 .insight-panel__older {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin: 8px 0;
 }
 
 .insight-panel__provenance {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 8px 0 0;
 }
 
 /* ---- about licences ---- */
 .about-licences {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .about-licences p {
@@ -374,7 +371,7 @@
 }
 
 .qa-input__label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -384,7 +381,7 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   padding: 0 8px;
 }
 
@@ -401,7 +398,7 @@
 }
 
 .qa-counter {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -419,7 +416,7 @@
 }
 
 .qa-suggested__title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   margin: 0 0 8px;
 }
@@ -454,7 +451,7 @@
 }
 
 .qa-chat__title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   margin: 0 0 8px;
 }
@@ -476,7 +473,7 @@
   background: var(--bg-elev2);
   border-radius: 4px;
   padding: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -486,11 +483,11 @@
 }
 
 .qa-turn__answer {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .qa-turn__stage {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   margin: 0;
@@ -505,12 +502,12 @@
 }
 
 .qa-chat__readonly {
-  font-size: 12px;
+  font-size: 13px;
   margin: 8px 0 0;
 }
 
 .qa-notice {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 4px 0;
 }
@@ -523,11 +520,11 @@
 }
 
 .qa-chat__confirm {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .outcome-badge__rules {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 4px 0;
 }
@@ -550,3 +547,25 @@
 .report-panel__download:visited {
   color: var(--accent);
 }
+
+/* ---- report section (Phase 22 step 3) ---- */
+.report-panel__title { margin: 0 0 16px; font-size: var(--fs-md); }
+.report-panel__language { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.report-panel__language .analysis-select { width: auto; margin: 0; }
+.report-panel__qa { display: grid; gap: 8px; margin: 0 0 16px; padding: 8px 16px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.report-panel__qa legend { padding: 0 4px; font-weight: 600; }
+.report-panel__qa-row { display: flex; align-items: baseline; gap: 8px; }
+.report-panel__qa-row input { flex: none; accent-color: var(--accent); }
+.report-panel [data-testid="report-create"] { margin: 0 12px 0 0; padding: 8px 16px; font-size: var(--fs-base); font-weight: 600; }
+.report-panel__history { margin-top: 24px; }
+.report-panel__history h4 { margin: 0 0 4px; font-size: var(--fs-base); }
+.report-panel__history ul { margin: 0; padding: 0; list-style: none; }
+.report-panel__history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.report-panel__facts { flex: 1 1 240px; }

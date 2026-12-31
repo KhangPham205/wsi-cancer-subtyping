@@ -331,6 +331,8 @@ export function WSIViewer({
     };
     viewer.addHandler("zoom", onViewportChange);
     viewer.addHandler("pan", onViewportChange);
+    // zoom fires once, when an animated move starts; read the value it ends on as well.
+    viewer.addHandler("animation-finish", onViewportChange);
     viewer.addHandler("viewport-change", onViewportChangeFrame);
     viewer.addHandler("update-viewport", onUpdateViewport);
     viewer.addHandler("resize", onResize);
@@ -339,6 +341,7 @@ export function WSIViewer({
       if (raf) cancelAnimationFrame(raf);
       viewer.removeHandler("zoom", onViewportChange);
       viewer.removeHandler("pan", onViewportChange);
+      viewer.removeHandler("animation-finish", onViewportChange);
       viewer.removeHandler("viewport-change", onViewportChangeFrame);
       viewer.removeHandler("update-viewport", onUpdateViewport);
       viewer.removeHandler("resize", onResize);

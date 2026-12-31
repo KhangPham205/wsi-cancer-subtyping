@@ -1,0 +1,18 @@
+# Adds an NVIDIA GPU: docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+# Needs a Linux server with the NVIDIA driver and the NVIDIA Container Toolkit. Docker Desktop for Linux has no GPU access.
+services:
+  api:
+    build:
+      args:
+        TORCH_VARIANT: cuda
+    environment:
+      WSI_AI_DEVICE: auto
+    deploy: &gpu
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  ollama:
+    deploy: *gpu

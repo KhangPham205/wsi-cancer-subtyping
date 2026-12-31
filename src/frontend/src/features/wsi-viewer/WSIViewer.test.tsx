@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import type { PatchRecordSummary } from "../../services/api";
 import type { HeatmapGrid } from "./heatmapLayer";
 import type { RecordingCanvasContext } from "../../test/setup";
@@ -841,5 +841,17 @@ describe("WSIViewer", () => {
         Object.defineProperty(window, "devicePixelRatio", { value: original, configurable: true });
       }
     });
+  });
+});
+
+describe("WSIViewer zoom value", () => {
+  it("reports the zoom an animated move ends on, not only the one it starts from", async () => {
+    const onZoom = vi.fn();
+    render(<WSIViewer slideId="slide_1" onZoom={onZoom} />);
+    act(() => viewer().fire("zoom"));
+    await waitFor(() => expect(onZoom).toHaveBeenLastCalledWith(1));
+    viewer().viewport.getZoom = () => 70;
+    act(() => viewer().fire("animation-finish"));
+    await waitFor(() => expect(onZoom).toHaveBeenLastCalledWith(70));
   });
 });

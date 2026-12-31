@@ -232,13 +232,17 @@ class WeasyPrintRenderer:
             raise ReportAssetRefusedError("report HTML references a non-data: asset.")
         try:
             from weasyprint import CSS, HTML
+            from weasyprint.text.fonts import FontConfiguration
 
+            # One configuration for the stylesheet and the render: without it WeasyPrint ignores @font-face and uses
+            # whatever the system has.
+            font_config = FontConfiguration()
             base_css = CSS(
                 filename=str(resources.files("wsi_ai.reporting") / "templates" / "report.css")
             )
-            fonts_css = CSS(string=font_face_css(font_set))
+            fonts_css = CSS(string=font_face_css(font_set), font_config=font_config)
             document = HTML(string=html, base_url=None, url_fetcher=make_url_fetcher()).render(
-                stylesheets=[fonts_css, base_css]
+                stylesheets=[fonts_css, base_css], font_config=font_config
             )
             pages = len(document.pages)
             pdf_bytes = bytes(document.write_pdf())

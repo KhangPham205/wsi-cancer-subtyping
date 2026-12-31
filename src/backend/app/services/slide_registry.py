@@ -26,6 +26,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from app.errors import SlideNotFoundError
 from app.schemas.slides import SlideStatus, SlideSummary
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 # OpenSlide opens generic pyramidal TIFFs — this enables synthetic test fixtures
 # and non-Aperio slides without a separate code path.
 SUPPORTED_EXTENSIONS = frozenset({".svs", ".tif", ".tiff"})
+#: Folder of the slides added from the browser (Phase 23); only these can be deleted from it.
+UPLOADS_DIRNAME = "uploads"
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +119,17 @@ class SlideRegistry:
                 return rec
         raise SlideNotFoundError(f"Unknown slide id '{slide_id}'.")
 
+    def summary(self, slide_id: str) -> SlideSummary:
+        return self._summary(self.resolve(slide_id))
+
+    def invalidate(self) -> None:
+        """Forget the cached listing after the API itself changed the data directory."""
+        self._cache = None
+
+    def can_delete(self, rec: SlideRecord) -> bool:
+        """Only a file directly in the uploads folder: slides placed by hand are never deleted by the API."""
+        return rec.abs_path.parent == self.data_dir / UPLOADS_DIRNAME
+
     def file_version(self, path: Path) -> FileVersion:
         st = path.stat()
         return FileVersion(st.st_size, st.st_mtime_ns, st.st_ino)
@@ -177,14 +191,18 @@ class SlideRegistry:
 
     def _summary(self, rec: SlideRecord) -> SlideSummary:
         status = SlideStatus.READY if rec.abs_path.exists() else SlideStatus.MISSING
-        cohort = "development" if rec.slide_id in _dev_cohort_slide_ids(self.data_dir) else None
         return SlideSummary(
             slide_id=rec.slide_id,
             display_name=rec.display_name,
             file_size_bytes=rec.file_size_bytes,
             status=status,
-            cohort_partition=cohort,
+            cohort_partition=self.cohort_partition(rec.slide_id),
+            can_delete=self.can_delete(rec),
         )
+
+    def cohort_partition(self, slide_id: str) -> Literal["development"] | None:
+        """``development`` for a slide the models were trained on (20E-01 U5), else None."""
+        return "development" if slide_id in _dev_cohort_slide_ids(self.data_dir) else None
 
 
 class _SkipFile(Exception):

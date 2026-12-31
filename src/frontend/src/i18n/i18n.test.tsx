@@ -191,7 +191,7 @@ const REQUIRED_KEYS = [
   "screening.load_error",
   "screening.no_patch_data",
   "screening.no_inference",
-  "screening.extract_first",
+  "screening.go_analyze",
   "screening.stale",
   "screening.inference_queued",
   "screening.inference_running",
@@ -355,8 +355,6 @@ describe("message catalogue", () => {
   it("interpolation variables avoid forbidden words", () => {
     const forbidden = /\{(stage|staging|severity|risk|diagnosis)\}/i;
     expect(enEntries.filter(([, value]) => forbidden.test(value)).map(([key]) => key)).toEqual([]);
-    expect(en["screening.inference_queued"]).toContain("{step}");
-    expect(en["screening.inference_running"]).toContain("{step}");
   });
 
   it("key parity en/vi at runtime", () => {

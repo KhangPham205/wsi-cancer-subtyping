@@ -202,6 +202,12 @@ class FeatureStatusResponse(BaseModel):
     caches: list[FeatureCacheInfo] = Field(default_factory=list)
 
 
+class AnalyzeRequest(BaseModel):
+    """One-click analysis; without ``model_id`` the deployed model is used."""
+
+    model_id: str | None = Field(default=None, pattern=MODEL_ID_REGEX)
+
+
 class PredictionRequest(ExtractionOverrides):
     extraction_id: str = Field(pattern=EXTRACTION_ID_REGEX)
     model_id: str = Field(pattern=MODEL_ID_REGEX)

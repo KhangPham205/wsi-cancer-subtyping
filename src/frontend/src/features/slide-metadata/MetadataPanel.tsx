@@ -1,7 +1,7 @@
 import { formatInteger, formatNumber, useLang, useT } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { SlideMetadata } from "../../services/api";
-import { formatBytes } from "../slide-browser/SlideBrowser";
+import { formatBytes } from "../slide-browser/formatBytes";
 
 interface MetadataPanelProps {
   metadata: SlideMetadata | null;

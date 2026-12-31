@@ -17,6 +17,7 @@ import argparse
 import importlib
 import logging
 import os
+import signal
 import sys
 import time
 import traceback
@@ -496,6 +497,15 @@ def _run_with_lease(store: JobStore, job: JobRecord, kind, progress, lock_path: 
             lease.release()
 
 
+class _Terminated(BaseException):
+    """SIGTERM (cancel or backend shutdown), raised so that every ``finally`` runs: temporary files go, the lease is released."""
+
+
+def _on_sigterm(_signum, _frame) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up below must not be interrupted by a second one
+    raise _Terminated()
+
+
 def _log_finished(code: int) -> None:
     logger.info("job_finished code=%d torch_loaded=%s", code, "torch" in sys.modules)
 
@@ -530,6 +540,11 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("job_deferred job_id=%s reason=deferred to a higher-priority job", job.job_id)
         _log_finished(0)
         return 0
+    except _Terminated:
+        # Whoever sent the signal records why (``cancelled`` or ``interrupted``); the dispatcher covers an outside kill.
+        logger.info("Job %s was terminated.", job.job_id)
+        _log_finished(1)
+        return 1
     except BaseException as exc:  # noqa: BLE001 - every failure must be recorded
         torch_free = kind.torch_free if kind is not None else False
         code, message = classify_error(exc, torch_free=torch_free)
@@ -559,4 +574,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _on_sigterm)  # here and not in main(): only a process's main thread may set it
     sys.exit(main())

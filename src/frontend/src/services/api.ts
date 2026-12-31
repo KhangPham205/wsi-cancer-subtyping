@@ -12,6 +12,12 @@ export interface SlideSummary {
   status: "ready" | "missing" | "unsupported" | "error";
   // Phase 20E-01 U5: "development" for slides of the TCGA development cohort; absent otherwise.
   cohort_partition?: "development" | null;
+  // Phase 22: null or absent when the server could not tell. "ready": a result exists for the current slide file.
+  analysis_state?: "not_analysed" | "running" | "ready" | null;
+  // Model whose result to open: the deployed model if it has one, else the newest result.
+  result_model_id?: string | null;
+  // Phase 23: true only for a slide uploaded from the browser.
+  can_delete?: boolean;
 }
 
 export interface SlideMetadata {
@@ -28,6 +34,8 @@ export interface SlideMetadata {
   vendor: string | null;
   file_size_bytes: number;
   dzi_url: string;
+  /** "development": the models were trained on this slide. */
+  cohort_partition?: "development" | null;
 }
 
 export interface HealthResponse {
@@ -38,18 +46,25 @@ export interface HealthResponse {
   data_dir_ok: boolean;
 }
 
+/** Sent on the window when the server says there is no session any more; AuthGate then shows the sign-in page. */
+export const SIGNED_OUT_EVENT = "wsi:signed-out";
+
+/** The error of a refused request, from its JSON body when it has one. */
+export function apiErrorFrom(body: unknown, status: number): ApiError {
+  const error = (body as { error?: { code?: string; detail?: string } } | null)?.error;
+  if (error?.code === "not_signed_in") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  return new ApiError(error?.detail ?? `Request failed (${status})`, error?.code ?? "http_error", status);
+}
+
 export async function jsonOrThrow<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
-    let code = "http_error";
-    let detail = `Request failed (${resp.status})`;
+    let body: unknown = null;
     try {
-      const body = await resp.json();
-      code = body?.error?.code ?? code;
-      detail = body?.error?.detail ?? detail;
+      body = await resp.json();
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(detail, code, resp.status);
+    throw apiErrorFrom(body, resp.status);
   }
   return (await resp.json()) as T;
 }
@@ -75,6 +90,11 @@ export async function fetchSlides(): Promise<SlideSummary[]> {
 
 export async function fetchSlideMetadata(slideId: string): Promise<SlideMetadata> {
   return jsonOrThrow(await fetch(`${API_BASE}/slides/${encodeURIComponent(slideId)}`));
+}
+
+/** Library thumbnail, rendered by the server from the slide pyramid (never the embedded label photo). */
+export function buildThumbnailUrl(slideId: string): string {
+  return `${API_BASE}/slides/${encodeURIComponent(slideId)}/thumbnail.jpg`;
 }
 
 /** DZI URL for OpenSeadragon's tileSources. */
@@ -512,6 +532,15 @@ export async function startPrediction(
   request: { extraction_id: string; model_id: string } & ExtractionOverrides,
 ): Promise<InferenceStatusResponse> {
   return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/predict`, request));
+}
+
+/** The whole analysis in one request: tissue and patches on the server, then one background job. */
+export async function startAnalysis(slideId: string, modelId: string): Promise<InferenceStatusResponse> {
+  return jsonOrThrow(await postJson(`${API_BASE}/slides/${encodeURIComponent(slideId)}/analyze`, { model_id: modelId }));
+}
+
+export async function cancelJob(jobId: string): Promise<JobInfo> {
+  return jsonOrThrow(await postJson(`${API_BASE}/jobs/${encodeURIComponent(jobId)}/cancel`, {}));
 }
 
 export async function fetchInference(inferenceId: string): Promise<InferenceStatusResponse> {

@@ -15,6 +15,9 @@ import base64
 import io
 import json
 import shutil
+import sys
+import subprocess
+import os
 from pathlib import Path
 
 import pytest
@@ -194,3 +197,18 @@ def test_web_pdf_parity_on_d06_fixtures(tmp_path: Path) -> None:
         answer = AnswerContract.model_validate_json((answers_dir / fixture_name).read_bytes())
         text = normalize_for_parity(pdf_text(pdf))
         assert flatten_answer_text(answer) in text, fixture_name
+
+
+def test_vendored_fonts_are_used_without_any_system_font(tmp_path: Path) -> None:
+    """The host may have Noto installed, which hid that the bundled files were never loaded (found in a container)."""
+    config = tmp_path / "fonts.conf"
+    config.write_text(
+        '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">'
+        f"<fontconfig><cachedir>{tmp_path / 'cache'}</cachedir></fontconfig>"
+    )
+    node = f"{__file__}::test_render_vi_passes_every_check_with_probe"
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", node],
+        env={**os.environ, "FONTCONFIG_FILE": str(config)}, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]

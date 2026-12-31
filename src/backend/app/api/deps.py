@@ -16,6 +16,8 @@ from app.services.analysis_service import AnalysisService
 from app.services.explainability_service import ExplainabilityService
 from app.services.report_service import ReportService
 from app.services.screening_service import ScreeningService
+from app.services.thumbnail_service import ThumbnailService
+from app.services.upload_service import UploadService
 from wsi_ai.generation.safety_texts import SafetyTexts
 
 
@@ -29,6 +31,14 @@ def get_registry(request: Request) -> SlideRegistry:
 
 def get_manager(request: Request) -> SlideManager:
     return request.app.state.manager
+
+
+def get_upload_service(request: Request) -> UploadService:
+    return request.app.state.upload_service
+
+
+def get_thumbnail_service(request: Request) -> ThumbnailService:
+    return request.app.state.thumbnail_service
 
 
 def get_tile_service(request: Request) -> TileService:

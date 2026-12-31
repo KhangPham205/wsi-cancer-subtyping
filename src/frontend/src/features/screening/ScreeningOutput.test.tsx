@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { en, I18nProvider, LANG_STORAGE_KEY, useLang, vi as viCatalogue } from "../../i18n";
 import type { Lang } from "../../i18n";
 import { ApiError } from "../../services/api";
@@ -12,7 +12,6 @@ import {
   modelInfo,
   realScreening,
   safetyTextsFor,
-  selectionFor,
   syntheticScreening,
   v0CardView,
   viewFor,
@@ -165,17 +164,17 @@ describe("ScreeningOutput D-36 rows", () => {
     expect(alert).toHaveTextContent("Reload the page or check that the backend is running.");
   });
 
-  it("no_patch_data points to Processing and AI Analysis", () => {
+  it("no_patch_data says the slide is not analyzed", () => {
     renderOutput(outputProps("no_patch_data"));
     expect(screen.getByTestId("screening-state-no_patch_data")).toHaveTextContent(
-      "No saved patch data for this slide. Create patches in Processing, then run a prediction in AI Analysis.",
+      "This slide has not been analyzed yet.",
     );
   });
 
   it("stale shows the stale message with the caution bar", () => {
     renderOutput(outputProps("stale"));
     const box = screen.getByTestId("screening-state-stale");
-    expect(box).toHaveTextContent("Result is stale — re-run processing and prediction");
+    expect(box).toHaveTextContent("Result is stale: the slide file changed after it was analyzed. Analyze it again.");
     expect(box).toHaveClass("screening-state--stale");
     expect(screen.queryByTestId("screening-output")).not.toBeInTheDocument();
   });
@@ -203,14 +202,14 @@ describe("ScreeningOutput D-36 rows", () => {
     expect(box).not.toHaveTextContent(MODEL_UNAVAILABLE_MESSAGE);
   });
 
-  it("inference_running shows running with the step label", () => {
+  it("inference_running, in words", () => {
     renderOutput(outputProps("inference_running"));
     expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent(
-      "Prediction running · attention 10/40",
+      "The analysis is running.",
     );
   });
 
-  it("inference_running shows queued with the step label", () => {
+  it("a queued job, in words", () => {
     const props = outputProps("inference_running");
     const queued = {
       ...props.selection,
@@ -218,20 +217,30 @@ describe("ScreeningOutput D-36 rows", () => {
     };
     const { view } = viewFor("inference_running", { selection: queued });
     renderOutput({ ...props, selection: queued, view });
-    expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent("Prediction queued · queued");
+    expect(screen.getByTestId("screening-state-inference_running")).toHaveTextContent("The analysis is waiting for its turn.");
   });
 
-  it("no_inference asks to extract features first when no cache exists", () => {
-    renderOutput(outputProps("no_inference"));
-    const box = screen.getByTestId("screening-state-no_inference");
-    expect(box).toHaveTextContent("No prediction yet. Run one in the AI Analysis tab.");
-    expect(box).toHaveTextContent("Extract features first, in the AI Analysis tab.");
-  });
-
-  it("no_inference without the cache hint when features are cached", () => {
-    const base = selectionFor("no_inference");
-    renderOutput(outputProps("no_inference", { selection: { ...base, featureCacheReady: true } }));
-    expect(screen.getByTestId("screening-state-no_inference")).not.toHaveTextContent("Extract features first");
+  it("every state without a current result leads to the Analyze tab; the others do not", () => {
+    for (const [state, label] of [
+      ["no_patch_data", "Go to Analyze"],
+      ["no_inference", "Go to Analyze"],
+      ["stale", "Go to Analyze"],
+      ["inference_running", "See progress"],
+      ["no_model", null],
+      ["ready", null],
+    ] as const) {
+      const onAnalyze = vi.fn();
+      const { unmount } = renderOutput({ ...outputProps(state), onAnalyze });
+      const button = screen.queryByTestId("screening-go-analyze");
+      if (label === null) {
+        expect(button, state).toBeNull();
+      } else {
+        expect(button).toHaveTextContent(label);
+        fireEvent.click(button!);
+        expect(onAnalyze).toHaveBeenCalledTimes(1);
+      }
+      unmount();
+    }
   });
 
   it("ready real not evaluated shows the TRAINED-ON-REAL badge and the held-out text", () => {
@@ -361,11 +370,11 @@ describe("ScreeningOutput content rules", () => {
     }
   });
 
-  it("ready names the model that produced the result with its raw id", () => {
+  it("ready names the model that produced the result, with its raw id in Technical details", () => {
     renderOutput(outputProps("ready"));
     const line = screen.getByTestId("screening-model");
     expect(line).toHaveTextContent("Model used for this result");
-    expect(line).toHaveTextContent("model_v0");
+    expect(screen.getByTestId("screening-technical")).toHaveTextContent("model_v0");
     expect(screen.queryByTestId("screening-model-experimental")).not.toBeInTheDocument();
   });
 
@@ -383,8 +392,9 @@ describe("ScreeningOutput content rules", () => {
     };
     renderOutput(props);
     const line = screen.getByTestId("screening-model");
-    expect(line).toHaveTextContent("M1 · Phikon-v2 + Mamba (experimental)");
-    expect(line).toHaveTextContent("refit_m1");
+    expect(line).toHaveTextContent("M1");
+    expect(line).not.toHaveTextContent("deployed");
+    expect(screen.getByTestId("screening-model-full")).toHaveTextContent("M1 · Phikon-v2 + Mamba (experimental) refit_m1");
     expect(screen.getByTestId("screening-model-experimental")).toHaveTextContent("Experimental");
   });
 
@@ -434,8 +444,8 @@ describe("ScreeningOutput content rules", () => {
     renderOutput(outputProps("ready", { screening }));
     const rows = within(screen.getByTestId("screening-confidence")).getAllByRole("listitem");
     expect(rows.map((row) => row.getAttribute("data-class"))).toEqual(["LUAD", "LUSC"]);
-    expect(rows[0]).not.toHaveClass("analysis-probs__top");
-    expect(rows[1]).toHaveClass("analysis-probs__top");
+    expect(rows[0]).not.toHaveClass("score-list__item--top");
+    expect(rows[1]).toHaveClass("score-list__item--top");
     expect(screen.getByTestId("screening-headline")).toHaveTextContent("Lung squamous cell carcinoma (LUSC)");
   });
 
@@ -465,13 +475,12 @@ describe("ScreeningOutput content rules", () => {
     expect(rows[1]).not.toHaveTextContent("0.0%");
   });
 
-  it("long class names ellipsize only in the bar name, which carries the full name in title", () => {
+  it("long class names are shown in full beside their score", () => {
     const longName = "A very long class display name that would never fit in ninety pixels of bar label";
     const screening = syntheticScreening({ displayNames: { LUAD: longName, LUSC: "Short" } });
     renderOutput(outputProps("ready", { screening }));
     const name = within(screen.getByTestId("screening-confidence")).getAllByText(longName)[0];
-    expect(name).toHaveClass("analysis-probs__name");
-    expect(name).toHaveAttribute("title", longName);
+    expect(name).toHaveClass("score-list__name");
     expect(screen.getByTestId("screening-headline")).toHaveTextContent(longName);
   });
 
@@ -521,5 +530,28 @@ describe("ScreeningOutput content rules", () => {
     const { container } = renderOutput(outputProps("ready", { screening }));
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByTestId("screening-disclaimer")).toHaveTextContent("<img src=x onerror=alert(1)>");
+  });
+
+  it("what lowers trust stays in view; routine detail is collapsed", () => {
+    const inDetails = (id: string) => screen.getByTestId(id).closest("details") !== null;
+    const { unmount } = renderOutput(outputProps("ready")); // synthetic model, uncalibrated score
+    expect(inDetails("screening-honesty-badge")).toBe(false);
+    expect(inDetails("screening-confidence-tag")).toBe(false);
+    unmount();
+
+    const unknown = renderOutput(outputProps("ready", { card: null, cardError: new ApiError("none", "model_card_not_found", 404) }));
+    expect(inDetails("screening-honesty-badge")).toBe(false);
+    expect(inDetails("screening-card-missing")).toBe(false);
+    unknown.unmount();
+
+    renderOutput(outputProps("ready", { screening: { ...calibratedScreening(), honesty_level: "TRAINED-ON-REAL" }, card: v0CardView() }));
+    expect(inDetails("screening-honesty-badge")).toBe(true);
+    expect(inDetails("screening-confidence-tag")).toBe(true);
+    for (const id of ["screening-reliability", "screening-technical"]) {
+      expect(screen.getByTestId(id)).not.toHaveAttribute("open");
+    }
+    for (const id of ["screening-scope", "screening-confidence-note", "screening-disclaimer"]) {
+      expect(inDetails(id), id).toBe(false);
+    }
   });
 });

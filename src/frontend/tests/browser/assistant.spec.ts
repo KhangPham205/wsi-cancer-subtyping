@@ -47,6 +47,7 @@ async function openAssistant(page: Page, slideName: string): Promise<void> {
   await slideItem(page, slideName).click();
   await page.getByTestId("right-tab-screening").click();
   await expect(page.getByTestId("screening-tab")).toBeVisible();
+  await page.getByTestId("results-tab-assistant").click();
   await expect(page.getByTestId("assistant-section")).toBeVisible();
 }
 
@@ -150,6 +151,7 @@ test("pipeline-stale fault injection disables actions and keeps history", async 
   await openAssistant(page, "sample");
   await generateInsight(page);
   // A report first, so read-only history exists before the fault.
+  await page.getByTestId("results-tab-report").click();
   await page.getByTestId("report-create").click();
   const download = page.getByTestId("report-download");
   await expect(download).toBeVisible({ timeout: 90_000 });
@@ -192,6 +194,7 @@ test("pipeline-stale fault injection disables actions and keeps history", async 
     }
   });
 
+  await page.getByTestId("results-tab-report").click();
   await page.getByTestId("report-create").click();
   await expect(page.getByTestId("assistant-disabled-reason").first()).toContainText(
     "older inference pipeline",
@@ -199,6 +202,7 @@ test("pipeline-stale fault injection disables actions and keeps history", async 
   // Pipeline-stale keeps history readable and drops the Generate CTA by
   // design (InsightPanel renders the reason line with a disabled matrix;
   // pinned by InsightPanel.test.tsx) — absence proves insight cannot run.
+  // The report section found the conflict; the assistant section is disabled by it too.
   await expect(page.getByTestId("insight-generate")).toHaveCount(0);
   await expect(page.getByTestId("qa-ask")).toBeDisabled();
   await expect(page.getByTestId("report-create")).toBeDisabled();
@@ -213,6 +217,10 @@ test("pipeline-stale fault injection disables actions and keeps history", async 
   // dense) is the switch target: dense's 31k-patch manifest keeps its
   // screening on the no-inference row past this window, while the reset is
   // per-inference — any fresh-inference slide proves it.
+  await page.getByTestId("back-to-library").click();
   await slideItem(page, "noattn").click();
+  await page.getByTestId("right-tab-screening").click();
+  await page.getByTestId("results-tab-assistant").click();
+  await expect(page.getByTestId("assistant-section")).toBeVisible();
   await expect(page.getByTestId("assistant-disabled-reason")).toHaveCount(0, { timeout: 30_000 });
 });

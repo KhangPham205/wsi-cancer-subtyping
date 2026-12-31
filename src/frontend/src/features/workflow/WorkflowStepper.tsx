@@ -1,15 +1,13 @@
 import { useT } from "../../i18n";
 import type { MessageKey } from "../../i18n";
+import type { WorkspaceView } from "../../routes";
 import type { AnalysisSelection, ScreeningStateName } from "../screening/screeningState";
-
-/** Right-panel tab ids the stepper can switch to. */
-export type WorkflowTabId = "processing" | "analysis" | "screening";
 
 export type WorkflowStatus = "done" | "running" | "todo";
 
 export interface WorkflowStep {
   id: "tissue" | "patches" | "features" | "prediction" | "review";
-  tab: WorkflowTabId;
+  tab: WorkspaceView;
   name: string;
   status: WorkflowStatus;
 }
@@ -21,7 +19,7 @@ const STATUS_KEY: Record<WorkflowStatus, MessageKey> = {
 };
 
 /**
- * Workflow stepper at the top of the right panel (20E-01 U3): Tissue → Patches → Features →
+ * Workflow stepper at the top of the Advanced tab (20E-01 U3): Tissue → Patches → Features →
  * Prediction → Review (Screening/assistant). Every state is derived from already-fetched data —
  * the lifted AnalysisPanel selection, the tissue mask the viewer already holds, and the screening
  * view — so there is no new polling loop. Clicking a step switches to the relevant tab.
@@ -39,7 +37,7 @@ export function WorkflowStepper({
   tissueDone: boolean;
   /** The screening view state of the lifted selection. */
   reviewState: ScreeningStateName;
-  onGo: (tab: WorkflowTabId) => void;
+  onGo: (tab: WorkspaceView) => void;
 }) {
   const t = useT();
   const status = selection.status;
@@ -49,13 +47,13 @@ export function WorkflowStepper({
   const steps: WorkflowStep[] = [
     {
       id: "tissue",
-      tab: "processing",
+      tab: "analysis",
       name: t("workflow.step.tissue"),
       status: tissueDone ? "done" : "todo",
     },
     {
       id: "patches",
-      tab: "processing",
+      tab: "analysis",
       name: t("workflow.step.patches"),
       status: hasReadyExtraction ? "done" : "todo",
     },

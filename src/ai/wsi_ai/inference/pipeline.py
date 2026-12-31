@@ -66,7 +66,7 @@ from wsi_ai.inference.results import (
 from wsi_ai.models.checkpoint import IncompatibleCheckpointError, check_patch_compatibility
 from wsi_ai.models.coords import CoordinateGridError, coords_for_cache
 from wsi_ai.models.model_registry import ModelRegistry
-from wsi_ai.runtime.device import release_cuda_memory, resolve_device
+from wsi_ai.runtime.device import DeviceUnavailableError, release_cuda_memory, resolve_device
 from wsi_ai.slide_identity import slide_file_version
 
 DISCLAIMER = (
@@ -163,6 +163,16 @@ def run_slide_inference(request: SlideInferenceRequest, progress: ProgressCallba
                     f"resize_backend={prep.resize_backend!r}; the multi-encoder path only supports "
                     "resize_backend='torch' (or no resize)."
                 )
+    # The same rule as the feature-extraction job (R-26): "auto" never means hours of ViT/ConvNeXt work on the CPU.
+    if (
+        missing
+        and not device.is_cuda
+        and (request.extraction.device or "auto").lower() == "auto"
+        and any(specs[k].library in ("timm", "transformers") for k in missing)
+    ):
+        raise DeviceUnavailableError(
+            "CUDA is not available; set device=cpu explicitly to run the timm/transformers encoders on the CPU."
+        )
     if missing:
         if progress:
             progress("loading_encoder", 0, manifest.patch_count)

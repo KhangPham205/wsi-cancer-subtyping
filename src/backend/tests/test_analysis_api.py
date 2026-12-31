@@ -1308,3 +1308,84 @@ def test_models_expose_experimental_m1_beside_deployed_v4(client, settings):
     v4 = by_id["tcga_v4_new"]
     assert v4["deployed"] is True and v4["experimental"] is False and v4["inference_override_note"] is None
     assert [m for m in by_id.values() if m["deployed"]] == [v4]
+
+
+# --------------------------------------------------------------------------- Phase 22: one-click analysis and cancel
+FAKE_WORKER = [sys.executable, str(Path(__file__).with_name("fake_worker.py"))]
+
+
+def _allow_any_patches_and_encoder(monkeypatch):
+    """The fixture model needs real encoder weights; these tests are about orchestration, not about the encoder."""
+    spec = get_encoder_spec(DEFAULT_ENCODER_ID)
+    monkeypatch.setattr("app.services.analysis_service.AnalysisService._encoder", lambda _self, _id: (spec, "x"))
+
+
+@pytest.fixture
+def analyze_client(tmp_path, data_dir, wsi_path, monkeypatch):
+    settings = ai_settings(tmp_path, data_dir, allow_synthetic_models=True, encoder_weights_dir=tmp_path / "none")
+    _allow_any_patches_and_encoder(monkeypatch)
+    monkeypatch.setattr("app.services.analysis_service.check_patch_compatibility", lambda *_: [])
+    monkeypatch.setattr("app.services.job_service.DEFAULT_WORKER_COMMAND", FAKE_WORKER)
+    monkeypatch.setitem(globals(), "REAL_WEIGHTS", tmp_path / "none")
+    with make_client(settings) as c:
+        c.app.state.analysis_service.jobs._lane_limits["gpu"] = 0  # jobs stay queued: no worker is needed here
+        write_synthetic_checkpoint(settings.models_dir, c, None, None)
+        yield c
+
+
+def test_analyze_goes_from_a_slide_to_one_prediction_job(analyze_client):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    assert c.get(f"/api/slides/{sid}/patch-extractions").json() == []
+    first = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert first.status_code == 202, first.text
+    again = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert again.json()["job"]["job_id"] == first.json()["job"]["job_id"]  # pressing twice is one job
+    status = c.get(f"/api/slides/{sid}/analysis-status").json()
+    assert [j["job_type"] for j in status["active_jobs"]] == ["inference"]
+    assert len(status["patch_extractions"]) == 1 and status["patch_extractions"][0]["tissue_mask_id"]
+    assert "/" not in str(first.json()["job"])  # no paths
+
+    cancelled = c.post(f"/api/jobs/{first.json()['job']['job_id']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["error_code"] == "cancelled"
+    retry = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert retry.status_code == 202 and retry.json()["job"]["job_id"] != first.json()["job"]["job_id"]
+    assert len(c.get(f"/api/slides/{sid}/patch-extractions").json()) == 1  # the saved patches are used again
+
+
+def test_analyze_ignores_patches_of_a_region_or_without_a_tissue_mask(analyze_client):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    region = save_extraction(c, sid)
+    r = c.post(f"/api/slides/{sid}/analyze", json={"model_id": "synthetic_abmil"})
+    assert r.status_code == 202
+    ids = [e["extraction_id"] for e in c.get(f"/api/slides/{sid}/patch-extractions").json()]
+    assert region in ids and len(ids) == 2
+
+
+def test_analyze_refuses_before_any_slide_work(analyze_client, monkeypatch):
+    c = analyze_client
+    sid = c.get("/api/slides").json()[0]["slide_id"]
+    monkeypatch.setattr(c.app.state.tissue_service, "generate_mask", lambda *_: pytest.fail("slide work started"))
+    for body in ({"model_id": "nope"}, None):  # unknown, and no deployed model to fall back to
+        r = c.post(f"/api/slides/{sid}/analyze", json=body)
+        assert r.status_code == 404 and r.json()["error"]["code"] == "model_unavailable"
+    assert c.post(f"/api/slides/{sid}/analyze", json={"model_id": "../x"}).status_code == 422
+    assert c.post("/api/slides/slide_0000000000000000/analyze").status_code == 404
+
+
+def test_cancel_route_refuses_unknown_and_assistant_jobs(client, slide_id):
+    assert client.post("/api/jobs/not-a-job/cancel").status_code == 404
+    job, _ = client.app.state.analysis_service.jobs.store.submit("report_pdf", slide_id, "r", {})
+    r = client.post(f"/api/jobs/{job.job_id}/cancel")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "job_not_cancellable"
+
+
+def test_fixed_split_model_is_named_by_its_deployment_block():
+    """P1 has no V-variant in ``model``: the public ``variant`` (and so the label) comes from ``deployment``."""
+    from app.services.analysis_service import _card_public_fields
+
+    deployment = {"status": "deployed", "variant_id": "P1"}
+    fields = _card_public_fields({"model": {"variant": None}, "deployment": deployment})
+    assert fields["variant"] == "P1" and fields["deployed"] is True
+    assert _card_public_fields({"model": {"variant": "V4"}, "deployment": deployment})["variant"] == "V4"

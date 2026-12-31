@@ -297,6 +297,7 @@ async function openDense(page: Page, slideName: string, modelId: string): Promis
   await page.getByTestId("right-tab-screening").click();
   await expect(page.getByTestId("screening-tab")).toBeVisible();
   await expect(page.getByTestId("screening-output")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("results-tab-heatmap").click();
 }
 
 async function enableHeatmapWithOutlines(page: Page): Promise<void> {

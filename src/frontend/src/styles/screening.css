@@ -1,9 +1,4 @@
-/* ---- Phase 10 screening / explainability UI: additive tokens first, then component rules ---- */
-:root {
-  --caution: #e3b341;
-  --caution-bg: rgba(227, 179, 65, 0.12);
-  --error-bg: rgba(229, 101, 107, 0.12);
-}
+/* ---- Phase 10 screening / explainability UI: component rules; the colour tokens live in global.css ---- */
 
 /* Keyboard focus ring (UI-SPEC colour rule 5), scoped to Phase 10 interactive classes. */
 .lang-toggle__btn:focus-visible {
@@ -20,7 +15,7 @@
   height: 28px;
   padding: 0 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   background: transparent;
@@ -39,10 +34,10 @@
   align-items: center;
   min-height: 28px;
   padding: 0 16px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
   white-space: normal;
@@ -51,19 +46,17 @@
 /* ---- UNVERIFIED marker ---- */
 .unverified-mark {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--caution);
 }
 
 /* ---- Screening tab surface, banners and the output card (UI-SPEC: typography 11/12/13/16, weights 400/600, spacing 4/8/16) ---- */
 .screening-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 16px;
+  --results-tabs: 38px;
   background: var(--bg-elev);
-  line-height: 1.4;
+  border-left: 1px solid var(--border);
+  line-height: 1.45;
 }
 .screening-panel h2,
 .screening-panel h3,
@@ -74,62 +67,109 @@
 
 .screening-banner {
   position: sticky;
-  top: 32px;
+  top: calc(32px + var(--results-tabs));
   z-index: 4;
-  padding: 8px 16px;
-  font-size: 12px;
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
 .screening-synthetic-banner {
   padding: 8px 16px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
   border: 1px solid var(--error);
-  border-left: 3px solid var(--error);
+  border: 1px solid var(--error);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
 
-.screening-assistant-slot {
-  margin-top: 24px;
-}
 
 .screening-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  background: var(--bg-elev2);
-  border-radius: 4px;
+  gap: 14px;
   overflow-wrap: anywhere;
 }
 .screening-card p,
 .screening-card ul {
   margin: 0;
 }
+/* ---- results sections (Phase 22 step 3) ---- */
+.screening-panel > .tabs > .tabs__list {
+  position: sticky;
+  top: 32px;
+  z-index: 5;
+  height: var(--results-tabs);
+  flex-basis: var(--results-tabs);
+  padding: 0 12px;
+}
+.screening-panel > .tabs > .tabs__list .tabs__tab { height: 100%; padding: 0 12px; font-size: var(--fs-base); }
+.screening-panel > .tabs > .tabs__panel { padding: 16px 20px 24px; }
+.screening-panel > .tabs > .tabs__panel > * + * { margin-top: 16px; }
+.screening-panel > .tabs > .screening-synthetic-banner { margin: 8px 20px 0; }
+.screening-card .screening-model { font-size: var(--fs-base); }
+.result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-actions .processing-btn { margin: 0; padding: 8px 16px; font-size: var(--fs-base); font-weight: 600; }
+.result-details { padding: 10px 0; font-size: var(--fs-base); border-top: 1px solid var(--border); }
+.result-details:last-child { border-bottom: 1px solid var(--border); }
+.result-details summary { cursor: pointer; font-weight: 600; }
+.result-details > :not(summary) { margin-top: 8px; }
+.link-btn {
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.score-split { display: flex; gap: 2px; height: 12px; overflow: hidden; border-radius: 4px; }
+.score-split__part { flex: 0 1 auto; background: var(--muted); }
+.score-split__part--top { background: var(--accent); }
+.score-list { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0; list-style: none; }
+.score-list__item { flex: 1 1 160px; min-width: 0; font-size: var(--fs-base); }
+.score-list__value { display: block; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.score-list__item--top .score-list__value { color: var(--accent); }
+
+/* ---- Analyze tab (Phase 22 step 4) ---- */
+.analyze-panel { background: var(--bg-elev); }
+.analyze-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; font-size: var(--fs-base); line-height: 1.45; overflow-wrap: anywhere; }
+.analyze-card h2 { margin: 0; font-size: var(--fs-lg); }
+.analyze-card p { margin: 0; }
+.analyze-card .analysis-progress { margin-bottom: 8px; }
+.analyze-card .processing-btn { align-self: flex-start; margin: 0; padding: 8px 20px; font-size: var(--fs-base); font-weight: 600; }
+.analyze-card__model { display: grid; gap: 4px; font-weight: 600; }
+.analyze-card__model .analysis-select { margin: 0; padding: 8px; font-size: var(--fs-base); font-weight: 400; }
+.analyze-steps { margin: 0 0 12px; padding: 0; list-style: none; }
+.analyze-steps__item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.analyze-steps__item--running { font-weight: 600; }
+.analyze-steps__item .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
+.analyze-card__time { font-variant-numeric: tabular-nums; }
+
 .screening-label {
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 13px;
   color: var(--muted);
 }
 .screening-headline {
-  font-size: 16px;
+  margin: 0;
+  font-size: var(--fs-xl);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 .screening-caption {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -142,7 +182,7 @@
 }
 .screening-mono {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -150,7 +190,7 @@
 .screening-badge {
   height: 20px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   color: var(--text);
@@ -176,7 +216,7 @@
 .screening-chip {
   min-height: 20px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--text);
   background: var(--bg-elev);
@@ -187,10 +227,8 @@
 
 /* Scope text is safety content: full contrast, never muted. */
 .screening-scope {
-  padding-left: 8px;
-  font-size: 12px;
+  font-size: var(--fs-base);
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -200,7 +238,7 @@
   gap: 8px;
 }
 .screening-confidence__head {
-  font-size: 12px;
+  font-size: var(--fs-base);
 }
 .screening-confidence .analysis-probs,
 .screening-confidence .analysis-details {
@@ -210,10 +248,6 @@
   color: var(--text);
 }
 
-/* Value column widened from 48px so 100.0% and VI 100,0% fit. */
-.analysis-probs li {
-  grid-template-columns: 90px 1fr 56px;
-}
 
 /* ---- state rows (D-36): informational boxes reuse .analysis-unavailable; failures are .error role="alert" ---- */
 .screening-state {
@@ -228,10 +262,10 @@
   margin-top: 4px;
 }
 .screening-state--stale {
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
 }
 .screening-next-step {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -244,7 +278,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .screening-spinner {
@@ -271,7 +305,7 @@
 /* ---- model card (D-38): a collapsed details with a metadata grid; spacing scale 4/8/16 only ---- */
 .modelcard {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .modelcard__summary {
@@ -283,7 +317,7 @@
   color: var(--text);
 }
 .modelcard__title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .modelcard__meaning {
@@ -292,7 +326,7 @@
 .modelcard__grid {
   gap: 4px 16px;
   padding-top: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   border-top: 1px solid var(--border);
 }
@@ -305,7 +339,7 @@
 }
 /* The held-out test row is the only 12px/600 row. */
 .modelcard__emphasis {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
@@ -325,11 +359,11 @@
   list-style: none;
 }
 .modelcard__limitations {
-  font-size: 12px;
+  font-size: 13px;
 }
 .modelcard__mono {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .modelcard__caveat {
@@ -340,23 +374,20 @@
   margin-top: 16px;
   padding-top: 8px;
   padding-left: 8px;
-  border-left: 2px solid var(--border);
 }
 .modelcard__statement p {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .modelcard__statement-label {
   margin-bottom: 4px;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 13px;
   color: var(--muted);
 }
 .modelcard__label-source p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -376,7 +407,7 @@
 .modelcard__metrics {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .modelcard__metrics th,
@@ -398,10 +429,10 @@
 /* ---- About data (D-57): plain text wrapped anywhere, no links ---- */
 .about-data {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 .about-data__summary {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .about-data__body {
@@ -412,7 +443,7 @@
 }
 .about-data__heading {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
@@ -421,7 +452,7 @@
 }
 .about-data__text {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -439,7 +470,7 @@
 }
 .heatmap-controls__title {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .heatmap-controls__error {
@@ -457,7 +488,7 @@
   min-height: 28px;
 }
 .heatmap-row__label {
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .heatmap-row__control {
@@ -490,7 +521,7 @@
   accent-color: var(--accent);
 }
 
-/* Switch: 36 x 20 track, 16px thumb. Off: --bg-elev2 track with a --muted outline and --muted thumb; on: --accent track, #000 thumb. */
+/* Switch: 36 x 20 track, 16px thumb. Off: --bg-elev2 track with a --muted outline and --muted thumb; on: --accent track, --on-accent thumb. */
 .heatmap-switch {
   position: relative;
   width: 36px;
@@ -516,7 +547,7 @@
   border-color: var(--accent);
 }
 .heatmap-switch[aria-checked="true"] .heatmap-switch__thumb {
-  background: #000;
+  background: var(--on-accent);
   transform: translateX(16px);
 }
 .heatmap-switch:focus-visible,
@@ -564,14 +595,14 @@
 }
 .heatmap-stats {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .heatmap-near-uniform {
   padding: 4px 8px;
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   overflow-wrap: anywhere;
 }
 .heatmap-note {
@@ -586,7 +617,7 @@
 }
 .gallery__title {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .gallery .screening-caption {
@@ -638,7 +669,7 @@
   gap: 4px;
 }
 .gallery-tile__rank-no {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .gallery-tile__coords {
@@ -706,7 +737,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: #000;
+  background: var(--glass);
 }
 .overview__unavailable {
   overflow-wrap: anywhere;
@@ -720,7 +751,7 @@
 .heldout-block {
   margin-top: 16px;
   padding-top: 16px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.4;
   color: var(--text);
@@ -735,7 +766,7 @@
 }
 .heldout-block h3 {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.3;
   color: var(--text);
@@ -754,19 +785,18 @@
   width: 100%;
   margin-top: 8px;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 /* The label is the honesty statement: full contrast, never muted. */
 .heldout-label {
   margin-bottom: 8px;
   padding-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   text-align: left;
   caption-side: top;
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 .heldout-table th,
@@ -776,7 +806,7 @@
   overflow-wrap: anywhere;
 }
 .heldout-table thead th {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   text-align: right;
   color: var(--muted);
@@ -796,25 +826,25 @@
   white-space: nowrap;
 }
 .heldout-method {
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
   color: var(--muted);
 }
 .heldout-note {
   margin: 8px 0 0;
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 .heldout-note--caution {
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev2);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
 }
 .heldout-caption {
   margin: 8px 0 0;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -829,12 +859,12 @@
 .heldout-invalid {
   margin: 0;
   padding: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-elev2);
   border: 1px solid var(--error);
-  border-left: 3px solid var(--error);
+  border: 1px solid var(--error);
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
@@ -847,11 +877,11 @@
 }
 .heldout-details {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .heldout-details summary {
   padding: 8px 0;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -867,14 +897,14 @@
   margin: 0;
 }
 .heldout-attention__title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
 .heldout-attention__list {
   margin: 4px 0 0;
   padding-left: 16px;
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .heldout-attention__list li + li {
@@ -883,9 +913,8 @@
 .heldout-caveat {
   margin: 8px 0 0;
   padding-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
-  border-left: 2px solid var(--muted);
   overflow-wrap: anywhere;
 }
 /* Provenance: Caption, --mono, long run ids and prefixes wrap (no ellipsis, no clamp). */
@@ -895,7 +924,7 @@
   gap: 4px;
   margin: 0;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .heldout-prov div {
@@ -915,7 +944,7 @@
 .analysis-held-out {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -924,10 +953,10 @@
 .analysis-held-out-caption--caution {
   margin: 4px 0 0;
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text);
   background: linear-gradient(var(--caution-bg), var(--caution-bg)), var(--bg-elev);
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   overflow-wrap: anywhere;
 }
 /* ---- assistant status panel (Phase 14, D-39 + UI-SPEC): quiet container, no card chrome ---- */
@@ -938,13 +967,13 @@
 }
 .assistant-status__message {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .assistant-status__message--caution {
-  border-left: 3px solid var(--caution);
+  border: 1px solid var(--caution);
   padding-left: 8px;
 }
 .assistant-status__loading,
@@ -954,18 +983,18 @@
   gap: 8px;
 }
 .assistant-status__loading {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .assistant-status__progress {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .assistant-status__admin-body {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 13px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -973,3 +1002,12 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Five section tabs fit a phone; a longer language scrolls sideways inside the strip only. */
+@media (max-width: 900px) {
+  .screening-panel > .tabs > .tabs__list { padding: 0 4px; }
+  .screening-panel > .tabs > .tabs__list .tabs__tab { flex: 1 0 auto; padding: 0 6px; font-size: var(--fs-sm); }
+}
+
+.analyze-panel { min-height: 100%; border-left: 1px solid var(--border); }
+.analyze-panel > .metadata-panel { padding: 0 20px 20px; border: 0; }

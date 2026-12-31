@@ -1,0 +1,1212 @@
+{
+  "schema": "fixed-split-app-check/1",
+  "max_similarity": 0.7,
+  "validation_reproduced_max_gap": 1.1920928955078125e-07,
+  "same_slide_both_pipelines": {
+    "n": 22,
+    "median_abs_probability_gap": 0.0007334738038480282,
+    "max_abs_probability_gap": 0.028916239738464355
+  },
+  "slides": [
+    {
+      "y": 0,
+      "logits": [
+        2.3888001441955566,
+        -1.937434196472168
+      ],
+      "patches": 19462,
+      "similarity": 0.9576,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        1.804517388343811,
+        -1.371634602546692
+      ],
+      "patches": 14054,
+      "similarity": 0.4786,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.578294277191162,
+        2.6707937717437744
+      ],
+      "patches": 17758,
+      "similarity": 0.5577,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.7181682586669922,
+        1.7555676698684692
+      ],
+      "patches": 4663,
+      "similarity": 0.5851,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.9952439069747925,
+        -0.738323450088501
+      ],
+      "patches": 7714,
+      "similarity": 0.4622,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.163095474243164,
+        2.237884044647217
+      ],
+      "patches": 17151,
+      "similarity": 0.4903,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.7078232765197754,
+        -1.3061389923095703
+      ],
+      "patches": 21691,
+      "similarity": 0.9622,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.0784420296549797,
+        0.22274722158908844
+      ],
+      "patches": 3579,
+      "similarity": 0.6902,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.1937360763549805,
+        -2.5117437839508057
+      ],
+      "patches": 11636,
+      "similarity": 0.4889,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        0.32944774627685547,
+        -0.13602283596992493
+      ],
+      "patches": 10756,
+      "similarity": 0.3935,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.489849805831909,
+        -2.010427951812744
+      ],
+      "patches": 4601,
+      "similarity": 0.3117,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.11617150902748108,
+        0.08200179040431976
+      ],
+      "patches": 9183,
+      "similarity": 0.2266,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.053416669368743896,
+        0.20318053662776947
+      ],
+      "patches": 3638,
+      "similarity": 0.656,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.4743123054504395,
+        1.6132220029830933
+      ],
+      "patches": 6986,
+      "similarity": 0.9461,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.15770471096038818,
+        0.34282708168029785
+      ],
+      "patches": 1876,
+      "similarity": 0.4401,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.4563570022583008,
+        1.4841766357421875
+      ],
+      "patches": 5971,
+      "similarity": 0.5021,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.7872710227966309,
+        1.748155951499939
+      ],
+      "patches": 12445,
+      "similarity": 0.4289,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.5368733406066895,
+        -2.8353052139282227
+      ],
+      "patches": 13289,
+      "similarity": 0.7071,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.9711045026779175,
+        1.0503064393997192
+      ],
+      "patches": 20110,
+      "similarity": 0.1979,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -1.7908387184143066,
+        1.8209091424942017
+      ],
+      "patches": 8516,
+      "similarity": 0.4413,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.624058246612549,
+        2.601806402206421
+      ],
+      "patches": 17227,
+      "similarity": 0.9637,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        0.7852350473403931,
+        -0.642559289932251
+      ],
+      "patches": 13322,
+      "similarity": 0.2714,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.6163386106491089,
+        1.595705270767212
+      ],
+      "patches": 18034,
+      "similarity": 0.4929,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.514788866043091,
+        -2.9226341247558594
+      ],
+      "patches": 4491,
+      "similarity": 0.7345,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.7853813171386719,
+        1.8776370286941528
+      ],
+      "patches": 14301,
+      "similarity": 0.5689,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.8733880519866943,
+        0.8426443338394165
+      ],
+      "patches": 1399,
+      "similarity": 0.4804,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.809206247329712,
+        1.7616870403289795
+      ],
+      "patches": 12591,
+      "similarity": 0.3864,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.22695255279541,
+        -2.584097385406494
+      ],
+      "patches": 24100,
+      "similarity": 0.6335,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.627678632736206,
+        -2.0920286178588867
+      ],
+      "patches": 13011,
+      "similarity": 0.7636,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.4868695735931396,
+        -1.1641539335250854
+      ],
+      "patches": 9560,
+      "similarity": 0.9598,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.05528645217418671,
+        0.22993604838848114
+      ],
+      "patches": 14147,
+      "similarity": 0.283,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -3.147261142730713,
+        3.0167250633239746
+      ],
+      "patches": 6043,
+      "similarity": 0.9154,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.5898023843765259,
+        1.6530101299285889
+      ],
+      "patches": 12016,
+      "similarity": 0.6594,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.385148286819458,
+        2.371425151824951
+      ],
+      "patches": 12752,
+      "similarity": 0.3834,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.3143935203552246,
+        -1.865092158317566
+      ],
+      "patches": 10277,
+      "similarity": 0.1717,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.8600702285766602,
+        1.923791766166687
+      ],
+      "patches": 4302,
+      "similarity": 0.6174,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.3741771876811981,
+        0.5815388560295105
+      ],
+      "patches": 663,
+      "similarity": 0.6539,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.516798496246338,
+        1.5593229532241821
+      ],
+      "patches": 28345,
+      "similarity": 0.2134,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.1039352416992188,
+        -2.4815144538879395
+      ],
+      "patches": 11243,
+      "similarity": 0.9522,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.0354982614517212,
+        1.020883321762085
+      ],
+      "patches": 16031,
+      "similarity": 0.2939,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        2.6976518630981445,
+        -2.2672743797302246
+      ],
+      "patches": 6315,
+      "similarity": 0.5694,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.326536178588867,
+        2.3905155658721924
+      ],
+      "patches": 3431,
+      "similarity": 0.6027,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.573580741882324,
+        -2.0452842712402344
+      ],
+      "patches": 11196,
+      "similarity": 0.3484,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.3007211685180664,
+        2.3157129287719727
+      ],
+      "patches": 12691,
+      "similarity": 0.4023,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.877607822418213,
+        2.033536672592163
+      ],
+      "patches": 2518,
+      "similarity": 0.5913,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.0305962562561035,
+        -1.6666085720062256
+      ],
+      "patches": 5026,
+      "similarity": 0.9103,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.640273094177246,
+        2.6156373023986816
+      ],
+      "patches": 4925,
+      "similarity": 0.9658,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.9198200702667236,
+        1.8801990747451782
+      ],
+      "patches": 21672,
+      "similarity": 0.4339,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.9775561094284058,
+        1.0721544027328491
+      ],
+      "patches": 17565,
+      "similarity": 0.7011,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.5010688304901123,
+        1.5966380834579468
+      ],
+      "patches": 14596,
+      "similarity": 0.2872,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.793032646179199,
+        -2.3369927406311035
+      ],
+      "patches": 7753,
+      "similarity": 0.5099,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.15710020065307617,
+        0.01719328761100769
+      ],
+      "patches": 7638,
+      "similarity": 0.5749,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.8170790672302246,
+        1.8661624193191528
+      ],
+      "patches": 18890,
+      "similarity": 0.3552,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.5015110969543457,
+        2.354067802429199
+      ],
+      "patches": 3800,
+      "similarity": 0.9047,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        0.2558254599571228,
+        -0.05932045727968216
+      ],
+      "patches": 10558,
+      "similarity": 0.5039,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.5294861793518066,
+        -1.0494476556777954
+      ],
+      "patches": 4410,
+      "similarity": 0.484,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.9438226222991943,
+        1.9907774925231934
+      ],
+      "patches": 14533,
+      "similarity": 0.4236,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.9443583488464355,
+        -2.4114441871643066
+      ],
+      "patches": 3299,
+      "similarity": 0.9534,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.8581652641296387,
+        1.9015181064605713
+      ],
+      "patches": 5563,
+      "similarity": 0.5413,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.2235004901885986,
+        1.3391592502593994
+      ],
+      "patches": 15949,
+      "similarity": 0.2308,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.4583044052124023,
+        2.447993278503418
+      ],
+      "patches": 7444,
+      "similarity": 0.5998,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.431441068649292,
+        2.288062572479248
+      ],
+      "patches": 4019,
+      "similarity": 0.6328,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.877232551574707,
+        -2.2616305351257324
+      ],
+      "patches": 16356,
+      "similarity": 0.2951,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.021087169647217,
+        -1.522246241569519
+      ],
+      "patches": 7723,
+      "similarity": 0.5695,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.7612174153327942,
+        0.8853854537010193
+      ],
+      "patches": 17605,
+      "similarity": 0.2931,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.1216182708740234,
+        -1.6185799837112427
+      ],
+      "patches": 16716,
+      "similarity": 0.9609,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.7502877712249756,
+        2.831918239593506
+      ],
+      "patches": 3146,
+      "similarity": 0.5219,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.3598840236663818,
+        -1.0174158811569214
+      ],
+      "patches": 10318,
+      "similarity": 0.5302,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.071904420852661,
+        2.1284408569335938
+      ],
+      "patches": 17028,
+      "similarity": 0.5612,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.3270022869110107,
+        1.3971372842788696
+      ],
+      "patches": 3161,
+      "similarity": 0.6417,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.8481643199920654,
+        0.9073378443717957
+      ],
+      "patches": 1867,
+      "similarity": 0.2882,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.257910966873169,
+        -1.8399549722671509
+      ],
+      "patches": 4606,
+      "similarity": 0.9133,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.1901113986968994,
+        1.3146265745162964
+      ],
+      "patches": 8353,
+      "similarity": 0.622,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.5440755486488342,
+        -0.36978763341903687
+      ],
+      "patches": 6946,
+      "similarity": 0.2384,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.087562084197998,
+        -2.456362247467041
+      ],
+      "patches": 2941,
+      "similarity": 0.6467,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.6651430130004883,
+        -2.1604933738708496
+      ],
+      "patches": 14987,
+      "similarity": 0.3984,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.728691577911377,
+        -0.5762092471122742
+      ],
+      "patches": 21913,
+      "similarity": 0.2298,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -1.304712176322937,
+        1.376821756362915
+      ],
+      "patches": 14699,
+      "similarity": 0.3226,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.3010520935058594,
+        -1.7365978956222534
+      ],
+      "patches": 17366,
+      "similarity": 0.4095,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.0307013988494873,
+        1.2076388597488403
+      ],
+      "patches": 22023,
+      "similarity": 0.6462,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.9513710737228394,
+        2.0414934158325195
+      ],
+      "patches": 10286,
+      "similarity": 0.9686,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.827620029449463,
+        -2.1993942260742188
+      ],
+      "patches": 14457,
+      "similarity": 0.5631,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.657011091709137,
+        0.8283512592315674
+      ],
+      "patches": 14676,
+      "similarity": 0.2941,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.753706455230713,
+        -2.2172348499298096
+      ],
+      "patches": 10145,
+      "similarity": 0.8452,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.556065082550049,
+        -2.0992507934570312
+      ],
+      "patches": 18473,
+      "similarity": 0.2693,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.4025616943836212,
+        0.6098707318305969
+      ],
+      "patches": 10809,
+      "similarity": 0.4549,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.593571186065674,
+        -2.057438850402832
+      ],
+      "patches": 17498,
+      "similarity": 0.2382,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.5536589622497559,
+        -0.35345596075057983
+      ],
+      "patches": 3796,
+      "similarity": 0.6251,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.5663740634918213,
+        1.716082215309143
+      ],
+      "patches": 12190,
+      "similarity": 0.1835,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.082808494567871,
+        -2.3512251377105713
+      ],
+      "patches": 13747,
+      "similarity": 0.6784,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.8111653327941895,
+        -2.202775239944458
+      ],
+      "patches": 13683,
+      "similarity": 0.4303,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.0865910053253174,
+        -0.8949407935142517
+      ],
+      "patches": 3657,
+      "similarity": 0.9272,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.3636035919189453,
+        2.246896505355835
+      ],
+      "patches": 1877,
+      "similarity": 0.5802,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.051760673522949,
+        -2.490438938140869
+      ],
+      "patches": 4392,
+      "similarity": 0.576,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        0.49654123187065125,
+        -0.29254359006881714
+      ],
+      "patches": 9590,
+      "similarity": 0.4679,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.116090178489685,
+        1.1462727785110474
+      ],
+      "patches": 2571,
+      "similarity": 0.4388,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.9384533762931824,
+        1.1172162294387817
+      ],
+      "patches": 15819,
+      "similarity": 0.6125,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.1995913982391357,
+        1.2813966274261475
+      ],
+      "patches": 7836,
+      "similarity": 0.3413,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.9895544052124023,
+        -1.498608946800232
+      ],
+      "patches": 7984,
+      "similarity": 0.8137,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.516744375228882,
+        -1.9736210107803345
+      ],
+      "patches": 13251,
+      "similarity": 0.3551,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.2516238689422607,
+        1.2875407934188843
+      ],
+      "patches": 13421,
+      "similarity": 0.9582,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.3598783016204834,
+        -1.8005390167236328
+      ],
+      "patches": 12249,
+      "similarity": 0.4889,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.762303113937378,
+        -2.148343801498413
+      ],
+      "patches": 13089,
+      "similarity": 0.2337,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.7928199768066406,
+        -3.066803216934204
+      ],
+      "patches": 11380,
+      "similarity": 0.9822,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        0.6175909042358398,
+        -0.41768360137939453
+      ],
+      "patches": 1757,
+      "similarity": 0.5497,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.5156469941139221,
+        0.5940240025520325
+      ],
+      "patches": 7367,
+      "similarity": 0.5328,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -0.8946500420570374,
+        0.9726964235305786
+      ],
+      "patches": 5273,
+      "similarity": 0.2557,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.0978832244873047,
+        2.081437110900879
+      ],
+      "patches": 8070,
+      "similarity": 0.5895,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.083590269088745,
+        -2.446336269378662
+      ],
+      "patches": 10998,
+      "similarity": 0.3752,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.2743606567382812,
+        -2.689419984817505
+      ],
+      "patches": 2554,
+      "similarity": 0.6521,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.9516777992248535,
+        -2.2923085689544678
+      ],
+      "patches": 3503,
+      "similarity": 0.9564,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.034202218055725,
+        1.2444888353347778
+      ],
+      "patches": 798,
+      "similarity": 0.8705,
+      "possibly_seen": true
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.567773699760437,
+        1.6386293172836304
+      ],
+      "patches": 2532,
+      "similarity": 0.2872,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        2.297886848449707,
+        -1.724984049797058
+      ],
+      "patches": 2425,
+      "similarity": 0.6418,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        3.642693042755127,
+        -2.903085231781006
+      ],
+      "patches": 12908,
+      "similarity": 0.959,
+      "possibly_seen": true
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.8447661399841309,
+        -1.4532123804092407
+      ],
+      "patches": 4693,
+      "similarity": 0.4139,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -2.2259604930877686,
+        2.3198049068450928
+      ],
+      "patches": 14183,
+      "similarity": 0.5158,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        1.486724853515625,
+        -1.057733178138733
+      ],
+      "patches": 16850,
+      "similarity": 0.4373,
+      "possibly_seen": false
+    },
+    {
+      "y": 0,
+      "logits": [
+        -0.9672688841819763,
+        1.049554467201233
+      ],
+      "patches": 2082,
+      "similarity": 0.695,
+      "possibly_seen": false
+    },
+    {
+      "y": 1,
+      "logits": [
+        -1.2562665939331055,
+        1.279392123222351
+      ],
+      "patches": 2252,
+      "similarity": 0.7495,
+      "possibly_seen": true
+    }
+  ]
+}

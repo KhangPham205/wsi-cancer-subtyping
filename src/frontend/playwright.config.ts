@@ -22,12 +22,12 @@ export default defineConfig({
     {
       name: "clean",
       use: { baseURL: "http://localhost:4173" },
-      testMatch: /(viewer|screening-clean)\.spec\.ts/,
+      testMatch: /(viewer|screening-clean|upload)\.spec\.ts/,
     },
     {
       name: "seeded",
       use: { baseURL: "http://localhost:4174" },
-      testMatch: /(screening|heatmap-perf|assistant|report|a11y)\.spec\.ts/,
+      testMatch: /(navigation|analyze|screening|heatmap-perf|assistant|report|a11y)\.spec\.ts/,
     },
     // Phase 15 (15-03 D-64): the assistant-state backends, one spec each by
     // grep tag. Backend C (:8002 -> :4175) is llm-offline; D (:8003 -> :4176)

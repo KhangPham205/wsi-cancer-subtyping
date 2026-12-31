@@ -18,7 +18,8 @@ import type { AnalysisSelection } from "../screening/screeningState";
 import { en, formatPercent, useLang, useT, VI_REVIEW } from "../../i18n";
 import { heldOutGuard, safeInteger, safeNumber } from "../screening/heldOut";
 import { UnverifiedMark } from "../screening/UnverifiedMark";
-import type { Lang, MessageKey, TranslateFn } from "../../i18n";
+import type { Lang, TranslateFn } from "../../i18n";
+import { formatDuration, jobElapsedSeconds, jobErrorMessage, jobEtaSeconds } from "./jobText";
 import { modelLabel } from "./modelLabels";
 
 interface AnalysisPanelProps {
@@ -30,6 +31,9 @@ interface AnalysisPanelProps {
    * fetching or polling again. Called only when the reported content changes, never on an identical poll.
    */
   onSelectionChange?: (selection: AnalysisSelection) => void;
+  /** The model the user chose, when the parent holds that choice (the URL); give both props. null means "the default model". */
+  modelId?: string | null;
+  onModelChange?: (modelId: string) => void;
 }
 
 const POLL_MS = 1000;
@@ -66,14 +70,14 @@ export const PHASE20D05_UI_STRINGS = {
 } as const;
 
 /**
- * Phase 3 AI Analysis workspace.
+ * The manual feature-extraction and prediction controls (Phase 3), in the Advanced tab since Phase 22.
  *
  * Shows only real backend state: saved Phase 2 patch data, feature caches,
  * available trained checkpoints, background job progress (actual stage and
  * patch counts), and model-generated predictions. When a prerequisite is
  * missing it shows an explicit unavailable state — never an example result.
  */
-export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: AnalysisPanelProps) {
+export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange, modelId: chosenModelId, onModelChange }: AnalysisPanelProps) {
   const t = useT();
   // The load-error fallback is chosen when the error happens; a ref keeps a language change from refetching the status.
   const tRef = useRef(t);
@@ -82,7 +86,12 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [extractionId, setExtractionId] = useState<string | null>(null);
-  const [modelId, setModelId] = useState<string | null>(null);
+  const [ownModelId, setOwnModelId] = useState<string | null>(null);
+  const modelId = chosenModelId !== undefined ? chosenModelId : ownModelId;
+  const chooseModel = (id: string) => {
+    setOwnModelId(id);
+    onModelChange?.(id);
+  };
   const [trackedJobIds, setTrackedJobIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [tick, setTick] = useState(0);
@@ -95,11 +104,14 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
   useEffect(() => {
     setStatus(null);
     setExtractionId(null);
-    setModelId(null);
+    setOwnModelId(null);
     setTrackedJobIds([]);
     setActionError(null);
     setLoadError(null);
   }, [slideId]);
+
+  // New patches or a new analysis: go back to the default choice, which finds them.
+  useEffect(() => setExtractionId(null), [refreshKey]);
 
   // Load (and re-load) the aggregated analysis status.
   useEffect(() => {
@@ -128,11 +140,6 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     return () => clearInterval(t);
   }, [hasActiveJobs]);
 
-  const extractions = statusForSlide?.patch_extractions ?? [];
-  const selectedExtraction: PatchExtractionSummary | null =
-    extractions.find((e) => e.extraction_id === extractionId) ??
-    extractions.find((e) => e.status === "ready") ??
-    null;
   const availableModels: ModelInfo[] = useMemo(
     () => (statusForSlide?.models ?? []).filter((m) => m.status === "available"),
     [statusForSlide],
@@ -143,6 +150,16 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
     availableModels.find((m) => m.model_id === modelId) ??
     availableModels.find((m) => m.deployed) ??
     availableModels[0] ??
+    null;
+
+  const extractions = statusForSlide?.patch_extractions ?? [];
+  // The user's choice wins; else the patches of the selected model's newest result, so a finished analysis is what opens; else
+  // the first usable ones.
+  const resultExtractionId = statusForSlide?.inference_results.find((r) => r.model_id === selectedModel?.model_id)?.extraction_id;
+  const selectedExtraction: PatchExtractionSummary | null =
+    extractions.find((e) => e.extraction_id === extractionId) ??
+    extractions.find((e) => e.status === "ready" && e.extraction_id === resultExtractionId) ??
+    extractions.find((e) => e.status === "ready") ??
     null;
 
   // D-35: the encoders the selected model needs, never "whichever encoder is listed first".
@@ -274,11 +291,16 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                   className="analysis-select"
                   value={selectedExtraction?.extraction_id ?? ""}
                   onChange={(e) => setExtractionId(e.target.value)}
+                  aria-label={t("analysis.patch.title")}
                   data-testid="analysis-extraction-select"
                 >
                   {extractions.map((e) => (
-                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"}>
-                      {t("analysis.patch.option", { id: e.extraction_id, count: e.patch_count, status: e.status })}
+                    <option key={e.extraction_id} value={e.extraction_id} disabled={e.status !== "ready"} title={e.extraction_id}>
+                      {t("analysis.patch.option", {
+                        count: e.patch_count,
+                        config: describePatchConfig(e, t),
+                        status: e.status,
+                      })}
                     </option>
                   ))}
                 </select>
@@ -331,12 +353,19 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                       <p className="processing-stat">
                         {t("analysis.features.ready", { count: cache.patch_count, dim: cache.embedding_dim })}
                       </p>
-                      <p className="processing-stat muted">
-                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
-                      </p>
                     </div>
                   ) : null,
                 )}
+                <details className="analysis-details">
+                  <summary>{t("analysis.details.technical")}</summary>
+                  {requiredCaches.map((cache) =>
+                    cache ? (
+                      <p key={cache.feature_id}>
+                        <code>{cache.feature_id}</code> {describeRuntime(cache.runtime)}
+                      </p>
+                    ) : null,
+                  )}
+                </details>
               </div>
             ) : (
               selectedExtraction && (
@@ -367,7 +396,8 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                 <select
                   className="analysis-select"
                   value={selectedModel?.model_id ?? ""}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onChange={(e) => chooseModel(e.target.value)}
+                  aria-label={t("analysis.prediction.title")}
                   data-testid="analysis-model-select"
                 >
                   {availableModels.map((m) => (
@@ -422,7 +452,7 @@ export function AnalysisPanel({ slideId, refreshKey = 0, onSelectionChange }: An
                     r.model_id !== selectedModel?.model_id,
                 )}
                 models={statusForSlide?.models ?? []}
-                onSelect={setModelId}
+                onSelect={chooseModel}
               />
             )}
           </section>
@@ -520,47 +550,6 @@ function JobProgress({ job, label, testId }: { job: JobInfo; label: string; test
       )}
     </div>
   );
-}
-
-/** Seconds since the job started (`started_at`, else `created_at`); null when the timestamp is missing. */
-function jobElapsedSeconds(job: JobInfo): number | null {
-  const start = Date.parse(job.started_at ?? job.created_at);
-  if (Number.isNaN(start)) {
-    return null;
-  }
-  return Math.max(0, (Date.now() - start) / 1000);
-}
-
-/** Linear ETA from the finished fraction; null unless progress is genuinely partial. */
-function jobEtaSeconds(job: JobInfo, elapsedSeconds: number): number | null {
-  const done = job.progress_done ?? 0;
-  const total = job.progress_total ?? 0;
-  if (total <= 0 || done <= 0 || done >= total || elapsedSeconds <= 0) {
-    return null;
-  }
-  return (elapsedSeconds / done) * (total - done);
-}
-
-function formatDuration(totalSeconds: number, t: TranslateFn): string {
-  const whole = Math.max(0, Math.floor(totalSeconds));
-  if (whole < 60) {
-    return t("analysis.job.duration.s", { n: whole });
-  }
-  const minutes = Math.floor(whole / 60);
-  if (minutes < 60) {
-    return t("analysis.job.duration.min", { m: minutes, s: whole % 60 });
-  }
-  return t("analysis.job.duration.hour", { h: Math.floor(minutes / 60), m: minutes % 60 });
-}
-
-/** Friendly failed-job message keyed by `error_code`; the raw code and message stay in a `<details>`. */
-function jobErrorMessage(job: JobInfo, t: TranslateFn): string {
-  const code = job.error_code ?? "";
-  const key = `analysis.job.error.${code}`;
-  if (Object.prototype.hasOwnProperty.call(en, key)) {
-    return t(key as MessageKey);
-  }
-  return t("analysis.job.error_other", { code });
 }
 
 /**
@@ -888,6 +877,8 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
           display={result.class_probabilities_display}
         />
       )}
+      <details className="analysis-details" data-testid="analysis-result-technical">
+      <summary>{t("analysis.details.technical")}</summary>
       <dl className="metadata-grid analysis-meta">
         <dt>{t("analysis.result.task")}</dt>
         <dd>{result.task_name ?? result.task_id}</dd>
@@ -918,6 +909,7 @@ function PredictionView({ result, model }: { result: InferenceResult; model: Mod
       <p className="muted analysis-pipeline" data-testid="analysis-pipeline-version">
         {t("analysis.result.pipeline", { version: result.pipeline_version })}
       </p>
+      </details>
       {model?.scope_statement && (
         <p className="muted analysis-scope" data-testid="analysis-scope-statement">
           {model.scope_statement}

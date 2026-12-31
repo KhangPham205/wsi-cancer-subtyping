@@ -10,6 +10,7 @@ a duplicate job detected before anything heavy starts.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -73,6 +74,7 @@ from app.errors import (
     IncompatibleModelError,
     InferenceNotFoundError,
     InvalidPatchManifestError,
+    JobNotCancellableError,
     JobNotFoundError,
     ModelUnavailableError,
     PatchManifestNotFoundError,
@@ -97,8 +99,22 @@ from app.schemas.analysis import (
     PredictionRequest,
     ProcessingStatus,
 )
+from app.schemas.slides import SlideSummary
+from app.schemas.tissue import ExtractionResolutionMode, PatchExtractionParams, TissueDetectionParams
 from app.services.job_service import JobService
+from app.services.patch_service import PatchService
+from app.services.slide_manager import SlideManager
 from app.services.slide_registry import SlideRecord, SlideRegistry
+from app.services.tissue_service import TissueService
+
+logger = logging.getLogger(__name__)
+
+# Patches of the one-click analysis: the values the manual controls send (ProcessingPanel.tsx), so both reach the same
+# extraction id and one never repeats the other's work.
+ANALYZE_PATCHES_MPP = PatchExtractionParams(target_mpp_x=0.5, target_mpp_y=0.5, min_tissue_fraction=0.1)
+ANALYZE_PATCHES_NATIVE = PatchExtractionParams(
+    resolution_mode=ExtractionResolutionMode.NATIVE_LEVEL, native_level=0, min_tissue_fraction=0.1
+)
 
 _SLIDE_DIR_PATTERN = re.compile(r"^slide_[0-9a-f]{16}$")
 
@@ -291,6 +307,38 @@ class AnalysisService:
         if role is not None:
             label = f"{label} ({role})"
         return {"display_label": label, "variant_id": variant_id, "mixer": mixer, "role": role}
+
+    # ------------------------------------------------------------------ library states (Phase 22)
+    def with_analysis_states(self, summaries: list[SlideSummary]) -> list[SlideSummary]:
+        """``summaries`` with ``analysis_state`` and ``result_model_id``; one bad slide never breaks the list."""
+        if not summaries:
+            return summaries
+        active = {j.slide_id for j in self.jobs.store.active_jobs((JOB_FEATURE_EXTRACTION, JOB_INFERENCE))}
+        models = {m.model_id: m.deployed for m in self.list_models() if m.status == "available"}
+        out = []
+        for summary in summaries:
+            try:
+                update = self._analysis_state(summary.slide_id, active, models)
+            except Exception as exc:  # the type only: a message could carry a file name
+                logger.warning("No analysis state for slide %s (%s).", summary.slide_id, type(exc).__name__)
+                update = {}
+            out.append(summary.model_copy(update=update))
+        return out
+
+    def _analysis_state(self, slide_id: str, active: set[str], models: dict[str, bool]) -> dict[str, Any]:
+        """A result counts only if it is for the current slide file, from an available model, and not a hidden
+        synthetic fixture (the same rules as :meth:`require_fresh_inference`)."""
+        current = str(self.registry.file_version(self.registry.resolve(slide_id).abs_path))
+        with_result = [
+            r["model_id"]
+            for r in list_inference_results(self.processed_dir, slide_id)  # newest first
+            if r.get("slide_version") == current
+            and r.get("model_id") in models
+            and (r.get("model_provenance") != PROVENANCE_SYNTHETIC or self.settings.allow_synthetic_models)
+        ]
+        model_id = next((m for m in with_result if models[m]), with_result[0] if with_result else None)
+        state = "running" if slide_id in active else "ready" if model_id else "not_analysed"
+        return {"analysis_state": state, "result_model_id": model_id}
 
     # ------------------------------------------------------------------ Phase 2 data
     def list_patch_extractions(self, slide_id: str) -> list[PatchExtractionSummary]:
@@ -527,6 +575,61 @@ class AnalysisService:
         })
         return InferenceStatusResponse(**base, status=ProcessingStatus(job.status), job=_job_info(job))
 
+    def analyze(
+        self,
+        slide_id: str,
+        model_id: str | None,
+        *,
+        manager: SlideManager,
+        tissue_service: TissueService,
+        patch_service: PatchService,
+    ) -> InferenceStatusResponse:
+        """One-click analysis: patches of the whole tissue (reused when saved), then one prediction job.
+
+        The ``inference`` job extracts whatever features are missing and predicts in the same worker process, so it is
+        the whole remaining work. Its dedup key makes a second click return the running job.
+        """
+        self.registry.resolve(slide_id)
+        if model_id is None:
+            model_id = next((m.model_id for m in self.list_models() if m.status == "available" and m.deployed), None)
+            if model_id is None:
+                raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE)
+        try:  # before any slide work, so a wrong model fails at once
+            contract = self.model_registry.load_contract(model_id)
+        except (ModelNotFoundError, CheckpointError) as exc:
+            raise ModelUnavailableError(str(exc)) from exc
+        for part in contract.encoders or []:
+            self._encoder(part["encoder_id"])
+
+        extraction_id = next(
+            (
+                e.extraction_id
+                for e in self.list_patch_extractions(slide_id)
+                if e.status == PatchDataStatus.READY
+                and e.roi is None
+                and e.tissue_mask_id is not None
+                and not check_patch_compatibility(contract, e.extraction_config)
+            ),
+            None,
+        )
+        if extraction_id is None:
+            mask = tissue_service.generate_mask(manager, slide_id, TissueDetectionParams())
+            has_mpp = self._has_mpp(manager, slide_id)
+            grid = patch_service.generate_grid_preview(
+                manager, tissue_service, slide_id, ANALYZE_PATCHES_MPP if has_mpp else ANALYZE_PATCHES_NATIVE,
+                None, mask.mask_id,
+            )
+            if grid.accepted_count == 0:
+                raise EmptyPatchManifestError("No tissue was found on this slide, so there is nothing to analyse.")
+            patch_service.persist_extraction(manager, slide_id, grid.extraction_id, mask.mask_id)
+            extraction_id = grid.extraction_id
+        return self.submit_prediction(slide_id, PredictionRequest(extraction_id=extraction_id, model_id=model_id))
+
+    @staticmethod
+    def _has_mpp(manager: SlideManager, slide_id: str) -> bool:
+        metadata = manager.get_metadata(slide_id)
+        return metadata.mpp_x is not None and metadata.mpp_y is not None
+
     def get_inference(self, inference_id: str) -> InferenceStatusResponse:
         if not INFERENCE_ID_PATTERN.match(inference_id):
             raise InferenceNotFoundError(f"Invalid inference id '{inference_id}'.")
@@ -630,6 +733,14 @@ class AnalysisService:
         if job is None:
             raise JobNotFoundError(f"Job '{job_id}' not found.")
         return _job_info(job)
+
+    def cancel_job(self, job_id: str) -> JobInfo:
+        job = self.jobs.get(job_id) if JOB_ID_PATTERN.match(job_id) else None
+        if job is None:
+            raise JobNotFoundError(f"Job '{job_id}' not found.")
+        if job.job_type not in (JOB_FEATURE_EXTRACTION, JOB_INFERENCE):
+            raise JobNotCancellableError("Only feature extraction and prediction jobs can be cancelled.")
+        return _job_info(self.jobs.cancel(job_id) or job)
 
     def analysis_status(self, slide_id: str) -> AnalysisStatusResponse:
         extractions = self.list_patch_extractions(slide_id)  # validates slide_id
@@ -818,7 +929,8 @@ def _card_public_fields(card: dict[str, Any] | None) -> dict[str, Any]:
     cv = section("cv_estimate")
     scope = section("task").get("scope_statement")
     return {
-        "variant": section("model").get("variant"),
+        # The fixed-split model (P1) has no V-variant in ``model``; its name is in the deployment block.
+        "variant": section("model").get("variant") or section("deployment").get("variant_id"),
         "honesty_level": card.get("honesty_level"),
         "held_out_test_status": section("held_out_test").get("status"),
         **_held_out_public_fields(section("held_out_test")),
