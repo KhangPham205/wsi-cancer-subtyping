@@ -79,6 +79,42 @@ downloaded automatically. Open **http://127.0.0.1:4173**; the API documentation 
 Flow: choose a slide, detect tissue or select an ROI, extract patches and features, choose a model and predict, then read
 the Results tab (summary, heatmap, assistant, report, model details). If a model is missing the app says so instead of predicting.
 
+### Start the app with sign-in and HTTPS
+
+The quick start above opens a local page without sign-in. The version with accounts and HTTPS (setup B in
+[`deploy/README.md`](deploy/README.md)) needs its accounts and its Docker image created once; that file explains how. After that,
+and again after every reboot, start its three parts from the repository root.
+
+**Normal commands.** Ollama and the API each keep their terminal busy, so use one terminal for each:
+
+```bash
+# Terminal 1: the language model
+OLLAMA_HOST=127.0.0.1:11434 ollama serve
+# On the demo laptop, where Ollama is installed in ~/.local/ollama, use this line instead:
+OLLAMA_MODELS=~/.local/ollama/models OLLAMA_HOST=127.0.0.1:11434 ~/.local/ollama/bin/ollama serve
+
+# Terminal 2: the API on 127.0.0.1:8000, with sign-in on (add WSI_DATA=<folder> in front if the data is not in data/)
+deploy/host-api.sh serve
+
+# Terminal 3: the web page over HTTPS
+systemctl --user start docker-desktop      # skip if Docker Desktop is already open
+docker compose -f deploy/compose.host-api.yaml up -d
+```
+
+Open **https://localhost** and sign in. To stop, press Ctrl+C in terminals 1 and 2, then run
+`docker compose -f deploy/compose.host-api.yaml stop`.
+
+**Short command.** `wsi-demo` does all of this in the background, from any folder:
+
+```bash
+wsi-demo start     # start everything and wait until it responds
+wsi-demo status    # show what is running
+wsi-demo stop      # stop it; Docker Desktop stays open
+```
+
+`wsi-demo` is a personal script in `~/.local/bin` on the demo laptop and is not part of this repository; on any other computer use
+the normal commands. Its logs are in `~/.local/state/wsi-demo/`. The demo script is [`docs/demo-run-sheet.md`](docs/demo-run-sheet.md).
+
 ## Documentation
 
 - [Developer Guide](docs/DEV_GUIDE.md): setup, configuration, testing, benchmarks, troubleshooting
