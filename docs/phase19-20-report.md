@@ -15,6 +15,11 @@
 > `PHASE-20A-ADR…draft.md`), `experiments/kaggle/README.md`, `experiments/kaggle/phase19_baseline_refit/RESULTS.md`,
 > `experiments/configs/phase19_dev_pins.yaml` and `experiments/configs/phase19_run_binding.json`.
 
+>
+> **Update 2026-12-31.** This report stops at 2026-12-07 and is kept as written. The signed comparison was completed later: P1 reached a CV
+> ROC-AUC of 0.921 (0.848-0.994) against V4's 0.824, Holm-adjusted p = 0.047, and P1 is now the app's default model. See
+> [`phase24-abmil-p1.md`](phase24-abmil-p1.md).
+
 ---
 
 ## 1. Summary
