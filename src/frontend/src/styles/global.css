@@ -217,9 +217,14 @@ a.slide-item:focus-visible { outline-offset: -2px; }
 .wsi-viewer__overlay {
   position: absolute;
   inset: 0;
+  /* The backing store is larger than this on a scaled display; without a size the canvas would be shown that large. */
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   z-index: 10;
 }
+/* The mini-map and the zoom buttons stay above the overlay: the heatmap must not colour them. */
+.wsi-viewer__canvas .openseadragon-container > :not(.openseadragon-canvas) { z-index: 15; }
 .wsi-viewer__hud {
   position: absolute;
   left: 8px;
